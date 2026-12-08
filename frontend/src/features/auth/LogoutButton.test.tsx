@@ -48,6 +48,22 @@ describe("LogoutButton", () => {
     expect(queryClient.getQueryData(["me"])).toBeUndefined();
   });
 
+  it("al salir no queda en caché ningún dato del usuario anterior", async () => {
+    post.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(["me"], { display_name: "Usuaria de prueba" });
+    queryClient.setQueryData(["inbox-items"], { items: [], count: 0 });
+    queryClient.setQueryData(["contexts"], []);
+    renderLogout(queryClient);
+
+    fireEvent.click(screen.getByRole("button", { name: strings.session.logout }));
+
+    expect(await screen.findByText("pantalla de acceso")).toBeTruthy();
+    expect(queryClient.getQueryData(["me"])).toBeUndefined();
+    expect(queryClient.getQueryData(["inbox-items"])).toBeUndefined();
+    expect(queryClient.getQueryData(["contexts"])).toBeUndefined();
+  });
+
   it("si el logout falla por red, conserva la sesión y deja reintentar", async () => {
     post
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))

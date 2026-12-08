@@ -1,0 +1,489 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../api/client";
+import { strings } from "../../shared/lib/i18n";
+import { endSession, startSession } from "../../state/session";
+import type { InboxItem } from "./InboxList";
+import { DecisionPanel } from "./DecisionPanel";
+
+// Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
+vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
+
+const get = vi.mocked(api.GET);
+const post = vi.mocked(api.POST);
+
+const ITEM_ID = "11111111-1111-4111-8111-111111111111";
+const CONTEXT_ID = "33333333-3333-4333-8333-333333333333";
+const ZONE = "America/Argentina/Buenos_Aires";
+const item: InboxItem = {
+  id: ITEM_ID,
+  title: "Llamar al contador",
+  created_at: "2026-12-08T10:00:00-03:00",
+};
+
+const processed = {
+  id: ITEM_ID,
+  outcome: "done_now" as const,
+  processed_at: "2026-12-08T12:00:00-03:00",
+};
+
+const problem = (status: number, code: string) => ({
+  type: `https://kaicho.jocasforge.com.ar/problems/${code}`,
+  title: "Problem",
+  status,
+  code,
+});
+
+// Responde por ruta: el panel pide la cuenta (zona horaria de la cuenta) y los contextos.
+function mockAccount({ me = true, contexts = true }: { me?: boolean; contexts?: boolean } = {}) {
+  get.mockImplementation((path) => {
+    if (path === "/me") {
+      return Promise.resolve(
+        me
+          ? {
+              data: {
+                id: "44444444-4444-4444-8444-444444444444",
+                email: "ana@kaizen.test",
+                display_name: "Ana",
+                role: "member",
+                timezone: ZONE,
+              },
+              response: new Response(),
+            }
+          : { error: problem(500, "internal"), response: new Response(null, { status: 500 }) },
+      );
+    }
+    return Promise.resolve(
+      contexts
+        ? {
+            data: { items: [{ id: CONTEXT_ID, code: "casa", name: "Casa", is_system: true }] },
+            response: new Response(),
+          }
+        : { error: problem(500, "internal"), response: new Response(null, { status: 500 }) },
+    );
+  });
+}
+
+const contextCalls = () => get.mock.calls.filter(([path]) => path === "/contexts").length;
+
+function renderPanel(selected: InboxItem | null = item, onClose = vi.fn()) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <DecisionPanel item={selected} onClose={onClose} />
+    </QueryClientProvider>,
+  );
+  return { onClose };
+}
+
+function choose(label: string) {
+  fireEvent.click(screen.getByRole("button", { name: label }));
+}
+
+function save() {
+  fireEvent.click(screen.getByRole("button", { name: strings.inbox.save }));
+}
+
+function processPath(id: string) {
+  return { params: { path: { id } } };
+}
+
+describe("DecisionPanel", () => {
+  beforeEach(() => {
+    get.mockReset();
+    post.mockReset();
+    mockAccount();
+    startSession("test-token", 900);
+  });
+
+  afterEach(() => {
+    endSession();
+  });
+
+  it("sin ítem elegido muestra la invitación y ningún destino", () => {
+    renderPanel(null);
+
+    expect(screen.getByText(strings.inbox.decisionEmpty)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: strings.inbox.outcomes.done_now })).toBeNull();
+  });
+
+  it("Hecho ahora envía solo el destino y cierra el panel al guardar", async () => {
+    post.mockResolvedValueOnce({ data: processed, response: new Response(null, { status: 200 }) });
+    const { onClose } = renderPanel();
+
+    choose(strings.inbox.outcomes.done_now);
+    expect(
+      screen
+        .getByRole("button", { name: strings.inbox.outcomes.done_now })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    save();
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalled();
+    });
+    expect(post).toHaveBeenCalledWith("/inbox-items/{id}/process", {
+      ...processPath(ITEM_ID),
+      body: { outcome: "done_now" },
+    });
+  });
+
+  it("Descartar pide confirmación: Cancelar no envía y Descartar sí", async () => {
+    post.mockResolvedValueOnce({
+      data: { ...processed, outcome: "discarded" },
+      response: new Response(null, { status: 200 }),
+    });
+    renderPanel();
+
+    choose(strings.inbox.outcomes.discarded);
+    save();
+
+    const question = screen.getByRole("group", { name: strings.inbox.discardQuestion });
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(within(question).getByRole("button", { name: strings.inbox.cancel }));
+    expect(screen.queryByRole("group", { name: strings.inbox.discardQuestion })).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+
+    save();
+    fireEvent.click(
+      within(screen.getByRole("group", { name: strings.inbox.discardQuestion })).getByRole(
+        "button",
+        { name: strings.inbox.discard },
+      ),
+    );
+
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith("/inbox-items/{id}/process", {
+        ...processPath(ITEM_ID),
+        body: { outcome: "discarded" },
+      });
+    });
+  });
+
+  it("al cancelar el descarte, el foco vuelve a Guardar", () => {
+    renderPanel();
+    choose(strings.inbox.outcomes.discarded);
+    save();
+
+    const question = screen.getByRole("group", { name: strings.inbox.discardQuestion });
+    const cancel = within(question).getByRole("button", { name: strings.inbox.cancel });
+    // Como en el navegador, Cancelar tiene el foco al pulsarlo y al desmontarse lo pierde.
+    cancel.focus();
+    fireEvent.click(cancel);
+
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: strings.inbox.save }));
+  });
+
+  it("Próxima acción exige contexto y envía context_id", async () => {
+    post.mockResolvedValueOnce({
+      data: { ...processed, outcome: "next_action" },
+      response: new Response(null, { status: 200 }),
+    });
+    renderPanel();
+    choose(strings.inbox.outcomes.next_action);
+    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+      "disabled",
+      true,
+    );
+
+    // Las opciones llegan con la consulta de contextos: sin esperarlas, el cambio no encuentra valor.
+    await screen.findByRole("option", { name: "Casa" });
+    fireEvent.change(screen.getByLabelText(strings.inbox.contextLabel), {
+      target: { value: CONTEXT_ID },
+    });
+    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+      "disabled",
+      false,
+    );
+    save();
+
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith("/inbox-items/{id}/process", {
+        ...processPath(ITEM_ID),
+        body: { outcome: "next_action", context_id: CONTEXT_ID },
+      });
+    });
+  });
+
+  it("Crear proyecto exige estado y envía project_status", async () => {
+    post.mockResolvedValueOnce({
+      data: { ...processed, outcome: "project" },
+      response: new Response(null, { status: 200 }),
+    });
+    renderPanel();
+    choose(strings.inbox.outcomes.project);
+    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+      "disabled",
+      true,
+    );
+
+    fireEvent.click(screen.getByLabelText(strings.inbox.projectStatus.future));
+    save();
+
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith("/inbox-items/{id}/process", {
+        ...processPath(ITEM_ID),
+        body: { outcome: "project", project_status: "future" },
+      });
+    });
+  });
+
+  it("Recordatorio exige contexto, fecha y hora, y envía reminder_at con el offset de la zona de la cuenta", async () => {
+    post.mockResolvedValueOnce({
+      data: { ...processed, outcome: "reminder" },
+      response: new Response(null, { status: 200 }),
+    });
+    renderPanel();
+    choose(strings.inbox.outcomes.reminder);
+    // Las opciones llegan con la consulta de contextos: sin esperarlas, el cambio no encuentra valor.
+    await screen.findByRole("option", { name: "Casa" });
+    fireEvent.change(screen.getByLabelText(strings.inbox.contextLabel), {
+      target: { value: CONTEXT_ID },
+    });
+    fireEvent.change(screen.getByLabelText(strings.inbox.dateLabel), {
+      target: { value: "2026-12-15" },
+    });
+    // Sin hora todavía, el panel nombra la zona pero no calcula offset.
+    expect(await screen.findByText(`Hora de ${ZONE}`)).toBeTruthy();
+    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    fireEvent.change(screen.getByLabelText(strings.inbox.timeLabel), {
+      target: { value: "10:30" },
+    });
+    expect(screen.getByText(`Hora de ${ZONE} (UTC-03:00)`)).toBeTruthy();
+    save();
+
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith("/inbox-items/{id}/process", {
+        ...processPath(ITEM_ID),
+        body: {
+          outcome: "reminder",
+          context_id: CONTEXT_ID,
+          reminder_at: "2026-12-15T10:30:00-03:00",
+        },
+      });
+    });
+  });
+
+  it("sin zona de la cuenta no guarda el recordatorio y avisa", async () => {
+    mockAccount({ me: false });
+    renderPanel();
+    choose(strings.inbox.outcomes.reminder);
+    await screen.findByRole("option", { name: "Casa" });
+    fireEvent.change(screen.getByLabelText(strings.inbox.contextLabel), {
+      target: { value: CONTEXT_ID },
+    });
+    fireEvent.change(screen.getByLabelText(strings.inbox.dateLabel), {
+      target: { value: "2026-12-15" },
+    });
+    fireEvent.change(screen.getByLabelText(strings.inbox.timeLabel), {
+      target: { value: "10:30" },
+    });
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.inbox.errors.timezone,
+    );
+    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("si /contexts falla avisa y deshabilita Guardar en los destinos con contexto", async () => {
+    mockAccount({ contexts: false });
+    renderPanel();
+    choose(strings.inbox.outcomes.next_action);
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.inbox.errors.contexts,
+    );
+    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+      "disabled",
+      true,
+    );
+
+    // Hecho ahora no usa contextos: sigue disponible.
+    choose(strings.inbox.outcomes.done_now);
+    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+      "disabled",
+      false,
+    );
+  });
+
+  it("si el contexto ya no existe avisa, vuelve a pedir los contextos y limpia la elección", async () => {
+    post.mockResolvedValueOnce({
+      error: problem(404, "context-not-found"),
+      response: new Response(null, { status: 404 }),
+    });
+    renderPanel();
+    choose(strings.inbox.outcomes.next_action);
+    await screen.findByRole("option", { name: "Casa" });
+    const context = screen.getByLabelText(strings.inbox.contextLabel);
+    fireEvent.change(context, { target: { value: CONTEXT_ID } });
+    const before = contextCalls();
+
+    save();
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.inbox.errors.contextGone,
+    );
+    await waitFor(() => {
+      expect(contextCalls()).toBeGreaterThan(before);
+    });
+    expect(context).toHaveProperty("value", "");
+    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+      "disabled",
+      true,
+    );
+  });
+
+  it("un 404 not-found del ítem muestra el aviso genérico y no limpia el contexto", async () => {
+    post.mockResolvedValueOnce({
+      error: problem(404, "not-found"),
+      response: new Response(null, { status: 404 }),
+    });
+    renderPanel();
+    choose(strings.inbox.outcomes.next_action);
+    await screen.findByRole("option", { name: "Casa" });
+    const context = screen.getByLabelText(strings.inbox.contextLabel);
+    fireEvent.change(context, { target: { value: CONTEXT_ID } });
+
+    save();
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.inbox.errors.save,
+    );
+    expect(context).toHaveProperty("value", CONTEXT_ID);
+  });
+
+  it("mientras guarda, los destinos quedan deshabilitados", async () => {
+    post.mockReturnValueOnce(new Promise<never>(() => undefined));
+    renderPanel();
+    choose(strings.inbox.outcomes.done_now);
+    save();
+
+    expect(await screen.findByRole("button", { name: strings.inbox.saving })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    for (const label of Object.values(strings.inbox.outcomes)) {
+      expect(screen.getByRole("button", { name: label })).toHaveProperty("disabled", true);
+    }
+  });
+
+  it("con 409 muestra que ya se procesó y deja el panel abierto", async () => {
+    post.mockResolvedValueOnce({
+      error: problem(409, "already-processed"),
+      response: new Response(null, { status: 409 }),
+    });
+    const { onClose } = renderPanel();
+    choose(strings.inbox.outcomes.done_now);
+    save();
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.inbox.errors.processed,
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText("Llamar al contador")).toBeTruthy();
+  });
+
+  it("con 422 muestra un aviso sin culpar al usuario", async () => {
+    post.mockResolvedValueOnce({
+      error: problem(422, "invalid"),
+      response: new Response(null, { status: 422 }),
+    });
+    renderPanel();
+    choose(strings.inbox.outcomes.done_now);
+    save();
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.inbox.errors.invalid,
+    );
+  });
+
+  it("si falla la red muestra el aviso de guardado", async () => {
+    post.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    renderPanel();
+    choose(strings.inbox.outcomes.done_now);
+    save();
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.inbox.errors.save,
+    );
+  });
+
+  describe("en móvil", () => {
+    beforeEach(() => {
+      vi.spyOn(window, "matchMedia").mockImplementation(
+        (query: string) =>
+          ({
+            matches: false,
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+          }) as unknown as MediaQueryList,
+      );
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("es un dialog modal que se abre al elegir un ítem", () => {
+      const showModal = vi.spyOn(HTMLDialogElement.prototype, "showModal");
+      renderPanel();
+
+      expect(showModal).toHaveBeenCalledTimes(1);
+      const sheet = screen.getByRole("dialog", { name: strings.inbox.decisionTitle });
+      expect(sheet.tagName).toBe("DIALOG");
+    });
+
+    it("sin ítem elegido no muestra la hoja", () => {
+      renderPanel(null);
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("Esc (el cancel nativo del dialog) pide cerrar la hoja", () => {
+      const { onClose } = renderPanel();
+
+      fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("Cerrar pide cerrar la hoja", () => {
+      const { onClose } = renderPanel();
+
+      fireEvent.click(screen.getByRole("button", { name: strings.inbox.close }));
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("Tab desde el último control vuelve al primero, y Shift+Tab al revés", () => {
+      renderPanel();
+      const sheet = screen.getByRole("dialog");
+      const close = screen.getByRole("button", { name: strings.inbox.close });
+      choose(strings.inbox.outcomes.done_now);
+      const last = screen.getByRole("button", { name: strings.inbox.save });
+
+      last.focus();
+      fireEvent.keyDown(sheet, { key: "Tab" });
+      expect(document.activeElement).toBe(close);
+
+      fireEvent.keyDown(sheet, { key: "Tab", shiftKey: true });
+      expect(document.activeElement).toBe(last);
+    });
+  });
+});

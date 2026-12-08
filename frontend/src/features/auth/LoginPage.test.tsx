@@ -3,11 +3,16 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
-import { getSession, setSession } from "../../state/session";
+import { getSession, setSession, startSession } from "../../state/session";
 import { LoginPage } from "./LoginPage";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
 vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
+// startSession se espía (sigue andando igual) para saber en qué orden se llamó respecto de queryClient.clear.
+vi.mock("../../state/session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../state/session")>();
+  return { ...actual, startSession: vi.fn(actual.startSession) };
+});
 
 const post = vi.mocked(api.POST);
 const get = vi.mocked(api.GET);
@@ -28,17 +33,44 @@ function fillAndSubmit(email: string, password: string): void {
 }
 
 describe("LoginPage", () => {
+  let queryClient: QueryClient;
+
   beforeEach(() => {
     post.mockReset();
     get.mockResolvedValue({ data: { status: "ok", version: "1.2.3" }, response: new Response() });
     setSession({ status: "anonymous" });
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      >
+      <QueryClientProvider client={queryClient}>
         <LoginPage />
       </QueryClientProvider>,
     );
+  });
+
+  it("al entrar con otra cuenta, la caché de la sesión anterior no queda", async () => {
+    const clear = vi.spyOn(queryClient, "clear");
+    const start = vi.mocked(startSession);
+    start.mockClear();
+    queryClient.setQueryData(["me"], { display_name: "Usuaria anterior" });
+    queryClient.setQueryData(["inbox-items"], { items: [], count: 0 });
+    queryClient.setQueryData(["contexts"], []);
+    post.mockResolvedValueOnce({
+      data: { access_token: "token-2", token_type: "Bearer", expires_in: 900 },
+      response: new Response(),
+    });
+
+    fillAndSubmit("otra@example.com", "contraseña-de-prueba-2");
+
+    await vi.waitFor(() => {
+      expect(getSession()).toMatchObject({ status: "authenticated", accessToken: "token-2" });
+    });
+    expect(queryClient.getQueryData(["me"])).toBeUndefined();
+    expect(queryClient.getQueryData(["inbox-items"])).toBeUndefined();
+    expect(queryClient.getQueryData(["contexts"])).toBeUndefined();
+    // La caché se vacía antes de arrancar la sesión nueva: nunca conviven la sesión nueva y la caché vieja.
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(clear.mock.invocationCallOrder[0]).toBeLessThan(start.mock.invocationCallOrder[0]);
   });
 
   it("envía email y contraseña y guarda la sesión al entrar", async () => {

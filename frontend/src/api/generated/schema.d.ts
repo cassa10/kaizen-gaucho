@@ -89,6 +89,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/inbox-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ítems pendientes del Inbox, del más nuevo al más viejo. */
+        get: operations["listInboxItems"];
+        put?: never;
+        /** Captura un ítem en el Inbox. Exige Content-Type application/json. */
+        post: operations["captureInboxItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inbox-items/{id}/process": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Procesa un ítem pendiente según RN-01. Exige Content-Type application/json. */
+        post: operations["processInboxItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/contexts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Contextos del usuario. Los siete predefinidos se siembran la primera vez. */
+        get: operations["listContexts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -136,6 +188,58 @@ export interface components {
                 message: string;
             }[];
         };
+        InboxItem: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        InboxItemList: {
+            items: components["schemas"]["InboxItem"][];
+            count: number;
+        };
+        CaptureInboxItemRequest: {
+            /** @description Se recortan los espacios de los extremos. El límite de 200 caracteres se aplica al texto enviado, antes de recortar. Tras recortar no puede quedar vacío ni tener caracteres NUL. */
+            title: string;
+        };
+        ProcessInboxItemRequest: {
+            /** @enum {string} */
+            outcome: "done_now" | "next_action" | "project" | "reminder" | "discarded";
+            /**
+             * Format: uuid
+             * @description Obligatorio con next_action y reminder. No se envía con los demás destinos. Un contexto ajeno responde 404, igual que uno inexistente (RN-19).
+             */
+            context_id?: string;
+            /**
+             * @description Obligatorio con project, con el estado del Proyecto que se crea. No se envía con los demás destinos.
+             * @enum {string}
+             */
+            project_status?: "active" | "future";
+            /**
+             * Format: date-time
+             * @description Obligatorio con reminder, con fecha y hora en RFC 3339 con offset, por ejemplo 2026-12-15T10:30:00-03:00. No se envía con los demás destinos.
+             */
+            reminder_at?: string;
+        };
+        ProcessedInboxItem: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            outcome: "done_now" | "next_action" | "project" | "reminder" | "discarded";
+            /** Format: date-time */
+            processed_at: string;
+        };
+        Context: {
+            /** Format: uuid */
+            id: string;
+            code: string;
+            name: string;
+            is_system: boolean;
+        };
+        ContextList: {
+            items: components["schemas"]["Context"][];
+        };
     };
     responses: {
         /** @description Error RFC 9457. */
@@ -151,6 +255,8 @@ export interface components {
     parameters: {
         /** @description Refresh token opaco. Lo setea el servidor; el SPA no lo lee. */
         RefreshCookie: string;
+        /** @description Id del ítem del Inbox. Un id de otro usuario responde 404 (RN-19). */
+        InboxItemId: string;
     };
     requestBodies: never;
     headers: never;
@@ -318,6 +424,131 @@ export interface operations {
                 };
             };
             401: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    listInboxItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ítems pendientes del usuario y su cantidad. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxItemList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    captureInboxItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaptureInboxItemRequest"];
+            };
+        };
+        responses: {
+            /** @description Ítem capturado, pendiente de procesar. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxItem"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    processInboxItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del ítem del Inbox. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["InboxItemId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProcessInboxItemRequest"];
+            };
+        };
+        responses: {
+            /** @description Ítem procesado. next_action y reminder crean una Acción Siguiente, y project crea un Proyecto, en el mismo paso. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcessedInboxItem"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            /** @description Ítem inexistente o ajeno (RN-19): code not-found. Contexto inexistente o ajeno (RN-19): code context-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description El ítem ya fue procesado. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Campos inválidos para el destino (RN-01 y RN-01.a). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listContexts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Contextos del usuario. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContextList"];
+                };
+            };
             default: components["responses"]["Problem"];
         };
     };

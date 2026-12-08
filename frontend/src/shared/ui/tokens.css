@@ -4,6 +4,9 @@
   --color-green: #3c7a3b;
   --color-celeste: #8fb8e0;
   --color-yellow: #f2c230;
+  --color-surface: #ffffff;
+  --color-line: #7d8789;
+  --color-green-soft: #d3ecd0;
 }
 
 body {
@@ -22,4 +25,9 @@ main {
 
 a {
   color: var(--color-green);
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-green);
+  outline-offset: 2px;
 }

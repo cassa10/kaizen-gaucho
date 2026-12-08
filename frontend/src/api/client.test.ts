@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, authFetch, refreshAccessToken } from "./client";
 import { endSession, getSession, setSession, startSession } from "../state/session";
+import { queryClient } from "../state/queryClient";
 
 const ORIGIN = globalThis.location.origin;
 const REFRESH_URL = `${ORIGIN}/api/v1/auth/refresh`;
@@ -77,6 +78,16 @@ describe("refreshAccessToken", () => {
 
     expect(await refreshAccessToken()).toBe(false);
     expect(getSession()).toEqual({ status: "anonymous" });
+  });
+
+  it("si el refresh responde 401, vacía la caché del usuario anterior", async () => {
+    signedIn("token-viejo");
+    queryClient.setQueryData(["me"], { display_name: "Usuaria anterior" });
+    fetchMock.mockResolvedValue(jsonResponse(401, problem));
+
+    await refreshAccessToken();
+
+    expect(queryClient.getQueryData(["me"])).toBeUndefined();
   });
 
   it("serializa el refresh con navigator.locks entre pestañas", async () => {
@@ -181,6 +192,34 @@ describe("refreshAccessToken", () => {
     answer(jsonResponse(401, problem));
 
     expect(await pending).toBe(false);
+    expect(getSession()).toMatchObject({ status: "authenticated", accessToken: "token-nuevo" });
+  });
+
+  it("un refresh iniciado antes de cerrar sesión no se reutiliza después de un login", async () => {
+    signedIn("token-viejo");
+    let answerOld: (response: Response) => void = () => undefined;
+    fetchMock.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        answerOld = resolve;
+      }),
+    );
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { ...tokens, access_token: "token-nuevo" }));
+
+    const old = refreshAccessToken();
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+    endSession();
+    startSession("token-login", 900);
+
+    const current = refreshAccessToken();
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+    answerOld(jsonResponse(200, { ...tokens, access_token: "token-tardio" }));
+
+    expect(await old).toBe(false);
+    expect(await current).toBe(true);
     expect(getSession()).toMatchObject({ status: "authenticated", accessToken: "token-nuevo" });
   });
 

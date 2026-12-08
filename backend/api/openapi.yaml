@@ -143,6 +143,103 @@ paths:
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /inbox-items:
+    get:
+      operationId: listInboxItems
+      summary: Ítems pendientes del Inbox, del más nuevo al más viejo.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Ítems pendientes del usuario y su cantidad.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InboxItemList"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: captureInboxItem
+      summary: Captura un ítem en el Inbox. Exige Content-Type application/json.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CaptureInboxItemRequest"
+      responses:
+        "201":
+          description: Ítem capturado, pendiente de procesar.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InboxItem"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /inbox-items/{id}/process:
+    post:
+      operationId: processInboxItem
+      summary: Procesa un ítem pendiente según RN-01. Exige Content-Type application/json.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/InboxItemId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProcessInboxItemRequest"
+      responses:
+        "200":
+          description: Ítem procesado. next_action y reminder crean una Acción Siguiente, y project crea un Proyecto, en el mismo paso.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProcessedInboxItem"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          description: "Ítem inexistente o ajeno (RN-19): code not-found. Contexto inexistente o ajeno (RN-19): code context-not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: El ítem ya fue procesado.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: Campos inválidos para el destino (RN-01 y RN-01.a).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /contexts:
+    get:
+      operationId: listContexts
+      summary: Contextos del usuario. Los siete predefinidos se siembran la primera vez.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Contextos del usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContextList"
+        default:
+          $ref: "#/components/responses/Problem"
 components:
   securitySchemes:
     bearerAuth:
@@ -157,6 +254,14 @@ components:
       description: Refresh token opaco. Lo setea el servidor; el SPA no lo lee.
       schema:
         type: string
+    InboxItemId:
+      name: id
+      in: path
+      required: true
+      description: Id del ítem del Inbox. Un id de otro usuario responde 404 (RN-19).
+      schema:
+        type: string
+        format: uuid
   responses:
     Problem:
       description: Error RFC 9457.
@@ -247,3 +352,87 @@ components:
                 type: string
               message:
                 type: string
+    InboxItem:
+      type: object
+      required: [id, title, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    InboxItemList:
+      type: object
+      required: [items, count]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/InboxItem"
+        count:
+          type: integer
+    CaptureInboxItemRequest:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: "Se recortan los espacios de los extremos. El límite de 200 caracteres se aplica al texto enviado, antes de recortar. Tras recortar no puede quedar vacío ni tener caracteres NUL."
+    ProcessInboxItemRequest:
+      type: object
+      required: [outcome]
+      properties:
+        outcome:
+          type: string
+          enum: [done_now, next_action, project, reminder, discarded]
+        context_id:
+          type: string
+          format: uuid
+          description: "Obligatorio con next_action y reminder. No se envía con los demás destinos. Un contexto ajeno responde 404, igual que uno inexistente (RN-19)."
+        project_status:
+          type: string
+          enum: [active, future]
+          description: Obligatorio con project, con el estado del Proyecto que se crea. No se envía con los demás destinos.
+        reminder_at:
+          type: string
+          format: date-time
+          description: Obligatorio con reminder, con fecha y hora en RFC 3339 con offset, por ejemplo 2026-12-15T10:30:00-03:00. No se envía con los demás destinos.
+    ProcessedInboxItem:
+      type: object
+      required: [id, outcome, processed_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        outcome:
+          type: string
+          enum: [done_now, next_action, project, reminder, discarded]
+        processed_at:
+          type: string
+          format: date-time
+    Context:
+      type: object
+      required: [id, code, name, is_system]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+        is_system:
+          type: boolean
+    ContextList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Context"

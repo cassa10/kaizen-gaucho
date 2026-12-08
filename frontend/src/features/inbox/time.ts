@@ -1,0 +1,58 @@
+const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["day", 86_400],
+  ["hour", 3_600],
+  ["minute", 60],
+];
+
+const relative = new Intl.RelativeTimeFormat("es-AR", { numeric: "auto", style: "short" });
+
+/** Antigüedad del ítem, como "Hace 2 h", "Ayer" o "Ahora". */
+export function formatAge(createdAt: string, now: number = Date.now()): string {
+  const seconds = (Date.parse(createdAt) - now) / 1000;
+  const unit = UNITS.find(([, size]) => Math.abs(seconds) >= size);
+  const text = unit
+    ? relative.format(Math.round(seconds / unit[1]), unit[0])
+    : relative.format(0, "second");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Minutos que la zona está por delante de UTC en ese instante. Intl no da el offset: se compara su hora de pared con UTC. */
+function offsetMinutes(timeZone: string, instant: number): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+  }).formatToParts(instant);
+  const field = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((part) => part.type === type)?.value);
+  const wall = Date.UTC(
+    field("year"),
+    field("month") - 1,
+    field("day"),
+    field("hour"),
+    field("minute"),
+    field("second"),
+  );
+  return Math.round((wall - instant) / 60_000);
+}
+
+/** Offset RFC 3339 de la zona para esa fecha y hora de pared: "-03:00", "+05:30". */
+export function zoneOffset(timeZone: string, date: string, time: string): string {
+  const wall = Date.parse(`${date}T${time}:00Z`);
+  // Dos pasadas: si la hora cae cerca de un cambio de horario, el instante real puede tener otro offset.
+  const first = offsetMinutes(timeZone, wall);
+  const minutes = offsetMinutes(timeZone, wall - first * 60_000);
+  const sign = minutes < 0 ? "-" : "+";
+  const abs = Math.abs(minutes);
+  return `${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
+}
+
+/** Fecha y hora en la zona de la cuenta, RFC 3339 con offset (RN-01): "2026-12-15T10:30:00-03:00". */
+export function toRfc3339(date: string, time: string, timeZone: string): string {
+  return `${date}T${time}:00${zoneOffset(timeZone, date, time)}`;
+}

@@ -1,0 +1,125 @@
+package inbox
+
+import "time"
+
+// Outcome es el destino que elige el Usuario al procesar un ítem. En MVP son estos cinco (RN-01.a).
+type Outcome string
+
+const (
+	OutcomeDoneNow    Outcome = "done_now"
+	OutcomeNextAction Outcome = "next_action"
+	OutcomeProject    Outcome = "project"
+	OutcomeReminder   Outcome = "reminder"
+	OutcomeDiscarded  Outcome = "discarded"
+)
+
+// ParseOutcome acepta los destinos de MVP. resource y note son de V1: responden ErrOutcomeNotInMVP.
+func ParseOutcome(raw string) (Outcome, error) {
+	switch o := Outcome(raw); o {
+	case OutcomeDoneNow, OutcomeNextAction, OutcomeProject, OutcomeReminder, OutcomeDiscarded:
+		return o, nil
+	case "resource", "note":
+		return "", ErrOutcomeNotInMVP
+	}
+	return "", ErrInvalidOutcome
+}
+
+// outcomeFields dice qué campos admite cada outcome. Un campo admitido es obligatorio; uno no admitido no puede venir.
+type outcomeFields struct{ context, projectStatus, reminder bool }
+
+var outcomeFieldRules = map[Outcome]outcomeFields{
+	OutcomeDoneNow:    {},
+	OutcomeNextAction: {context: true},
+	OutcomeProject:    {projectStatus: true},
+	OutcomeReminder:   {context: true, reminder: true},
+	OutcomeDiscarded:  {},
+}
+
+// Decision es el procesamiento ya validado: el outcome y solo los campos que admite. Un campo vacío es un campo ausente.
+type Decision struct {
+	Outcome       Outcome
+	ContextID     string
+	ProjectStatus ProjectStatus // solo en project
+	ReminderAt    time.Time     // solo en reminder; cero en los demás
+}
+
+// NewDecision valida el outcome y los campos según lo que admite cada outcome (RN-01). reminderAt va en RFC 3339 con offset.
+func NewDecision(outcome, contextID, projectStatus, reminderAt string) (Decision, error) {
+	o, err := ParseOutcome(outcome)
+	if err != nil {
+		return Decision{}, err
+	}
+	rules := outcomeFieldRules[o]
+	if err := checkField(contextID != "", rules.context, ErrContextRequired, ErrContextNotAllowed); err != nil {
+		return Decision{}, err
+	}
+	if err := checkField(projectStatus != "", rules.projectStatus, ErrProjectStatusRequired, ErrProjectStatusNotAllowed); err != nil {
+		return Decision{}, err
+	}
+	if err := checkField(reminderAt != "", rules.reminder, ErrReminderRequired, ErrReminderNotAllowed); err != nil {
+		return Decision{}, err
+	}
+	d := Decision{Outcome: o, ContextID: contextID}
+	if projectStatus != "" {
+		ps, err := ParseProjectStatus(projectStatus)
+		if err != nil {
+			return Decision{}, err
+		}
+		d.ProjectStatus = ps
+	}
+	if reminderAt != "" {
+		t, err := time.Parse(time.RFC3339, reminderAt)
+		if err != nil {
+			return Decision{}, ErrInvalidReminder
+		}
+		d.ReminderAt = t
+	}
+	return d, nil
+}
+
+// checkField exige el campo si el outcome lo admite y lo rechaza si no.
+func checkField(present, allowed bool, missing, notAllowed error) error {
+	if allowed && !present {
+		return missing
+	}
+	if !allowed && present {
+		return notAllowed
+	}
+	return nil
+}
+
+// CreatesNextAction indica si el outcome crea una Acción Siguiente: next_action y reminder (RN-01).
+func (d Decision) CreatesNextAction() bool {
+	return d.Outcome == OutcomeNextAction || d.Outcome == OutcomeReminder
+}
+
+// CreatesProject indica si el outcome crea un Proyecto (RN-01, CA-16).
+func (d Decision) CreatesProject() bool {
+	return d.Outcome == OutcomeProject
+}
+
+// NextAction es la Acción Siguiente que crea un procesamiento. Los campos opcionales son punteros, como en identidad.
+type NextAction struct {
+	ID         string
+	UserID     string
+	Title      string
+	ContextID  string
+	SegmentID  string
+	IsReminder bool
+	ReminderAt *time.Time
+}
+
+// NextAction arma la Acción Siguiente con el título del ítem, el contexto y el segmento. Solo vale si CreatesNextAction.
+func (d Decision) NextAction(id string, item Item, seg Segment, c Context) NextAction {
+	na := NextAction{ID: id, UserID: item.UserID, Title: item.Title, ContextID: c.ID, SegmentID: seg.ID}
+	if d.Outcome == OutcomeReminder {
+		na.IsReminder = true
+		na.ReminderAt = &d.ReminderAt
+	}
+	return na
+}
+
+// Project arma el Proyecto que crea el procesamiento: título del ítem, segmento dado y el estado elegido. Solo vale si CreatesProject.
+func (d Decision) Project(id string, item Item, seg Segment) Project {
+	return Project{ID: id, UserID: item.UserID, SegmentID: seg.ID, Title: item.Title, Status: d.ProjectStatus}
+}

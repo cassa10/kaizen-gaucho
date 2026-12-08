@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
 import logoUrl from "../../../../assets/brand/kaizen-gaucho-logo.webp";
@@ -7,10 +8,16 @@ import { HealthStatus } from "../health/HealthStatus";
 import "./LoginPage.css";
 
 /** Devuelve el aviso de error, o null si el login salió bien. */
-async function signIn(email: string, password: string): Promise<string | null> {
+async function signIn(
+  queryClient: QueryClient,
+  email: string,
+  password: string,
+): Promise<string | null> {
   try {
     const { data, response } = await api.POST("/auth/login", { body: { email, password } });
     if (data) {
+      // Puede entrar otra persona en esta pestaña: lo que quedó de la sesión anterior no pasa a la nueva.
+      queryClient.clear();
       startSession(data.access_token, data.expires_in);
       return null;
     }
@@ -23,6 +30,7 @@ async function signIn(email: string, password: string): Promise<string | null> {
 }
 
 export function LoginPage() {
+  const queryClient = useQueryClient();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -32,7 +40,7 @@ export function LoginPage() {
   async function submit() {
     setSubmitting(true);
     setError(null);
-    const message = await signIn(email, password);
+    const message = await signIn(queryClient, email, password);
     setSubmitting(false);
     if (message) {
       setError(message);
