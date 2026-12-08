@@ -2,3 +2,4 @@ dist
 src/api/generated
 node_modules
 playwright-report
+test-results

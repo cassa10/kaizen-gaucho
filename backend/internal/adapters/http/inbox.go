@@ -1,0 +1,193 @@
+package http
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
+)
+
+type inboxHandler struct {
+	logger *slog.Logger
+	svc    inbound.Inbox
+}
+
+// registerInbox monta las rutas del Inbox. Todas exigen JWT y no se guardan en caché: son datos del Usuario.
+func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc inbound.Inbox) {
+	h := &inboxHandler{logger: logger, svc: svc}
+	secured := func(next http.HandlerFunc) http.Handler {
+		return noStore(requireAuth(auth.Tokens, auth.Clock, next))
+	}
+	mux.Handle("GET /api/v1/inbox-items", secured(h.list))
+	mux.Handle("POST /api/v1/inbox-items", secured(h.capture))
+	mux.Handle("POST /api/v1/inbox-items/{id}/process", secured(h.process))
+	mux.Handle("GET /api/v1/contexts", secured(h.contexts))
+}
+
+type inboxItemBody struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type inboxListBody struct {
+	Items []inboxItemBody `json:"items"`
+	Count int             `json:"count"`
+}
+
+type processedItemBody struct {
+	ID          string    `json:"id"`
+	Outcome     string    `json:"outcome"`
+	ProcessedAt time.Time `json:"processed_at"`
+}
+
+type contextBody struct {
+	ID       string `json:"id"`
+	Code     string `json:"code"`
+	Name     string `json:"name"`
+	IsSystem bool   `json:"is_system"`
+}
+
+type listBody[T any] struct {
+	Items []T `json:"items"`
+}
+
+type captureRequest struct {
+	Title string `json:"title"`
+}
+
+type processRequest struct {
+	Outcome       string `json:"outcome"`
+	ContextID     string `json:"context_id"`
+	ProjectStatus string `json:"project_status"`
+	ReminderAt    string `json:"reminder_at"`
+}
+
+func (h *inboxHandler) list(w http.ResponseWriter, r *http.Request) {
+	items, err := h.svc.List(r.Context(), userIDFrom(r.Context()))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	body := make([]inboxItemBody, 0, len(items))
+	for _, it := range items {
+		body = append(body, toItemBody(it))
+	}
+	writeJSON(w, http.StatusOK, inboxListBody{Items: body, Count: len(body)})
+}
+
+func (h *inboxHandler) capture(w http.ResponseWriter, r *http.Request) {
+	var body captureRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	item, err := h.svc.Capture(r.Context(), userIDFrom(r.Context()), body.Title)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, toItemBody(item))
+}
+
+func (h *inboxHandler) process(w http.ResponseWriter, r *http.Request) {
+	var body processRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	cmd := inbound.ProcessCommand{
+		Outcome:       body.Outcome,
+		ContextID:     body.ContextID,
+		ProjectStatus: body.ProjectStatus,
+		ReminderAt:    body.ReminderAt,
+	}
+	item, err := h.svc.Process(r.Context(), userIDFrom(r.Context()), r.PathValue("id"), cmd)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	// Un ítem procesado siempre trae processed_at: lo pone el dominio en la transición.
+	writeJSON(w, http.StatusOK, processedItemBody{ID: item.ID, Outcome: string(item.Outcome), ProcessedAt: *item.ProcessedAt})
+}
+
+func (h *inboxHandler) contexts(w http.ResponseWriter, r *http.Request) {
+	cs, err := h.svc.Contexts(r.Context(), userIDFrom(r.Context()))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	body := listBody[contextBody]{Items: make([]contextBody, 0, len(cs))}
+	for _, c := range cs {
+		body.Items = append(body.Items, contextBody{ID: c.ID, Code: c.Code, Name: c.Name, IsSystem: c.IsSystem})
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+// fail traduce un error del Inbox a RFC 9457. Lo que no es de dominio se loguea con el error y el request_id, y la respuesta sale con mensaje fijo. El error no lleva el cuerpo del pedido: los wrappers del caso de uso usan textos fijos.
+func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if field, ok := inboxFieldError(err); ok {
+		writeValidation(w, r, []fieldError{field})
+		return
+	}
+	switch {
+	case errors.Is(err, inbox.ErrNotFound):
+		writeProblem(w, r, http.StatusNotFound, "not-found", "El ítem no existe.")
+	case errors.Is(err, inbox.ErrContextNotFound):
+		// RN-19: un contexto ajeno responde igual que uno inexistente. Tipo propio: el cliente lo distingue del ítem ausente.
+		writeProblem(w, r, http.StatusNotFound, "context-not-found", "El contexto no existe.")
+	case errors.Is(err, inbox.ErrAlreadyProcessed):
+		writeProblem(w, r, http.StatusConflict, "already-processed", "El ítem ya fue procesado.")
+	default:
+		h.logger.Error("inbox request failed", "request_id", requestIDFrom(r.Context()), "err", err)
+		writeProblem(w, r, http.StatusInternalServerError, "internal-error", "Error interno.")
+	}
+}
+
+// inboxFieldError dice qué campo del cuerpo causó un error de validación del Inbox (422). Devuelve false si el error no es de validación.
+func inboxFieldError(err error) (fieldError, bool) {
+	switch {
+	case errors.Is(err, inbox.ErrInvalidTitle):
+		return fieldError{Field: "title", Message: "Escribí entre 1 y 200 caracteres."}, true
+	case errors.Is(err, inbox.ErrInvalidOutcome):
+		return fieldError{Field: "outcome", Message: "Elegí un destino válido."}, true
+	case errors.Is(err, inbox.ErrOutcomeNotInMVP):
+		return fieldError{Field: "outcome", Message: "Ese destino todavía no está disponible."}, true
+	case errors.Is(err, inbox.ErrContextRequired):
+		return fieldError{Field: "context_id", Message: "Elegí un contexto."}, true
+	case errors.Is(err, inbox.ErrContextNotAllowed):
+		return fieldError{Field: "context_id", Message: "Este destino no lleva contexto."}, true
+	case errors.Is(err, inbox.ErrProjectStatusRequired):
+		return fieldError{Field: "project_status", Message: "Elegí el estado del proyecto: activo o en futuro."}, true
+	case errors.Is(err, inbox.ErrProjectStatusNotAllowed):
+		return fieldError{Field: "project_status", Message: "Este destino no lleva estado de proyecto."}, true
+	case errors.Is(err, inbox.ErrInvalidProjectStatus):
+		return fieldError{Field: "project_status", Message: "El estado del proyecto tiene que ser activo o en futuro."}, true
+	case errors.Is(err, inbox.ErrReminderRequired):
+		return fieldError{Field: "reminder_at", Message: "Elegí fecha y hora para el recordatorio."}, true
+	case errors.Is(err, inbox.ErrReminderNotAllowed):
+		return fieldError{Field: "reminder_at", Message: "Este destino no lleva fecha y hora de recordatorio."}, true
+	case errors.Is(err, inbox.ErrInvalidReminder):
+		return fieldError{Field: "reminder_at", Message: "La fecha y hora tiene que estar en RFC 3339 con offset, por ejemplo 2026-12-15T10:30:00-03:00."}, true
+	}
+	return fieldError{}, false
+}
+
+// readJSONBody exige Content-Type application/json (defensa CSRF, ADR-0004 §11) y decodifica el cuerpo. Si algo falla, responde 400 y devuelve false.
+func readJSONBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	if !requireJSON(r) {
+		writeProblem(w, r, http.StatusBadRequest, "invalid-content-type", "El Content-Type debe ser application/json.")
+		return false
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(v); err != nil {
+		writeProblem(w, r, http.StatusBadRequest, "bad-request", "El cuerpo no es JSON válido.")
+		return false
+	}
+	return true
+}
+
+func toItemBody(it inbox.Item) inboxItemBody {
+	return inboxItemBody{ID: it.ID, Title: it.Title, CreatedAt: it.CreatedAt}
+}

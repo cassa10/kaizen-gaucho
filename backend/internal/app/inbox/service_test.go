@@ -1,0 +1,344 @@
+package inbox
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
+)
+
+func TestCaptureValidatesTitleBeforeTouchingStore(t *testing.T) {
+	t.Parallel()
+	for _, title := range []string{"", "   ", "\t\n", "Pagar\x00luz", strings.Repeat("a", 201)} {
+		f := fixture()
+		svc, _ := newService(f)
+		if _, err := svc.Capture(context.Background(), userA, title); !errors.Is(err, inbox.ErrInvalidTitle) {
+			t.Fatalf("Capture(%q) err = %v, want ErrInvalidTitle", title, err)
+		}
+		if f.seeded != 0 || len(f.inserted) != 0 {
+			t.Fatalf("título inválido tocó el repo: seeded=%d inserted=%d", f.seeded, len(f.inserted))
+		}
+	}
+}
+
+func TestCaptureStoresPendingItem(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	item, err := svc.Capture(context.Background(), userA, "  Pagar la luz  ")
+	if err != nil {
+		t.Fatalf("Capture: %v", err)
+	}
+	want := inbox.Item{ID: "new-1", UserID: userA, Title: "Pagar la luz", Status: inbox.StatusPending, CreatedAt: now}
+	if item != want {
+		t.Fatalf("item = %+v, want %+v", item, want)
+	}
+	if len(f.inserted) != 1 || f.inserted[0] != want {
+		t.Fatalf("inserted = %+v", f.inserted)
+	}
+	if f.seeded != 1 {
+		t.Fatalf("seeded = %d, want 1", f.seeded)
+	}
+}
+
+func TestCaptureErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		setup func(f *fakeRepo, ids *fakeIDs)
+	}{
+		{name: "sembrar falla", setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["EnsureDefaults"] = errBoom }},
+		{name: "generar id falla", setup: func(_ *fakeRepo, ids *fakeIDs) { ids.err = errBoom }},
+		{name: "guardar falla", setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["InsertItem"] = errBoom }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, ids := newService(f)
+			tt.setup(f, ids)
+			if _, err := svc.Capture(context.Background(), userA, "Algo"); !errors.Is(err, errBoom) {
+				t.Fatalf("err = %v, want errBoom", err)
+			}
+		})
+	}
+}
+
+func TestListReturnsPendingOfUser(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	items, err := svc.List(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(items) != 1 || items[0].ID != "item-1" {
+		t.Fatalf("items = %+v, want solo item-1 (ni procesados ni ajenos)", items)
+	}
+}
+
+func TestListErrors(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["EnsureDefaults"] = errBoom
+	svc, _ := newService(f)
+	if _, err := svc.List(context.Background(), userA); !errors.Is(err, errBoom) {
+		t.Fatalf("sembrar: err = %v", err)
+	}
+	f = fixture()
+	f.fail["ListPending"] = errBoom
+	svc, _ = newService(f)
+	if _, err := svc.List(context.Background(), userA); !errors.Is(err, errBoom) {
+		t.Fatalf("listar: err = %v", err)
+	}
+}
+
+func TestProcessOutcomesThatCreateNothing(t *testing.T) {
+	t.Parallel()
+	for _, outcome := range []string{"done_now", "discarded"} {
+		t.Run(outcome, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, _ := newService(f)
+			got, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: outcome})
+			if err != nil {
+				t.Fatalf("Process: %v", err)
+			}
+			if got.Status != inbox.StatusProcessed || string(got.Outcome) != outcome || got.ProcessedAt == nil || !got.ProcessedAt.Equal(now) {
+				t.Fatalf("item = %+v", got)
+			}
+			if len(f.nexts) != 1 || f.nexts[0] != nil || f.projs[0] != nil {
+				t.Fatalf("no debe crear nada: nexts=%+v projs=%+v", f.nexts, f.projs)
+			}
+		})
+	}
+}
+
+func TestProcessCreatesNextActionWithDefaultSegment(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.defaults[userA] = "seg-personal"
+	svc, _ := newService(f)
+	_, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-compu"})
+	if err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	na := f.nexts[0]
+	if na == nil {
+		t.Fatal("falta la Acción Siguiente")
+	}
+	if na.ID != "new-1" || na.UserID != userA || na.Title != "Llamar al banco" || na.ContextID != "ctx-compu" || na.SegmentID != "seg-personal" {
+		t.Fatalf("next action = %+v", na)
+	}
+	if na.IsReminder || na.ReminderAt != nil {
+		t.Fatalf("next_action sin recordatorio: %+v", na)
+	}
+	if f.projs[0] != nil {
+		t.Fatalf("next_action no crea proyecto: %+v", f.projs[0])
+	}
+}
+
+func TestProcessDefaultSegmentFallsBackToLowestSortOrder(t *testing.T) {
+	t.Parallel()
+	f := fixture() // sin default configurado: gana Trabajo (sort_order 1)
+	svc, _ := newService(f)
+	if _, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-compu"}); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if got := f.nexts[0].SegmentID; got != "seg-trabajo" {
+		t.Fatalf("SegmentID = %q, want seg-trabajo", got)
+	}
+}
+
+// RN-01.a: el recordatorio guarda el instante con su offset; 10:30 en -03:00 es 13:30 UTC.
+func TestProcessReminderKeepsInstant(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	_, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "reminder", ContextID: "ctx-compu", ReminderAt: "2026-12-15T10:30:00-03:00"})
+	if err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	na := f.nexts[0]
+	want := time.Date(2026, 12, 15, 13, 30, 0, 0, time.UTC)
+	if !na.IsReminder || na.ReminderAt == nil || !na.ReminderAt.Equal(want) || na.ContextID != "ctx-compu" {
+		t.Fatalf("reminder = %+v", na)
+	}
+	if f.projs[0] != nil {
+		t.Fatalf("reminder no crea proyecto: %+v", f.projs[0])
+	}
+}
+
+// RN-01 / CA-16: el outcome project crea un Proyecto con el título del ítem, el segmento por defecto y el estado elegido. No crea Acción Siguiente.
+func TestProcessProjectCreatesProject(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"active", "future"} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, _ := newService(f)
+			got, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "project", ProjectStatus: status})
+			if err != nil {
+				t.Fatalf("Process: %v", err)
+			}
+			if got.Status != inbox.StatusProcessed || got.Outcome != inbox.OutcomeProject {
+				t.Fatalf("item = %+v", got)
+			}
+			p := f.projs[0]
+			if p == nil {
+				t.Fatal("falta el Proyecto")
+			}
+			wantStatus := inbox.ProjectStatus(status)
+			if p.ID != "new-1" || p.UserID != userA || p.Title != "Llamar al banco" || p.SegmentID != "seg-trabajo" || p.Status != wantStatus {
+				t.Fatalf("project = %+v", p)
+			}
+			if f.nexts[0] != nil {
+				t.Fatalf("project no crea Acción Siguiente: %+v", f.nexts[0])
+			}
+		})
+	}
+}
+
+// Cada caso devuelve el error de dominio y no deja nada escrito.
+func TestProcessRejectsWithoutWriting(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		itemID  string
+		cmd     inbound.ProcessCommand
+		wantErr error
+	}{
+		{name: "outcome desconocido", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "otro"}, wantErr: inbox.ErrInvalidOutcome},
+		{name: "resource es de V1 (RN-01.a)", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "resource"}, wantErr: inbox.ErrOutcomeNotInMVP},
+		{name: "note es de V1 (RN-01.a)", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "note"}, wantErr: inbox.ErrOutcomeNotInMVP},
+		{name: "next_action sin contexto", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action"}, wantErr: inbox.ErrContextRequired},
+		{name: "done_now con contexto", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "done_now", ContextID: "ctx-compu"}, wantErr: inbox.ErrContextNotAllowed},
+		{name: "project sin estado", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "project"}, wantErr: inbox.ErrProjectStatusRequired},
+		{name: "project con estado completado", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "project", ProjectStatus: "completed"}, wantErr: inbox.ErrInvalidProjectStatus},
+		{name: "project con contexto", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "project", ProjectStatus: "active", ContextID: "ctx-compu"}, wantErr: inbox.ErrContextNotAllowed},
+		{name: "estado de proyecto en next_action", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-compu", ProjectStatus: "active"}, wantErr: inbox.ErrProjectStatusNotAllowed},
+		{name: "reminder sin fecha", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "reminder", ContextID: "ctx-compu"}, wantErr: inbox.ErrReminderRequired},
+		{name: "reminder con fecha sin offset", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "reminder", ContextID: "ctx-compu", ReminderAt: "2026-12-15T10:30:00"}, wantErr: inbox.ErrInvalidReminder},
+		{name: "fecha en un outcome que no la lleva", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "discarded", ReminderAt: "2026-12-15T10:30:00-03:00"}, wantErr: inbox.ErrReminderNotAllowed},
+		{name: "ítem de otro usuario responde no encontrado (RN-19)", itemID: "item-ajeno", cmd: inbound.ProcessCommand{Outcome: "done_now"}, wantErr: inbox.ErrNotFound},
+		{name: "ítem inexistente", itemID: "nope", cmd: inbound.ProcessCommand{Outcome: "done_now"}, wantErr: inbox.ErrNotFound},
+		{name: "ítem ya procesado (409)", itemID: "item-2", cmd: inbound.ProcessCommand{Outcome: "done_now"}, wantErr: inbox.ErrAlreadyProcessed},
+		{name: "contexto de otro usuario", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-ajeno"}, wantErr: inbox.ErrContextNotFound},
+		{name: "contexto inexistente", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", ContextID: "nope"}, wantErr: inbox.ErrContextNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, _ := newService(f)
+			_, err := svc.Process(context.Background(), userA, tt.itemID, tt.cmd)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.processed) != 0 || len(f.inserted) != 0 {
+				t.Fatalf("escribió aunque falló: processed=%d", len(f.processed))
+			}
+		})
+	}
+}
+
+// Si otro pedido procesó el ítem entre la lectura y la escritura, el repo lo informa y el caso de uso responde 409.
+func TestProcessRaceReturnsAlreadyProcessed(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	// El ítem está pendiente al leerlo, pero ya no al escribir.
+	f.fail["Process"] = inbox.ErrAlreadyProcessed
+	_, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "done_now"})
+	if !errors.Is(err, inbox.ErrAlreadyProcessed) {
+		t.Fatalf("err = %v, want ErrAlreadyProcessed", err)
+	}
+}
+
+func TestProcessNoSegmentsIsInternalError(t *testing.T) {
+	t.Parallel()
+	for _, cmd := range []inbound.ProcessCommand{
+		{Outcome: "next_action", ContextID: "ctx-compu"},
+		{Outcome: "project", ProjectStatus: "active"},
+	} {
+		f := fixture()
+		f.segsByUser = map[string][]inbox.Segment{}
+		svc, _ := newService(f)
+		_, err := svc.Process(context.Background(), userA, "item-1", cmd)
+		if err == nil || errors.Is(err, inbox.ErrNotFound) {
+			t.Fatalf("outcome %s: err = %v, want error de sin segmentos", cmd.Outcome, err)
+		}
+	}
+}
+
+func TestProcessDependencyErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		itemID string
+		cmd    inbound.ProcessCommand
+		setup  func(f *fakeRepo, ids *fakeIDs)
+	}{
+		{name: "sembrar falla", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "done_now"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["EnsureDefaults"] = errBoom }},
+		{name: "buscar ítem falla", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "done_now"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["FindItem"] = errBoom }},
+		{name: "buscar contexto falla", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-compu"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["FindContext"] = errBoom }},
+		{name: "listar segmentos falla en next_action", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-compu"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["ListSegments"] = errBoom }},
+		{name: "listar segmentos falla en project", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "project", ProjectStatus: "active"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["ListSegments"] = errBoom }},
+		{name: "leer default falla", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-compu"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["DefaultSegmentID"] = errBoom }},
+		{name: "generar id falla en next_action", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-compu"}, setup: func(_ *fakeRepo, ids *fakeIDs) { ids.err = errBoom }},
+		{name: "generar id falla en project", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "project", ProjectStatus: "active"}, setup: func(_ *fakeRepo, ids *fakeIDs) { ids.err = errBoom }},
+		{name: "guardar falla", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "done_now"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["Process"] = errBoom }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, ids := newService(f)
+			tt.setup(f, ids)
+			if _, err := svc.Process(context.Background(), userA, tt.itemID, tt.cmd); !errors.Is(err, errBoom) {
+				t.Fatalf("err = %v, want errBoom", err)
+			}
+		})
+	}
+}
+
+func TestContexts(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+
+	cs, err := svc.Contexts(context.Background(), userA)
+	if err != nil || len(cs) != 1 || cs[0].ID != "ctx-compu" {
+		t.Fatalf("Contexts = %+v, %v", cs, err)
+	}
+	if f.seeded != 1 {
+		t.Fatalf("seeded = %d, want 1 (una vez por lectura)", f.seeded)
+	}
+}
+
+func TestContextsErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		op   string
+		call func(svc *Service) error
+	}{
+		{name: "contextos: sembrar", op: "EnsureDefaults", call: func(s *Service) error { _, err := s.Contexts(context.Background(), userA); return err }},
+		{name: "contextos: listar", op: "ListContexts", call: func(s *Service) error { _, err := s.Contexts(context.Background(), userA); return err }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			f.fail[tt.op] = errBoom
+			svc, _ := newService(f)
+			if err := tt.call(svc); !errors.Is(err, errBoom) {
+				t.Fatalf("err = %v, want errBoom", err)
+			}
+		})
+	}
+}

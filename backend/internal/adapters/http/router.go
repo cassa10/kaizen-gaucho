@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
 // readyTimeout limita el ping y la verificación de esquema de /readyz.
@@ -22,7 +24,7 @@ type healthBody struct {
 	Version string `json:"version"`
 }
 
-func NewRouter(logger *slog.Logger, ready ReadyChecker, version string, auth AuthDeps) http.Handler {
+func NewRouter(logger *slog.Logger, ready ReadyChecker, version string, auth AuthDeps, inboxSvc inbound.Inbox) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -43,6 +45,7 @@ func NewRouter(logger *slog.Logger, ready ReadyChecker, version string, auth Aut
 		w.WriteHeader(http.StatusOK)
 	})
 	registerAuth(mux, logger, auth)
+	registerInbox(mux, logger, auth, inboxSvc)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusNotFound, "not-found", "La ruta no existe.")
 	})

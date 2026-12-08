@@ -14,6 +14,7 @@ import (
 	adapterhttp "github.com/cassa10/kaizen-gaucho/backend/internal/adapters/http"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/adapters/postgres"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/identidad"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/app/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/config"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
@@ -66,13 +67,15 @@ func run() error {
 		return err
 	}
 
+	inboxSvc := inbox.NewService(postgres.NewInboxRepository(pool, ids.Generator{}), ids.Generator{}, clk)
+
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: adapterhttp.NewRouter(logger, postgres.NewReadiness(pool), config.Version, adapterhttp.AuthDeps{
 			Identity: identity,
 			Tokens:   tokens,
 			Clock:    clk,
-		}),
+		}, inboxSvc),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

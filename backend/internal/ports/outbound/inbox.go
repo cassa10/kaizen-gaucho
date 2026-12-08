@@ -1,0 +1,25 @@
+package outbound
+
+import (
+	"context"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+)
+
+// InboxRepository es el acceso a las tablas del Inbox. Toda consulta filtra por user_id (RN-19): un recurso ajeno no se encuentra.
+type InboxRepository interface {
+	// EnsureDefaults siembra los segmentos y contextos del usuario que todavía no existen. Es idempotente.
+	EnsureDefaults(ctx context.Context, userID string) error
+	ListPending(ctx context.Context, userID string) ([]inbox.Item, error)
+	// FindItem devuelve inbox.ErrNotFound si el ítem no existe o es de otro usuario.
+	FindItem(ctx context.Context, userID, id string) (inbox.Item, error)
+	InsertItem(ctx context.Context, item inbox.Item) error
+	// Process guarda el ítem procesado y, si hay, la Acción Siguiente o el Proyecto que creó, en una transacción. Devuelve inbox.ErrAlreadyProcessed si el ítem ya no estaba pendiente.
+	Process(ctx context.Context, item inbox.Item, next *inbox.NextAction, proj *inbox.Project) error
+	ListContexts(ctx context.Context, userID string) ([]inbox.Context, error)
+	// FindContext devuelve inbox.ErrNotFound si el contexto no existe o es de otro usuario.
+	FindContext(ctx context.Context, userID, id string) (inbox.Context, error)
+	ListSegments(ctx context.Context, userID string) ([]inbox.Segment, error)
+	// DefaultSegmentID devuelve user_settings.default_segment_id del usuario, o "" si no hay.
+	DefaultSegmentID(ctx context.Context, userID string) (string, error)
+}

@@ -1,0 +1,169 @@
+/* Móvil primero: barra inferior fija. Escritorio (≥48rem): barra lateral de 15rem. */
+.app-shell {
+  min-height: 100dvh;
+}
+
+.app-main {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  padding: 1rem 1rem 6rem;
+}
+
+.app-session {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 1rem;
+  font-size: 0.875rem;
+}
+
+.app-session p {
+  margin: 0;
+}
+
+.app-session button,
+.app-capture {
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
+.app-sidebar {
+  position: fixed;
+  inset: auto 0 0 0;
+  z-index: 10;
+  box-sizing: border-box;
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-line);
+}
+
+.app-brand,
+.app-capture,
+.app-nav-guide {
+  display: none;
+}
+
+.app-nav {
+  display: flex;
+}
+
+.app-nav-item {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 3.5rem;
+  padding: 0.5rem 0.25rem;
+  /* Las secciones deshabilitadas son <button>: sin esto el navegador les pone su fondo y tipografía. */
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--color-text);
+  background: none;
+  text-decoration: none;
+  border: 2px solid transparent;
+  border-radius: 0.5rem;
+}
+
+.app-nav-item[aria-current="page"] {
+  background: var(--color-green-soft);
+  border-color: var(--color-green);
+}
+
+.app-nav-item.is-disabled {
+  color: color-mix(in srgb, var(--color-text) 55%, var(--color-bg));
+  cursor: default;
+}
+
+.app-nav-count {
+  font-weight: 600;
+}
+
+.app-fab {
+  position: fixed;
+  right: 1rem;
+  bottom: 5rem;
+  z-index: 10;
+  width: 3.5rem;
+  height: 3.5rem;
+  font: inherit;
+  font-size: 1.75rem;
+  line-height: 1;
+  color: var(--color-text);
+  background: var(--color-green-soft);
+  border: 1px solid var(--color-green);
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
+@media (min-width: 48rem) {
+  .app-shell {
+    display: grid;
+    grid-template-columns: 15rem minmax(0, 1fr);
+  }
+
+  .app-sidebar {
+    position: static;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    box-sizing: border-box;
+    margin: 1rem 0 1rem 1rem;
+    padding: 1.25rem 1rem;
+    background: var(--color-bg);
+    border: 1px solid var(--color-line);
+    border-radius: 1.25rem;
+  }
+
+  .app-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-weight: 600;
+  }
+
+  .app-capture {
+    display: block;
+    width: 100%;
+    background: var(--color-green-soft);
+    border-color: var(--color-green);
+    font-weight: 600;
+  }
+
+  .app-nav {
+    flex: 1;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  .app-nav-item {
+    flex: none;
+    flex-direction: row;
+    justify-content: space-between;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.75rem;
+    font-size: 1rem;
+  }
+
+  .app-nav-guide {
+    display: flex;
+    margin-top: auto;
+  }
+
+  .app-main {
+    padding: 1rem 1.5rem 1.5rem;
+  }
+
+  .app-fab {
+    display: none;
+  }
+}

@@ -1,6 +1,7 @@
 import createClient from "openapi-fetch";
 import type { paths } from "./generated/schema";
 import { getGeneration, getSession, setSession, startSession } from "../state/session";
+import { queryClient } from "../state/queryClient";
 
 const AUTH_PATH_PREFIX = "/api/v1/auth/";
 // Renovar antes de vencer evita un 401 de ida y vuelta.
@@ -16,21 +17,25 @@ export const api = createClient<paths>({
   credentials: "same-origin",
 });
 
-let inFlightRefresh: Promise<boolean> | null = null;
+// La generación dice de qué sesión es el refresh: tras logout o login, uno en vuelo no sirve.
+let inFlightRefresh: { generation: number; promise: Promise<boolean> } | null = null;
 
-/** Un solo refresh en vuelo por pestaña. Entre pestañas, navigator.locks lo serializa. */
+/** Un solo refresh en vuelo por pestaña y sesión. Entre pestañas, navigator.locks lo serializa. */
 export function refreshAccessToken(): Promise<boolean> {
   const generation = getGeneration();
-  inFlightRefresh ??= withRefreshLock(() => refreshOnce(generation))
+  if (inFlightRefresh?.generation === generation) return inFlightRefresh.promise;
+  const promise = withRefreshLock(() => refreshOnce(generation))
     .catch(() => {
       // Un fallo inesperado no puede dejar la sesión en loading para siempre.
       if (getSession().status === "loading") setSession({ status: "unavailable" });
       return false;
     })
     .finally(() => {
-      inFlightRefresh = null;
+      // Solo libera su propio refresh: uno de otra generación pudo tomar el lugar.
+      if (inFlightRefresh?.generation === generation) inFlightRefresh = null;
     });
-  return inFlightRefresh;
+  inFlightRefresh = { generation, promise };
+  return promise;
 }
 
 // async: un throw síncrono de navigator.locks también termina como rechazo.
@@ -52,6 +57,8 @@ async function refreshOnce(generation: number): Promise<boolean> {
   }
   if (result?.response.status === 401) {
     setSession({ status: "anonymous" });
+    // La caché es del usuario que se fue: el siguiente que entre no debe verla.
+    queryClient.clear();
   } else if (getSession().status === "loading") {
     // Solo un 401 cierra la sesión. Red, 5xx o 429 al arrancar: pantalla de reintento.
     setSession({ status: "unavailable" });

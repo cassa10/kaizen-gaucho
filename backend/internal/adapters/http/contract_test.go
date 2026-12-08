@@ -55,7 +55,7 @@ func TestContract(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			rec := serve(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{})), http.MethodGet, tt.path, nil)
+			rec := serve(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}), http.MethodGet, tt.path, nil)
 
 			opReq := httptest.NewRequest(http.MethodGet, tt.opPath, nil)
 			route, pathParams, err := router.FindRoute(opReq)
@@ -118,7 +118,7 @@ func TestContractAuth(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(tt.identity))
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(tt.identity), &fakeInbox{})
 			for range tt.warmFails {
 				do(h, tt.method, tt.path, tt.ctype, tt.body, tt.cookie, tt.header)
 			}
@@ -205,6 +205,10 @@ func TestContractRoutedOperationsAreInSpec(t *testing.T) {
 		{http.MethodPost, "/auth/refresh"},
 		{http.MethodPost, "/auth/logout"},
 		{http.MethodGet, "/me"},
+		{http.MethodGet, "/inbox-items"},
+		{http.MethodPost, "/inbox-items"},
+		{http.MethodPost, "/inbox-items/{id}/process"},
+		{http.MethodGet, "/contexts"},
 	}
 	for _, r := range routed {
 		item := doc.Paths.Find(r.path)
