@@ -1,10 +1,8 @@
 name: CD
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
+  # Solo manual mientras dure la etapa de solo desarrollo (AGENTS.md). Para reactivar el CD tras CI en main:
+  # workflow_run: { workflows: [CI], types: [completed], branches: [main] }
   workflow_dispatch:
     inputs:
       bump:
