@@ -2,6 +2,12 @@
 
 Reglas para humanos y agentes que tocan este repo. Mínimas a propósito.
 
+## Etapa actual: solo desarrollo
+
+- No se deploya. Todo se desarrolla y prueba en local (Docker) y se pushea a git. No activar `DEPLOY_ENABLED` ni tocar el VPS.
+- Se revisa cuando haya varias versiones de la app funcionando de punta a punta.
+- Paso a paso: cambios chicos, cada uno con sus tests. La doc crece solo cuando el código lo pide.
+
 ## Contrato
 
 - Código, tests, `backend/api/openapi.yaml` y migraciones son el contrato. Lo que no está en el código no existe.
