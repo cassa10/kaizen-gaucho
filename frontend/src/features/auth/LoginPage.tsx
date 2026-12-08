@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
-import logoUrl from "../../../../assets/brand/kaizen-gaucho-logo.png";
+import logoUrl from "../../../../assets/brand/kaizen-gaucho-logo.webp";
 import { startSession } from "../../state/session";
 import { HealthStatus } from "../health/HealthStatus";
 import "./LoginPage.css";

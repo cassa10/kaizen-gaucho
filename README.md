@@ -1,5 +1,7 @@
 # Kaizen Gaucho
 
+<img src="assets/brand/kaizen-gaucho-logo.webp" alt="Logo de Kaizen Gaucho" width="200">
+
 Mejora continua con temple propio.
 
 App personal de productividad para un solo dueño (hasta 50 usuarios). Hoy el código cubre la identidad privada: login, sesiones y alta de admin por CLI. El resto del producto todavía no tiene código.
