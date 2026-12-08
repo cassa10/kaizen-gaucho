@@ -42,7 +42,7 @@ describe("HealthStatus", () => {
   it("muestra un aviso calmo cuando /health responde con error", async () => {
     getHealth.mockResolvedValueOnce({
       error: {
-        type: "https://kaizenc.jocasforge.com.ar/problems/internal-error",
+        type: "https://kaicho.jocasforge.com.ar/problems/internal-error",
         title: "Internal Server Error",
         status: 500,
         code: "internal-error",

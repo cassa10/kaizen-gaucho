@@ -13,7 +13,7 @@ const post = vi.mocked(api.POST);
 const get = vi.mocked(api.GET);
 
 const problem = {
-  type: "https://kaizenc.jocasforge.com.ar/problems/invalid-credentials",
+  type: "https://kaicho.jocasforge.com.ar/problems/invalid-credentials",
   title: "Unauthorized",
   status: 401,
   code: "invalid-credentials",

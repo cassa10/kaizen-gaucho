@@ -97,7 +97,7 @@ func TestProblemBody(t *testing.T) {
 		t.Fatalf("body no es JSON: %v", err)
 	}
 	want := problem{
-		Type:      "https://kaizenc.jocasforge.com.ar/problems/not-found",
+		Type:      "https://kaicho.jocasforge.com.ar/problems/not-found",
 		Title:     "Not Found",
 		Status:    http.StatusNotFound,
 		Detail:    "La ruta no existe.",

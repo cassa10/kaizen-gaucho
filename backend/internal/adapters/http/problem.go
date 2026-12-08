@@ -6,7 +6,7 @@ import (
 )
 
 // problemBase es la base de los type URI.
-const problemBase = "https://kaizenc.jocasforge.com.ar/problems/"
+const problemBase = "https://kaicho.jocasforge.com.ar/problems/"
 
 // problem es RFC 9457 (application/problem+json) con las extensiones code y request_id.
 type problem struct {

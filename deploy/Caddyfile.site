@@ -1,6 +1,6 @@
 # Site block for the SHARED host Caddy on the VPS (not part of the app stack). Add it to the host Caddyfile.
 # Upstream: the web container, published on 127.0.0.1:8090 by deploy/compose.yaml.
-kaizenc.jocasforge.com.ar {
+kaicho.jocasforge.com.ar {
 	# Security headers.
 	header {
 		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
@@ -19,4 +19,9 @@ kaizenc.jocasforge.com.ar {
 
 	# Cloudflare: trusted_proxies needs its IP ranges. Not set here.
 	reverse_proxy 127.0.0.1:8090
+}
+
+# Secondary name: redirect to the main host so the app keeps a single origin (cookies, CSP 'self').
+kaizen-gaucho.jocasforge.com.ar {
+	redir https://kaicho.jocasforge.com.ar{uri} permanent
 }

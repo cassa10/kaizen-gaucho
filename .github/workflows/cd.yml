@@ -239,7 +239,7 @@ jobs:
           ssh "${ssh_opts[@]}" "$remote" bash kaizen-gaucho/deploy.sh "$API_IMAGE" "$WEB_IMAGE"
           # Smoke test over SSH, on the VPS: --resolve sends the request to the host Caddy and skips Cloudflare.
           for _ in 1 2 3 4 5 6; do
-            if body=$(ssh "${ssh_opts[@]}" "$remote" curl -fsS --max-time 10 --resolve kaizenc.jocasforge.com.ar:443:127.0.0.1 https://kaizenc.jocasforge.com.ar/api/v1/health) && jq -e --arg v "$VERSION" '.version == $v' <<<"$body" > /dev/null; then
+            if body=$(ssh "${ssh_opts[@]}" "$remote" curl -fsS --max-time 10 --resolve kaicho.jocasforge.com.ar:443:127.0.0.1 https://kaicho.jocasforge.com.ar/api/v1/health) && jq -e --arg v "$VERSION" '.version == $v' <<<"$body" > /dev/null; then
               echo "::notice::live version is $VERSION"
               exit 0
             fi

@@ -8,7 +8,7 @@ const ME_URL = `${ORIGIN}/api/v1/me`;
 
 const tokens = { access_token: "token-1", token_type: "Bearer", expires_in: 900 } as const;
 const problem = {
-  type: "https://kaizenc.jocasforge.com.ar/problems/invalid-token",
+  type: "https://kaicho.jocasforge.com.ar/problems/invalid-token",
   title: "Unauthorized",
   status: 401,
   code: "invalid-token",

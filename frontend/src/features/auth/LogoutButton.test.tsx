@@ -79,7 +79,7 @@ describe("LogoutButton", () => {
   it("si el servidor responde 5xx, muestra el aviso y no cierra la sesión", async () => {
     post.mockResolvedValueOnce({
       error: {
-        type: "https://kaizenc.jocasforge.com.ar/problems/internal",
+        type: "https://kaicho.jocasforge.com.ar/problems/internal",
         title: "Internal Server Error",
         status: 500,
         code: "internal",
