@@ -1,0 +1,5 @@
+.dockerignore
+.golangci.yml
+Dockerfile
+api
+scripts

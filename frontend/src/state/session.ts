@@ -1,0 +1,51 @@
+import { useSyncExternalStore } from "react";
+
+// Solo en memoria (ADR-0004 §8): nunca localStorage ni sessionStorage.
+export type Session =
+  | { status: "loading" }
+  // Arranque sin respuesta válida (red, 5xx o 429): se ofrece reintentar, no se manda al login.
+  | { status: "unavailable" }
+  | { status: "anonymous" }
+  | { status: "authenticated"; accessToken: string; expiresAt: number };
+
+let current: Session = { status: "loading" };
+let generation = 0;
+const listeners = new Set<() => void>();
+
+export function getSession(): Session {
+  return current;
+}
+
+export function setSession(next: Session): void {
+  current = next;
+  listeners.forEach((listener) => {
+    listener();
+  });
+}
+
+export function startSession(accessToken: string, expiresIn: number): void {
+  // Invalida los refresh en vuelo: su respuesta es de la sesión anterior.
+  generation += 1;
+  setSession({ status: "authenticated", accessToken, expiresAt: Date.now() + expiresIn * 1000 });
+}
+
+export function getGeneration(): number {
+  return generation;
+}
+
+/** Cierra la sesión de esta pestaña. Un refresh que arrancó antes no vuelve a autenticar. */
+export function endSession(): void {
+  generation += 1;
+  setSession({ status: "anonymous" });
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function useSession(): Session {
+  return useSyncExternalStore(subscribe, getSession);
+}

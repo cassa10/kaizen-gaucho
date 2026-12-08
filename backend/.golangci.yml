@@ -1,0 +1,49 @@
+version: "2"
+
+# Regla de dependencia de ADR-0002.
+linters:
+  default: standard
+  enable:
+    - depguard
+  settings:
+    depguard:
+      rules:
+        domain:
+          list-mode: strict
+          files:
+            - "**/internal/domain/**"
+          allow:
+            - $gostd
+            - github.com/cassa10/kaizen-gaucho/backend/internal/domain
+          deny:
+            - pkg: net/http
+              desc: domain no conoce HTTP
+            - pkg: database/sql
+              desc: domain no conoce la base
+            - pkg: golang.org/x/crypto
+              desc: domain no conoce criptografía (ADR-0004)
+            - pkg: github.com/golang-jwt/jwt
+              desc: domain no conoce JWT (ADR-0004)
+        app:
+          files:
+            - "**/internal/app/**"
+          deny:
+            - pkg: github.com/cassa10/kaizen-gaucho/backend/internal/adapters
+              desc: app no importa adapters
+            - pkg: github.com/jackc/pgx
+              desc: app no conoce la base
+            - pkg: net/http
+              desc: app no conoce HTTP
+            - pkg: database/sql
+              desc: app no conoce la base
+            - pkg: github.com/pressly/goose
+              desc: app no conoce las migraciones
+            - pkg: golang.org/x/crypto
+              desc: app no conoce criptografía; los hashes van por el puerto PasswordHasher (ADR-0004)
+            - pkg: github.com/golang-jwt/jwt
+              desc: app no conoce JWT; los tokens van por el puerto AccessTokenIssuer (ADR-0004)
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

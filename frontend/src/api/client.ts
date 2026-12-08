@@ -1,0 +1,83 @@
+import createClient from "openapi-fetch";
+import type { paths } from "./generated/schema";
+import { getGeneration, getSession, setSession, startSession } from "../state/session";
+
+const AUTH_PATH_PREFIX = "/api/v1/auth/";
+// Renovar antes de vencer evita un 401 de ida y vuelta.
+const REFRESH_MARGIN_MS = 30_000;
+// Un refresh colgado no bloquea la app: vencido el plazo, la llamada falla y la sesión se conserva.
+// Tiene que superar el WriteTimeout del servidor (15 s): abortar una rotación ya confirmada parece reuso y revoca la familia.
+const REFRESH_TIMEOUT_MS = 20_000;
+
+// Absoluta: openapi-fetch arma un Request y Node no acepta URLs relativas (en tests). Mismo origen en el navegador.
+export const api = createClient<paths>({
+  baseUrl: `${globalThis.location.origin}/api/v1`,
+  fetch: authFetch,
+  credentials: "same-origin",
+});
+
+let inFlightRefresh: Promise<boolean> | null = null;
+
+/** Un solo refresh en vuelo por pestaña. Entre pestañas, navigator.locks lo serializa. */
+export function refreshAccessToken(): Promise<boolean> {
+  const generation = getGeneration();
+  inFlightRefresh ??= withRefreshLock(() => refreshOnce(generation))
+    .catch(() => {
+      // Un fallo inesperado no puede dejar la sesión en loading para siempre.
+      if (getSession().status === "loading") setSession({ status: "unavailable" });
+      return false;
+    })
+    .finally(() => {
+      inFlightRefresh = null;
+    });
+  return inFlightRefresh;
+}
+
+// async: un throw síncrono de navigator.locks también termina como rechazo.
+async function withRefreshLock(task: () => Promise<boolean>): Promise<boolean> {
+  // Sin navigator.locks (jsdom) corre sin lock entre pestañas.
+  const locks = (navigator as Partial<Navigator>).locks;
+  return locks ? locks.request("kaizen-refresh", task) : task();
+}
+
+async function refreshOnce(generation: number): Promise<boolean> {
+  const result = await api
+    .POST("/auth/refresh", { body: {}, signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS) })
+    .catch(() => null);
+  // Hubo logout o login mientras esperábamos el lock o la respuesta: este resultado no toca la sesión.
+  if (generation !== getGeneration()) return false;
+  if (result?.data) {
+    startSession(result.data.access_token, result.data.expires_in);
+    return true;
+  }
+  if (result?.response.status === 401) {
+    setSession({ status: "anonymous" });
+  } else if (getSession().status === "loading") {
+    // Solo un 401 cierra la sesión. Red, 5xx o 429 al arrancar: pantalla de reintento.
+    setSession({ status: "unavailable" });
+  }
+  return false;
+}
+
+/** Agrega el Bearer, renueva si está por vencer y reintenta una vez ante un 401. */
+export async function authFetch(request: Request): Promise<Response> {
+  if (new URL(request.url).pathname.startsWith(AUTH_PATH_PREFIX)) return fetch(request);
+
+  const session = getSession();
+  if (session.status === "authenticated" && session.expiresAt - Date.now() < REFRESH_MARGIN_MS) {
+    await refreshAccessToken();
+  }
+
+  const retry = request.clone();
+  const response = await fetch(withBearer(request));
+  if (response.status !== 401 || !(await refreshAccessToken())) return response;
+  return fetch(withBearer(retry));
+}
+
+function withBearer(request: Request): Request {
+  const session = getSession();
+  if (session.status === "authenticated") {
+    request.headers.set("Authorization", `Bearer ${session.accessToken}`);
+  }
+  return request;
+}

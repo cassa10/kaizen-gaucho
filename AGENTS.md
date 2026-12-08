@@ -1,0 +1,36 @@
+# AGENTS.md
+
+Reglas para humanos y agentes que tocan este repo. Mínimas a propósito.
+
+## Contrato
+
+- Código, tests, `backend/api/openapi.yaml` y migraciones son el contrato. Lo que no está en el código no existe.
+- Docs solo para decisiones (`docs/adr/`) y reglas de negocio (`docs/reglas-de-negocio.md`). No agregar docs de diseño ni de roadmap.
+- Arquitectura, patrón, stack o CI nuevos: ADR nuevo. Un ADR aceptado no se edita: se reemplaza.
+- Migraciones forward-only: una migración aplicada no se edita.
+
+## Código
+
+- Simplicidad primero (KISS, YAGNI): nada de capas, puertos ni opciones "por si acaso". Un puerto nace con su segundo consumidor real.
+- Cambios quirúrgicos: no refactorizar lo que no se toca.
+- Todo cambio de comportamiento trae tests. Si cambia la API: actualizar `openapi.yaml` y regenerar el cliente con `npm run gen:api`.
+- Dependencias en `backend/`: `adapters` → `ports` / `app` → `domain`. `domain` y `app` con 100 % de cobertura.
+- Ownership: toda consulta filtra por `user_id` (RN-19).
+- Versiones: solo LTS o stable con soporte activo, verificadas contra la fuente oficial. Nunca beta, RC ni EOL.
+- Sin secretos en el repo: solo variables de entorno y `.env.example` con placeholders.
+
+## Git y PRs
+
+- Commits y títulos de PR en Conventional Commits (`feat`, `fix`, `chore`, `docs`, `ci`, `refactor`, `test`, `perf`, `build`, `revert`, `style`).
+- Rama única `main`. Los releases salen de ramas `release/`, `patch/` o `major/` (ADR-0008).
+- No reescribir historia publicada.
+
+## Idioma
+
+- Docs y comentarios en español rioplatense; identificadores en inglés.
+
+## Antes de un PR
+
+- Backend (`backend/`): `go vet ./...`, `go test ./...`, `go test -tags integration ./...` y `sh scripts/check-coverage.sh`.
+- Frontend (`frontend/`): `npm run lint`, `npm run typecheck`, `npm run format:check`, `npm run test` y `npm run build`.
+- CI corre todo lo anterior y falla si el cliente generado quedó desactualizado.

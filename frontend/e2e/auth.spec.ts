@@ -1,0 +1,103 @@
+import { request, test, expect, type BrowserContext, type Page } from "@playwright/test";
+
+// Credenciales solo por variables de entorno: nunca en el repo.
+const email = process.env.E2E_EMAIL ?? "";
+const password = process.env.E2E_PASSWORD ?? "";
+const hasCredentials = email !== "" && password !== "";
+// En CI no se saltea: sin credenciales el flujo de sesión tiene que fallar.
+if (!hasCredentials && process.env.CI) {
+  throw new Error("Faltan E2E_EMAIL o E2E_PASSWORD: en CI el E2E de sesión no se saltea.");
+}
+
+async function signIn(page: Page) {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Contraseña").fill(password);
+  const login = page.waitForResponse((response) => response.url().endsWith("/api/v1/auth/login"));
+  const me = page.waitForResponse((response) => response.url().endsWith("/api/v1/me"));
+  await page.getByRole("button", { name: "Entrar" }).click();
+  const loginHeaders = (await login).headers();
+  // Quién entró sale de /me, la misma respuesta que lee la home: no se fija en el test.
+  const profile = (await (await me).json()) as { email: string; display_name: string };
+  expect(profile.email.toLowerCase()).toBe(email.toLowerCase());
+  await expect(page.getByText(`Hola, ${profile.display_name}.`)).toBeVisible();
+  return { loginHeaders, displayName: profile.display_name };
+}
+
+async function refreshCookie(context: BrowserContext) {
+  const cookie = (await context.cookies()).find((item) => item.name === "kaizen_refresh");
+  if (!cookie) throw new Error("No hay cookie kaizen_refresh");
+  return cookie;
+}
+
+test.describe("sesión privada", () => {
+  test.skip(!hasCredentials, "Faltan E2E_EMAIL o E2E_PASSWORD: se saltean los flujos de sesión.");
+
+  test("login, recarga con refresh silencioso y logout", async ({ page, context }) => {
+    const { loginHeaders, displayName } = await signIn(page);
+    expect(loginHeaders["cache-control"]).toContain("no-store");
+    expect(await refreshCookie(context)).toMatchObject({
+      httpOnly: true,
+      secure: true,
+      sameSite: "Strict",
+      path: "/api/v1/auth",
+    });
+
+    const refresh = page.waitForResponse((response) =>
+      response.url().endsWith("/api/v1/auth/refresh"),
+    );
+    await page.reload();
+    expect((await refresh).headers()["cache-control"]).toContain("no-store");
+    await expect(page.getByText(`Hola, ${displayName}.`)).toBeVisible();
+
+    await page.getByRole("button", { name: "Cerrar sesión" }).click();
+    await expect(page).toHaveURL(/\/login$/);
+
+    await page.reload();
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByLabel("Email")).toBeVisible();
+  });
+
+  test("reusar un refresh rotado revoca la familia", async ({ page, context }) => {
+    // Login por API: el contexto recibe la cookie sin pasar por la pantalla. El login por UI ya lo cubre el test anterior.
+    const login = await page.request.post("/api/v1/auth/login", {
+      headers: { "Content-Type": "application/json" },
+      data: { email, password },
+    });
+    expect(login.status()).toBe(200);
+    const origin = new URL(login.url()).origin;
+    const oldCookie = (await refreshCookie(context)).value;
+
+    // La propia pestaña rota la cookie: el valor viejo queda revocado.
+    const rotated = await page.request.post("/api/v1/auth/refresh", {
+      headers: { "Content-Type": "application/json" },
+      data: {},
+    });
+    expect(rotated.status()).toBe(200);
+    expect(rotated.headers()["cache-control"]).toContain("no-store");
+    const currentCookie = (await refreshCookie(context)).value;
+    expect(currentCookie).not.toBe(oldCookie);
+
+    // Un contexto nuevo (otro cliente) reenvía la cookie vieja, y después la vigente.
+    const attacker = await request.newContext({ baseURL: origin });
+    try {
+      const replay = await attacker.post("/api/v1/auth/refresh", {
+        headers: { Cookie: `kaizen_refresh=${oldCookie}`, "Content-Type": "application/json" },
+        data: {},
+      });
+      expect(replay.status()).toBe(401);
+
+      const current = await attacker.post("/api/v1/auth/refresh", {
+        headers: { Cookie: `kaizen_refresh=${currentCookie}`, "Content-Type": "application/json" },
+        data: {},
+      });
+      expect(current.status()).toBe(401);
+    } finally {
+      await attacker.dispose();
+    }
+
+    // La familia está revocada: al arrancar, la app no logra renovar y manda al login.
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/login$/);
+  });
+});

@@ -1,0 +1,31 @@
+# Container config for the web image. Plain HTTP on :8080. TLS, public security headers and
+# probe blocking live in the host Caddy (deploy/Caddyfile.site).
+:8080 {
+	# Deploy probes are internal only.
+	@probes path /healthz /readyz /metrics
+	handle @probes {
+		respond 404
+	}
+
+	handle /api/* {
+		# API responses carry personal data.
+		header Cache-Control "no-store"
+		reverse_proxy api:8080
+	}
+
+	# Hashed build assets: cache for a year. A missing asset is a 404, never the SPA fallback.
+	handle /assets/* {
+		root * /srv
+		@found file
+		header @found Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	handle {
+		root * /srv
+		# index.html and SPA fallbacks revalidate, so a new deploy picks up new asset names.
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

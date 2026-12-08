@@ -1,0 +1,25 @@
+:root {
+  --color-bg: #f3f0e6;
+  --color-text: #1f2a2e;
+  --color-green: #3c7a3b;
+  --color-celeste: #8fb8e0;
+  --color-yellow: #f2c230;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+main {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+
+a {
+  color: var(--color-green);
+}

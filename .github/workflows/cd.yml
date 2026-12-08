@@ -1,0 +1,249 @@
+name: CD
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump for manual runs (ignored when version is set; pushes to main use the merged branch prefix)
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: Exact version X.Y.Z (overrides bump)
+        type: string
+        required: false
+        default: ''
+
+permissions: {}
+
+# Runs never overlap. While one runs, at most one more waits; a newer waiting run replaces the older one,
+# so that older commit gets no release and the next release includes it.
+concurrency:
+  group: cd
+  cancel-in-progress: false
+
+jobs:
+  version:
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ github.event.workflow_run.head_sha || github.sha }}
+      skip: ${{ steps.version.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test version script
+        run: bash scripts/next-version_test.sh
+      - name: Next version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          BUMP: ${{ inputs.bump || 'patch' }}
+          EXACT: ${{ inputs.version }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -n "$(git tag --points-at "$SHA" 'v*')" ]]; then
+            echo "::notice::$SHA already has a release tag, nothing to publish"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Push to main (CI run): the branch prefix of the merged PR sets the bump.
+          if [[ "$EVENT" == "workflow_run" ]]; then
+            pulls=$(gh api "repos/$REPO/commits/$SHA/pulls")
+            branch=$(jq -r --arg sha "$SHA" '[.[] | select(.merged_at != null and .merge_commit_sha == $sha) | .head.ref][0] // ""' <<<"$pulls")
+            if ! BUMP=$(source scripts/next-version.sh && bump_for_branch "$branch"); then
+              echo "::notice::$SHA is not a merge of a release/, patch/ or major/ branch ('$branch'), nothing to publish"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          version=$(bash scripts/next-version.sh "$BUMP" "$EXACT")
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # Images first: a failed build or scan must not consume a version, so the tag comes after the push.
+  images:
+    name: images
+    needs: [version]
+    if: needs.version.outputs.skip == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      API_REPO: ghcr.io/${{ github.repository_owner }}/kaizen-gaucho-api
+      WEB_REPO: ghcr.io/${{ github.repository_owner }}/kaizen-gaucho-web
+      VERSION: ${{ needs.version.outputs.version }}
+    outputs:
+      api_image: ghcr.io/${{ github.repository_owner }}/kaizen-gaucho-api@${{ steps.push-api.outputs.digest }}
+      web_image: ghcr.io/${{ github.repository_owner }}/kaizen-gaucho-web@${{ steps.push-web.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      # Not docker/metadata-action's sha type: it reads GITHUB_SHA, which on workflow_run is the default branch head.
+      - name: Short SHA
+        id: short
+        env:
+          SHA: ${{ needs.version.outputs.sha }}
+        run: echo "sha=${SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Build locally, scan, then push: an image with a fixable critical CVE never reaches GHCR.
+      - name: Build api
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: backend
+          build-args: VERSION=${{ needs.version.outputs.version }}
+          load: true
+          tags: |
+            ${{ env.API_REPO }}:sha-${{ steps.short.outputs.sha }}
+            ${{ env.API_REPO }}:${{ needs.version.outputs.version }}
+      # Trivy 0.77.0 pinned by index digest: fails on a CRITICAL vulnerability that has a fix.
+      - name: Scan api
+        env:
+          SHORT: ${{ steps.short.outputs.sha }}
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --image-src docker --severity CRITICAL --ignore-unfixed --exit-code 1 "$API_REPO:sha-$SHORT"
+      - name: Push api
+        id: push-api
+        env:
+          SHORT: ${{ steps.short.outputs.sha }}
+        run: |
+          docker push "$API_REPO:sha-$SHORT" | tee push.log
+          docker push "$API_REPO:$VERSION"
+          digest=$(grep -o -m1 'sha256:[0-9a-f]\{64\}' push.log)
+          test -n "$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Build web
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/web.Dockerfile
+          load: true
+          tags: |
+            ${{ env.WEB_REPO }}:sha-${{ steps.short.outputs.sha }}
+            ${{ env.WEB_REPO }}:${{ needs.version.outputs.version }}
+      - name: Scan web
+        env:
+          SHORT: ${{ steps.short.outputs.sha }}
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --image-src docker --severity CRITICAL --ignore-unfixed --exit-code 1 "$WEB_REPO:sha-$SHORT"
+      - name: Push web
+        id: push-web
+        env:
+          SHORT: ${{ steps.short.outputs.sha }}
+        run: |
+          docker push "$WEB_REPO:sha-$SHORT" | tee push.log
+          docker push "$WEB_REPO:$VERSION"
+          digest=$(grep -o -m1 'sha256:[0-9a-f]\{64\}' push.log)
+          test -n "$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: [version, images]
+    if: needs.version.outputs.skip == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      SHA: ${{ needs.version.outputs.sha }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      # Creating the release also creates the tag, so a failed build never consumes a version.
+      - name: Create tag and release
+        run: gh release create "v$VERSION" --target "$SHA" --generate-notes --title "v$VERSION"
+      - name: Notice when deploy is disabled
+        if: vars.DEPLOY_ENABLED != 'true'
+        env:
+          API_IMAGE: ${{ needs.images.outputs.api_image }}
+          WEB_IMAGE: ${{ needs.images.outputs.web_image }}
+        run: echo "::notice::DEPLOY_ENABLED is not true, deploy skipped (would deploy $API_IMAGE and $WEB_IMAGE)"
+
+  # Gated by repo variable DEPLOY_ENABLED, set by the owner once ADR-011 (SSH access from GitHub Actions) is decided.
+  # While it is not 'true' the job is skipped before it enters the environment, so release runs do not wait for approval.
+  # The secrets live in the GitHub Environment `production`. The repo owner creates it with DEPLOY_HOST, DEPLOY_USER,
+  # DEPLOY_SSH_KEY and DEPLOY_KNOWN_HOSTS (values never go in files), and should add required reviewers and deployment branch `main`.
+  deploy:
+    name: deploy
+    needs: [version, images, release]
+    if: needs.version.outputs.skip == 'false' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      contents: read
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+    steps:
+      - name: Skip without DEPLOY_HOST
+        if: env.DEPLOY_HOST == ''
+        env:
+          API_IMAGE: ${{ needs.images.outputs.api_image }}
+          WEB_IMAGE: ${{ needs.images.outputs.web_image }}
+        run: echo "::notice::DEPLOY_HOST is not set, deploy skipped (would deploy $API_IMAGE and $WEB_IMAGE)"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.DEPLOY_HOST != ''
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - name: Deploy over SSH, then smoke test the live version
+        if: env.DEPLOY_HOST != ''
+        env:
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          API_IMAGE: ${{ needs.images.outputs.api_image }}
+          WEB_IMAGE: ${{ needs.images.outputs.web_image }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/deploy_key"
+          known_hosts="$RUNNER_TEMP/known_hosts"
+          trap 'rm -f "$key" "$known_hosts"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$key"
+          # DEPLOY_KNOWN_HOSTS is the bare host key line (ssh-ed25519 AAAA...), so the host field comes from DEPLOY_HOST.
+          # Port 22 is assumed; another port needs [host]:port here and ssh -p.
+          printf '%s %s\n' "$DEPLOY_HOST" "$DEPLOY_KNOWN_HOSTS" > "$known_hosts"
+          ssh_opts=(-i "$key" -o UserKnownHostsFile="$known_hosts" -o StrictHostKeyChecking=yes -o BatchMode=yes)
+          remote="$DEPLOY_USER@$DEPLOY_HOST"
+          ssh "${ssh_opts[@]}" "$remote" mkdir -p kaizen-gaucho
+          scp "${ssh_opts[@]}" deploy/compose.yaml deploy/deploy.sh "$remote:kaizen-gaucho/"
+          # The image refs are plain digests from the images job, so expanding them locally is intended.
+          # shellcheck disable=SC2029
+          ssh "${ssh_opts[@]}" "$remote" bash kaizen-gaucho/deploy.sh "$API_IMAGE" "$WEB_IMAGE"
+          # Smoke test over SSH, on the VPS: --resolve sends the request to the host Caddy and skips Cloudflare.
+          for _ in 1 2 3 4 5 6; do
+            if body=$(ssh "${ssh_opts[@]}" "$remote" curl -fsS --max-time 10 --resolve kaizenc.jocasforge.com.ar:443:127.0.0.1 https://kaizenc.jocasforge.com.ar/api/v1/health) && jq -e --arg v "$VERSION" '.version == $v' <<<"$body" > /dev/null; then
+              echo "::notice::live version is $VERSION"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::live /api/v1/health does not report version $VERSION" >&2
+          exit 1

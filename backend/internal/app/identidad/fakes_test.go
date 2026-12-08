@@ -1,0 +1,247 @@
+package identidad
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
+)
+
+var (
+	now     = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	errBoom = errors.New("boom")
+)
+
+// fixture arma el servicio con fakes en memoria y los deja a la vista para sembrar y verificar.
+type fixture struct {
+	users  *fakeUsers
+	tokens *fakeTokens
+	hasher *fakeHasher
+	issuer *fakeIssuer
+	gen    *fakeGen
+	ids    *fakeIDs
+	svc    *Service
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := &fixture{
+		users:  &fakeUsers{byID: map[string]identidad.User{}},
+		tokens: &fakeTokens{rows: map[string]identidad.RefreshToken{}},
+		hasher: &fakeHasher{},
+		issuer: &fakeIssuer{},
+		gen:    &fakeGen{},
+		ids:    &fakeIDs{},
+	}
+	svc, err := NewService(f.users, f.tokens, f.hasher, f.issuer, fakeTokenHasher{}, f.gen, f.ids, clock.Fake{T: now})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	f.svc = svc
+	return f
+}
+
+func (f *fixture) seedUser(id, email, password string, role identidad.Role, status identidad.Status) {
+	f.users.byID[id] = identidad.User{
+		ID:           id,
+		Email:        email,
+		PasswordHash: "hash:" + password,
+		DisplayName:  "Ana",
+		Role:         role,
+		Status:       status,
+		Timezone:     "America/Argentina/Buenos_Aires",
+	}
+}
+
+// seedToken guarda una fila de refresh con el token en claro raw (el hash del fake es "h:"+raw).
+func (f *fixture) seedToken(raw, userID, familyID string, expiresAt time.Time, revokedAt *time.Time) {
+	f.tokens.rows["tok-"+raw] = identidad.RefreshToken{
+		ID:        "tok-" + raw,
+		UserID:    userID,
+		FamilyID:  familyID,
+		TokenHash: "h:" + raw,
+		ExpiresAt: expiresAt,
+		RevokedAt: revokedAt,
+	}
+}
+
+type fakeUsers struct {
+	byID                                              map[string]identidad.User
+	findByEmailErr, findByIDErr, existsErr, createErr error
+	lastLoginErr                                      error
+}
+
+func (f *fakeUsers) FindByEmail(_ context.Context, email string) (identidad.User, error) {
+	if f.findByEmailErr != nil {
+		return identidad.User{}, f.findByEmailErr
+	}
+	for _, u := range f.byID {
+		if u.Email == email {
+			return u, nil
+		}
+	}
+	return identidad.User{}, identidad.ErrNotFound
+}
+
+func (f *fakeUsers) FindByID(_ context.Context, id string) (identidad.User, error) {
+	if f.findByIDErr != nil {
+		return identidad.User{}, f.findByIDErr
+	}
+	u, ok := f.byID[id]
+	if !ok {
+		return identidad.User{}, identidad.ErrNotFound
+	}
+	return u, nil
+}
+
+func (f *fakeUsers) ExistsAdmin(context.Context) (bool, error) {
+	if f.existsErr != nil {
+		return false, f.existsErr
+	}
+	for _, u := range f.byID {
+		if u.Role == identidad.RoleAdmin {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeUsers) Create(_ context.Context, u identidad.User) error {
+	if f.createErr != nil {
+		return f.createErr
+	}
+	f.byID[u.ID] = u
+	return nil
+}
+
+func (f *fakeUsers) UpdateLastLogin(_ context.Context, id string, at time.Time) error {
+	if f.lastLoginErr != nil {
+		return f.lastLoginErr
+	}
+	u := f.byID[id]
+	u.LastLoginAt = &at
+	f.byID[id] = u
+	return nil
+}
+
+type fakeTokens struct {
+	rows                                     map[string]identidad.RefreshToken
+	insertErr, findErr, rotateErr, revokeErr error
+}
+
+func (f *fakeTokens) Insert(_ context.Context, t identidad.RefreshToken) error {
+	if f.insertErr != nil {
+		return f.insertErr
+	}
+	f.rows[t.ID] = t
+	return nil
+}
+
+func (f *fakeTokens) FindByHash(_ context.Context, hash string) (identidad.RefreshToken, error) {
+	if f.findErr != nil {
+		return identidad.RefreshToken{}, f.findErr
+	}
+	for _, t := range f.rows {
+		if t.TokenHash == hash {
+			return t, nil
+		}
+	}
+	return identidad.RefreshToken{}, identidad.ErrNotFound
+}
+
+// Rotate imita la transacción del adapter: si el viejo ya está revocado, no escribe nada.
+func (f *fakeTokens) Rotate(_ context.Context, userID, oldID string, next identidad.RefreshToken, at time.Time) error {
+	if f.rotateErr != nil {
+		return f.rotateErr
+	}
+	old, ok := f.rows[oldID]
+	if !ok || old.UserID != userID || old.Revoked() {
+		return identidad.ErrAlreadyRotated
+	}
+	old.RevokedAt = &at
+	old.ReplacedByID = &next.ID
+	f.rows[oldID] = old
+	f.rows[next.ID] = next
+	return nil
+}
+
+func (f *fakeTokens) RevokeFamily(_ context.Context, userID, familyID string, at time.Time) error {
+	if f.revokeErr != nil {
+		return f.revokeErr
+	}
+	for id, t := range f.rows {
+		if t.UserID == userID && t.FamilyID == familyID && !t.Revoked() {
+			t.RevokedAt = &at
+			f.rows[id] = t
+		}
+	}
+	return nil
+}
+
+type fakeHasher struct {
+	hashErr, verifyErr error
+	verified           []string
+}
+
+func (f *fakeHasher) Hash(password string) (string, error) {
+	if f.hashErr != nil {
+		return "", f.hashErr
+	}
+	return "hash:" + password, nil
+}
+
+func (f *fakeHasher) Verify(password, encoded string) (bool, error) {
+	f.verified = append(f.verified, encoded)
+	if f.verifyErr != nil {
+		return false, f.verifyErr
+	}
+	return encoded == "hash:"+password, nil
+}
+
+type fakeIssuer struct{ err error }
+
+func (f *fakeIssuer) Issue(userID string, role identidad.Role, _ time.Time) (string, time.Duration, error) {
+	if f.err != nil {
+		return "", 0, f.err
+	}
+	return "jwt:" + userID + ":" + string(role), 15 * time.Minute, nil
+}
+
+func (f *fakeIssuer) Verify(string, time.Time) (outbound.AccessClaims, error) {
+	return outbound.AccessClaims{}, errors.New("no usado por la app")
+}
+
+type fakeTokenHasher struct{}
+
+func (fakeTokenHasher) Hash(token string) string { return "h:" + token }
+
+type fakeGen struct {
+	n   int
+	err error
+}
+
+func (f *fakeGen) New() (string, error) {
+	if f.err != nil {
+		return "", f.err
+	}
+	f.n++
+	return "raw-" + strconv.Itoa(f.n), nil
+}
+
+type fakeIDs struct {
+	n   int
+	err error
+}
+
+func (f *fakeIDs) New() (string, error) {
+	if f.err != nil {
+		return "", f.err
+	}
+	f.n++
+	return "id-" + strconv.Itoa(f.n), nil
+}

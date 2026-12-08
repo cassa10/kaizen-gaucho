@@ -1,0 +1,249 @@
+openapi: 3.1.0
+info:
+  title: Kaizen Gaucho API
+  version: 1.0.0
+servers:
+  - url: /api/v1
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Estado del servicio. No consulta la base.
+      responses:
+        "200":
+          description: Servicio operativo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        default:
+          description: Error RFC 9457.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /auth/login:
+    post:
+      operationId: login
+      summary: Inicia sesión con email y contraseña. No hay registro público (RN-20).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Sesión iniciada. Devuelve el access token y setea la cookie de refresh.
+          headers:
+            Set-Cookie:
+              description: kaizen_refresh; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessToken"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        "429":
+          description: Demasiados intentos. Incluye Retry-After.
+          headers:
+            Retry-After:
+              description: Segundos hasta poder reintentar.
+              schema:
+                type: integer
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /auth/refresh:
+    post:
+      operationId: refreshSession
+      summary: Rota el refresh token de la cookie y devuelve un access token nuevo. Exige Content-Type application/json.
+      parameters:
+        - $ref: "#/components/parameters/RefreshCookie"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Refresh rotado. Devuelve el access token y setea la cookie nueva.
+          headers:
+            Set-Cookie:
+              description: kaizen_refresh; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessToken"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          description: Refresh ausente, vencido, revocado o reusado. Borra la cookie.
+          headers:
+            Set-Cookie:
+              description: Borra kaizen_refresh (Max-Age=0).
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /auth/logout:
+    post:
+      operationId: logout
+      summary: Revoca la familia del refresh de la cookie y borra la cookie. Idempotente. Exige Content-Type application/json.
+      parameters:
+        - $ref: "#/components/parameters/RefreshCookie"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "204":
+          description: Sesión cerrada. Borra la cookie.
+          headers:
+            Set-Cookie:
+              description: Borra kaizen_refresh (Max-Age=0).
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /me:
+    get:
+      operationId: getMe
+      summary: Usuario autenticado, según el user_id del access token.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Usuario autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+        "401":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    RefreshCookie:
+      name: kaizen_refresh
+      in: cookie
+      required: false
+      description: Refresh token opaco. Lo setea el servidor; el SPA no lo lee.
+      schema:
+        type: string
+  responses:
+    Problem:
+      description: Error RFC 9457.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          maxLength: 254
+        password:
+          type: string
+          maxLength: 1024
+    AccessToken:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token:
+          type: string
+          description: JWT HS256. Vive solo en memoria del SPA.
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          description: Segundos de vida del access token.
+    Me:
+      type: object
+      required: [id, email, display_name, role, timezone]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        display_name:
+          type: string
+        role:
+          type: string
+          enum: [admin, member]
+        timezone:
+          type: string
+    Health:
+      type: object
+      required: [status, version]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        version:
+          type: string
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+          description: Código estable para el cliente. Igual al último segmento de type.
+        request_id:
+          type: string
+          maxLength: 64
+          pattern: "^[A-Za-z0-9-]+$"
+          description: Igual al header X-Request-ID de la respuesta. Ausente solo si no se pudo generar.
+        errors:
+          type: array
+          description: Solo en 422. Un elemento por campo inválido.
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field:
+                type: string
+              message:
+                type: string

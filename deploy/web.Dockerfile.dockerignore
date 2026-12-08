@@ -1,0 +1,8 @@
+# Build context is the repo root. These patterns apply to deploy/web.Dockerfile only.
+.git
+**/node_modules
+frontend/dist
+frontend/coverage
+frontend/playwright-report
+frontend/test-results
+frontend/.env*

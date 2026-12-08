@@ -1,0 +1,94 @@
+# Full local stack, all in Docker (dev only). Credentials are LOCAL-ONLY placeholders, not secrets.
+# Start: docker compose -f deploy/compose.dev.yaml up -d
+# Web http://127.0.0.1:5173 (proxies /api to the api) · API http://127.0.0.1:8080 · PostgreSQL 127.0.0.1:5432
+# No hot reload. After changing backend/: docker compose -f deploy/compose.dev.yaml restart api
+# After adding a migration: docker compose -f deploy/compose.dev.yaml run --rm migrate, then restart api.
+
+name: kaizen-gaucho-dev
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  db:
+    image: postgres:19.0-alpine
+    environment:
+      POSTGRES_DB: kaizen
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: local-only-postgres # placeholder, dev only
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # PostgreSQL 18+ images keep PGDATA under /var/lib/postgresql.
+      - pgdata:/var/lib/postgresql
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d kaizen"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *logging
+
+  migrate:
+    image: golang:1.27.4-alpine
+    working_dir: /src/backend
+    command: ["go", "run", "./cmd/kaizen", "migrate", "up"]
+    environment:
+      KAIZEN_MIGRATE_DATABASE_URL: postgres://kaizen_migrator:local-only-migrator@db:5432/kaizen?sslmode=disable
+    volumes:
+      - ../backend:/src/backend
+      - gomod:/go/pkg/mod
+      - gobuild:/root/.cache/go-build
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+    restart: "no"
+
+  api:
+    image: golang:1.27.4-alpine
+    working_dir: /src/backend
+    command: ["go", "run", "./cmd/api"]
+    environment:
+      KAIZEN_ENV: local
+      KAIZEN_HTTP_ADDR: ":8080"
+      KAIZEN_DATABASE_URL: postgres://kaizen_app:local-only-app@db:5432/kaizen?sslmode=disable
+      # LOCAL-ONLY placeholders, not secrets. Each one is 32 bytes or more and they must differ.
+      KAIZEN_JWT_SIGNING_KEY: local-only-jwt-signing-key-0123456789abcdef
+      KAIZEN_TOKEN_HMAC_KEY: local-only-token-hmac-key-0123456789abcdef
+    volumes:
+      - ../backend:/src/backend
+      - gomod:/go/pkg/mod
+      - gobuild:/root/.cache/go-build
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    logging: *logging
+    restart: unless-stopped
+
+  web:
+    image: node:26.14.0-alpine
+    working_dir: /src/frontend
+    # node_modules lives in a named volume so the host's copy is never used.
+    command: ["sh", "-c", "npm ci && npm run dev -- --host 0.0.0.0"]
+    environment:
+      KAIZEN_API_PROXY: http://api:8080
+    volumes:
+      - ../frontend:/src/frontend
+      - ../assets/brand:/src/assets/brand:ro
+      - web_node_modules:/src/frontend/node_modules
+    ports:
+      - "127.0.0.1:5173:5173"
+    logging: *logging
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  gomod:
+  gobuild:
+  web_node_modules:

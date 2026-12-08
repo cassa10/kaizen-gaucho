@@ -1,0 +1,100 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { api } from "../../api/client";
+import { strings } from "../../shared/lib/i18n";
+import { getSession, setSession } from "../../state/session";
+import { LogoutButton } from "./LogoutButton";
+
+// Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
+vi.mock("../../api/client", () => ({ api: { POST: vi.fn() } }));
+
+const post = vi.mocked(api.POST);
+
+function renderLogout(queryClient: QueryClient) {
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={["/"]}>
+        <Routes>
+          <Route path="/login" element={<p>pantalla de acceso</p>} />
+          <Route path="/" element={<LogoutButton />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("LogoutButton", () => {
+  beforeEach(() => {
+    post.mockReset();
+    setSession({ status: "authenticated", accessToken: "t", expiresAt: Date.now() + 900_000 });
+  });
+
+  it("cierra la sesión, limpia la caché y vuelve a /login", async () => {
+    post.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(["me"], { display_name: "Usuaria de prueba" });
+    renderLogout(queryClient);
+
+    fireEvent.click(screen.getByRole("button", { name: strings.session.logout }));
+
+    expect(await screen.findByText("pantalla de acceso")).toHaveProperty(
+      "textContent",
+      "pantalla de acceso",
+    );
+    expect(post).toHaveBeenCalledWith("/auth/logout", { body: {} });
+    expect(getSession()).toEqual({ status: "anonymous" });
+    expect(queryClient.getQueryData(["me"])).toBeUndefined();
+  });
+
+  it("si el logout falla por red, conserva la sesión y deja reintentar", async () => {
+    post
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(["me"], { display_name: "Usuaria de prueba" });
+    renderLogout(queryClient);
+
+    fireEvent.click(screen.getByRole("button", { name: strings.session.logout }));
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.session.logoutError,
+    );
+    expect(screen.queryByText("pantalla de acceso")).toBeNull();
+    expect(getSession()).toMatchObject({ status: "authenticated" });
+    expect(queryClient.getQueryData(["me"])).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.session.logout }));
+
+    expect(await screen.findByText("pantalla de acceso")).toHaveProperty(
+      "textContent",
+      "pantalla de acceso",
+    );
+    expect(getSession()).toEqual({ status: "anonymous" });
+    expect(queryClient.getQueryData(["me"])).toBeUndefined();
+  });
+
+  it("si el servidor responde 5xx, muestra el aviso y no cierra la sesión", async () => {
+    post.mockResolvedValueOnce({
+      error: {
+        type: "https://kaizenc.jocasforge.com.ar/problems/internal",
+        title: "Internal Server Error",
+        status: 500,
+        code: "internal",
+      },
+      response: new Response(null, { status: 500 }),
+    });
+    renderLogout(new QueryClient());
+
+    fireEvent.click(screen.getByRole("button", { name: strings.session.logout }));
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.session.logoutError,
+    );
+    expect(screen.queryByText("pantalla de acceso")).toBeNull();
+    expect(getSession().status).toBe("authenticated");
+  });
+});

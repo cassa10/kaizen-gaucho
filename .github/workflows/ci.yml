@@ -1,0 +1,237 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A cancelled push run on main would make CD skip that merge, so only PR runs are cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# No paths-ignore: these are required checks, so they must report on every push and PR.
+jobs:
+  scripts:
+    name: scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version script test
+        run: bash scripts/next-version_test.sh
+      - name: Deploy script test
+        run: bash deploy/deploy_test.sh
+
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint workflows
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+
+  secrets:
+    name: secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Full history: a secret removed in a later commit is still leaked.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan for secrets
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo
+
+  links:
+    name: links
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check links
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: >-
+            --offline --no-progress './**/*.md'
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  backend:
+    name: backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      # Same role split as the VPS: migrations with kaizen_migrator, repositories with kaizen_app.
+      KAIZEN_TEST_MIGRATE_DATABASE_URL: postgres://kaizen_migrator:local-only-migrator@localhost:5432/kaizen?sslmode=disable
+      KAIZEN_TEST_DATABASE_URL: postgres://kaizen_app:local-only-app@localhost:5432/kaizen?sslmode=disable
+    services:
+      postgres:
+        image: postgres:19.0-alpine
+        env:
+          POSTGRES_DB: kaizen
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+      # Same script as the e2e job: the init SQL creates kaizen_migrator and kaizen_app on the service database.
+      - name: Create roles
+        run: docker run --rm --network host -e PGPASSWORD=postgres -v "$GITHUB_WORKSPACE/deploy/postgres/init:/init:ro" postgres:19.0-alpine psql -h localhost -U postgres -d kaizen -v ON_ERROR_STOP=1 -f /init/01-roles.sql
+      # govet runs inside golangci-lint (standard set).
+      - name: Lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: backend
+      # Runs every package: the integration tag adds the PostgreSQL adapter tests.
+      - name: Tests (unit and integration)
+        run: go test -tags integration ./...
+      - name: Coverage gate
+        run: sh scripts/check-coverage.sh
+      - name: Vulnerability check
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+  frontend:
+    name: frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install
+        run: npm ci
+      # Fails on diffs and on untracked files: the generated client is committed.
+      - name: Generated API client is up to date
+        run: |
+          npm run gen:api
+          test -z "$(git status --porcelain --untracked-files=all -- src/api/generated)"
+      - name: Lint
+        run: npm run lint
+      - name: Format
+        run: npm run format:check
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Test
+        run: npm run test
+      - name: Build
+        run: npm run build
+      - name: Dependency audit
+        run: npm audit --audit-level=high
+
+  e2e:
+    name: e2e
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KAIZEN_MIGRATE_DATABASE_URL: postgres://kaizen_migrator:local-only-migrator@localhost:5432/kaizen?sslmode=disable
+      KAIZEN_DATABASE_URL: postgres://kaizen_app:local-only-app@localhost:5432/kaizen?sslmode=disable
+    services:
+      postgres:
+        image: postgres:19.0-alpine
+        env:
+          POSTGRES_DB: kaizen
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build images
+        run: |
+          docker build --build-arg VERSION=ci -t kaizen-gaucho-api:ci backend
+          docker build -f deploy/web.Dockerfile -t kaizen-gaucho-web:ci .
+      # Host network: the containers reach the service PostgreSQL on localhost.
+      # Same role split as the VPS: the init SQL creates kaizen_migrator (owner) and kaizen_app (DML).
+      - name: Create roles
+        run: docker run --rm --network host -e PGPASSWORD=postgres -v "$PWD/deploy/postgres/init:/init:ro" postgres:19.0-alpine psql -h localhost -U postgres -d kaizen -v ON_ERROR_STOP=1 -f /init/01-roles.sql
+      - name: Migrate
+        run: docker run --rm --network host --entrypoint /app/kaizen -e KAIZEN_MIGRATE_DATABASE_URL="$KAIZEN_MIGRATE_DATABASE_URL" kaizen-gaucho-api:ci migrate up
+      # Operator step after the first migrate (see 01-roles.sql): the migrator's default privileges let the app write goose_db_version.
+      - name: Revoke app writes on goose_db_version
+        run: docker run --rm --network host -e DSN="$KAIZEN_MIGRATE_DATABASE_URL" postgres:19.0-alpine sh -c 'psql "$DSN" -v ON_ERROR_STOP=1 -c "REVOKE INSERT, UPDATE, DELETE ON goose_db_version FROM kaizen_app;"'
+      # Fresh secrets on every run, masked in logs, exported to the later steps. Never hardcoded (ADR-0004 §4-5, §16).
+      - name: Generate E2E secrets
+        run: |
+          jwt_key=$(openssl rand -base64 32)
+          hmac_key=$(openssl rand -base64 32)
+          e2e_password=$(openssl rand -base64 24)
+          echo "::add-mask::$jwt_key"
+          echo "::add-mask::$hmac_key"
+          echo "::add-mask::$e2e_password"
+          {
+            echo "KAIZEN_JWT_SIGNING_KEY=$jwt_key"
+            echo "KAIZEN_TOKEN_HMAC_KEY=$hmac_key"
+            echo "E2E_EMAIL=e2e@kaizen.test"
+            echo "E2E_PASSWORD=$e2e_password"
+          } >> "$GITHUB_ENV"
+      # The first admin comes from the CLI in the api image. The password goes through stdin, never through args (ADR-0004 §16).
+      - name: Create E2E admin
+        run: printf '%s\n' "$E2E_PASSWORD" | docker run --rm -i --network host --entrypoint /app/kaizen -e KAIZEN_DATABASE_URL="$KAIZEN_DATABASE_URL" kaizen-gaucho-api:ci admin create --email "$E2E_EMAIL" --display-name "E2E"
+      # Caddy reaches the api through the host gateway, as on the VPS it reaches it through compose DNS.
+      - name: Start api and web
+        run: |
+          docker run -d --name api --network host -e KAIZEN_ENV=local -e KAIZEN_HTTP_ADDR=:8080 -e KAIZEN_DATABASE_URL="$KAIZEN_DATABASE_URL" -e KAIZEN_JWT_SIGNING_KEY -e KAIZEN_TOKEN_HMAC_KEY kaizen-gaucho-api:ci
+          docker run -d --name web --add-host api:host-gateway -p 8081:8080 kaizen-gaucho-web:ci
+      - name: Wait for api and web
+        run: timeout 60 bash -c 'until curl -fsS http://localhost:8080/readyz && curl -fsS http://localhost:8081/ > /dev/null; do sleep 2; done'
+      - name: Probes are not public
+        run: test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8081/readyz)" = 404
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Playwright
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: E2E
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://localhost:8081
+        run: npm run e2e
+      - name: Show containers logs on failure
+        if: failure()
+        run: docker logs api; docker logs web

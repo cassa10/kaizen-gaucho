@@ -1,0 +1,72 @@
+.login {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  box-sizing: border-box;
+  min-height: 100dvh;
+  text-align: center;
+}
+
+.login-form {
+  display: grid;
+  gap: 1rem;
+  width: 100%;
+  max-width: 24rem;
+  text-align: start;
+}
+
+.login-field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.login-field label {
+  font-weight: 600;
+}
+
+.login-form input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+  font-size: 1rem;
+  color: var(--color-text);
+  background: #fff;
+  border: 1px solid var(--color-text);
+  border-radius: 0.5rem;
+}
+
+.login-form button {
+  min-height: 2.75rem;
+  font: inherit;
+  font-weight: 600;
+  color: #fff;
+  background: var(--color-green);
+  border: 0;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
+.login-form button:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+/* Sin rojo de alarma: el aviso usa el amarillo de marca y el texto. */
+.login-error {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  background: #fff;
+  border-inline-start: 4px solid var(--color-yellow);
+}
+
+.login-error:empty {
+  display: none;
+}
+
+.login-footer {
+  margin-top: auto;
+  font-size: 0.875rem;
+}

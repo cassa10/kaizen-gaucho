@@ -1,0 +1,12 @@
+changelog:
+  categories:
+    - title: Funcionalidades
+      labels: [enhancement]
+    - title: Correcciones
+      labels: [bug]
+    - title: Documentación
+      labels: [documentation]
+    - title: Dependencias
+      labels: [dependencies]
+    - title: Otros
+      labels: ["*"]
