@@ -26,6 +26,14 @@ docker compose -f deploy/compose.dev.yaml up -d    # api: http://127.0.0.1:8080 
 docker compose -f deploy/compose.dev.yaml down -v  # borra también los datos de dev
 ```
 
+En dev, el admin de prueba lo crea solo el servicio `seed` al levantar el stack (solo local). Su email y su contraseña salen de `deploy/.env`, que no se versiona:
+
+```bash
+cp deploy/.env.example deploy/.env   # después poné tu email y tu contraseña (de 12 a 128 caracteres)
+```
+
+Si falta alguna de las dos variables, el seed avisa y el resto del stack levanta igual. Si la base ya tiene un admin, el seed no crea otro (RN-20: solo puede haber un admin). Para cambiar el admin de dev hay que resetear con `docker compose -f deploy/compose.dev.yaml down -v`, que borra también los datos de dev. Con ese admin creado, el alta manual de abajo falla por RN-20; el alta manual es la que aplica a producción.
+
 Admin inicial, con el stack de dev levantado (contraseña por stdin, de 12 a 128 caracteres):
 
 ```bash
