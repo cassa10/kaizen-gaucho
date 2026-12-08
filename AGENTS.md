@@ -28,7 +28,7 @@ Reglas para humanos y agentes que tocan este repo. Mínimas a propósito.
 ## Git y PRs
 
 - Commits y títulos de PR en Conventional Commits (`feat`, `fix`, `chore`, `docs`, `ci`, `refactor`, `test`, `perf`, `build`, `revert`, `style`).
-- Rama única `main`. Los releases salen de ramas `release/`, `patch/` o `major/` (ADR-0008).
+- `main` es la única rama de larga vida. Todo cambio entra por PR desde una rama corta; no se pushea directo a `main`. Los releases salen de ramas `release/`, `patch/` o `major/` (ADR-0008).
 - No reescribir historia publicada.
 
 ## Idioma
