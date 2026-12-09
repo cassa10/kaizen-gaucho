@@ -52,13 +52,42 @@ func TestProjectDetailNotFoundIsProblem(t *testing.T) {
 }
 
 // El id sale de la ruta, el user_id del token, el destino y la confirmación llegan al caso de uso (RN-19, RN-31).
+// La confirmación llega también con un destino que no cierra: la regla de cierre la aplica el adaptador.
 func TestUpdateProjectPassesCommand(t *testing.T) {
 	t.Parallel()
-	fake := &fakeKanban{project: inbox.Project{ID: kanbanProjectID, Status: inbox.ProjectCompleted}}
+	tests := []struct {
+		name          string
+		body          string
+		wantTarget    inbox.ProjectStatus
+		wantCloseOpen bool
+	}{
+		{name: "cierre confirmado", body: `{"status":"completed","close_open_actions":true}`, wantTarget: inbox.ProjectCompleted, wantCloseOpen: true},
+		{name: "destino que no cierra con confirmación", body: `{"status":"active","close_open_actions":true}`, wantTarget: inbox.ProjectActive, wantCloseOpen: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeKanban{project: inbox.Project{ID: kanbanProjectID, Status: tt.wantTarget}}
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake)
+			rec := do(h, http.MethodPatch, "/api/v1/projects/"+kanbanProjectID, validJSON, tt.body, nil, map[string]string{"Authorization": bearerGood})
+			if rec.Code != http.StatusOK || fake.gotProjectID != kanbanProjectID || fake.gotUser != "user-1" || fake.gotTarget != tt.wantTarget || fake.gotCloseOpen != tt.wantCloseOpen {
+				t.Fatalf("status = %d, id = %q, user = %q, destino = %q, closeOpen = %v; want 200 con el pedido (%s)", rec.Code, fake.gotProjectID, fake.gotUser, fake.gotTarget, fake.gotCloseOpen, rec.Body.String())
+			}
+		})
+	}
+}
+
+// Un proyecto ajeno o inexistente responde 404 project-not-found también en PATCH (RN-19).
+func TestUpdateProjectNotFoundIsProblem(t *testing.T) {
+	t.Parallel()
+	fake := &fakeKanban{err: inbox.ErrProjectNotFound}
 	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake)
-	rec := do(h, http.MethodPatch, "/api/v1/projects/"+kanbanProjectID, validJSON, `{"status":"completed","close_open_actions":true}`, nil, map[string]string{"Authorization": bearerGood})
-	if rec.Code != http.StatusOK || fake.gotProjectID != kanbanProjectID || fake.gotUser != "user-1" || fake.gotTarget != inbox.ProjectCompleted || !fake.gotCloseOpen {
-		t.Fatalf("status = %d, id = %q, user = %q, destino = %q, closeOpen = %v; want 200 con el pedido (%s)", rec.Code, fake.gotProjectID, fake.gotUser, fake.gotTarget, fake.gotCloseOpen, rec.Body.String())
+	rec := do(h, http.MethodPatch, "/api/v1/projects/"+kanbanProjectID, validJSON, `{"status":"archived"}`, nil, map[string]string{"Authorization": bearerGood})
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 (%s)", rec.Code, rec.Body.String())
+	}
+	if got := problemCode(t, rec); got != "project-not-found" {
+		t.Fatalf("code = %q, want project-not-found", got)
 	}
 }
 
@@ -85,16 +114,26 @@ func TestUpdateProjectOpenActionsIsConflict(t *testing.T) {
 	}
 }
 
-// Un estado fuera de active, future, completed y archived es 422 y no llega al caso de uso.
+// Un estado fuera de active, future, completed y archived, vacío o ausente es 422 y no llega al caso de uso.
 func TestUpdateProjectInvalidStatusIs422(t *testing.T) {
 	t.Parallel()
-	fake := &fakeKanban{}
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake)
-	rec := do(h, http.MethodPatch, "/api/v1/projects/"+kanbanProjectID, validJSON, `{"status":"otro"}`, nil, map[string]string{"Authorization": bearerGood})
-	if rec.Code != http.StatusUnprocessableEntity || fake.calls != 0 {
-		t.Fatalf("status = %d, llamadas = %d; want 422 sin llamar al caso de uso (%s)", rec.Code, fake.calls, rec.Body.String())
+	tests := []struct{ name, body string }{
+		{name: "fuera del enum", body: `{"status":"otro"}`},
+		{name: "vacío", body: `{"status":""}`},
+		{name: "ausente", body: `{}`},
 	}
-	if got := problemCode(t, rec); got != "validation-error" {
-		t.Fatalf("code = %q, want validation-error", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeKanban{}
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake)
+			rec := do(h, http.MethodPatch, "/api/v1/projects/"+kanbanProjectID, validJSON, tt.body, nil, map[string]string{"Authorization": bearerGood})
+			if rec.Code != http.StatusUnprocessableEntity || fake.calls != 0 {
+				t.Fatalf("status = %d, llamadas = %d; want 422 sin llamar al caso de uso (%s)", rec.Code, fake.calls, rec.Body.String())
+			}
+			if got := problemCode(t, rec); got != "validation-error" {
+				t.Fatalf("code = %q, want validation-error", got)
+			}
+		})
 	}
 }

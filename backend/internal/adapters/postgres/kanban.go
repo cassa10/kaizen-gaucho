@@ -93,7 +93,7 @@ func (r KanbanRepository) FindProjectDetail(ctx context.Context, userID, project
 	return inbox.ProjectDetail{Project: p, Actions: actions}, nil
 }
 
-// UpdateProjectStatus cambia el estado en una transacción. El FOR UPDATE bloquea el proyecto: ninguna acción abierta aparece entre el conteo y el cierre (R8). kanban.CheckClosure decide con el conteo leído; si bloquea, el rollback deja todo como estaba (RN-31). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+// UpdateProjectStatus cambia el estado en una transacción. El FOR UPDATE bloquea el proyecto: ninguna acción abierta aparece entre el conteo y el cierre. kanban.CheckClosure decide con el conteo leído; si bloquea, el rollback deja todo como estaba (RN-31). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
 func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, at time.Time) (inbox.Project, error) {
 	cid, ok := canonicalID(projectID)
 	if !ok {

@@ -680,6 +680,41 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 		}
 	})
 
+	// RN-31: con un destino que no cierra, la confirmación se ignora y las acciones abiertas no cambian.
+	t.Run("active y future con confirmación: no cierran acciones", func(t *testing.T) {
+		for _, to := range []inbox.ProjectStatus{inbox.ProjectActive, inbox.ProjectFuture} {
+			proj := newProject(t, e, u.ID, work)
+			open := newAction(t, e, u.ID, "abierta", computer, work, proj)
+			got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, true, at)
+			if err != nil || got.Status != to || got.ActionsDone != 0 {
+				t.Fatalf("pasar a %s con confirmación: got %+v, %v; want estado nuevo y sin hechas", to, got, err)
+			}
+			requireNotDone(t, e, open)
+		}
+	})
+
+	// Cualquier par de estados distintos se puede pasar sin acciones abiertas (RN-30).
+	states := []inbox.ProjectStatus{inbox.ProjectActive, inbox.ProjectFuture, inbox.ProjectCompleted, inbox.ProjectArchived}
+	for _, from := range states {
+		for _, to := range states {
+			if from == to {
+				continue
+			}
+			t.Run("sin acciones: "+string(from)+" a "+string(to), func(t *testing.T) {
+				proj := newProject(t, e, u.ID, work)
+				if from != inbox.ProjectActive {
+					if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, from, false, at); err != nil {
+						t.Fatalf("preparar en %s: %v", from, err)
+					}
+				}
+				got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, false, at)
+				if err != nil || got.Status != to {
+					t.Fatalf("pasar a %s: got %+v, %v; want sin error", to, got, err)
+				}
+			})
+		}
+	}
+
 	t.Run("proyecto ajeno: no encontrado y no cambia nada", func(t *testing.T) {
 		proj := newProject(t, e, u.ID, work)
 		open := newAction(t, e, u.ID, "abierta", computer, work, proj)

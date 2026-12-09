@@ -161,7 +161,7 @@ func (f *fakeRepo) FindProjectDetail(_ context.Context, userID, id string) (inbo
 	return inbox.ProjectDetail{}, kanban.ErrNotFound
 }
 
-// UpdateProjectStatus guarda la llamada y cambia el estado del proyecto del usuario. La regla de cierre vive en la base: aquí se inyecta con fail. Lo ajeno o inexistente es kanban.ErrNotFound.
+// UpdateProjectStatus guarda la llamada y cambia el estado del proyecto del usuario. La regla de cierre vive en domain (CheckClosure) y la aplica el adaptador: aquí el error se inyecta con fail. Lo ajeno o inexistente es kanban.ErrNotFound.
 func (f *fakeRepo) UpdateProjectStatus(_ context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, at time.Time) (inbox.Project, error) {
 	if err := f.err("UpdateProjectStatus"); err != nil {
 		return inbox.Project{}, err
