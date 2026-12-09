@@ -1,0 +1,210 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// pgForeignKeyViolation es SQLSTATE 23503 (foreign_key_violation): una FK compuesta rechaza un recurso de otro usuario.
+const pgForeignKeyViolation = "23503"
+
+// KanbanRepository implementa outbound.KanbanRepository sobre las tablas del Kanban (migración 00004). Embebe InboxRepository: contextos, siembra y segmentos vienen de ahí.
+type KanbanRepository struct {
+	InboxRepository
+}
+
+var _ outbound.KanbanRepository = KanbanRepository{}
+
+func NewKanbanRepository(pool *pgxpool.Pool, ids outbound.IDGenerator) KanbanRepository {
+	return KanbanRepository{InboxRepository: NewInboxRepository(pool, ids)}
+}
+
+// OpenActions devuelve las acciones abiertas del usuario. Los filtros se combinan con AND; un campo nil no filtra. Orden: created_at, id.
+func (r KanbanRepository) OpenActions(ctx context.Context, userID string, f kanban.Filter) ([]inbox.NextAction, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id::text, user_id::text, title, context_id::text, segment_id::text FROM next_actions WHERE user_id = $1 AND NOT done AND ($2::uuid IS NULL OR segment_id = $2) AND ($3::uuid IS NULL OR project_id = $3) ORDER BY created_at, id`,
+		userID, f.SegmentID, f.ProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("listar acciones: %w", err)
+	}
+	actions, err := pgx.CollectRows(rows, scanNextAction)
+	if err != nil {
+		return nil, fmt.Errorf("leer acciones: %w", err)
+	}
+	return actions, nil
+}
+
+// CheckFilter devuelve kanban.ErrNotFound si el segmento o el proyecto del filtro no existen para ese usuario (RN-19). Un campo nil no se revisa.
+func (r KanbanRepository) CheckFilter(ctx context.Context, userID string, f kanban.Filter) error {
+	var ok bool
+	if err := r.pool.QueryRow(ctx,
+		`SELECT ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM segments WHERE id = $2 AND user_id = $1)) AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = $3 AND user_id = $1))`,
+		userID, f.SegmentID, f.ProjectID).Scan(&ok); err != nil {
+		return fmt.Errorf("revisar filtro: %w", err)
+	}
+	if !ok {
+		return kanban.ErrNotFound
+	}
+	return nil
+}
+
+// FindAction devuelve kanban.ErrNotFound si la acción no existe o es de otro usuario. El join con contexts exige el mismo usuario (RN-19).
+func (r KanbanRepository) FindAction(ctx context.Context, userID, id string) (kanban.ActionSnapshot, error) {
+	var s kanban.ActionSnapshot
+	err := r.pool.QueryRow(ctx,
+		`SELECT na.id::text, na.done, c.code FROM next_actions na JOIN contexts c ON c.id = na.context_id AND c.user_id = na.user_id WHERE na.id = $2 AND na.user_id = $1`,
+		userID, id).Scan(&s.ID, &s.Done, &s.ContextCode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return kanban.ActionSnapshot{}, kanban.ErrNotFound
+	}
+	if err != nil {
+		return kanban.ActionSnapshot{}, fmt.Errorf("buscar acción: %w", err)
+	}
+	return s, nil
+}
+
+// MoveAction cambia el contexto de la acción en una transacción. La acción queda bloqueada (FOR UPDATE): un BatchDone concurrente espera al commit y no la marca entre la lectura y el UPDATE.
+func (r KanbanRepository) MoveAction(ctx context.Context, userID, actionID, contextID string) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	var done bool
+	err = tx.QueryRow(ctx,
+		`SELECT done FROM next_actions WHERE id = $2 AND user_id = $1 FOR UPDATE`, userID, actionID).Scan(&done)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return kanban.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("bloquear acción: %w", err)
+	}
+	var contextExists bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM contexts WHERE id = $2 AND user_id = $1)`, userID, contextID).Scan(&contextExists); err != nil {
+		return fmt.Errorf("buscar contexto: %w", err)
+	}
+	if !contextExists {
+		return kanban.ErrNotFound
+	}
+	if done {
+		return kanban.ErrAlreadyDone
+	}
+	tag, err := tx.Exec(ctx,
+		`UPDATE next_actions SET context_id = $3, updated_at = now() WHERE user_id = $1 AND id = $2 AND done = false`,
+		userID, actionID, contextID)
+	if isForeignKeyViolation(err) {
+		return kanban.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("mover acción: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return kanban.ErrAlreadyDone
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("confirmar movimiento: %w", err)
+	}
+	return nil
+}
+
+// BatchDone bloquea las acciones del lote, corre kanban.CheckBatch y, si pasa, las marca hechas. Si no pasa, el rollback deja todo como estaba.
+func (r KanbanRepository) BatchDone(ctx context.Context, userID string, ids []string, doneAt time.Time) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	rows, err := tx.Query(ctx,
+		`SELECT na.id::text, na.done, c.code FROM next_actions na JOIN contexts c ON c.id = na.context_id AND c.user_id = na.user_id WHERE na.user_id = $1 AND na.id = ANY($2::uuid[]) ORDER BY na.id FOR UPDATE OF na`,
+		userID, ids)
+	if err != nil {
+		return fmt.Errorf("bloquear lote: %w", err)
+	}
+	found, err := pgx.CollectRows(rows, scanActionSnapshot)
+	if err != nil {
+		return fmt.Errorf("leer lote: %w", err)
+	}
+	if err := kanban.CheckBatch(ids, found); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE next_actions SET done = true, done_at = $3, updated_at = $3 WHERE user_id = $1 AND id = ANY($2::uuid[]) AND done = false`,
+		userID, ids, doneAt); err != nil {
+		return fmt.Errorf("marcar lote hecho: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("confirmar lote: %w", err)
+	}
+	return nil
+}
+
+// InsertContext guarda un contexto propio al final de la lista. inbox.Context no trae orden: sort_order = máximo del usuario + 1, calculado en el mismo INSERT.
+// shortcut: dos altas concurrentes del mismo usuario pueden repetir sort_order (el orden sigue siendo determinístico por id), subir a bloquear al usuario si el orden exacto importa.
+func (r KanbanRepository) InsertContext(ctx context.Context, userID string, c inbox.Context) error {
+	if _, err := r.pool.Exec(ctx,
+		`INSERT INTO contexts (id, user_id, code, name, sort_order, is_system) VALUES ($1, $2, $3, $4, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM contexts WHERE user_id = $2), false)`,
+		c.ID, userID, c.Code, c.Name); err != nil {
+		return fmt.Errorf("insertar contexto: %w", err)
+	}
+	return nil
+}
+
+// Filters lee el filtro guardado en user_settings. Sin fila, el filtro está vacío.
+func (r KanbanRepository) Filters(ctx context.Context, userID string) (kanban.Filter, error) {
+	var f kanban.Filter
+	err := r.pool.QueryRow(ctx,
+		`SELECT kanban_segment_id::text, kanban_project_id::text FROM user_settings WHERE user_id = $1`, userID).
+		Scan(&f.SegmentID, &f.ProjectID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return kanban.Filter{}, nil
+	}
+	if err != nil {
+		return kanban.Filter{}, fmt.Errorf("leer filtros: %w", err)
+	}
+	return f, nil
+}
+
+// SaveFilters hace upsert en user_settings por user_id. Solo user_id es NOT NULL sin default, así que el INSERT no necesita más columnas.
+// Un segmento o proyecto de otro usuario choca con la FK compuesta (23503): kanban.ErrNotFound (RN-19).
+func (r KanbanRepository) SaveFilters(ctx context.Context, userID string, f kanban.Filter) error {
+	_, err := r.pool.Exec(ctx,
+		`INSERT INTO user_settings (user_id, kanban_segment_id, kanban_project_id) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO UPDATE SET kanban_segment_id = EXCLUDED.kanban_segment_id, kanban_project_id = EXCLUDED.kanban_project_id, updated_at = now()`,
+		userID, f.SegmentID, f.ProjectID)
+	if isForeignKeyViolation(err) {
+		return kanban.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("guardar filtros: %w", err)
+	}
+	return nil
+}
+
+// isForeignKeyViolation indica que la base rechazó una FK (23503).
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation
+}
+
+func scanNextAction(row pgx.CollectableRow) (inbox.NextAction, error) {
+	var a inbox.NextAction
+	err := row.Scan(&a.ID, &a.UserID, &a.Title, &a.ContextID, &a.SegmentID)
+	return a, err
+}
+
+func scanActionSnapshot(row pgx.CollectableRow) (kanban.ActionSnapshot, error) {
+	var s kanban.ActionSnapshot
+	err := row.Scan(&s.ID, &s.Done, &s.ContextCode)
+	return s, err
+}

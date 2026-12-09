@@ -1,0 +1,313 @@
+package kanban
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+)
+
+func TestBoardGroupsOpenActionsByContext(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	groups, err := svc.Board(context.Background(), userA, kanban.Filter{})
+	if err != nil {
+		t.Fatalf("Board: %v", err)
+	}
+	// Una columna por contexto del usuario, en orden. act-2 está hecha y act-ajena es de otro usuario.
+	if len(groups) != 2 || groups[0].Context.ID != "ctx-rock" || groups[1].Context.ID != "ctx-compu" {
+		t.Fatalf("groups = %+v, want Roca y Compu en orden", groups)
+	}
+	if len(groups[0].Actions) != 0 {
+		t.Fatalf("Roca = %+v, want sin acciones abiertas", groups[0].Actions)
+	}
+	if len(groups[1].Actions) != 1 || groups[1].Actions[0].ID != "act-1" {
+		t.Fatalf("Compu = %+v, want solo act-1", groups[1].Actions)
+	}
+	if f.seeded != 1 {
+		t.Fatalf("seeded = %d, want 1", f.seeded)
+	}
+}
+
+func TestBoardPassesFilterToRepo(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	seg := "seg-trabajo"
+	if _, err := svc.Board(context.Background(), userA, kanban.Filter{SegmentID: &seg}); err != nil {
+		t.Fatalf("Board: %v", err)
+	}
+	if f.gotFilter.SegmentID == nil || *f.gotFilter.SegmentID != seg || f.gotFilter.ProjectID != nil {
+		t.Fatalf("filtro recibido = %+v, want solo segmento %q", f.gotFilter, seg)
+	}
+}
+
+func TestBoardErrors(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"EnsureDefaults", "ListContexts", "CheckFilter", "OpenActions"} {
+		t.Run(op, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			f.fail[op] = errBoom
+			svc, _ := newService(f)
+			if _, err := svc.Board(context.Background(), userA, kanban.Filter{}); !errors.Is(err, errBoom) {
+				t.Fatalf("err = %v, want errBoom", err)
+			}
+		})
+	}
+}
+
+// Un filtro que no es del usuario responde kanban.ErrNotFound (RN-19) antes de listar acciones.
+func TestBoardRejectsFilterBeforeListingActions(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["CheckFilter"] = kanban.ErrNotFound
+	svc, _ := newService(f)
+	seg := "seg-ajeno"
+	_, err := svc.Board(context.Background(), userA, kanban.Filter{SegmentID: &seg})
+	if !errors.Is(err, kanban.ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+	if f.checked.SegmentID == nil || *f.checked.SegmentID != seg {
+		t.Fatalf("CheckFilter recibió %+v, want segmento %q", f.checked, seg)
+	}
+	if f.opened != 0 {
+		t.Fatalf("OpenActions se llamó %d veces, want 0", f.opened)
+	}
+}
+
+// Los filtros se guardan por usuario: el ajeno no ve los de A (RN-19).
+func TestFiltersAreSavedPerUser(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	ctx := context.Background()
+	seg, proj := "seg-trabajo", "proj-1"
+	if err := svc.SaveFilters(ctx, userA, kanban.Filter{SegmentID: &seg, ProjectID: &proj}); err != nil {
+		t.Fatalf("SaveFilters: %v", err)
+	}
+	got, err := svc.Filters(ctx, userA)
+	if err != nil || got.SegmentID == nil || *got.SegmentID != seg || got.ProjectID == nil || *got.ProjectID != proj {
+		t.Fatalf("Filters = %+v, %v; want los guardados", got, err)
+	}
+	other, err := svc.Filters(ctx, userB)
+	if err != nil || other.SegmentID != nil || other.ProjectID != nil {
+		t.Fatalf("Filters de otro usuario = %+v, %v; want vacío", other, err)
+	}
+}
+
+func TestFiltersErrors(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["SaveFilters"] = errBoom
+	svc, _ := newService(f)
+	if err := svc.SaveFilters(context.Background(), userA, kanban.Filter{}); !errors.Is(err, errBoom) {
+		t.Fatalf("SaveFilters err = %v, want errBoom", err)
+	}
+	f = fixture()
+	f.fail["Filters"] = errBoom
+	svc, _ = newService(f)
+	if _, err := svc.Filters(context.Background(), userA); !errors.Is(err, errBoom) {
+		t.Fatalf("Filters err = %v, want errBoom", err)
+	}
+}
+
+func TestMoveActionMovesOpenActionToOwnContext(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	if err := svc.MoveAction(context.Background(), userA, "act-1", "ctx-rock"); err != nil {
+		t.Fatalf("MoveAction: %v", err)
+	}
+	if len(f.moves) != 1 || f.moves[0] != (move{userID: userA, actionID: "act-1", contextID: "ctx-rock"}) {
+		t.Fatalf("moves = %+v", f.moves)
+	}
+}
+
+// Acción o contexto inexistente o ajeno responde 404; la acción hecha responde 409. 404 gana: se verifican los dos recursos antes de mirar si está hecha.
+func TestMoveActionRejectsWithoutWriting(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		actionID string
+		ctxID    string
+		wantErr  error
+	}{
+		{name: "acción ajena responde no encontrado (RN-19)", actionID: "act-ajena", ctxID: "ctx-rock", wantErr: kanban.ErrNotFound},
+		{name: "acción inexistente", actionID: "nope", ctxID: "ctx-rock", wantErr: kanban.ErrNotFound},
+		{name: "contexto ajeno", actionID: "act-1", ctxID: "ctx-ajeno", wantErr: kanban.ErrNotFound},
+		{name: "contexto inexistente", actionID: "act-1", ctxID: "nope", wantErr: kanban.ErrNotFound},
+		{name: "acción hecha (409)", actionID: "act-2", ctxID: "ctx-compu", wantErr: kanban.ErrAlreadyDone},
+		{name: "hecha y contexto ajeno: 404", actionID: "act-2", ctxID: "ctx-ajeno", wantErr: kanban.ErrNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, _ := newService(f)
+			if err := svc.MoveAction(context.Background(), userA, tt.actionID, tt.ctxID); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.moves) != 0 {
+				t.Fatalf("movió aunque falló: %+v", f.moves)
+			}
+		})
+	}
+}
+
+func TestMoveActionErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		op      string
+		err     error
+		wantErr error
+	}{
+		{name: "buscar acción falla", op: "FindAction", err: errBoom, wantErr: errBoom},
+		{name: "buscar contexto falla", op: "FindContext", err: errBoom, wantErr: errBoom},
+		{name: "mover falla", op: "MoveAction", err: errBoom, wantErr: errBoom},
+		// Carrera: la acción se marca hecha entre la lectura y la escritura.
+		{name: "carrera: el repo informa hecha", op: "MoveAction", err: kanban.ErrAlreadyDone, wantErr: kanban.ErrAlreadyDone},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			f.fail[tt.op] = tt.err
+			svc, _ := newService(f)
+			if err := svc.MoveAction(context.Background(), userA, "act-1", "ctx-rock"); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func elevenIDs() []string {
+	ids := make([]string, 11)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("act-%d", i)
+	}
+	return ids
+}
+
+// Un lote inválido responde antes de tocar la base.
+func TestBatchDoneValidatesBeforeTouchingRepo(t *testing.T) {
+	t.Parallel()
+	for _, ids := range [][]string{nil, {"act-1"}, {"act-1", "act-1"}, elevenIDs()} {
+		f := fixture()
+		svc, _ := newService(f)
+		if err := svc.BatchDone(context.Background(), userA, ids); !errors.Is(err, kanban.ErrInvalidBatch) {
+			t.Fatalf("BatchDone(%v) err = %v, want ErrInvalidBatch", ids, err)
+		}
+		if len(f.batches) != 0 {
+			t.Fatalf("lote inválido tocó el repo: %+v", f.batches)
+		}
+	}
+}
+
+// El lote va al repo con el usuario y el instante del reloj (doneAt).
+func TestBatchDoneSendsIDsAndNow(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	if err := svc.BatchDone(context.Background(), userA, []string{"act-1", "act-2"}); err != nil {
+		t.Fatalf("BatchDone: %v", err)
+	}
+	if len(f.batches) != 1 {
+		t.Fatalf("batches = %+v, want una llamada", f.batches)
+	}
+	b := f.batches[0]
+	if b.userID != userA || strings.Join(b.ids, ",") != "act-1,act-2" || !b.doneAt.Equal(now) {
+		t.Fatalf("batch = %+v, want usuario A, act-1 y act-2 y now", b)
+	}
+}
+
+func TestBatchDoneReturnsRepoErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "no encontrado (404)", err: kanban.ErrNotFound},
+		{name: "no elegible (422)", err: kanban.ErrBatchNotEligible},
+		{name: "otro error", err: errBoom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			f.fail["BatchDone"] = tt.err
+			svc, _ := newService(f)
+			if err := svc.BatchDone(context.Background(), userA, []string{"act-1", "act-2"}); !errors.Is(err, tt.err) {
+				t.Fatalf("err = %v, want %v", err, tt.err)
+			}
+		})
+	}
+}
+
+// El contexto propio se guarda al final de la lista del usuario, con código custom_<id>. El de otro usuario no cambia.
+func TestCreateContextStoresCustomContextAtEnd(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	got, err := svc.CreateContext(context.Background(), userA, "  Casa de mamá  ")
+	if err != nil {
+		t.Fatalf("CreateContext: %v", err)
+	}
+	want := inbox.Context{ID: "new-1", Code: "custom_new-1", Name: "Casa de mamá"}
+	if got != want {
+		t.Fatalf("context = %+v, want %+v", got, want)
+	}
+	list := f.ctxByUser[userA]
+	if len(list) != 3 || list[2] != want {
+		t.Fatalf("contextos de A = %+v, want el nuevo al final", list)
+	}
+	if len(f.ctxByUser[userB]) != 1 {
+		t.Fatalf("contextos de B = %+v, want sin cambios", f.ctxByUser[userB])
+	}
+	if f.seeded != 1 {
+		t.Fatalf("seeded = %d, want 1", f.seeded)
+	}
+}
+
+func TestCreateContextValidatesNameBeforeTouchingRepo(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"", "   ", "Casa\x00", strings.Repeat("a", 61)} {
+		f := fixture()
+		svc, _ := newService(f)
+		if _, err := svc.CreateContext(context.Background(), userA, name); !errors.Is(err, kanban.ErrInvalidContextName) {
+			t.Fatalf("CreateContext(%q) err = %v, want ErrInvalidContextName", name, err)
+		}
+		if f.seeded != 0 || len(f.ctxByUser[userA]) != 2 {
+			t.Fatalf("nombre inválido tocó el repo: seeded=%d contextos=%d", f.seeded, len(f.ctxByUser[userA]))
+		}
+	}
+}
+
+func TestCreateContextErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		setup func(f *fakeRepo, ids *fakeIDs)
+	}{
+		{name: "sembrar falla", setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["EnsureDefaults"] = errBoom }},
+		{name: "generar id falla", setup: func(_ *fakeRepo, ids *fakeIDs) { ids.err = errBoom }},
+		{name: "guardar falla", setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["InsertContext"] = errBoom }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, ids := newService(f)
+			tt.setup(f, ids)
+			if _, err := svc.CreateContext(context.Background(), userA, "Casa"); !errors.Is(err, errBoom) {
+				t.Fatalf("err = %v, want errBoom", err)
+			}
+		})
+	}
+}

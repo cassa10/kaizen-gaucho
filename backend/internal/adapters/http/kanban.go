@@ -1,0 +1,228 @@
+package http
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+
+	"github.com/google/uuid"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+)
+
+// Los handlers del Kanban (E4) son métodos del inboxHandler: comparten el JWT, la caché y el mapeo de errores de fail.
+
+type kanbanBoardBody struct {
+	Groups []kanbanGroupBody `json:"groups"`
+}
+
+type kanbanGroupBody struct {
+	Context contextBody      `json:"context"`
+	Actions []nextActionBody `json:"actions"`
+}
+
+type nextActionBody struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	ContextID string `json:"context_id"`
+	SegmentID string `json:"segment_id"`
+}
+
+type kanbanFiltersBody struct {
+	SegmentID *string `json:"segment_id"`
+	ProjectID *string `json:"project_id"`
+}
+
+// kanbanFiltersRequest: los dos campos son obligatorios; RawMessage distingue ausente de null.
+type kanbanFiltersRequest struct {
+	SegmentID json.RawMessage `json:"segment_id"`
+	ProjectID json.RawMessage `json:"project_id"`
+}
+
+type moveActionRequest struct {
+	ContextID string `json:"context_id"`
+}
+
+type batchDoneRequest struct {
+	IDs []string `json:"ids"`
+}
+
+type batchDoneBody struct {
+	DoneIDs []string `json:"done_ids"`
+}
+
+type createContextRequest struct {
+	Name string `json:"name"`
+}
+
+func (h *inboxHandler) board(w http.ResponseWriter, r *http.Request) {
+	var errs []fieldError
+	var f kanban.Filter
+	q := r.URL.Query()
+	f.SegmentID, errs = optionalUUIDQuery(errs, q, "segment_id")
+	f.ProjectID, errs = optionalUUIDQuery(errs, q, "project_id")
+	if len(errs) > 0 {
+		writeValidation(w, r, errs)
+		return
+	}
+	groups, err := h.kanban.Board(r.Context(), userIDFrom(r.Context()), f)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	body := kanbanBoardBody{Groups: make([]kanbanGroupBody, 0, len(groups))}
+	for _, g := range groups {
+		actions := make([]nextActionBody, 0, len(g.Actions))
+		for _, a := range g.Actions {
+			actions = append(actions, nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID})
+		}
+		body.Groups = append(body.Groups, kanbanGroupBody{Context: toContextBody(g.Context), Actions: actions})
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+func (h *inboxHandler) filters(w http.ResponseWriter, r *http.Request) {
+	f, err := h.kanban.Filters(r.Context(), userIDFrom(r.Context()))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, kanbanFiltersBody{SegmentID: f.SegmentID, ProjectID: f.ProjectID})
+}
+
+func (h *inboxHandler) saveFilters(w http.ResponseWriter, r *http.Request) {
+	var body kanbanFiltersRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	var errs []fieldError
+	var f kanban.Filter
+	f.SegmentID, errs = nullableUUID(errs, "segment_id", body.SegmentID)
+	f.ProjectID, errs = nullableUUID(errs, "project_id", body.ProjectID)
+	if len(errs) > 0 {
+		writeValidation(w, r, errs)
+		return
+	}
+	if err := h.kanban.SaveFilters(r.Context(), userIDFrom(r.Context()), f); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, kanbanFiltersBody{SegmentID: f.SegmentID, ProjectID: f.ProjectID})
+}
+
+func (h *inboxHandler) moveAction(w http.ResponseWriter, r *http.Request) {
+	var body moveActionRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	var errs []fieldError
+	id, ok := canonicalUUID(r.PathValue("id"))
+	if !ok {
+		errs = append(errs, uuidFieldError("id"))
+	}
+	ctxID, ok := canonicalUUID(body.ContextID)
+	if !ok {
+		errs = append(errs, uuidFieldError("context_id"))
+	}
+	if len(errs) > 0 {
+		writeValidation(w, r, errs)
+		return
+	}
+	if err := h.kanban.MoveAction(r.Context(), userIDFrom(r.Context()), id, ctxID); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *inboxHandler) batchDone(w http.ResponseWriter, r *http.Request) {
+	var body batchDoneRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	ids := make([]string, 0, len(body.IDs))
+	for _, raw := range body.IDs {
+		id, ok := canonicalUUID(raw)
+		if !ok {
+			writeValidation(w, r, []fieldError{uuidFieldError("ids")})
+			return
+		}
+		ids = append(ids, id)
+	}
+	if err := h.kanban.BatchDone(r.Context(), userIDFrom(r.Context()), ids); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, batchDoneBody{DoneIDs: ids})
+}
+
+func (h *inboxHandler) createContext(w http.ResponseWriter, r *http.Request) {
+	var body createContextRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	c, err := h.kanban.CreateContext(r.Context(), userIDFrom(r.Context()), body.Name)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, toContextBody(c))
+}
+
+// optionalUUIDQuery: un filtro ausente no filtra; si viene, tiene que ser uuid.
+func optionalUUIDQuery(errs []fieldError, q url.Values, field string) (*string, []fieldError) {
+	if !q.Has(field) {
+		return nil, errs
+	}
+	id, ok := canonicalUUID(q.Get(field))
+	if !ok {
+		return nil, append(errs, uuidFieldError(field))
+	}
+	return &id, errs
+}
+
+// nullableUUID lee un campo obligatorio que va como uuid o null. Ausente o no uuid suma un error.
+func nullableUUID(errs []fieldError, field string, raw json.RawMessage) (*string, []fieldError) {
+	if string(raw) == "null" {
+		return nil, errs
+	}
+	var v string
+	if json.Unmarshal(raw, &v) == nil {
+		if id, ok := canonicalUUID(v); ok {
+			return &id, errs
+		}
+	}
+	return nil, append(errs, uuidFieldError(field))
+}
+
+func uuidFieldError(field string) fieldError {
+	return fieldError{Field: field, Message: "Tiene que ser un identificador válido."}
+}
+
+// canonicalUUID devuelve el uuid en minúsculas y con guiones. Se canoniza en el borde: uuid.Parse acepta formas (urn:uuid:, llaves, mayúsculas) que el servicio compara como string y Postgres puede rechazar.
+func canonicalUUID(s string) (string, bool) {
+	u, err := uuid.Parse(s)
+	if err != nil {
+		return "", false
+	}
+	return u.String(), true
+}
+
+func toContextBody(c inbox.Context) contextBody {
+	return contextBody{ID: c.ID, Code: c.Code, Name: c.Name, IsSystem: c.IsSystem}
+}
+
+// kanbanFieldError dice qué campo causó un error de validación del Kanban (422). Devuelve false si el error no es de validación.
+func kanbanFieldError(err error) (fieldError, bool) {
+	switch {
+	case errors.Is(err, kanban.ErrInvalidContextName):
+		return fieldError{Field: "name", Message: "Escribí entre 1 y 60 caracteres."}, true
+	case errors.Is(err, kanban.ErrInvalidBatch):
+		return fieldError{Field: "ids", Message: "Elegí de 2 a 10 acciones, sin repetir."}, true
+	case errors.Is(err, kanban.ErrBatchNotEligible):
+		return fieldError{Field: "ids", Message: "Solo podés marcar como hechas acciones pendientes del contexto Menos de 10 min."}, true
+	}
+	return fieldError{}, false
+}
