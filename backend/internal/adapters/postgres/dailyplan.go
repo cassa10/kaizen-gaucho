@@ -1,0 +1,193 @@
+package postgres
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// DailyPlanRepository implementa outbound.DailyPlanRepository sobre daily_plans y daily_plan_items (migración 00007). Embebe KanbanRepository: UserTimezone viene de ahí.
+type DailyPlanRepository struct {
+	KanbanRepository
+}
+
+var _ outbound.DailyPlanRepository = DailyPlanRepository{}
+
+func NewDailyPlanRepository(pool *pgxpool.Pool, ids outbound.IDGenerator) DailyPlanRepository {
+	return DailyPlanRepository{KanbanRepository: NewKanbanRepository(pool, ids)}
+}
+
+// planActionSelect es la proyección de las acciones del plan: lo que necesitan la vista y las reglas de elegibilidad (hecha, recordatorio, fecha). Sin JOIN: el plan no muestra el segmento. Filtra por usuario ($1) y por ids ($2).
+const planActionSelect = `SELECT na.id::text, na.title, na.done, na.is_reminder, to_char(na.action_date, 'YYYY-MM-DD') FROM next_actions na WHERE na.user_id = $1 AND na.id = ANY($2::uuid[])`
+
+// querier es lo que comparten el pool y una transacción para leer.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// GetPlan devuelve el plan del usuario para date. Sin plan guardado, el vacío de esa fecha (Plan{Date: date}).
+func (r DailyPlanRepository) GetPlan(ctx context.Context, userID, date string) (dailyplan.Plan, error) {
+	return readPlan(ctx, r.pool, userID, date)
+}
+
+// PlanActions devuelve las acciones del usuario entre ids, por el id tal como lo pidieron. Las ajenas, las inexistentes y las que no son uuid no aparecen (RN-19).
+func (r DailyPlanRepository) PlanActions(ctx context.Context, userID string, ids []string) (map[string]inbox.NextAction, error) {
+	asked := make(map[string]string, len(ids)) // id canónico -> id como lo pidieron
+	canonical := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if c, ok := canonicalID(id); ok {
+			asked[c] = id
+			canonical = append(canonical, c)
+		}
+	}
+	found := make(map[string]inbox.NextAction, len(canonical))
+	if len(canonical) == 0 {
+		return found, nil
+	}
+	rows, err := r.pool.Query(ctx, planActionSelect, userID, canonical)
+	if err != nil {
+		return nil, fmt.Errorf("listar acciones del plan: %w", err)
+	}
+	actions, err := pgx.CollectRows(rows, scanPlanAction)
+	if err != nil {
+		return nil, fmt.Errorf("leer acciones del plan: %w", err)
+	}
+	for _, a := range actions {
+		found[asked[a.ID]] = a
+	}
+	return found, nil
+}
+
+// SavePlan crea o reemplaza el plan de p.Date en una transacción: upsert del plan (conserva el id que ya tenía; p.ID se usa solo al crear) y reemplazo de sus ítems.
+// Las acciones se revalidan adentro, con FOR UPDATE: una acción que se hace o se borra a la vez espera al commit, así que no hay ventana entre revisar y guardar. Una ajena o inexistente es kanban.ErrNotFound (RN-19); una hecha o recordatorio que no estaba ya en el plan guardado, dailyplan.ErrActionNotPlannable.
+func (r DailyPlanRepository) SavePlan(ctx context.Context, userID string, p dailyplan.Plan) error {
+	p, ok := canonicalActions(p)
+	if !ok {
+		return kanban.ErrNotFound
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	// El upsert bloquea la fila del plan: dos guardados de la misma fecha se turnan y el segundo lee los ítems del primero.
+	var planID string
+	err = tx.QueryRow(ctx,
+		`INSERT INTO daily_plans (id, user_id, plan_date, calendar, free_time, inbox, waiting, weekly_priorities, next_actions) VALUES ($2, $1, $3::date, $4, $5, $6, $7, $8, $9) ON CONFLICT (user_id, plan_date) DO UPDATE SET calendar = EXCLUDED.calendar, free_time = EXCLUDED.free_time, inbox = EXCLUDED.inbox, waiting = EXCLUDED.waiting, weekly_priorities = EXCLUDED.weekly_priorities, next_actions = EXCLUDED.next_actions, updated_at = now() RETURNING id::text`,
+		userID, p.ID, p.Date, p.Ritual.Calendar, p.Ritual.FreeTime, p.Ritual.Inbox, p.Ritual.Waiting, p.Ritual.WeeklyPriorities, p.Ritual.NextActions).Scan(&planID)
+	if isForeignKeyViolation(err) {
+		return kanban.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("guardar plan: %w", err)
+	}
+
+	saved, err := readPlan(ctx, tx, userID, p.Date)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, planActionSelect+` ORDER BY na.id FOR UPDATE`, userID, p.ActionIDs())
+	if err != nil {
+		return fmt.Errorf("bloquear acciones del plan: %w", err)
+	}
+	locked, err := pgx.CollectRows(rows, scanPlanAction)
+	if err != nil {
+		return fmt.Errorf("leer acciones del plan: %w", err)
+	}
+	found := make(map[string]inbox.NextAction, len(locked))
+	for _, a := range locked {
+		found[a.ID] = a
+	}
+	if err := p.CheckPlannable(saved, found); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(ctx, `DELETE FROM daily_plan_items WHERE plan_id = $2 AND user_id = $1`, userID, planID); err != nil {
+		return fmt.Errorf("quitar acciones del plan: %w", err)
+	}
+	for position, id := range p.ActionIDs() {
+		role := "secondary"
+		if p.RockID != nil && position == 0 {
+			role = "rock"
+		}
+		_, err := tx.Exec(ctx,
+			`INSERT INTO daily_plan_items (plan_id, user_id, action_id, role, position) VALUES ($2, $1, $3, $4, $5)`,
+			userID, planID, id, role, position)
+		if isForeignKeyViolation(err) {
+			return kanban.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("guardar acción del plan: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("confirmar plan: %w", err)
+	}
+	return nil
+}
+
+// readPlan lee el plan y sus acciones en una sola consulta, así que ve un único estado de la base. Sin plan, devuelve Plan{Date: date}. Las acciones salen por position: la Roca primero.
+func readPlan(ctx context.Context, q querier, userID, date string) (dailyplan.Plan, error) {
+	rows, err := q.Query(ctx,
+		`SELECT p.id::text, p.calendar, p.free_time, p.inbox, p.waiting, p.weekly_priorities, p.next_actions, i.action_id::text, i.role FROM daily_plans p LEFT JOIN daily_plan_items i ON i.plan_id = p.id AND i.user_id = p.user_id WHERE p.user_id = $1 AND p.plan_date = $2::date ORDER BY i.position`,
+		userID, date)
+	if err != nil {
+		return dailyplan.Plan{}, fmt.Errorf("leer plan: %w", err)
+	}
+	plan := dailyplan.Plan{Date: date}
+	var (
+		ritual         dailyplan.Ritual
+		actionID, role *string // NULL si el plan no tiene acciones
+	)
+	scans := []any{&plan.ID, &ritual.Calendar, &ritual.FreeTime, &ritual.Inbox, &ritual.Waiting, &ritual.WeeklyPriorities, &ritual.NextActions, &actionID, &role}
+	if _, err := pgx.ForEachRow(rows, scans, func() error {
+		plan.Ritual = ritual
+		switch {
+		case actionID == nil:
+		case *role == "rock":
+			rock := *actionID
+			plan.RockID = &rock
+		default:
+			plan.SecondaryIDs = append(plan.SecondaryIDs, *actionID)
+		}
+		return nil
+	}); err != nil {
+		return dailyplan.Plan{}, fmt.Errorf("leer plan: %w", err)
+	}
+	return plan, nil
+}
+
+// canonicalActions devuelve el plan con los ids de sus acciones en forma canónica. ok es false si alguno no es uuid: no puede existir (RN-19).
+func canonicalActions(p dailyplan.Plan) (dailyplan.Plan, bool) {
+	if p.RockID != nil {
+		id, ok := canonicalID(*p.RockID)
+		if !ok {
+			return p, false
+		}
+		p.RockID = &id
+	}
+	secondary := make([]string, len(p.SecondaryIDs))
+	for i, s := range p.SecondaryIDs {
+		id, ok := canonicalID(s)
+		if !ok {
+			return p, false
+		}
+		secondary[i] = id
+	}
+	p.SecondaryIDs = secondary
+	return p, true
+}
+
+// scanPlanAction lee las columnas de planActionSelect.
+func scanPlanAction(row pgx.CollectableRow) (inbox.NextAction, error) {
+	var a inbox.NextAction
+	err := row.Scan(&a.ID, &a.Title, &a.Done, &a.IsReminder, &a.ActionDate)
+	return a, err
+}
