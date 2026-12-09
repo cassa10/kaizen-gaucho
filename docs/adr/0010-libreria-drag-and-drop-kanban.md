@@ -1,4 +1,4 @@
-# ADR-0010: Librería de drag and drop del Kanban (Propuesto, 2026-12-08)
+# ADR-0010: Librería de drag and drop del Kanban (Aceptado, 2026-12-08)
 
 ## Contexto
 
