@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 
 // Credenciales solo por variables de entorno: nunca en el repo.
 const email = process.env.E2E_EMAIL ?? "";
@@ -46,6 +46,13 @@ function row(page: Page, title: string) {
 
 function decisionOf(page: Page) {
   return page.getByRole("region", { name: "¿Qué hacemos con esto?" });
+}
+
+// El segmento es obligatorio con próxima acción, proyecto y recordatorio. La opción 0 es el placeholder.
+async function pickSegment(decision: Locator) {
+  const segment = decision.getByRole("combobox", { name: "Segmento" });
+  await expect(segment.locator("option").nth(1)).toBeAttached();
+  await segment.selectOption({ index: 1 });
 }
 
 async function capture(page: Page, title: string) {
@@ -107,6 +114,7 @@ test.describe("inbox", () => {
     // La primera opción real es la 1: la 0 es el placeholder. Espera a que los contextos carguen.
     await expect(context.locator("option").nth(1)).toBeAttached();
     await context.selectOption({ index: 1 });
+    await pickSegment(decision);
     await decision.getByRole("button", { name: "Guardar" }).click();
     await expect(row(second)).toHaveCount(0);
 
@@ -123,6 +131,7 @@ test.describe("inbox", () => {
 
     await decision.getByRole("button", { name: "Recordatorio" }).click();
     await decision.getByRole("combobox", { name: "Contexto" }).selectOption({ label: "Compu" });
+    await pickSegment(decision);
     await decision.getByLabel("Fecha").fill(date);
     await decision.getByLabel("Hora").fill("10:30");
     await expect(decision).toContainText(`Hora de ${zone}`);
@@ -155,6 +164,7 @@ test.describe("inbox", () => {
       await row(page, title).click();
       await decision.getByRole("button", { name: "Crear proyecto" }).click();
       await decision.getByRole("radio", { name: label }).check();
+      await pickSegment(decision);
       await decision.getByRole("button", { name: "Guardar" }).click();
       await expect(row(page, title)).toHaveCount(0);
     }
