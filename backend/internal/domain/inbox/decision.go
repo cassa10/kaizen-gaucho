@@ -115,6 +115,7 @@ type NextAction struct {
 	Done        bool
 	IsReminder  bool
 	ReminderAt  *time.Time
+	ActionDate  *string // AAAA-MM-DD: la fecha "para hoy". Nil sin fecha. La escribe el Kanban, no el procesamiento.
 }
 
 // NextAction arma la Acción Siguiente con el título del ítem, el contexto y el segmento. Solo vale si CreatesNextAction.

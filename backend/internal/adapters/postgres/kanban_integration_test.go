@@ -1039,3 +1039,168 @@ func TestKanbanCompleteNextAction(t *testing.T) {
 		requireNotDone(t, e, foreign)
 	})
 }
+
+// readActionDate lee action_date como texto. Nil si la acción no tiene fecha.
+func readActionDate(t *testing.T, e *testEnv, actionID string) *string {
+	t.Helper()
+	var d *string
+	if err := e.pool.QueryRow(context.Background(), `SELECT action_date::text FROM next_actions WHERE id = $1`, actionID).Scan(&d); err != nil {
+		t.Fatalf("leer fecha: %v", err)
+	}
+	return d
+}
+
+// setActionDate fija action_date directo en SQL, para armar el caso sin pasar por el repo que se prueba.
+func setActionDate(t *testing.T, e *testEnv, actionID, date string) {
+	t.Helper()
+	if _, err := e.pool.Exec(context.Background(), `UPDATE next_actions SET action_date = $2::date WHERE id = $1`, actionID, date); err != nil {
+		t.Fatalf("fijar fecha: %v", err)
+	}
+}
+
+// setReminder vuelve recordatorio la acción, directo en SQL. next_actions_reminder_coherence exige reminder_at.
+func setReminder(t *testing.T, e *testEnv, actionID string) {
+	t.Helper()
+	if _, err := e.pool.Exec(context.Background(), `UPDATE next_actions SET is_reminder = true, reminder_at = now() WHERE id = $1`, actionID); err != nil {
+		t.Fatalf("marcar recordatorio: %v", err)
+	}
+}
+
+// SetActionDate fija o quita la fecha "para hoy" de una acción propia. Lo ajeno o inexistente es ErrNotFound, la hecha ErrAlreadyDone y un recordatorio con fecha ErrReminderNotTodayable; ninguno escribe. Quitar la fecha de un recordatorio sí se permite.
+func TestKanbanSetActionDate(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	today := "2026-12-08"
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	_, otherSegs := seededKanban(t, e, other.ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	otherComputer := e.contextID(t, repo, other.ID, "computer")
+
+	t.Run("ajena o inexistente: ErrNotFound y no escribe", func(t *testing.T) {
+		ajena := newAction(t, e, other.ID, "Ajena", otherComputer, otherSegs[0].ID, nil)
+		for _, id := range []string{ajena, e.newID()} {
+			if err := repo.SetActionDate(ctx, u.ID, id, &today); !errors.Is(err, kanban.ErrNotFound) {
+				t.Fatalf("id %s: err = %v, want ErrNotFound", id, err)
+			}
+		}
+		if d := readActionDate(t, e, ajena); d != nil {
+			t.Fatalf("fecha de la ajena = %s, want sin fecha", *d)
+		}
+	})
+	t.Run("hecha: ErrAlreadyDone y no escribe", func(t *testing.T) {
+		a := newAction(t, e, u.ID, "Hecha", computer, segs[0].ID, nil)
+		setDone(t, e, a)
+		if err := repo.SetActionDate(ctx, u.ID, a, &today); !errors.Is(err, kanban.ErrAlreadyDone) {
+			t.Fatalf("err = %v, want ErrAlreadyDone", err)
+		}
+		if d := readActionDate(t, e, a); d != nil {
+			t.Fatalf("fecha = %s, want sin fecha", *d)
+		}
+	})
+	t.Run("recordatorio: con fecha es ErrReminderNotTodayable; quitar la fecha sí", func(t *testing.T) {
+		r := newAction(t, e, u.ID, "Recordatorio", computer, segs[0].ID, nil)
+		setReminder(t, e, r)
+		if err := repo.SetActionDate(ctx, u.ID, r, &today); !errors.Is(err, kanban.ErrReminderNotTodayable) {
+			t.Fatalf("err = %v, want ErrReminderNotTodayable", err)
+		}
+		if d := readActionDate(t, e, r); d != nil {
+			t.Fatalf("fecha = %s, want sin fecha", *d)
+		}
+		if err := repo.SetActionDate(ctx, u.ID, r, nil); err != nil {
+			t.Fatalf("quitar la fecha de un recordatorio: %v", err)
+		}
+	})
+	t.Run("marcar para hoy y quitar", func(t *testing.T) {
+		a := newAction(t, e, u.ID, "Para hoy", computer, segs[0].ID, nil)
+		if err := repo.SetActionDate(ctx, u.ID, a, &today); err != nil {
+			t.Fatalf("marcar para hoy: %v", err)
+		}
+		if d := readActionDate(t, e, a); d == nil || *d != today {
+			t.Fatalf("fecha = %v, want %s", d, today)
+		}
+		if err := repo.SetActionDate(ctx, u.ID, a, nil); err != nil {
+			t.Fatalf("quitar de hoy: %v", err)
+		}
+		if d := readActionDate(t, e, a); d != nil {
+			t.Fatalf("fecha = %s, want sin fecha", *d)
+		}
+	})
+}
+
+// Para hoy trae las abiertas, propias y no recordatorios con fecha hasta hoy, en orden de fecha. La vencida sale overdue. El día lo fija la zona del usuario: a las 02:00 UTC del 9 es el 8 en Buenos Aires y el 9 en Kiritimati (UTC+14).
+func TestKanbanToday(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	_, otherSegs := seededKanban(t, e, other.ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	otherComputer := e.contextID(t, repo, other.ID, "computer")
+	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: at})
+
+	// Se crea hoy antes que la vencida: el orden lo da action_date, no created_at.
+	hoy := newAction(t, e, u.ID, "De hoy", computer, segs[0].ID, nil)
+	setActionDate(t, e, hoy, "2026-12-08")
+	vencida := newAction(t, e, u.ID, "Vencida", computer, segs[0].ID, nil)
+	setActionDate(t, e, vencida, "2026-12-05")
+	futura := newAction(t, e, u.ID, "Futura", computer, segs[0].ID, nil)
+	setActionDate(t, e, futura, "2026-12-09")
+	recordatorio := newAction(t, e, u.ID, "Recordatorio", computer, segs[0].ID, nil)
+	setReminder(t, e, recordatorio)
+	setActionDate(t, e, recordatorio, "2026-12-05")
+	hecha := newAction(t, e, u.ID, "Hecha", computer, segs[0].ID, nil)
+	setActionDate(t, e, hecha, "2026-12-05")
+	setDone(t, e, hecha)
+	ajena := newAction(t, e, other.ID, "Ajena", otherComputer, otherSegs[0].ID, nil)
+	setActionDate(t, e, ajena, "2026-12-05")
+	newAction(t, e, u.ID, "Sin fecha", computer, segs[0].ID, nil)
+
+	type entry struct{ id, due string }
+	list := func(t *testing.T, view kanban.TodayView) []entry {
+		t.Helper()
+		var out []entry
+		for _, a := range view.Actions {
+			out = append(out, entry{id: a.ID, due: a.DueStatus})
+		}
+		return out
+	}
+
+	t.Run("en Buenos Aires: hoy y la vencida, la vencida primero", func(t *testing.T) {
+		view, err := svc.Today(ctx, u.ID)
+		if err != nil {
+			t.Fatalf("Today: %v", err)
+		}
+		if view.Date != "2026-12-08" {
+			t.Fatalf("fecha = %q, want 2026-12-08", view.Date)
+		}
+		want := []entry{{id: vencida, due: kanban.DueOverdue}, {id: hoy, due: kanban.DueNone}}
+		if got := list(t, view); !slices.Equal(got, want) {
+			t.Fatalf("acciones = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("en Kiritimati el día cambia y la de mañana entra", func(t *testing.T) {
+		if _, err := e.pool.Exec(ctx, `UPDATE users SET timezone = 'Pacific/Kiritimati' WHERE id = $1`, u.ID); err != nil {
+			t.Fatalf("cambiar zona: %v", err)
+		}
+		view, err := svc.Today(ctx, u.ID)
+		if err != nil {
+			t.Fatalf("Today: %v", err)
+		}
+		if view.Date != "2026-12-09" {
+			t.Fatalf("fecha = %q, want 2026-12-09", view.Date)
+		}
+		want := []entry{{id: vencida, due: kanban.DueOverdue}, {id: hoy, due: kanban.DueOverdue}, {id: futura, due: kanban.DueNone}}
+		if got := list(t, view); !slices.Equal(got, want) {
+			t.Fatalf("acciones = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("usuario sin fila: ErrNotFound", func(t *testing.T) {
+		if _, err := svc.Today(ctx, e.newID()); !errors.Is(err, kanban.ErrNotFound) {
+			t.Fatalf("err = %v, want ErrNotFound", err)
+		}
+	})
+}

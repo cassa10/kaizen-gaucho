@@ -24,10 +24,12 @@ const (
 
 // fakeAction es una Acción Siguiente con su estado y el código de su contexto.
 type fakeAction struct {
-	na   inbox.NextAction
+	na   inbox.NextAction // na.ActionDate es la fecha "para hoy"; nil sin fecha
 	done bool
 	code string
 }
+
+func datePtr(s string) *string { return &s }
 
 type move struct{ userID, actionID, contextID string }
 
@@ -65,6 +67,8 @@ type fakeRepo struct {
 	statusSets []statusCall
 	inserted   []inbox.NextAction
 	completed  []completeCall
+	timezones  map[string]string
+	dateSets   []dateCall
 }
 
 // completeCall es lo que el servicio le pide al repo para marcar hecha una acción.
@@ -73,18 +77,26 @@ type completeCall struct {
 	at               time.Time
 }
 
+// dateCall es lo que el servicio le pide al repo para fijar o quitar la fecha "para hoy" de una acción.
+type dateCall struct {
+	userID, actionID string
+	date             *string
+}
+
 func newFakeRepo() *fakeRepo {
 	return &fakeRepo{
 		fail:       map[string]error{},
 		ctxByUser:  map[string][]inbox.Context{},
 		segsByUser: map[string][]inbox.Segment{},
 		filters:    map[string]kanban.Filter{},
+		timezones:  map[string]string{},
 	}
 }
 
-// fixture arma un usuario con dos contextos, tres acciones (una hecha) y dos proyectos (activo y futuro), y un usuario ajeno con su propio contexto, acción, segmento y proyecto. El usuario A no tiene segmentos: los siembra EnsureDefaults.
+// fixture arma un usuario con dos contextos, tres acciones (una hecha) y dos proyectos (activo y futuro), y un usuario ajeno con su propio contexto, acción, segmento y proyecto. El usuario A no tiene segmentos: los siembra EnsureDefaults. Su zona es Buenos Aires.
 func fixture() *fakeRepo {
 	f := newFakeRepo()
+	f.timezones[userA] = "America/Argentina/Buenos_Aires"
 	f.addContext(userA, inbox.Context{ID: "ctx-rock", Code: "rock", Name: "Roca", IsSystem: true})
 	f.addContext(userA, inbox.Context{ID: "ctx-compu", Code: "computer", Name: "Compu", IsSystem: true})
 	f.addContext(userB, inbox.Context{ID: "ctx-ajeno", Code: "computer", Name: "Compu", IsSystem: true})
@@ -293,6 +305,53 @@ func (f *fakeRepo) MoveAction(_ context.Context, userID, actionID, contextID str
 	}
 	f.moves = append(f.moves, move{userID: userID, actionID: actionID, contextID: contextID})
 	return nil
+}
+
+// UserTimezone devuelve la zona horaria del usuario. Lo ajeno o inexistente es kanban.ErrNotFound.
+func (f *fakeRepo) UserTimezone(_ context.Context, userID string) (string, error) {
+	if err := f.err("UserTimezone"); err != nil {
+		return "", err
+	}
+	tz, ok := f.timezones[userID]
+	if !ok {
+		return "", kanban.ErrNotFound
+	}
+	return tz, nil
+}
+
+// TodayActions devuelve las abiertas del usuario que no son recordatorios y tienen fecha hasta today. Ordenar es cosa de la base.
+func (f *fakeRepo) TodayActions(_ context.Context, userID, today string) ([]kanban.TodayAction, error) {
+	if err := f.err("TodayActions"); err != nil {
+		return nil, err
+	}
+	var out []kanban.TodayAction
+	for _, a := range f.actions {
+		if a.na.UserID == userID && !a.done && !a.na.IsReminder && a.na.ActionDate != nil && *a.na.ActionDate <= today {
+			out = append(out, kanban.TodayAction{NextAction: a.na})
+		}
+	}
+	return out, nil
+}
+
+// SetActionDate aplica el contrato del puerto: ajena o inexistente es kanban.ErrNotFound, hecha es kanban.ErrAlreadyDone y un recordatorio con fecha es kanban.ErrReminderNotTodayable (quitar la fecha siempre se permite). Guarda la llamada solo si escribe.
+func (f *fakeRepo) SetActionDate(_ context.Context, userID, actionID string, date *string) error {
+	if err := f.err("SetActionDate"); err != nil {
+		return err
+	}
+	for i, a := range f.actions {
+		if a.na.ID == actionID && a.na.UserID == userID {
+			switch {
+			case a.done:
+				return kanban.ErrAlreadyDone
+			case a.na.IsReminder && date != nil:
+				return kanban.ErrReminderNotTodayable
+			}
+			f.dateSets = append(f.dateSets, dateCall{userID: userID, actionID: actionID, date: date})
+			f.actions[i].na.ActionDate = date
+			return nil
+		}
+	}
+	return kanban.ErrNotFound
 }
 
 func (f *fakeRepo) BatchDone(_ context.Context, userID string, ids []string, doneAt time.Time) error {

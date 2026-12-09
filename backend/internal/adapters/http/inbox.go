@@ -39,7 +39,8 @@ func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc i
 	mux.Handle("PUT /api/v1/kanban/filters", secured(h.saveFilters))
 	mux.Handle("POST /api/v1/next-actions", secured(h.createNextAction))
 	mux.Handle("POST /api/v1/next-actions/{id}/done", secured(h.completeNextAction))
-	mux.Handle("PATCH /api/v1/next-actions/{id}", secured(h.moveAction))
+	mux.Handle("PATCH /api/v1/next-actions/{id}", secured(h.updateNextAction))
+	mux.Handle("GET /api/v1/today", secured(h.today))
 	mux.Handle("POST /api/v1/next-actions/batch-done", secured(h.batchDone))
 }
 
@@ -156,6 +157,10 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var open kanban.OpenActionsError
 	if errors.As(err, &open) {
 		writeOpenActionsProblem(w, r, open.Count)
+		return
+	}
+	if errors.Is(err, kanban.ErrReminderNotTodayable) {
+		writeReminderNotTodayable(w, r)
 		return
 	}
 	switch {
