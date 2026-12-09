@@ -4,6 +4,7 @@ import { InboxPage } from "../features/inbox/InboxPage";
 import { KanbanPage } from "../features/kanban/KanbanPage";
 import { ProjectDetailPage } from "../features/projects/ProjectDetailPage";
 import { ProjectsPage } from "../features/projects/ProjectsPage";
+import { TodayPage } from "../features/today/TodayPage";
 import { AppShell } from "./AppShell";
 import { NotFoundPage } from "./NotFoundPage";
 import { PublicOnly, RequireAuth } from "./guards";
@@ -17,6 +18,7 @@ export function AppRoutes() {
       <Route element={<RequireAuth />}>
         <Route element={<AppShell />}>
           <Route path="/" element={<InboxPage />} />
+          <Route path="/hoy" element={<TodayPage />} />
           <Route path="/kanban" element={<KanbanPage />} />
           <Route path="/proyectos" element={<ProjectsPage />} />
           <Route path="/proyectos/:id" element={<ProjectDetailPage />} />

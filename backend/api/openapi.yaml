@@ -499,6 +499,27 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /today:
+    get:
+      operationId: getToday
+      summary: "Para hoy del usuario: sus Acciones Siguientes abiertas, que no son recordatorios, con action_date hasta la fecha de hoy en su zona horaria (ADR-0011). Las de fecha anterior salen overdue."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Vista Para hoy. actions va en [] si no hay acciones.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TodayView"
+        "404":
+          description: "Usuario sin fila en la base: code not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /next-actions:
     post:
       operationId: createNextAction
@@ -569,8 +590,8 @@ paths:
           $ref: "#/components/responses/Problem"
   /next-actions/{id}:
     patch:
-      operationId: updateNextActionContext
-      summary: Mueve una Acción Siguiente a otro contexto del usuario. Exige Content-Type application/json.
+      operationId: updateNextAction
+      summary: Mueve una Acción Siguiente a otro contexto del usuario o la fija/quita de Para hoy. Exige Content-Type application/json.
       security:
         - bearerAuth: []
       parameters:
@@ -583,7 +604,7 @@ paths:
               $ref: "#/components/schemas/UpdateNextActionRequest"
       responses:
         "204":
-          description: Acción movida al contexto nuevo.
+          description: Acción actualizada.
         "404":
           description: "Acción o contexto inexistente o ajeno (RN-19)."
           content:
@@ -597,7 +618,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "422":
-          description: "context_id no es uuid."
+          description: "El id de la ruta o context_id no son uuid; o no viene exactamente uno de context_id y today (ninguno o los dos): code validation-error con errors[]. Un recordatorio con today true: code reminder-not-todayable, campo today en errors[]."
           content:
             application/problem+json:
               schema:
@@ -988,6 +1009,33 @@ components:
         done:
           type: boolean
           description: "Acción ya hecha. El tablero solo lista las abiertas."
+        action_date:
+          type: [string, "null"]
+          format: date
+          description: "Fecha para hoy, AAAA-MM-DD. Null: la acción no está en Para hoy."
+    TodayView:
+      type: object
+      required: [date, actions]
+      properties:
+        date:
+          type: string
+          format: date
+          description: "Fecha de hoy del usuario en su zona horaria (AAAA-MM-DD)."
+        actions:
+          type: array
+          description: "Acciones para hoy, por action_date, created_at e id. Sin acciones, []."
+          items:
+            $ref: "#/components/schemas/TodayAction"
+    TodayAction:
+      allOf:
+        - $ref: "#/components/schemas/NextAction"
+        - type: object
+          required: [due_status]
+          properties:
+            due_status:
+              type: string
+              enum: [none, overdue]
+              description: "overdue: action_date es anterior a hoy. none: es hoy."
     KanbanBoard:
       type: object
       required: [groups]
@@ -1037,11 +1085,15 @@ components:
           description: "Proyecto de la acción; la acción hereda su segmento. Uno ajeno o inexistente responde 404 (RN-19)."
     UpdateNextActionRequest:
       type: object
-      required: [context_id]
+      description: "Hay que mandar exactamente uno de context_id y today. Ninguno o los dos responden 422."
       properties:
         context_id:
           type: string
           format: uuid
+          description: "Contexto nuevo de la acción. Uno ajeno o inexistente responde 404 (RN-19)."
+        today:
+          type: boolean
+          description: "true: la acción va a Para hoy con la fecha de hoy del usuario. false: la quita. Un recordatorio no va a hoy: 422 (reminder-not-todayable)."
     BatchDoneRequest:
       type: object
       required: [ids]

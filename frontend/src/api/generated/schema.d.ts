@@ -230,6 +230,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Para hoy del usuario: sus Acciones Siguientes abiertas, que no son recordatorios, con action_date hasta la fecha de hoy en su zona horaria (ADR-0011). Las de fecha anterior salen overdue. */
+        get: operations["getToday"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/next-actions": {
         parameters: {
             query?: never;
@@ -277,8 +294,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Mueve una Acción Siguiente a otro contexto del usuario. Exige Content-Type application/json. */
-        patch: operations["updateNextActionContext"];
+        /** Mueve una Acción Siguiente a otro contexto del usuario o la fija/quita de Para hoy. Exige Content-Type application/json. */
+        patch: operations["updateNextAction"];
         trace?: never;
     };
     "/next-actions/{id}/done": {
@@ -493,6 +510,27 @@ export interface components {
             segment_name?: string;
             /** @description Acción ya hecha. El tablero solo lista las abiertas. */
             done: boolean;
+            /**
+             * Format: date
+             * @description Fecha para hoy, AAAA-MM-DD. Null: la acción no está en Para hoy.
+             */
+            action_date?: string | null;
+        };
+        TodayView: {
+            /**
+             * Format: date
+             * @description Fecha de hoy del usuario en su zona horaria (AAAA-MM-DD).
+             */
+            date: string;
+            /** @description Acciones para hoy, por action_date, created_at e id. Sin acciones, []. */
+            actions: components["schemas"]["TodayAction"][];
+        };
+        TodayAction: components["schemas"]["NextAction"] & {
+            /**
+             * @description overdue: action_date es anterior a hoy. none: es hoy.
+             * @enum {string}
+             */
+            due_status: "none" | "overdue";
         };
         KanbanBoard: {
             /** @description Un grupo por contexto del usuario, incluidos los vacíos, en el orden de los contextos. */
@@ -528,9 +566,15 @@ export interface components {
              */
             project_id: string;
         };
+        /** @description Hay que mandar exactamente uno de context_id y today. Ninguno o los dos responden 422. */
         UpdateNextActionRequest: {
-            /** Format: uuid */
-            context_id: string;
+            /**
+             * Format: uuid
+             * @description Contexto nuevo de la acción. Uno ajeno o inexistente responde 404 (RN-19).
+             */
+            context_id?: string;
+            /** @description true: la acción va a Para hoy con la fecha de hoy del usuario. false: la quita. Un recordatorio no va a hoy: 422 (reminder-not-todayable). */
+            today?: boolean;
         };
         BatchDoneRequest: {
             ids: string[];
@@ -1184,6 +1228,36 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    getToday: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Vista Para hoy. actions va en [] si no hay acciones. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodayView"];
+                };
+            };
+            /** @description Usuario sin fila en la base: code not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     createNextAction: {
         parameters: {
             query?: never;
@@ -1271,7 +1345,7 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
-    updateNextActionContext: {
+    updateNextAction: {
         parameters: {
             query?: never;
             header?: never;
@@ -1287,7 +1361,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Acción movida al contexto nuevo. */
+            /** @description Acción actualizada. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -1312,7 +1386,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description context_id no es uuid. */
+            /** @description El id de la ruta o context_id no son uuid; o no viene exactamente uno de context_id y today (ninguno o los dos): code validation-error con errors[]. Un recordatorio con today true: code reminder-not-todayable, campo today en errors[]. */
             422: {
                 headers: {
                     [name: string]: unknown;

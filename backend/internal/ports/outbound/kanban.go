@@ -31,6 +31,12 @@ type KanbanRepository interface {
 	FindAction(ctx context.Context, userID, id string) (kanban.ActionSnapshot, error)
 	// MoveAction cambia el contexto de la acción. Devuelve kanban.ErrAlreadyDone si la acción ya estaba hecha al escribir.
 	MoveAction(ctx context.Context, userID, actionID, contextID string) error
+	// UserTimezone devuelve la zona horaria IANA del usuario (users.timezone). Lo ajeno o inexistente responde kanban.ErrNotFound.
+	UserTimezone(ctx context.Context, userID string) (string, error)
+	// TodayActions devuelve las Acciones Siguientes abiertas del usuario que no son recordatorios y tienen action_date <= today, en orden de action_date, created_at e id.
+	TodayActions(ctx context.Context, userID, today string) ([]kanban.TodayAction, error)
+	// SetActionDate fija la fecha "para hoy" (action_date) de la acción del usuario, o la quita si date es nil. Devuelve kanban.ErrNotFound si no existe o es de otro usuario, kanban.ErrAlreadyDone si ya está hecha y kanban.ErrReminderNotTodayable si es un recordatorio.
+	SetActionDate(ctx context.Context, userID, actionID string, date *string) error
 	// BatchDone bloquea las acciones pedidas, llama a kanban.CheckBatch y, si pasa, las marca hechas con doneAt en una transacción.
 	BatchDone(ctx context.Context, userID string, ids []string, doneAt time.Time) error
 	// InsertContext guarda un contexto propio al final de la lista (sort_order = máximo + 1).

@@ -33,6 +33,7 @@ type nextActionBody struct {
 	ProjectID   *string `json:"project_id"`
 	SegmentName string  `json:"segment_name"`
 	Done        bool    `json:"done"`
+	ActionDate  *string `json:"action_date"`
 }
 
 type segmentBody struct {
@@ -76,8 +77,22 @@ type kanbanFiltersRequest struct {
 	ProjectID json.RawMessage `json:"project_id"`
 }
 
-type moveActionRequest struct {
-	ContextID string `json:"context_id"`
+// updateNextActionRequest: los dos campos son opcionales. Ausente y null llegan nil; que venga exactamente uno lo decide el caso de uso (kanban.ErrInvalidUpdate).
+type updateNextActionRequest struct {
+	ContextID *string `json:"context_id"`
+	Today     *bool   `json:"today"`
+}
+
+// todayBody es la vista "Para hoy": la fecha local del usuario y sus acciones.
+type todayBody struct {
+	Date    string            `json:"date"`
+	Actions []todayActionBody `json:"actions"`
+}
+
+// todayActionBody suma el vencimiento a la acción (embebida: el mapeo JSON es el mismo).
+type todayActionBody struct {
+	nextActionBody
+	DueStatus string `json:"due_status"`
 }
 
 type batchDoneRequest struct {
@@ -293,8 +308,23 @@ func (h *inboxHandler) saveFilters(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, kanbanFiltersBody{SegmentID: f.SegmentID, ProjectID: f.ProjectID})
 }
 
-func (h *inboxHandler) moveAction(w http.ResponseWriter, r *http.Request) {
-	var body moveActionRequest
+// today devuelve "Para hoy" con la fecha del usuario. Sin acciones, actions va en [] (el spec no admite null).
+func (h *inboxHandler) today(w http.ResponseWriter, r *http.Request) {
+	view, err := h.kanban.Today(r.Context(), userIDFrom(r.Context()))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	body := todayBody{Date: view.Date, Actions: make([]todayActionBody, 0, len(view.Actions))}
+	for _, a := range view.Actions {
+		body.Actions = append(body.Actions, todayActionBody{nextActionBody: toNextActionBody(a.NextAction), DueStatus: a.DueStatus})
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+// updateNextAction cambia el contexto o fija/quita la acción de "Para hoy". Lo que llega va al caso de uso tal cual; que venga exactamente uno lo decide él (kanban.ErrInvalidUpdate).
+func (h *inboxHandler) updateNextAction(w http.ResponseWriter, r *http.Request) {
+	var body updateNextActionRequest
 	if !readJSONBody(w, r, &body) {
 		return
 	}
@@ -303,19 +333,33 @@ func (h *inboxHandler) moveAction(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		errs = append(errs, uuidFieldError("id"))
 	}
-	ctxID, ok := canonicalUUID(body.ContextID)
-	if !ok {
-		errs = append(errs, uuidFieldError("context_id"))
+	in := inbound.UpdateInput{Today: body.Today}
+	if body.ContextID != nil {
+		ctxID, ok := canonicalUUID(*body.ContextID)
+		if !ok {
+			errs = append(errs, uuidFieldError("context_id"))
+		}
+		in.ContextID = &ctxID
 	}
 	if len(errs) > 0 {
 		writeValidation(w, r, errs)
 		return
 	}
-	if err := h.kanban.MoveAction(r.Context(), userIDFrom(r.Context()), id, ctxID); err != nil {
+	if err := h.kanban.UpdateNextAction(r.Context(), userIDFrom(r.Context()), id, in); err != nil {
 		h.fail(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeReminderNotTodayable responde el 422 de un recordatorio que se quiso fijar para hoy: código propio y el campo today en errors[], como la validación.
+func writeReminderNotTodayable(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusUnprocessableEntity)
+	_ = json.NewEncoder(w).Encode(validationProblem{
+		problem: newProblem(r, http.StatusUnprocessableEntity, "reminder-not-todayable", "Un recordatorio no va a Para hoy."),
+		Errors:  []fieldError{{Field: "today", Message: "Un recordatorio no va a Para hoy."}},
+	})
 }
 
 func (h *inboxHandler) batchDone(w http.ResponseWriter, r *http.Request) {
@@ -396,7 +440,7 @@ func toContextBody(c inbox.Context) contextBody {
 }
 
 func toNextActionBody(a inbox.NextAction) nextActionBody {
-	return nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done}
+	return nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done, ActionDate: a.ActionDate}
 }
 
 func toProjectBody(p inbox.Project) projectBody {
@@ -425,6 +469,8 @@ func kanbanFieldError(err error) (fieldError, bool) {
 		return fieldError{Field: "description", Message: "La descripción tiene caracteres que no se admiten."}, true
 	case errors.Is(err, kanban.ErrInvalidTargetDate):
 		return fieldError{Field: "target_date", Message: "La fecha tiene que ser AAAA-MM-DD, por ejemplo 2026-12-15."}, true
+	case errors.Is(err, kanban.ErrInvalidUpdate):
+		return fieldError{Field: "context_id", Message: "Enviá context_id o today, uno solo."}, true
 	}
 	return fieldError{}, false
 }

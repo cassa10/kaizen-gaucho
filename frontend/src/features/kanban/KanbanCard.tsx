@@ -9,7 +9,9 @@ import {
 } from "react";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { useSetToday } from "../today/queries";
 import type { MoveRequest } from "./dnd";
+import { todayFailure } from "./queries";
 import { useDraggableCard } from "./useCardDnd";
 
 type Action = components["schemas"]["NextAction"];
@@ -42,6 +44,8 @@ export function KanbanCard({
   const [dragging, setDragging] = useState(false);
   const finishFocus = useEffectEvent(onFocused);
   useDraggableCard(cardRef, handleRef, action.id, action.context_id, setDragging, moving);
+  const setToday = useSetToday();
+  const inToday = action.action_date != null;
 
   useEffect(() => {
     if (!focused) return;
@@ -75,14 +79,33 @@ export function KanbanCard({
         ) : (
           <p className="kanban-card-title">{action.title}</p>
         )}
-        <MoveMenu
-          title={action.title}
-          options={options}
-          disabled={moving}
-          onChoose={(toContextId) => {
-            onMove({ actionId: action.id, fromContextId: action.context_id, toContextId });
-          }}
-        />
+        <div className="kanban-card-controls">
+          <MoveMenu
+            title={action.title}
+            options={options}
+            disabled={moving}
+            onChoose={(toContextId) => {
+              onMove({ actionId: action.id, fromContextId: action.context_id, toContextId });
+            }}
+          />
+          <button
+            type="button"
+            className="kanban-today"
+            aria-pressed={inToday}
+            aria-label={strings.today.toggleFor(action.title)}
+            disabled={moving || setToday.isPending}
+            onClick={() => {
+              setToday.mutate({ id: action.id, today: !inToday });
+            }}
+          >
+            {inToday ? strings.today.marked : strings.today.label}
+          </button>
+        </div>
+        {setToday.isError && (
+          <p role="alert" className="kanban-error">
+            {todayFailure(setToday.error)}
+          </p>
+        )}
       </div>
     </li>
   );

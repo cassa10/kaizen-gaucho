@@ -10,6 +10,7 @@ import (
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
@@ -123,7 +124,7 @@ func TestMoveActionMovesOpenActionToOwnContext(t *testing.T) {
 	t.Parallel()
 	f := fixture()
 	svc, _ := newService(f)
-	if err := svc.MoveAction(context.Background(), userA, "act-1", "ctx-rock"); err != nil {
+	if err := svc.moveAction(context.Background(), userA, "act-1", "ctx-rock"); err != nil {
 		t.Fatalf("MoveAction: %v", err)
 	}
 	if len(f.moves) != 1 || f.moves[0] != (move{userID: userA, actionID: "act-1", contextID: "ctx-rock"}) {
@@ -152,7 +153,7 @@ func TestMoveActionRejectsWithoutWriting(t *testing.T) {
 			t.Parallel()
 			f := fixture()
 			svc, _ := newService(f)
-			if err := svc.MoveAction(context.Background(), userA, tt.actionID, tt.ctxID); !errors.Is(err, tt.wantErr) {
+			if err := svc.moveAction(context.Background(), userA, tt.actionID, tt.ctxID); !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
 			if len(f.moves) != 0 {
@@ -182,7 +183,7 @@ func TestMoveActionErrors(t *testing.T) {
 			f := fixture()
 			f.fail[tt.op] = tt.err
 			svc, _ := newService(f)
-			if err := svc.MoveAction(context.Background(), userA, "act-1", "ctx-rock"); !errors.Is(err, tt.wantErr) {
+			if err := svc.moveAction(context.Background(), userA, "act-1", "ctx-rock"); !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
 		})
@@ -771,5 +772,232 @@ func TestCompleteNextActionError(t *testing.T) {
 	_, err := svc.CompleteNextAction(context.Background(), userA, "act-1")
 	if !errors.Is(err, errBoom) || errors.Is(err, inbox.ErrNextActionNotFound) {
 		t.Fatalf("err = %v, want errBoom y no ErrNextActionNotFound", err)
+	}
+}
+
+// dueFixture suma a fixture acciones con fecha. Entran a "Para hoy" la vencida y la de hoy; quedan fuera la futura, la de recordatorio, la hecha y la ajena.
+func dueFixture() *fakeRepo {
+	f := fixture()
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-vencida", UserID: userA, Title: "Vencida", ContextID: "ctx-compu", ActionDate: datePtr("2026-12-05")}, code: "computer"})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-hoy", UserID: userA, Title: "De hoy", ContextID: "ctx-compu", ActionDate: datePtr("2026-12-08")}, code: "computer"})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-futura", UserID: userA, Title: "Futura", ContextID: "ctx-compu", ActionDate: datePtr("2026-12-09")}, code: "computer"})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-recordatorio", UserID: userA, Title: "Recordatorio", ContextID: "ctx-compu", IsReminder: true, ActionDate: datePtr("2026-12-05")}, code: "computer"})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-hecha-con-fecha", UserID: userA, Title: "Hecha", ContextID: "ctx-rock", ActionDate: datePtr("2026-12-05")}, done: true, code: "rock"})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-ajena-con-fecha", UserID: userB, Title: "Ajena", ContextID: "ctx-ajeno", ActionDate: datePtr("2026-12-05")}, code: "computer"})
+	return f
+}
+
+// Hoy lista solo las acciones abiertas, propias y con fecha hasta hoy, cada una con su vencimiento (ADR-0011).
+func TestTodayListsOnlyDueOwnOpenActions(t *testing.T) {
+	t.Parallel()
+	svc, _ := newService(dueFixture())
+	view, err := svc.Today(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Today: %v", err)
+	}
+	if view.Date != "2026-12-08" {
+		t.Fatalf("fecha = %q, want 2026-12-08", view.Date)
+	}
+	var got []string
+	for _, a := range view.Actions {
+		got = append(got, a.ID+":"+a.DueStatus)
+	}
+	if want := "act-vencida:overdue,act-hoy:none"; strings.Join(got, ",") != want {
+		t.Fatalf("acciones = %v, want %s", got, want)
+	}
+}
+
+// La fecha de hoy sale de la zona del usuario, no de UTC: a las 02:00 UTC del 9 ya es el 8 en Buenos Aires.
+func TestTodayUsesUserTimezoneNotUTC(t *testing.T) {
+	t.Parallel()
+	svc := NewService(fixture(), &fakeIDs{}, clock.Fake{T: time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)})
+	view, err := svc.Today(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Today: %v", err)
+	}
+	if view.Date != "2026-12-08" {
+		t.Fatalf("fecha = %q, want 2026-12-08", view.Date)
+	}
+}
+
+// Sin acciones para hoy la vista trae la fecha y la lista vacía.
+func TestTodayEmpty(t *testing.T) {
+	t.Parallel()
+	svc, _ := newService(fixture())
+	view, err := svc.Today(context.Background(), userA)
+	if err != nil || view.Date != "2026-12-08" || len(view.Actions) != 0 {
+		t.Fatalf("Today = %+v, %v; want fecha 2026-12-08 y sin acciones", view, err)
+	}
+}
+
+// Un error al leer la zona o al listar sube; una zona que no carga también es error y no lista.
+func TestTodayErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		setup   func(f *fakeRepo)
+		wantErr error // nil: basta con que haya error
+	}{
+		{name: "leer zona falla", setup: func(f *fakeRepo) { f.fail["UserTimezone"] = errBoom }, wantErr: errBoom},
+		{name: "usuario sin zona: ErrNotFound se propaga", setup: func(f *fakeRepo) { delete(f.timezones, userA) }, wantErr: kanban.ErrNotFound},
+		{name: "listar falla", setup: func(f *fakeRepo) { f.fail["TodayActions"] = errBoom }, wantErr: errBoom},
+		{name: "zona inválida", setup: func(f *fakeRepo) { f.timezones[userA] = "Mars/Olympus" }},
+		{name: "zona vacía no es UTC", setup: func(f *fakeRepo) { f.timezones[userA] = "" }},
+		{name: "zona Local no es el reloj del servidor", setup: func(f *fakeRepo) { f.timezones[userA] = "Local" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			tt.setup(f)
+			svc, _ := newService(f)
+			_, err := svc.Today(context.Background(), userA)
+			if err == nil || (tt.wantErr != nil && !errors.Is(err, tt.wantErr)) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// Marcar para hoy fija la fecha local del usuario y no toca el contexto.
+func TestUpdateNextActionTodaySetsLocalDate(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	yes := true
+	if err := svc.UpdateNextAction(context.Background(), userA, "act-1", inbound.UpdateInput{Today: &yes}); err != nil {
+		t.Fatalf("UpdateNextAction: %v", err)
+	}
+	if len(f.dateSets) != 1 || f.dateSets[0].userID != userA || f.dateSets[0].actionID != "act-1" || f.dateSets[0].date == nil || *f.dateSets[0].date != "2026-12-08" {
+		t.Fatalf("fecha guardada = %+v, want 2026-12-08 en act-1", f.dateSets)
+	}
+	if len(f.moves) != 0 {
+		t.Fatalf("movió el contexto: %+v", f.moves)
+	}
+}
+
+// Quitar de hoy manda fecha nula al repo.
+func TestUpdateNextActionTodayFalseClearsDate(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	no := false
+	if err := svc.UpdateNextAction(context.Background(), userA, "act-1", inbound.UpdateInput{Today: &no}); err != nil {
+		t.Fatalf("UpdateNextAction: %v", err)
+	}
+	if len(f.dateSets) != 1 || f.dateSets[0].date != nil {
+		t.Fatalf("fecha guardada = %+v, want nil en act-1", f.dateSets)
+	}
+}
+
+// Un recordatorio no va a hoy, pero quitarlo de hoy siempre se permite: el repo no lo rechaza.
+func TestUpdateNextActionTodayFalseAllowedOnReminder(t *testing.T) {
+	t.Parallel()
+	f := dueFixture()
+	svc, _ := newService(f)
+	no := false
+	if err := svc.UpdateNextAction(context.Background(), userA, "act-recordatorio", inbound.UpdateInput{Today: &no}); err != nil {
+		t.Fatalf("UpdateNextAction: %v", err)
+	}
+	if len(f.dateSets) != 1 || f.dateSets[0].date != nil {
+		t.Fatalf("fecha guardada = %+v, want nil en act-recordatorio", f.dateSets)
+	}
+}
+
+// Acción ajena, inexistente, hecha o recordatorio: el repo responde su error y no escribe (RN-19).
+func TestUpdateNextActionTodayRejectsWithoutWriting(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		actionID string
+		wantErr  error
+	}{
+		{name: "acción ajena responde no encontrado (RN-19)", actionID: "act-ajena-con-fecha", wantErr: kanban.ErrNotFound},
+		{name: "acción inexistente", actionID: "nope", wantErr: kanban.ErrNotFound},
+		{name: "acción hecha (409)", actionID: "act-2", wantErr: kanban.ErrAlreadyDone},
+		{name: "recordatorio no va a hoy (422)", actionID: "act-recordatorio", wantErr: kanban.ErrReminderNotTodayable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := dueFixture()
+			svc, _ := newService(f)
+			yes := true
+			if err := svc.UpdateNextAction(context.Background(), userA, tt.actionID, inbound.UpdateInput{Today: &yes}); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.dateSets) != 0 {
+				t.Fatalf("rechazado pero escribió: %+v", f.dateSets)
+			}
+		})
+	}
+}
+
+// Hay que mandar exactamente un campo: ninguno o los dos responde validación antes de tocar el repo.
+func TestUpdateNextActionNeedsExactlyOneField(t *testing.T) {
+	t.Parallel()
+	yes, ctxID := true, "ctx-rock"
+	tests := []struct {
+		name string
+		in   inbound.UpdateInput
+	}{
+		{name: "pedido vacío", in: inbound.UpdateInput{}},
+		{name: "contexto y hoy juntos", in: inbound.UpdateInput{ContextID: &ctxID, Today: &yes}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			f.fail["MoveAction"] = errBoom // si se llamara, el error sería otro
+			f.fail["SetActionDate"] = errBoom
+			svc, _ := newService(f)
+			if err := svc.UpdateNextAction(context.Background(), userA, "act-1", tt.in); !errors.Is(err, kanban.ErrInvalidUpdate) {
+				t.Fatalf("err = %v, want ErrInvalidUpdate", err)
+			}
+		})
+	}
+}
+
+// Solo el contexto va al movimiento de siempre y no fija fecha (regresión de MoveAction).
+func TestUpdateNextActionMovesContext(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	ctxID := "ctx-rock"
+	if err := svc.UpdateNextAction(context.Background(), userA, "act-1", inbound.UpdateInput{ContextID: &ctxID}); err != nil {
+		t.Fatalf("UpdateNextAction: %v", err)
+	}
+	if len(f.moves) != 1 || f.moves[0] != (move{userID: userA, actionID: "act-1", contextID: "ctx-rock"}) || len(f.dateSets) != 0 {
+		t.Fatalf("moves = %+v, dateSets = %+v; want un movimiento a ctx-rock y ninguna fecha", f.moves, f.dateSets)
+	}
+}
+
+// Un error al leer la zona, una zona que no carga o al fijar la fecha sube sin escribir.
+func TestUpdateNextActionTodayErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		setup   func(f *fakeRepo)
+		wantErr error // nil: basta con que haya error
+	}{
+		{name: "leer zona falla", setup: func(f *fakeRepo) { f.fail["UserTimezone"] = errBoom }, wantErr: errBoom},
+		{name: "zona inválida", setup: func(f *fakeRepo) { f.timezones[userA] = "Mars/Olympus" }},
+		{name: "fijar fecha falla", setup: func(f *fakeRepo) { f.fail["SetActionDate"] = errBoom }, wantErr: errBoom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			tt.setup(f)
+			svc, _ := newService(f)
+			yes := true
+			err := svc.UpdateNextAction(context.Background(), userA, "act-1", inbound.UpdateInput{Today: &yes})
+			if err == nil || (tt.wantErr != nil && !errors.Is(err, tt.wantErr)) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.dateSets) != 0 {
+				t.Fatalf("falló pero escribió: %+v", f.dateSets)
+			}
+		})
 	}
 }

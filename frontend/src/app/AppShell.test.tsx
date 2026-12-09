@@ -51,15 +51,17 @@ describe("AppShell", () => {
     post.mockReset();
   });
 
-  it("enlaza Inbox, con su contador, y deja las demás secciones como botones deshabilitados", async () => {
+  it("enlaza Inbox, con su contador, y Hoy; Guía queda como botón deshabilitado", async () => {
     renderShell();
 
     const inbox = await screen.findByRole("link", { name: "Inbox 1" });
     expect(inbox.getAttribute("href")).toBe("/");
-    expect(screen.queryByRole("link", { name: strings.shell.today })).toBeNull();
-    for (const label of [strings.shell.today, strings.shell.guide]) {
-      expect(screen.getByRole("button", { name: label })).toHaveProperty("disabled", true);
-    }
+    const today = screen.getByRole("link", { name: strings.shell.today });
+    expect(today.getAttribute("href")).toBe("/hoy");
+    expect(screen.getByRole("button", { name: strings.shell.guide })).toHaveProperty(
+      "disabled",
+      true,
+    );
   });
 
   it("el link Kanban lleva a /kanban", async () => {
@@ -127,6 +129,34 @@ describe("AppShell", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: strings.kanban.title }),
     ).toBeTruthy();
+  });
+
+  it("/hoy, con sesión, monta Para hoy bajo el shell", async () => {
+    setSession({ status: "authenticated", accessToken: "t", expiresAt: Date.now() + 900_000 });
+    get.mockImplementation((path) => {
+      if (path === "/today") {
+        return Promise.resolve({
+          data: { date: "2026-12-09", actions: [] },
+          response: new Response(),
+        });
+      }
+      return Promise.resolve({ data: { items: [] }, response: new Response() });
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/hoy"]}>
+          <AppRoutes />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: strings.today.title }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: strings.shell.today }).getAttribute("aria-current"),
+    ).toBe("page");
   });
 
   it("+ Capturar enfoca el campo de captura", async () => {

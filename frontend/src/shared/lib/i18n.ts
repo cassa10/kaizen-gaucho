@@ -204,4 +204,20 @@ export const strings = {
       unprocessable: (reason: string) => `No se pudo agregar la acción: ${reason}`,
     },
   },
+  today: {
+    title: "Hoy",
+    label: "Para hoy",
+    overdue: "Vencido",
+    loading: "Cargando tu Para hoy…",
+    loadError: "No pudimos cargar Para hoy por ahora. Volvé a intentarlo en un momento.",
+    empty: "Nada para hoy por ahora.",
+    remove: "Quitar de hoy",
+    removeFor: (title: string) => `Quitar de hoy "${title}"`,
+    toggleFor: (title: string) => `Para hoy "${title}"`,
+    marked: "✓ Para hoy",
+    errors: {
+      set: "No pudimos cambiar Para hoy. Probá de nuevo.",
+      reminderNotTodayable: "Un recordatorio no se puede marcar para hoy.",
+    },
+  },
 } as const;

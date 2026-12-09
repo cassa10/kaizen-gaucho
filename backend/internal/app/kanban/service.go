@@ -5,6 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
+
+	// La imagen distroless no trae zoneinfo; el binario lo embebe (ADR-0011).
+	_ "time/tzdata"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
@@ -172,8 +176,8 @@ func (s *Service) SaveFilters(ctx context.Context, userID string, f kanban.Filte
 	return nil
 }
 
-// MoveAction pasa la acción a otro contexto del usuario. Se verifican la acción y el contexto (404) antes de mirar si la acción está hecha (409).
-func (s *Service) MoveAction(ctx context.Context, userID, actionID, contextID string) error {
+// moveAction pasa la acción a otro contexto del usuario. Lo usa UpdateNextAction; no está en el puerto. Se verifican la acción y el contexto (404) antes de mirar si la acción está hecha (409).
+func (s *Service) moveAction(ctx context.Context, userID, actionID, contextID string) error {
 	action, err := s.repo.FindAction(ctx, userID, actionID)
 	if err != nil {
 		return fmt.Errorf("buscar acción: %w", err)
@@ -191,6 +195,60 @@ func (s *Service) MoveAction(ctx context.Context, userID, actionID, contextID st
 		return fmt.Errorf("mover acción: %w", err)
 	}
 	return nil
+}
+
+// UpdateNextAction cambia el contexto o fija/quita la acción de "Para hoy". Exige exactamente un campo: ninguno o los dos responde kanban.ErrInvalidUpdate antes de tocar el repo. Fijar para hoy usa la fecha local del usuario.
+func (s *Service) UpdateNextAction(ctx context.Context, userID, actionID string, in inbound.UpdateInput) error {
+	if (in.ContextID == nil) == (in.Today == nil) {
+		return kanban.ErrInvalidUpdate
+	}
+	if in.ContextID != nil {
+		return s.moveAction(ctx, userID, actionID, *in.ContextID)
+	}
+	var date *string
+	if *in.Today {
+		today, err := s.todayDate(ctx, userID)
+		if err != nil {
+			return err
+		}
+		date = &today
+	}
+	if err := s.repo.SetActionDate(ctx, userID, actionID, date); err != nil {
+		return fmt.Errorf("fijar fecha de la acción: %w", err)
+	}
+	return nil
+}
+
+// Today arma la vista "Para hoy": las acciones abiertas, propias y con fecha hasta hoy, cada una con su estado de vencimiento.
+func (s *Service) Today(ctx context.Context, userID string) (kanban.TodayView, error) {
+	today, err := s.todayDate(ctx, userID)
+	if err != nil {
+		return kanban.TodayView{}, err
+	}
+	actions, err := s.repo.TodayActions(ctx, userID, today)
+	if err != nil {
+		return kanban.TodayView{}, fmt.Errorf("listar acciones de hoy: %w", err)
+	}
+	for i := range actions {
+		actions[i].DueStatus = kanban.DueStatus(actions[i].ActionDate, today)
+	}
+	return kanban.TodayView{Date: today, Actions: actions}, nil
+}
+
+// todayDate es la fecha de hoy del usuario: el reloj en la zona de users.timezone. Una zona que no carga es error, no se pasa a UTC. "" y "Local" no son IANA: LoadLocation las da por UTC o por el reloj del servidor, así que se rechazan antes.
+func (s *Service) todayDate(ctx context.Context, userID string) (string, error) {
+	tz, err := s.repo.UserTimezone(ctx, userID)
+	if err != nil {
+		return "", fmt.Errorf("leer zona horaria: %w", err)
+	}
+	if tz == "" || tz == "Local" {
+		return "", fmt.Errorf("zona horaria %q no es IANA", tz)
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return "", fmt.Errorf("cargar zona horaria %q: %w", tz, err)
+	}
+	return kanban.LocalDate(s.clock.Now(), loc), nil
 }
 
 // BatchDone valida el lote y lo marca hecho con el instante del reloj. El repo decide la elegibilidad dentro de su transacción.

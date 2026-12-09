@@ -35,6 +35,7 @@ type fakeKanban struct {
 	project inbox.Project
 	detail  inbox.ProjectDetail
 	action  inbox.NextAction
+	today   kanban.TodayView
 
 	calls        int
 	gotUser      string
@@ -49,6 +50,7 @@ type fakeKanban struct {
 	gotTarget    inbox.ProjectStatus
 	gotCloseOpen bool
 	gotCreate    inbound.CreateNextActionCommand
+	gotInput     inbound.UpdateInput
 }
 
 func (f *fakeKanban) CreateNextAction(_ context.Context, userID string, cmd inbound.CreateNextActionCommand) (inbox.NextAction, error) {
@@ -111,10 +113,19 @@ func (f *fakeKanban) SaveFilters(_ context.Context, userID string, flt kanban.Fi
 	return f.err
 }
 
-func (f *fakeKanban) MoveAction(_ context.Context, userID, actionID, contextID string) error {
+func (f *fakeKanban) UpdateNextAction(_ context.Context, userID, actionID string, in inbound.UpdateInput) error {
 	f.calls++
-	f.gotUser, f.gotAction, f.gotContext = userID, actionID, contextID
+	f.gotUser, f.gotAction, f.gotInput = userID, actionID, in
+	if in.ContextID != nil {
+		f.gotContext = *in.ContextID
+	}
 	return f.err
+}
+
+func (f *fakeKanban) Today(_ context.Context, userID string) (kanban.TodayView, error) {
+	f.calls++
+	f.gotUser = userID
+	return f.today, f.err
 }
 
 func (f *fakeKanban) BatchDone(_ context.Context, userID string, ids []string) error {
@@ -242,6 +253,74 @@ func checkDescriptionFieldError(t *testing.T, _ *fakeKanban, body string) {
 	}
 }
 
+// checkTodayBody compara la vista de la respuesta con la del fake, campo por campo. Un null en actions falla: el spec exige array.
+func checkTodayBody(t *testing.T, f *fakeKanban, body string) {
+	t.Helper()
+	var got todayBody
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	if got.Date != f.today.Date {
+		t.Fatalf("fecha = %q, want %q", got.Date, f.today.Date)
+	}
+	want := make([]todayActionBody, 0, len(f.today.Actions))
+	for _, a := range f.today.Actions {
+		want = append(want, todayActionBody{
+			nextActionBody: nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done, ActionDate: a.ActionDate},
+			DueStatus:      a.DueStatus,
+		})
+	}
+	if !reflect.DeepEqual(got.Actions, want) {
+		t.Fatalf("acciones = %+v, want %+v", got.Actions, want)
+	}
+}
+
+// wantsTodayInput exige que el caso de uso reciba solo today, con ese valor y sin contexto.
+func wantsTodayInput(value bool) func(*testing.T, *fakeKanban, string) {
+	return func(t *testing.T, f *fakeKanban, _ string) {
+		t.Helper()
+		if f.gotInput.ContextID != nil || f.gotInput.Today == nil || *f.gotInput.Today != value {
+			t.Fatalf("entrada = %+v, want solo today=%v", f.gotInput, value)
+		}
+	}
+}
+
+// checkTodayFieldError exige que el 422 señale el campo today: el recordatorio no va a hoy.
+func checkTodayFieldError(t *testing.T, _ *fakeKanban, body string) {
+	t.Helper()
+	var got struct {
+		Errors []fieldError `json:"errors"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	if len(got.Errors) != 1 || got.Errors[0].Field != "today" {
+		t.Fatalf("errors = %+v, want un error en today", got.Errors)
+	}
+}
+
+// checkContextFieldError exige que el 422 de un PATCH sin campos señale context_id, que es el campo que el mensaje nombra primero.
+func checkContextFieldError(t *testing.T, _ *fakeKanban, body string) {
+	t.Helper()
+	var got struct {
+		Errors []fieldError `json:"errors"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	if len(got.Errors) != 1 || got.Errors[0].Field != "context_id" {
+		t.Fatalf("errors = %+v, want un error en context_id", got.Errors)
+	}
+}
+
+// checkBothInput exige que el caso de uso reciba context_id y today juntos: el 422 lo decide él, el adaptador no puede descartar ninguno.
+func checkBothInput(t *testing.T, f *fakeKanban, _ string) {
+	t.Helper()
+	if f.gotInput.ContextID == nil || f.gotInput.Today == nil {
+		t.Fatalf("entrada = %+v, want context_id y today", f.gotInput)
+	}
+}
+
 func TestContractKanban(t *testing.T) {
 	t.Parallel()
 	_, router := loadSpec(t)
@@ -267,6 +346,13 @@ func TestContractKanban(t *testing.T) {
 	desc, target := "Reservar en marzo", time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC)
 	fullProject := inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Viaje a Mendoza", Status: inbox.ProjectFuture, Description: &desc, TargetDate: &target, ActionsTotal: 4, ActionsDone: 2}
 
+	// Para hoy con una vencida y una de hoy: cada acción lleva action_date y due_status.
+	today, overdue := "2026-12-08", "2026-12-05"
+	todayWithOverdue := kanban.TodayView{Date: today, Actions: []kanban.TodayAction{
+		{NextAction: inbox.NextAction{ID: nextActionID, Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj, ActionDate: &overdue}, DueStatus: kanban.DueOverdue},
+		{NextAction: inbox.NextAction{ID: otherActionID, Title: "De hoy", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ActionDate: &today}, DueStatus: kanban.DueNone},
+	}}
+
 	tests := []kanbanContract{
 		{name: "tablero 200", method: http.MethodGet, path: "/api/v1/kanban", fake: &fakeKanban{groups: []kanban.Group{group}}, wantStatus: 200},
 		{name: "tablero 200 con filtros", method: http.MethodGet, path: "/api/v1/kanban?segment_id=" + kanbanSegmentID + "&project_id=" + kanbanProjectID, fake: &fakeKanban{groups: []kanban.Group{group}}, wantStatus: 200},
@@ -291,6 +377,18 @@ func TestContractKanban(t *testing.T) {
 		{name: "mover 422 id no es uuid", method: http.MethodPatch, path: "/api/v1/next-actions/abc", ctype: validJSON, body: `{"context_id":"` + contextID + `"}`, fake: &fakeKanban{}, wantStatus: 422},
 		{name: "mover 204 id en mayúsculas", method: http.MethodPatch, path: "/api/v1/next-actions/" + strings.ToUpper(nextActionID), ctype: validJSON, body: `{"context_id":"` + contextID + `"}`, fake: &fakeKanban{}, wantStatus: 204},
 		{name: "mover 204 id como urn:uuid", method: http.MethodPatch, path: "/api/v1/next-actions/urn:uuid:" + nextActionID, ctype: validJSON, body: `{"context_id":"` + contextID + `"}`, fake: &fakeKanban{}, wantStatus: 204},
+		{name: "fijar hoy 204", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true}`, fake: &fakeKanban{}, wantStatus: 204, check: wantsTodayInput(true)},
+		{name: "quitar de hoy 204", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":false}`, fake: &fakeKanban{}, wantStatus: 204, check: wantsTodayInput(false)},
+		{name: "fijar hoy 422 recordatorio no va a hoy", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true}`, fake: &fakeKanban{err: kanban.ErrReminderNotTodayable}, wantProb: "reminder-not-todayable", wantStatus: 422, check: checkTodayFieldError},
+		{name: "fijar hoy 409 acción ya hecha", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true}`, fake: &fakeKanban{err: kanban.ErrAlreadyDone}, wantProb: "already-done", wantStatus: 409},
+		{name: "fijar hoy 404 acción ajena o inexistente", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true}`, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
+		// Ni context_id ni today: el caso de uso responde ErrInvalidUpdate. El spec no lo marca como inválido (no lleva minProperties): la petición pasa y el 422 lo da el servidor.
+		{name: "actualizar 422 sin campos", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{}`, fake: &fakeKanban{err: kanban.ErrInvalidUpdate}, wantProb: "validation-error", wantStatus: 422, check: checkContextFieldError},
+		// Los dos a la vez tampoco: el spec no lo rechaza, el caso de uso responde ErrInvalidUpdate. El check exige que el adaptador pase los dos campos.
+		{name: "actualizar 422 context_id y today a la vez", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"context_id":"` + contextID + `","today":true}`, fake: &fakeKanban{err: kanban.ErrInvalidUpdate}, wantProb: "validation-error", wantStatus: 422, check: checkBothInput},
+		{name: "hoy 200 vacío", method: http.MethodGet, path: "/api/v1/today", fake: &fakeKanban{today: kanban.TodayView{Date: today}}, wantStatus: 200, check: checkTodayBody},
+		{name: "hoy 200 con vencida", method: http.MethodGet, path: "/api/v1/today", fake: &fakeKanban{today: todayWithOverdue}, wantStatus: 200, check: checkTodayBody},
+		{name: "hoy 404 usuario sin fila", method: http.MethodGet, path: "/api/v1/today", fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
 		{name: "lote 200", method: http.MethodPost, path: "/api/v1/next-actions/batch-done", ctype: validJSON, body: batchBody, fake: &fakeKanban{}, wantStatus: 200},
 		{name: "lote 200 ids en mayúsculas", method: http.MethodPost, path: "/api/v1/next-actions/batch-done", ctype: validJSON, body: `{"ids":["` + strings.ToUpper(nextActionID) + `","` + strings.ToUpper(otherActionID) + `"]}`, fake: &fakeKanban{}, wantStatus: 200},
 		{name: "lote 404 acción ajena", method: http.MethodPost, path: "/api/v1/next-actions/batch-done", ctype: validJSON, body: batchBody, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
@@ -482,6 +580,7 @@ func TestKanbanRequiresAuth(t *testing.T) {
 		{http.MethodGet, "/api/v1/projects/" + kanbanProjectID, ""},
 		{http.MethodPatch, "/api/v1/projects/" + kanbanProjectID, `{"status":"completed"}`},
 		{http.MethodGet, "/api/v1/kanban/filters", ""},
+		{http.MethodGet, "/api/v1/today", ""},
 		{http.MethodPut, "/api/v1/kanban/filters", `{"segment_id":null,"project_id":null}`},
 		{http.MethodPatch, "/api/v1/next-actions/" + nextActionID, `{"context_id":"` + contextID + `"}`},
 		{http.MethodPost, "/api/v1/next-actions/batch-done", `{"ids":["` + nextActionID + `","` + otherActionID + `"]}`},
