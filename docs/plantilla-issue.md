@@ -10,20 +10,25 @@ Conventional Commits, igual que los PRs: `tipo(alcance): resumen corto`. Ejemplo
 
 ```markdown
 ## Problema
+
 Qué falla o qué falta, en una o dos frases. Qué ve el usuario o qué rompe.
 
 ## Dónde
+
 - `ruta/al/archivo.go`, método o función involucrada.
 - Tests o reglas relacionadas (`RN-xx` solo si está en `docs/reglas-de-negocio.md`).
 
 ## Por qué importa / cuándo se da
+
 Impacto real y condición para que ocurra. Si hoy no se puede dar, decir qué lo habilitaría.
 
 ## Opciones
+
 1. Opción recomendada, con su costo.
 2. Alternativa.
 
 ## Origen
+
 PR, review o conversación donde se detectó (`owner/repo#123`).
 ```
 
