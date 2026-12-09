@@ -15,6 +15,7 @@ const post = vi.mocked(api.POST);
 
 const ITEM_ID = "11111111-1111-4111-8111-111111111111";
 const CONTEXT_ID = "33333333-3333-4333-8333-333333333333";
+const SEGMENT_ID = "55555555-5555-4555-8555-555555555555";
 const ZONE = "America/Argentina/Buenos_Aires";
 const item: InboxItem = {
   id: ITEM_ID,
@@ -35,9 +36,27 @@ const problem = (status: number, code: string) => ({
   code,
 });
 
-// Responde por ruta: el panel pide la cuenta (zona horaria de la cuenta) y los contextos.
-function mockAccount({ me = true, contexts = true }: { me?: boolean; contexts?: boolean } = {}) {
+const failed = () =>
+  Promise.resolve({
+    error: problem(500, "internal"),
+    response: new Response(null, { status: 500 }),
+  });
+
+// Responde por ruta: el panel pide la cuenta (zona horaria de la cuenta), los contextos y los segmentos.
+function mockAccount({
+  me = true,
+  contexts = true,
+  segments = true,
+}: { me?: boolean; contexts?: boolean; segments?: boolean } = {}) {
   get.mockImplementation((path) => {
+    if (path === "/segments") {
+      return segments
+        ? Promise.resolve({
+            data: { segments: [{ id: SEGMENT_ID, name: "Trabajo" }] },
+            response: new Response(),
+          })
+        : failed();
+    }
     if (path === "/me") {
       return Promise.resolve(
         me
@@ -54,14 +73,15 @@ function mockAccount({ me = true, contexts = true }: { me?: boolean; contexts?: 
           : { error: problem(500, "internal"), response: new Response(null, { status: 500 }) },
       );
     }
-    return Promise.resolve(
-      contexts
-        ? {
+    if (path === "/contexts") {
+      return contexts
+        ? Promise.resolve({
             data: { items: [{ id: CONTEXT_ID, code: "casa", name: "Casa", is_system: true }] },
             response: new Response(),
-          }
-        : { error: problem(500, "internal"), response: new Response(null, { status: 500 }) },
-    );
+          })
+        : failed();
+    }
+    throw new Error(`GET inesperado: ${path}`);
   });
 }
 
@@ -79,6 +99,14 @@ function renderPanel(selected: InboxItem | null = item, onClose = vi.fn()) {
 
 function choose(label: string) {
   fireEvent.click(screen.getByRole("button", { name: label }));
+}
+
+// Las opciones llegan con la consulta de segmentos: sin esperarlas, el cambio no encuentra valor.
+async function chooseSegment() {
+  await screen.findByRole("option", { name: "Trabajo" });
+  fireEvent.change(screen.getByLabelText(strings.inbox.segmentLabel), {
+    target: { value: SEGMENT_ID },
+  });
 }
 
 function save() {
@@ -175,7 +203,7 @@ describe("DecisionPanel", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: strings.inbox.save }));
   });
 
-  it("Próxima acción exige contexto y envía context_id", async () => {
+  it("Próxima acción exige segmento y contexto, y envía segment_id y context_id", async () => {
     post.mockResolvedValueOnce({
       data: { ...processed, outcome: "next_action" },
       response: new Response(null, { status: 200 }),
@@ -187,11 +215,17 @@ describe("DecisionPanel", () => {
       true,
     );
 
-    // Las opciones llegan con la consulta de contextos: sin esperarlas, el cambio no encuentra valor.
+    // Sin segmento Guardar sigue deshabilitado, aunque haya contexto, y no hay segmento preseleccionado.
     await screen.findByRole("option", { name: "Casa" });
+    expect(screen.getByLabelText(strings.inbox.segmentLabel)).toHaveProperty("value", "");
     fireEvent.change(screen.getByLabelText(strings.inbox.contextLabel), {
       target: { value: CONTEXT_ID },
     });
+    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    await chooseSegment();
     expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
       "disabled",
       false,
@@ -201,12 +235,12 @@ describe("DecisionPanel", () => {
     await waitFor(() => {
       expect(post).toHaveBeenCalledWith("/inbox-items/{id}/process", {
         ...processPath(ITEM_ID),
-        body: { outcome: "next_action", context_id: CONTEXT_ID },
+        body: { outcome: "next_action", segment_id: SEGMENT_ID, context_id: CONTEXT_ID },
       });
     });
   });
 
-  it("Crear proyecto exige estado y envía project_status", async () => {
+  it("Crear proyecto exige segmento y estado, y envía segment_id y project_status", async () => {
     post.mockResolvedValueOnce({
       data: { ...processed, outcome: "project" },
       response: new Response(null, { status: 200 }),
@@ -219,23 +253,29 @@ describe("DecisionPanel", () => {
     );
 
     fireEvent.click(screen.getByLabelText(strings.inbox.projectStatus.future));
+    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    await chooseSegment();
     save();
 
     await waitFor(() => {
       expect(post).toHaveBeenCalledWith("/inbox-items/{id}/process", {
         ...processPath(ITEM_ID),
-        body: { outcome: "project", project_status: "future" },
+        body: { outcome: "project", segment_id: SEGMENT_ID, project_status: "future" },
       });
     });
   });
 
-  it("Recordatorio exige contexto, fecha y hora, y envía reminder_at con el offset de la zona de la cuenta", async () => {
+  it("Recordatorio exige segmento, contexto, fecha y hora, y envía reminder_at con el offset de la zona de la cuenta", async () => {
     post.mockResolvedValueOnce({
       data: { ...processed, outcome: "reminder" },
       response: new Response(null, { status: 200 }),
     });
     renderPanel();
     choose(strings.inbox.outcomes.reminder);
+    await chooseSegment();
     // Las opciones llegan con la consulta de contextos: sin esperarlas, el cambio no encuentra valor.
     await screen.findByRole("option", { name: "Casa" });
     fireEvent.change(screen.getByLabelText(strings.inbox.contextLabel), {
@@ -261,6 +301,7 @@ describe("DecisionPanel", () => {
         ...processPath(ITEM_ID),
         body: {
           outcome: "reminder",
+          segment_id: SEGMENT_ID,
           context_id: CONTEXT_ID,
           reminder_at: "2026-12-15T10:30:00-03:00",
         },
@@ -272,6 +313,7 @@ describe("DecisionPanel", () => {
     mockAccount({ me: false });
     renderPanel();
     choose(strings.inbox.outcomes.reminder);
+    await chooseSegment();
     await screen.findByRole("option", { name: "Casa" });
     fireEvent.change(screen.getByLabelText(strings.inbox.contextLabel), {
       target: { value: CONTEXT_ID },
@@ -316,6 +358,59 @@ describe("DecisionPanel", () => {
     );
   });
 
+  it("si /segments falla avisa y deshabilita Guardar en los destinos con segmento", async () => {
+    mockAccount({ segments: false });
+    renderPanel();
+    choose(strings.inbox.outcomes.project);
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.inbox.errors.segments,
+    );
+    fireEvent.click(screen.getByLabelText(strings.inbox.projectStatus.future));
+    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+      "disabled",
+      true,
+    );
+  });
+
+  it("Hecho ahora y Descartar no muestran el segmento", () => {
+    renderPanel();
+    for (const outcome of [strings.inbox.outcomes.done_now, strings.inbox.outcomes.discarded]) {
+      choose(outcome);
+      expect(screen.queryByLabelText(strings.inbox.segmentLabel)).toBeNull();
+    }
+  });
+
+  it("si el segmento ya no existe avisa, vuelve a pedir los segmentos y limpia la elección", async () => {
+    post.mockResolvedValueOnce({
+      error: problem(404, "segment-not-found"),
+      response: new Response(null, { status: 404 }),
+    });
+    renderPanel();
+    choose(strings.inbox.outcomes.project);
+    await chooseSegment();
+    fireEvent.click(screen.getByLabelText(strings.inbox.projectStatus.active));
+    const before = get.mock.calls.filter(([path]) => path === "/segments").length;
+
+    save();
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.inbox.errors.segmentGone,
+    );
+    await waitFor(() => {
+      expect(get.mock.calls.filter(([path]) => path === "/segments").length).toBeGreaterThan(
+        before,
+      );
+    });
+    expect(screen.getByLabelText(strings.inbox.segmentLabel)).toHaveProperty("value", "");
+    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+      "disabled",
+      true,
+    );
+  });
+
   it("si el contexto ya no existe avisa, vuelve a pedir los contextos y limpia la elección", async () => {
     post.mockResolvedValueOnce({
       error: problem(404, "context-not-found"),
@@ -323,6 +418,7 @@ describe("DecisionPanel", () => {
     });
     renderPanel();
     choose(strings.inbox.outcomes.next_action);
+    await chooseSegment();
     await screen.findByRole("option", { name: "Casa" });
     const context = screen.getByLabelText(strings.inbox.contextLabel);
     fireEvent.change(context, { target: { value: CONTEXT_ID } });
@@ -351,6 +447,7 @@ describe("DecisionPanel", () => {
     });
     renderPanel();
     choose(strings.inbox.outcomes.next_action);
+    await chooseSegment();
     await screen.findByRole("option", { name: "Casa" });
     const context = screen.getByLabelText(strings.inbox.contextLabel);
     fireEvent.change(context, { target: { value: CONTEXT_ID } });
@@ -396,7 +493,25 @@ describe("DecisionPanel", () => {
     expect(screen.getByText("Llamar al contador")).toBeTruthy();
   });
 
-  it("con 422 muestra un aviso sin culpar al usuario", async () => {
+  it("con 422 muestra el motivo que manda el servidor", async () => {
+    post.mockResolvedValueOnce({
+      error: {
+        ...problem(422, "validation-error"),
+        errors: [{ field: "segment_id", message: "Elegí un segmento." }],
+      },
+      response: new Response(null, { status: 422 }),
+    });
+    renderPanel();
+    choose(strings.inbox.outcomes.done_now);
+    save();
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      "No se pudo procesar el ítem: Elegí un segmento.",
+    );
+  });
+
+  it("con 422 sin motivo muestra el aviso genérico", async () => {
     post.mockResolvedValueOnce({
       error: problem(422, "invalid"),
       response: new Response(null, { status: 422 }),

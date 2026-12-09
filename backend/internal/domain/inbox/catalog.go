@@ -68,20 +68,3 @@ var DefaultContexts = []ContextSeed{
 	{Code: "read_review", Name: "Leer/Revisar", SortOrder: 6},
 	{Code: "someday_maybe", Name: "Algún día/Tal vez", SortOrder: 7},
 }
-
-// PickDefaultSegment devuelve el segmento de defaultID si está entre los segmentos; si no, el de menor sort_order. Devuelve false si no hay segmentos.
-func PickDefaultSegment(segs []Segment, defaultID string) (Segment, bool) {
-	if len(segs) == 0 {
-		return Segment{}, false
-	}
-	best := segs[0]
-	for _, s := range segs {
-		if s.ID == defaultID {
-			return s, true
-		}
-		if s.SortOrder < best.SortOrder {
-			best = s
-		}
-	}
-	return best, true
-}

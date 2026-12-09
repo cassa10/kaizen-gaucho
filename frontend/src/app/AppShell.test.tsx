@@ -24,6 +24,9 @@ function renderShell() {
       };
       return Promise.resolve({ data: { items: [item], count: 1 }, response: new Response() });
     }
+    if (path === "/segments") {
+      return Promise.resolve({ data: { segments: [] }, response: new Response() });
+    }
     return Promise.resolve({ data: { items: [] }, response: new Response() });
   });
 

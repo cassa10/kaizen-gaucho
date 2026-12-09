@@ -185,19 +185,24 @@ func (r InboxRepository) ListSegments(ctx context.Context, userID string) ([]inb
 	return segs, nil
 }
 
-// DefaultSegmentID hace JOIN con segments para que el valor sea del mismo usuario. Sin fila de user_settings, devuelve "".
-func (r InboxRepository) DefaultSegmentID(ctx context.Context, userID string) (string, error) {
-	var id string
-	err := r.pool.QueryRow(ctx,
-		`SELECT s.id::text FROM user_settings us JOIN segments s ON s.id = us.default_segment_id AND s.user_id = us.user_id WHERE us.user_id = $1`,
-		userID).Scan(&id)
+func (r InboxRepository) FindSegment(ctx context.Context, userID, id string) (inbox.Segment, error) {
+	sid, ok := canonicalID(id)
+	if !ok {
+		return inbox.Segment{}, inbox.ErrNotFound
+	}
+	rows, err := r.pool.Query(ctx,
+		`SELECT id::text, name, sort_order FROM segments WHERE id = $2 AND user_id = $1`, userID, sid)
+	if err != nil {
+		return inbox.Segment{}, fmt.Errorf("buscar segmento: %w", err)
+	}
+	s, err := pgx.CollectOneRow(rows, scanSegment)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+		return inbox.Segment{}, inbox.ErrNotFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("leer segmento por defecto: %w", err)
+		return inbox.Segment{}, fmt.Errorf("leer segmento: %w", err)
 	}
-	return id, nil
+	return s, nil
 }
 
 // Los scan* van con pgx.CollectRows y pgx.CollectOneRow. Los textos de la base se convierten a los tipos del dominio.

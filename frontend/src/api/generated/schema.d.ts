@@ -312,6 +312,11 @@ export interface components {
             outcome: "done_now" | "next_action" | "project" | "reminder" | "discarded";
             /**
              * Format: uuid
+             * @description Obligatorio con next_action, project y reminder; no admitido en los demás. Un segmento ajeno, inexistente o malformado responde 404 (RN-19).
+             */
+            segment_id?: string;
+            /**
+             * Format: uuid
              * @description Obligatorio con next_action y reminder. No se envía con los demás destinos. Un contexto ajeno responde 404, igual que uno inexistente (RN-19).
              */
             context_id?: string;
@@ -675,7 +680,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
-            /** @description Ítem inexistente o ajeno (RN-19): code not-found. Contexto inexistente o ajeno (RN-19): code context-not-found. */
+            /** @description Ítem inexistente o ajeno (RN-19): code not-found. Contexto inexistente o ajeno (RN-19): code context-not-found. Segmento inexistente o ajeno (RN-19): code segment-not-found. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -693,7 +698,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Campos inválidos para el destino (RN-01 y RN-01.a). */
+            /** @description Campos inválidos para el destino (RN-01 y RN-01.a), incluido el segmento faltante o no admitido (segment_id). */
             422: {
                 headers: {
                     [name: string]: unknown;

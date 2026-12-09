@@ -196,7 +196,8 @@ func TestEnsureDefaultsIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestDefaultSegmentID(t *testing.T) {
+// FindSegment devuelve el segmento propio y ErrNotFound para uno ajeno, inexistente o con id mal formado (RN-19).
+func TestFindSegment(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
 	u := e.newUser(identidad.RoleMember)
@@ -204,26 +205,17 @@ func TestDefaultSegmentID(t *testing.T) {
 	repo := seededRepo(t, e, u.ID)
 	seededRepo(t, e, other.ID)
 
-	got, err := repo.DefaultSegmentID(ctx, u.ID)
-	if err != nil || got != "" {
-		t.Fatalf("sin user_settings: (%q, %v), want (\"\", nil)", got, err)
-	}
-
 	segs, _ := repo.ListSegments(ctx, u.ID)
-	personal := segs[1].ID
-	if _, err := e.pool.Exec(ctx, `INSERT INTO user_settings (user_id, default_segment_id) VALUES ($1, $2)`, u.ID, personal); err != nil {
-		t.Fatalf("insertar user_settings: %v", err)
-	}
-	if got, _ := repo.DefaultSegmentID(ctx, u.ID); got != personal {
-		t.Fatalf("default = %q, want %q", got, personal)
+	got, err := repo.FindSegment(ctx, u.ID, segs[1].ID)
+	if err != nil || got != segs[1] {
+		t.Fatalf("propio: (%+v, %v), want (%+v, nil)", got, err, segs[1])
 	}
 
-	// Un segmento de otro usuario no se puede guardar como default: la FK compuesta lo rechaza (23503).
 	otherSegs, _ := repo.ListSegments(ctx, other.ID)
-	_, err = e.pool.Exec(ctx, `UPDATE user_settings SET default_segment_id = $2 WHERE user_id = $1`, u.ID, otherSegs[0].ID)
-	requireSQLState(t, err, "23503")
-	if got, _ := repo.DefaultSegmentID(ctx, u.ID); got != personal {
-		t.Fatalf("default tras intento ajeno = %q, want %q", got, personal)
+	for name, id := range map[string]string{"ajeno": otherSegs[0].ID, "inexistente": e.newID(), "mal formado": "no-es-uuid"} {
+		if _, err := repo.FindSegment(ctx, u.ID, id); !errors.Is(err, inbox.ErrNotFound) {
+			t.Fatalf("%s: err = %v, want ErrNotFound", name, err)
+		}
 	}
 }
 
@@ -323,7 +315,7 @@ func TestListPendingNewestFirstAndOnlyPending(t *testing.T) {
 	newer := mk("Nuevo", base.Add(time.Hour))
 	done := mk("Hecho", base.Add(2*time.Hour))
 
-	d, err := inbox.NewDecision("done_now", "", "", "")
+	d, err := inbox.NewDecision("done_now", "", "", "", "")
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
@@ -357,17 +349,21 @@ func TestProcessWritesReminderNextAction(t *testing.T) {
 		t.Fatalf("FindItem: %v", err)
 	}
 	ctxRow := e.contextByCode(t, repo, u.ID, "computer")
-	d, err := inbox.NewDecision("reminder", ctxRow.ID, "", "2026-12-15T10:30:00-03:00")
+	segs, _ := repo.ListSegments(ctx, u.ID)
+	d, err := inbox.NewDecision("reminder", segs[1].ID, ctxRow.ID, "", "2026-12-15T10:30:00-03:00")
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
-	segs, _ := repo.ListSegments(ctx, u.ID)
 	at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	processed, err := item.Process(d, at)
 	if err != nil {
 		t.Fatalf("Process dominio: %v", err)
 	}
-	na := d.NextAction(e.newID(), item, segs[0], ctxRow)
+	chosen, err := repo.FindSegment(ctx, u.ID, d.SegmentID)
+	if err != nil {
+		t.Fatalf("FindSegment: %v", err)
+	}
+	na := d.NextAction(e.newID(), item, chosen, ctxRow)
 	if err := repo.Process(ctx, processed, &na, nil); err != nil {
 		t.Fatalf("Process repo: %v", err)
 	}
@@ -393,9 +389,13 @@ func TestProcessWritesReminderNextAction(t *testing.T) {
 	if title != "Renovar el seguro" || !isReminder || !reminderAt.Equal(wantAt) || priority != 3 {
 		t.Fatalf("acción = %q is_reminder=%v reminder_at=%v priority=%d", title, isReminder, reminderAt, priority)
 	}
+	var segmentID string
+	if err := e.pool.QueryRow(ctx, `SELECT segment_id::text FROM next_actions WHERE id = $1`, na.ID).Scan(&segmentID); err != nil || segmentID != segs[1].ID {
+		t.Fatalf("segmento = %q (%v), want el elegido %q", segmentID, err, segs[1].ID)
+	}
 }
 
-// RN-01 / CA-16: el outcome project crea un Proyecto con el título del ítem, el segmento por defecto y el estado elegido, sin Acción Siguiente.
+// RN-01 / CA-16: el outcome project crea un Proyecto con el título del ítem, el segmento elegido y el estado elegido, sin Acción Siguiente.
 func TestProcessCreatesProject(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -407,17 +407,21 @@ func TestProcessCreatesProject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FindItem: %v", err)
 	}
-	d, err := inbox.NewDecision("project", "", "future", "")
+	segs, _ := repo.ListSegments(ctx, u.ID)
+	d, err := inbox.NewDecision("project", segs[1].ID, "", "future", "")
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
-	segs, _ := repo.ListSegments(ctx, u.ID)
 	at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	processed, err := item.Process(d, at)
 	if err != nil {
 		t.Fatalf("Process dominio: %v", err)
 	}
-	proj := d.Project(e.newID(), item, segs[0])
+	chosen, err := repo.FindSegment(ctx, u.ID, d.SegmentID)
+	if err != nil {
+		t.Fatalf("FindSegment: %v", err)
+	}
+	proj := d.Project(e.newID(), item, chosen)
 	if err := repo.Process(ctx, processed, nil, &proj); err != nil {
 		t.Fatalf("Process repo: %v", err)
 	}
@@ -428,7 +432,7 @@ func TestProcessCreatesProject(t *testing.T) {
 		proj.ID, u.ID).Scan(&title, &status, &segmentID); err != nil {
 		t.Fatalf("leer proyecto: %v", err)
 	}
-	if title != "Armar la oficina" || status != "future" || segmentID != segs[0].ID {
+	if title != "Armar la oficina" || status != "future" || segmentID != segs[1].ID {
 		t.Fatalf("proyecto = %q %q segmento=%q", title, status, segmentID)
 	}
 
@@ -466,7 +470,7 @@ func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 			t.Fatalf("FindItem: %v", err)
 		}
 		ctxRow := e.contextByCode(t, repo, u.ID, "computer")
-		d, err := inbox.NewDecision("next_action", ctxRow.ID, "", "")
+		d, err := inbox.NewDecision("next_action", "seg-inexistente", ctxRow.ID, "", "")
 		if err != nil {
 			t.Fatalf("NewDecision: %v", err)
 		}
@@ -490,7 +494,7 @@ func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 		if err != nil {
 			t.Fatalf("FindItem: %v", err)
 		}
-		d, err := inbox.NewDecision("project", "", "active", "")
+		d, err := inbox.NewDecision("project", "seg-inexistente", "", "active", "")
 		if err != nil {
 			t.Fatalf("NewDecision: %v", err)
 		}
@@ -554,7 +558,7 @@ func TestConcurrentProcessCreatesOnce(t *testing.T) {
 			if tt.outcome == "next_action" {
 				contextID = ctxRow.ID
 			}
-			d, err := inbox.NewDecision(tt.outcome, contextID, tt.projectStatus, "")
+			d, err := inbox.NewDecision(tt.outcome, "seg", contextID, tt.projectStatus, "")
 			if err != nil {
 				t.Fatalf("NewDecision: %v", err)
 			}

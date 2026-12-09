@@ -12,7 +12,7 @@ import { CONTEXTS_KEY, HttpError } from "../inbox/queries";
 
 const KANBAN_KEY = ["kanban"];
 const FILTERS_KEY = ["kanban-filters"];
-const SEGMENTS_KEY = ["segments"];
+export const SEGMENTS_KEY = ["segments"];
 const PROJECTS_KEY = ["projects"];
 type KanbanGroups = components["schemas"]["KanbanBoard"]["groups"];
 type KanbanFilters = components["schemas"]["KanbanFilters"];

@@ -20,6 +20,6 @@ type InboxRepository interface {
 	// FindContext devuelve inbox.ErrNotFound si el contexto no existe o es de otro usuario.
 	FindContext(ctx context.Context, userID, id string) (inbox.Context, error)
 	ListSegments(ctx context.Context, userID string) ([]inbox.Segment, error)
-	// DefaultSegmentID devuelve user_settings.default_segment_id del usuario, o "" si no hay.
-	DefaultSegmentID(ctx context.Context, userID string) (string, error)
+	// FindSegment devuelve inbox.ErrNotFound si el segmento no existe o es de otro usuario.
+	FindSegment(ctx context.Context, userID, id string) (inbox.Segment, error)
 }
