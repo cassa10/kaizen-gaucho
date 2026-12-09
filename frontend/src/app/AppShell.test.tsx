@@ -140,6 +140,20 @@ describe("AppShell", () => {
           response: new Response(),
         });
       }
+      if (path === "/daily-plans/{date}") {
+        const ritual = {
+          calendar: false,
+          free_time: false,
+          inbox: false,
+          waiting: false,
+          weekly_priorities: false,
+          next_actions: false,
+        };
+        return Promise.resolve({
+          data: { date: "2026-12-09", rock: null, secondary: [], ritual },
+          response: new Response(),
+        });
+      }
       return Promise.resolve({ data: { items: [] }, response: new Response() });
     });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

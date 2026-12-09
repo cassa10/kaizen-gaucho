@@ -1,0 +1,564 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { api } from "../../api/client";
+import type { components } from "../../api/generated/schema";
+import { strings } from "../../shared/lib/i18n";
+import { PlanSection } from "./PlanSection";
+
+// Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
+vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PUT: vi.fn() } }));
+
+type PlanView = components["schemas"]["DailyPlanView"];
+type PlanItem = components["schemas"]["DailyPlanItem"];
+type PlanInput = components["schemas"]["DailyPlanInput"];
+type Ritual = components["schemas"]["DailyPlanRitual"];
+
+// openapi-fetch tipa GET y PUT genéricos: la forma de la llamada se tipa a mano.
+type Call = (path: string, options?: unknown) => Promise<unknown>;
+const get = vi.mocked(api.GET) as unknown as Mock<Call>;
+const put = vi.mocked(api.PUT) as unknown as Mock<Call>;
+
+const PLAN_PATH = "/daily-plans/{date}";
+const TODAY = "2026-12-09";
+const TOMORROW = "2026-12-10";
+const plan = strings.today.plan;
+
+function item(n: number, title: string, done = false): PlanItem {
+  return {
+    id: `a0000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+    title,
+    done,
+    due_status: "none",
+  };
+}
+
+const CALL = item(1, "Llamar al contador");
+const BILLS = item(2, "Pagar expensas");
+const SLIDES = item(3, "Preparar la presentación");
+const DESK = item(4, "Ordenar el escritorio");
+const SENT = item(5, "Mandar la factura", true);
+const CATALOG = [CALL, BILLS, SLIDES, DESK, SENT];
+
+const NO_RITUAL: Ritual = {
+  calendar: false,
+  free_time: false,
+  inbox: false,
+  waiting: false,
+  weekly_priorities: false,
+  next_actions: false,
+};
+
+function view(date: string, parts: Partial<PlanView> = {}): PlanView {
+  return { date, rock: null, secondary: [], ritual: NO_RITUAL, ...parts };
+}
+
+function byId(id: string): PlanItem {
+  const found = CATALOG.find((candidate) => candidate.id === id);
+  if (!found) throw new Error(`sin acción ${id}`);
+  return found;
+}
+
+function ok(data: unknown) {
+  // El mock no tipa el cuerpo de cada ruta: el tipo real lo fija el cliente generado.
+  return { data: data as never, response: new Response() };
+}
+
+function failure(status: number, code = "internal-error", message?: string) {
+  return {
+    error: {
+      type: `https://kaicho.jocasforge.com.ar/problems/${code}`,
+      title: "Error",
+      status,
+      code,
+      ...(message ? { errors: [{ field: "ritual.free_time", message }] } : {}),
+    },
+    response: new Response(null, { status }),
+  };
+}
+
+function boardReply() {
+  const actions = CATALOG.map(({ id, title, done }) => ({
+    id,
+    title,
+    done,
+    context_id: "c0000000-0000-4000-8000-000000000001",
+    segment_id: "50000000-0000-4000-8000-000000000001",
+    project_id: null,
+    segment_name: "Laboral",
+  }));
+  const context = {
+    id: "c0000000-0000-4000-8000-000000000001",
+    code: "next",
+    name: "Siguientes",
+    is_system: true,
+  };
+  return ok({ groups: [{ context, actions }] });
+}
+
+function pathDate(options: unknown): string {
+  return (options as { params: { path: { date: string } } }).params.path.date;
+}
+
+/** Un servidor mínimo: el GET devuelve lo último que guardó el PUT. planReply fuerza la respuesta del GET del plan. */
+function serve(saved: PlanView[] = [], planReply?: unknown) {
+  const plans = new Map(saved.map((entry) => [entry.date, entry]));
+  get.mockImplementation((path, options) => {
+    if (path === "/kanban") return Promise.resolve(boardReply());
+    if (planReply !== undefined) return Promise.resolve(planReply);
+    const date = pathDate(options);
+    return Promise.resolve(ok(plans.get(date) ?? view(date)));
+  });
+  put.mockImplementation((_path, options) => {
+    const { rock_id, secondary_ids, ritual } = (options as { body: PlanInput }).body;
+    const saved = view(pathDate(options), {
+      rock: rock_id === null ? null : byId(rock_id),
+      secondary: secondary_ids.map(byId),
+      ritual,
+    });
+    plans.set(saved.date, saved);
+    return Promise.resolve(ok(saved));
+  });
+}
+
+function planReads() {
+  return get.mock.calls.filter(([path]) => path === PLAN_PATH);
+}
+
+function renderPlan(today = TODAY) {
+  // retry 3 sin espera: el 404 solo se pide una vez si el hook corta el reintento; el resto sí reintenta.
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: 3, retryDelay: 0 } },
+  });
+  function wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+  }
+  return render(<PlanSection today={today} />, { wrapper });
+}
+
+function button(name: string) {
+  return screen.getByRole("button", { name });
+}
+
+function checkbox(name: string) {
+  return screen.getByRole<HTMLInputElement>("checkbox", { name });
+}
+
+function expectPut(date: string, body: PlanInput) {
+  expect(put).toHaveBeenCalledTimes(1);
+  expect(put).toHaveBeenCalledWith(PLAN_PATH, { params: { path: { date } }, body });
+}
+
+describe("PlanSection", () => {
+  beforeEach(() => {
+    get.mockReset();
+    put.mockReset();
+  });
+
+  it("sin plan guardado ofrece elegir la Roca y agregar secundarias, con el ritual sin tildar", async () => {
+    serve();
+    renderPlan();
+
+    expect(await screen.findByRole("button", { name: plan.chooseRock })).toBeTruthy();
+    expect(screen.getByRole("region", { name: plan.title })).toBeTruthy();
+    expect(button(plan.addSecondary)).toBeTruthy();
+    expect(screen.getByText(plan.forDate(TODAY))).toBeTruthy();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(6);
+    for (const box of screen.getAllByRole<HTMLInputElement>("checkbox")) {
+      expect(box.checked).toBe(false);
+    }
+    expect(get).toHaveBeenCalledWith(PLAN_PATH, { params: { path: { date: TODAY } } });
+  });
+
+  it("con Roca y secundarias las muestra y marca el ritual guardado", async () => {
+    serve([
+      view(TODAY, {
+        rock: CALL,
+        secondary: [BILLS],
+        ritual: { ...NO_RITUAL, calendar: true, inbox: true },
+      }),
+    ]);
+    renderPlan();
+
+    expect(await screen.findByText(CALL.title)).toBeTruthy();
+    expect(screen.getByText(BILLS.title)).toBeTruthy();
+    expect(button(plan.chooseAnotherRock)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: plan.chooseRock })).toBeNull();
+    expect(button(plan.addSecondary)).toBeTruthy();
+    expect(checkbox(plan.ritual.calendar).checked).toBe(true);
+    expect(checkbox(plan.ritual.inbox).checked).toBe(true);
+    expect(checkbox(plan.ritual.waiting).checked).toBe(false);
+  });
+
+  it("una Roca ya hecha se sigue mostrando, marcada como hecha", async () => {
+    serve([view(TODAY, { rock: SENT })]);
+    renderPlan();
+
+    expect(await screen.findByText(SENT.title)).toBeTruthy();
+    expect(screen.getByText(plan.done)).toBeTruthy();
+  });
+
+  it("elegir la Roca manda el plan completo: Roca nueva, secundarias y ritual actuales", async () => {
+    const ritual = { ...NO_RITUAL, calendar: true, inbox: true };
+    serve([view(TODAY, { secondary: [BILLS], ritual })]);
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
+    const picker = await screen.findByRole("group", { name: plan.pickRock });
+    fireEvent.click(await within(picker).findByRole("button", { name: CALL.title }));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(1);
+    });
+    expectPut(TODAY, { rock_id: CALL.id, secondary_ids: [BILLS.id], ritual });
+    expect(await screen.findByRole("button", { name: plan.chooseAnotherRock })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: plan.pickRock })).toBeNull();
+  });
+
+  it("el listado ofrece solo acciones abiertas que no están ya en el plan", async () => {
+    serve([view(TODAY, { rock: CALL, secondary: [BILLS] })]);
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
+    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+
+    expect(await within(picker).findByRole("button", { name: SLIDES.title })).toBeTruthy();
+    expect(within(picker).getByRole("button", { name: DESK.title })).toBeTruthy();
+    expect(within(picker).queryByRole("button", { name: CALL.title })).toBeNull();
+    expect(within(picker).queryByRole("button", { name: BILLS.title })).toBeNull();
+    expect(within(picker).queryByRole("button", { name: SENT.title })).toBeNull();
+  });
+
+  it("agregar una secundaria manda el plan completo con la nueva al final", async () => {
+    serve([view(TODAY, { rock: CALL, secondary: [BILLS] })]);
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
+    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+    fireEvent.click(await within(picker).findByRole("button", { name: SLIDES.title }));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(1);
+    });
+    expectPut(TODAY, { rock_id: CALL.id, secondary_ids: [BILLS.id, SLIDES.id], ritual: NO_RITUAL });
+  });
+
+  it("con dos secundarias no se ofrece una tercera", async () => {
+    serve([view(TODAY, { rock: CALL, secondary: [BILLS, SLIDES] })]);
+    renderPlan();
+
+    expect(await screen.findByText(SLIDES.title)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: plan.addSecondary })).toBeNull();
+  });
+
+  it("quitar la Roca manda el plan sin Roca y con las mismas secundarias", async () => {
+    serve([view(TODAY, { rock: CALL, secondary: [BILLS] })]);
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.removeFor(CALL.title) }));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(1);
+    });
+    expectPut(TODAY, { rock_id: null, secondary_ids: [BILLS.id], ritual: NO_RITUAL });
+  });
+
+  it("quitar una secundaria manda el plan sin ella y con la misma Roca", async () => {
+    serve([view(TODAY, { rock: CALL, secondary: [BILLS, SLIDES] })]);
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.removeFor(BILLS.title) }));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(1);
+    });
+    expectPut(TODAY, { rock_id: CALL.id, secondary_ids: [SLIDES.id], ritual: NO_RITUAL });
+  });
+
+  describe("segunda Roca", () => {
+    async function pickSecondRock(saved: PlanView) {
+      serve([saved]);
+      renderPlan();
+      fireEvent.click(await screen.findByRole("button", { name: plan.chooseAnotherRock }));
+      const picker = await screen.findByRole("group", { name: plan.pickRock });
+      fireEvent.click(await within(picker).findByRole("button", { name: SLIDES.title }));
+      return screen.findByRole("dialog", { name: plan.secondRock.title });
+    }
+
+    it("abre el modal con sus tres opciones y el foco adentro, sin guardar todavía", async () => {
+      const dialog = await pickSecondRock(view(TODAY, { rock: CALL }));
+
+      expect(
+        within(dialog).getByText(plan.secondRock.question(CALL.title, SLIDES.title)),
+      ).toBeTruthy();
+      expect(within(dialog).getByRole("button", { name: plan.secondRock.replace })).toBeTruthy();
+      expect(
+        within(dialog).getByRole<HTMLButtonElement>("button", {
+          name: plan.secondRock.useSecondary,
+        }).disabled,
+      ).toBe(false);
+      expect(within(dialog).getByRole("button", { name: plan.secondRock.cancel })).toBeTruthy();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(put).not.toHaveBeenCalled();
+    });
+
+    it("Reemplazar: la nueva pasa a Roca y la anterior sale del plan", async () => {
+      const dialog = await pickSecondRock(view(TODAY, { rock: CALL, secondary: [BILLS] }));
+
+      fireEvent.click(within(dialog).getByRole("button", { name: plan.secondRock.replace }));
+
+      await waitFor(() => {
+        expect(put).toHaveBeenCalledTimes(1);
+      });
+      expectPut(TODAY, { rock_id: SLIDES.id, secondary_ids: [BILLS.id], ritual: NO_RITUAL });
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(await screen.findByText(SLIDES.title)).toBeTruthy();
+      expect(screen.queryByText(CALL.title)).toBeNull();
+    });
+
+    it("Usar como secundaria: la Roca queda y la nueva se suma a las secundarias", async () => {
+      const dialog = await pickSecondRock(view(TODAY, { rock: CALL, secondary: [BILLS] }));
+
+      fireEvent.click(within(dialog).getByRole("button", { name: plan.secondRock.useSecondary }));
+
+      await waitFor(() => {
+        expect(put).toHaveBeenCalledTimes(1);
+      });
+      expectPut(TODAY, {
+        rock_id: CALL.id,
+        secondary_ids: [BILLS.id, SLIDES.id],
+        ritual: NO_RITUAL,
+      });
+    });
+
+    it("Cancelar cierra el modal y no manda nada", async () => {
+      const dialog = await pickSecondRock(view(TODAY, { rock: CALL }));
+
+      fireEvent.click(within(dialog).getByRole("button", { name: plan.secondRock.cancel }));
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(put).not.toHaveBeenCalled();
+      expect(screen.getByText(CALL.title)).toBeTruthy();
+    });
+
+    it("Esc también cierra el modal sin guardar", async () => {
+      const dialog = await pickSecondRock(view(TODAY, { rock: CALL }));
+
+      fireEvent(dialog, new Event("cancel", { cancelable: true }));
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(put).not.toHaveBeenCalled();
+    });
+
+    it("con dos secundarias, Usar como secundaria queda deshabilitada y Reemplazar sigue", async () => {
+      const dialog = await pickSecondRock(view(TODAY, { rock: CALL, secondary: [BILLS, DESK] }));
+
+      expect(
+        within(dialog).getByRole<HTMLButtonElement>("button", {
+          name: plan.secondRock.useSecondary,
+        }).disabled,
+      ).toBe(true);
+      fireEvent.click(within(dialog).getByRole("button", { name: plan.secondRock.replace }));
+
+      await waitFor(() => {
+        expect(put).toHaveBeenCalledTimes(1);
+      });
+      expectPut(TODAY, {
+        rock_id: SLIDES.id,
+        secondary_ids: [BILLS.id, DESK.id],
+        ritual: NO_RITUAL,
+      });
+    });
+  });
+
+  describe("ritual", () => {
+    it("tiempo libre queda deshabilitado mientras el calendario esté destildado", async () => {
+      serve();
+      renderPlan();
+
+      await screen.findByRole("button", { name: plan.chooseRock });
+      expect(checkbox(plan.ritual.free_time).disabled).toBe(true);
+      expect(checkbox(plan.ritual.calendar).disabled).toBe(false);
+
+      fireEvent.click(checkbox(plan.ritual.calendar));
+
+      await waitFor(() => {
+        expect(checkbox(plan.ritual.free_time).disabled).toBe(false);
+      });
+    });
+
+    it("tildar un paso manda el plan completo con la Roca y las secundarias actuales", async () => {
+      serve([
+        view(TODAY, { rock: CALL, secondary: [BILLS], ritual: { ...NO_RITUAL, inbox: true } }),
+      ]);
+      renderPlan();
+
+      fireEvent.click(await screen.findByRole("checkbox", { name: plan.ritual.waiting }));
+
+      await waitFor(() => {
+        expect(put).toHaveBeenCalledTimes(1);
+      });
+      expectPut(TODAY, {
+        rock_id: CALL.id,
+        secondary_ids: [BILLS.id],
+        ritual: { ...NO_RITUAL, inbox: true, waiting: true },
+      });
+    });
+
+    it("destildar el calendario destilda también el tiempo libre: el servidor rechaza lo contrario", async () => {
+      serve([view(TODAY, { ritual: { ...NO_RITUAL, calendar: true, free_time: true } })]);
+      renderPlan();
+
+      fireEvent.click(await screen.findByRole("checkbox", { name: plan.ritual.calendar }));
+
+      await waitFor(() => {
+        expect(put).toHaveBeenCalledTimes(1);
+      });
+      expectPut(TODAY, { rock_id: null, secondary_ids: [], ritual: NO_RITUAL });
+    });
+  });
+
+  describe("Hoy y Mañana", () => {
+    it.each([
+      ["2026-12-09", "2026-12-10"],
+      ["2026-12-31", "2027-01-01"],
+      ["2028-02-28", "2028-02-29"],
+    ])(
+      "con hoy %s, Mañana es %s y el plan se pide y se guarda con esa fecha",
+      async (today, tomorrow) => {
+        serve();
+        renderPlan(today);
+
+        fireEvent.click(await screen.findByRole("button", { name: plan.tomorrow }));
+
+        expect(await screen.findByText(plan.forDate(tomorrow))).toBeTruthy();
+        expect(get).toHaveBeenCalledWith(PLAN_PATH, { params: { path: { date: tomorrow } } });
+        expect(button(plan.tomorrow).getAttribute("aria-pressed")).toBe("true");
+        expect(button(plan.today).getAttribute("aria-pressed")).toBe("false");
+
+        fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
+        const picker = await screen.findByRole("group", { name: plan.pickRock });
+        fireEvent.click(await within(picker).findByRole("button", { name: CALL.title }));
+
+        await waitFor(() => {
+          expect(put).toHaveBeenCalledTimes(1);
+        });
+        expectPut(tomorrow, { rock_id: CALL.id, secondary_ids: [], ritual: NO_RITUAL });
+      },
+    );
+
+    it("el plan de mañana es editable y volver a Hoy pide el plan de hoy", async () => {
+      serve([view(TOMORROW, { rock: BILLS })]);
+      renderPlan();
+
+      fireEvent.click(await screen.findByRole("button", { name: plan.tomorrow }));
+      expect(await screen.findByText(BILLS.title)).toBeTruthy();
+      expect(button(plan.chooseAnotherRock)).toBeTruthy();
+
+      fireEvent.click(button(plan.today));
+
+      expect(await screen.findByRole("button", { name: plan.chooseRock })).toBeTruthy();
+      expect(screen.queryByText(BILLS.title)).toBeNull();
+      expect(get).toHaveBeenCalledWith(PLAN_PATH, { params: { path: { date: TODAY } } });
+    });
+  });
+
+  it("una fecha que ya no es hoy ni mañana es de solo lectura", async () => {
+    serve([
+      view(TODAY, { rock: CALL, secondary: [BILLS], ritual: { ...NO_RITUAL, calendar: true } }),
+    ]);
+    const { rerender } = renderPlan();
+    expect(await screen.findByText(CALL.title)).toBeTruthy();
+
+    // La pestaña quedó abierta y "hoy" avanzó tres días: el plan que se mira ya no se puede editar.
+    rerender(<PlanSection today="2026-12-12" />);
+
+    expect(await screen.findByText(plan.readOnly)).toBeTruthy();
+    expect(screen.getByText(CALL.title)).toBeTruthy();
+    expect(screen.getByText(BILLS.title)).toBeTruthy();
+    for (const name of [
+      plan.chooseRock,
+      plan.chooseAnotherRock,
+      plan.addSecondary,
+      plan.removeFor(CALL.title),
+      plan.removeFor(BILLS.title),
+    ]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    for (const box of screen.getAllByRole<HTMLInputElement>("checkbox")) {
+      expect(box.disabled).toBe(true);
+    }
+    expect(checkbox(plan.ritual.calendar).checked).toBe(true);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("un 404 al pedir el plan se pide una sola vez y muestra el plan vacío, sin error", async () => {
+    serve([], failure(404, "not-found"));
+    renderPlan();
+
+    expect(await screen.findByRole("button", { name: plan.chooseRock })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(planReads()).toHaveLength(1);
+  });
+
+  it("si falla la carga del plan muestra el aviso", async () => {
+    serve([], failure(500));
+    renderPlan();
+
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", plan.loadError);
+    expect(screen.queryByRole("button", { name: plan.chooseRock })).toBeNull();
+  });
+
+  describe("errores del PUT", () => {
+    async function toggleWaitingWith(reply: unknown) {
+      serve([view(TODAY, { rock: CALL })]);
+      put.mockResolvedValueOnce(reply);
+      renderPlan();
+      fireEvent.click(await screen.findByRole("checkbox", { name: plan.ritual.waiting }));
+      return screen.findByRole("alert");
+    }
+
+    it("action-not-plannable se avisa con un mensaje propio y el plan queda como estaba", async () => {
+      const alert = await toggleWaitingWith(failure(422, "action-not-plannable"));
+
+      expect(alert.textContent).toBe(plan.errors.notPlannable);
+      await waitFor(() => {
+        expect(checkbox(plan.ritual.waiting).checked).toBe(false);
+      });
+      expect(screen.getByText(CALL.title)).toBeTruthy();
+    });
+
+    it("plan-date-not-editable se avisa con un mensaje propio", async () => {
+      const alert = await toggleWaitingWith(failure(422, "plan-date-not-editable"));
+
+      expect(alert.textContent).toBe(plan.errors.notEditable);
+    });
+
+    it("validation-error muestra el motivo que manda el servidor", async () => {
+      const alert = await toggleWaitingWith(
+        failure(422, "validation-error", "Falta el calendario."),
+      );
+
+      expect(alert.textContent).toBe(plan.errors.invalid("Falta el calendario."));
+    });
+
+    it("un 404 avisa que la acción ya no existe", async () => {
+      const alert = await toggleWaitingWith(failure(404, "not-found"));
+
+      expect(alert.textContent).toBe(plan.errors.notFound);
+    });
+
+    it("cualquier otro error muestra el aviso general", async () => {
+      const alert = await toggleWaitingWith(failure(500));
+
+      expect(alert.textContent).toBe(plan.errors.save);
+    });
+  });
+});

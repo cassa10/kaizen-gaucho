@@ -64,14 +64,27 @@ function todayReply(actions: TodayAction[]) {
   return ok({ date: TODAY_DATE, actions });
 }
 
-/** Cada GET /today responde el siguiente turno; el último se repite. */
+/** Cada GET /today responde el siguiente turno; el último se repite. El plan del día llega vacío. */
 function mockToday(...replies: unknown[]) {
   let call = 0;
-  get.mockImplementation(() => {
+  get.mockImplementation((path) => {
+    if (path !== "/today") return Promise.resolve(emptyPlanReply());
     const reply = replies[Math.min(call, replies.length - 1)];
     call += 1;
     return Promise.resolve(reply);
   });
+}
+
+function emptyPlanReply() {
+  const ritual = {
+    calendar: false,
+    free_time: false,
+    inbox: false,
+    waiting: false,
+    weekly_priorities: false,
+    next_actions: false,
+  };
+  return ok({ date: TODAY_DATE, rock: null, secondary: [], ritual });
 }
 
 function todayReads() {
@@ -115,7 +128,19 @@ describe("TodayPage", () => {
 
     expect(await screen.findByText(strings.today.empty)).toBeTruthy();
     expect(screen.getByText(TODAY_DATE)).toBeTruthy();
-    expect(screen.queryByRole("region")).toBeNull();
+    expect(screen.queryByRole("region", { name: strings.today.label })).toBeNull();
+    expect(screen.queryByRole("region", { name: strings.today.overdue })).toBeNull();
+  });
+
+  it("monta el Plan con la fecha de hoy que manda el servidor", async () => {
+    mockToday(todayReply([]));
+    renderToday();
+
+    expect(await screen.findByRole("region", { name: strings.today.plan.title })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: strings.today.plan.chooseRock })).toBeTruthy();
+    expect(get).toHaveBeenCalledWith("/daily-plans/{date}", {
+      params: { path: { date: TODAY_DATE } },
+    });
   });
 
   it("las vencidas van arriba, con badge rojo, y las de hoy abajo", async () => {
