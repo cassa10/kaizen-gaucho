@@ -5,6 +5,7 @@ import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import type { MoveRequest } from "./dnd";
 import { KanbanCard } from "./KanbanCard";
+import { KanbanFilterBar } from "./KanbanFilterBar";
 import { NewContextForm } from "./NewContextForm";
 import {
   batchFailure,
@@ -12,6 +13,7 @@ import {
   moveFailure,
   useBatchDone,
   useKanban,
+  useKanbanFilters,
   useMoveNextAction,
 } from "./queries";
 import { useDropColumn } from "./useCardDnd";
@@ -31,7 +33,9 @@ interface FocusTarget {
 
 export function KanbanPage() {
   const queryClient = useQueryClient();
-  const board = useKanban();
+  // El tablero se pide con los filtros guardados: hasta leerlos, no se pide.
+  const filters = useKanbanFilters();
+  const board = useKanban(filters.data);
   const batch = useBatchDone();
   const move = useMoveNextAction();
   const [creating, setCreating] = useState(false);
@@ -135,9 +139,10 @@ export function KanbanPage() {
           </button>
         )}
       </div>
+      <KanbanFilterBar />
       {creating && <NewContextForm onClose={closeNewContext} />}
-      {board.isPending && <p role="status">{strings.kanban.loading}</p>}
-      {board.isError && (
+      {board.isPending && !filters.isError && <p role="status">{strings.kanban.loading}</p>}
+      {(board.isError || filters.isError) && (
         <>
           <p role="alert" className="kanban-error">
             {strings.kanban.loadError}
@@ -146,7 +151,7 @@ export function KanbanPage() {
             type="button"
             className="kanban-secondary"
             onClick={() => {
-              void board.refetch();
+              void (filters.isError ? filters.refetch() : board.refetch());
             }}
           >
             {strings.kanban.retry}
