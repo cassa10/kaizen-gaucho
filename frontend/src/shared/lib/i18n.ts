@@ -43,6 +43,11 @@ export const strings = {
     guide: "Guía Kaizen",
     capture: "+ Capturar",
     captureFab: "Capturar",
+    captureDialogTitle: "Capturar",
+    captureDialogLabel: "¿Qué tenés en la cabeza?",
+    captureDialogSave: "Agregar al Inbox",
+    captureDialogClose: "Cerrar",
+    captureDialogAdded: "Agregado al Inbox",
   },
   inbox: {
     title: "Inbox",

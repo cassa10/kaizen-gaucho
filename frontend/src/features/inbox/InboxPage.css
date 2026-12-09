@@ -44,6 +44,23 @@
   border: 0;
 }
 
+/* Pulso único al pedir captura desde "+ Capturar" estando en el Inbox. */
+@media (prefers-reduced-motion: no-preference) {
+  .capture-input.is-pulsing {
+    animation: capture-pulse 600ms ease-out;
+  }
+}
+
+@keyframes capture-pulse {
+  from {
+    box-shadow: 0 0 0 0 var(--color-yellow);
+  }
+
+  to {
+    box-shadow: 0 0 0 0.5rem transparent;
+  }
+}
+
 .capture-button,
 .decision-save,
 .discard-confirm {
