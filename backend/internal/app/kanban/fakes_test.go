@@ -37,6 +37,14 @@ type batchCall struct {
 	doneAt time.Time
 }
 
+// statusCall es lo que el servicio le pide al repo para cambiar el estado de un proyecto.
+type statusCall struct {
+	userID, projectID string
+	status            inbox.ProjectStatus
+	closeOpen         bool
+	at                time.Time
+}
+
 // fakeRepo guarda todo en memoria y filtra por usuario como la base. fail inyecta un error por operación (nombre del método). Los métodos de Inbox que el kanban no usa quedan nil: si se llamaran, el test paniquea.
 type fakeRepo struct {
 	outbound.InboxRepository
@@ -54,6 +62,7 @@ type fakeRepo struct {
 	opened     int
 	moves      []move
 	batches    []batchCall
+	statusSets []statusCall
 }
 
 func newFakeRepo() *fakeRepo {
@@ -150,6 +159,21 @@ func (f *fakeRepo) FindProjectDetail(_ context.Context, userID, id string) (inbo
 		}
 	}
 	return inbox.ProjectDetail{}, kanban.ErrNotFound
+}
+
+// UpdateProjectStatus guarda la llamada y cambia el estado del proyecto del usuario. La regla de cierre vive en la base: aquí se inyecta con fail. Lo ajeno o inexistente es kanban.ErrNotFound.
+func (f *fakeRepo) UpdateProjectStatus(_ context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, at time.Time) (inbox.Project, error) {
+	if err := f.err("UpdateProjectStatus"); err != nil {
+		return inbox.Project{}, err
+	}
+	f.statusSets = append(f.statusSets, statusCall{userID: userID, projectID: projectID, status: status, closeOpen: closeOpen, at: at})
+	for i, p := range f.projects {
+		if p.ID == projectID && p.UserID == userID {
+			f.projects[i].Status = status
+			return f.projects[i], nil
+		}
+	}
+	return inbox.Project{}, kanban.ErrNotFound
 }
 
 func (f *fakeRepo) FindSegment(_ context.Context, userID, id string) (inbox.Segment, error) {

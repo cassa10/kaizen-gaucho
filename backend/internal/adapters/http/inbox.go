@@ -33,6 +33,7 @@ func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc i
 	mux.Handle("GET /api/v1/projects", secured(h.projects))
 	mux.Handle("POST /api/v1/projects", secured(h.createProject))
 	mux.Handle("GET /api/v1/projects/{id}", secured(h.getProject))
+	mux.Handle("PATCH /api/v1/projects/{id}", secured(h.updateProject))
 	mux.Handle("GET /api/v1/kanban", secured(h.board))
 	mux.Handle("GET /api/v1/kanban/filters", secured(h.filters))
 	mux.Handle("PUT /api/v1/kanban/filters", secured(h.saveFilters))
@@ -148,6 +149,11 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	if field, ok := kanbanFieldError(err); ok {
 		writeValidation(w, r, []fieldError{field})
+		return
+	}
+	var open kanban.OpenActionsError
+	if errors.As(err, &open) {
+		writeOpenActionsProblem(w, r, open.Count)
 		return
 	}
 	switch {

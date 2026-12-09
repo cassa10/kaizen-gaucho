@@ -41,6 +41,19 @@ func ParseProjectStatusFilter(raw string) (inbox.ProjectStatus, error) {
 	return "", ErrInvalidProjectStatus
 }
 
+// IsClosing dice si el estado es de cierre (RN-30): completed y archived.
+func IsClosing(status inbox.ProjectStatus) bool {
+	return status == inbox.ProjectCompleted || status == inbox.ProjectArchived
+}
+
+// CheckClosure exige confirmación para cerrar un proyecto con acciones abiertas (RN-31). Con un destino que no cierra, closeOpen se ignora.
+func CheckClosure(target inbox.ProjectStatus, openActions int, closeOpen bool) error {
+	if IsClosing(target) && openActions > 0 && !closeOpen {
+		return OpenActionsError{Count: openActions}
+	}
+	return nil
+}
+
 // NormalizeProjectDescription quita los espacios de los extremos; la descripción vacía es nil (NULL). Sin tope de largo. Rechaza el NUL: PostgreSQL no lo admite en text.
 func NormalizeProjectDescription(raw string) (*string, error) {
 	desc := strings.TrimSpace(raw)

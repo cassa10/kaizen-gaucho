@@ -45,6 +45,8 @@ type fakeKanban struct {
 	gotStatus    *inbox.ProjectStatus
 	gotProject   inbound.CreateProjectCommand
 	gotProjectID string
+	gotTarget    inbox.ProjectStatus
+	gotCloseOpen bool
 }
 
 func (f *fakeKanban) Board(_ context.Context, userID string, flt kanban.Filter) ([]kanban.Group, error) {
@@ -75,6 +77,12 @@ func (f *fakeKanban) ProjectDetail(_ context.Context, userID, projectID string) 
 	f.calls++
 	f.gotUser, f.gotProjectID = userID, projectID
 	return f.detail, f.err
+}
+
+func (f *fakeKanban) UpdateProjectStatus(_ context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error) {
+	f.calls++
+	f.gotUser, f.gotProjectID, f.gotTarget, f.gotCloseOpen = userID, projectID, status, closeOpen
+	return f.project, f.err
 }
 
 func (f *fakeKanban) Filters(_ context.Context, userID string) (kanban.Filter, error) {
@@ -180,6 +188,32 @@ func checkProjectDetailBody(t *testing.T, f *fakeKanban, body string) {
 	}
 }
 
+// checkUpdatedProjectBody compara el proyecto de la respuesta con el que devolvió el fake.
+func checkUpdatedProjectBody(t *testing.T, f *fakeKanban, body string) {
+	t.Helper()
+	var got projectBody
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	if want := toProjectBody(f.project); !reflect.DeepEqual(got, want) {
+		t.Fatalf("proyecto = %+v, want %+v", got, want)
+	}
+}
+
+// checkOpenActionsBody exige que el 409 lleve open_actions con el conteo del caso de uso (el fake devuelve Count 2).
+func checkOpenActionsBody(t *testing.T, _ *fakeKanban, body string) {
+	t.Helper()
+	var got struct {
+		OpenActions int `json:"open_actions"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	if got.OpenActions != 2 {
+		t.Fatalf("open_actions = %d, want 2", got.OpenActions)
+	}
+}
+
 // checkDescriptionFieldError exige que el 422 señale el campo description: sin eso el cliente no sabe qué corregir.
 func checkDescriptionFieldError(t *testing.T, _ *fakeKanban, body string) {
 	t.Helper()
@@ -267,6 +301,12 @@ func TestContractKanban(t *testing.T) {
 		// Sin acciones, actions va en []: el spec no admite null.
 		{name: "proyecto 200 sin acciones", method: http.MethodGet, path: "/api/v1/projects/" + kanbanProjectID, fake: &fakeKanban{detail: inbox.ProjectDetail{Project: fullProject}}, wantStatus: 200, check: checkProjectDetailBody},
 		{name: "proyecto 404 ajeno o inexistente", method: http.MethodGet, path: "/api/v1/projects/" + kanbanProjectID, fake: &fakeKanban{err: inbox.ErrProjectNotFound}, wantProb: "project-not-found", wantStatus: 404},
+		{name: "actualizar proyecto 200", method: http.MethodPatch, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"status":"future"}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Viaje a Mendoza", Status: inbox.ProjectFuture, ActionsTotal: 4, ActionsDone: 2}}, wantStatus: 200, check: checkUpdatedProjectBody},
+		{name: "actualizar proyecto 200 cierre confirmado", method: http.MethodPatch, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"status":"completed","close_open_actions":true}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Viaje a Mendoza", Status: inbox.ProjectCompleted, ActionsTotal: 4, ActionsDone: 4}}, wantStatus: 200, check: checkUpdatedProjectBody},
+		{name: "actualizar proyecto 404 ajeno o inexistente", method: http.MethodPatch, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"status":"archived"}`, fake: &fakeKanban{err: inbox.ErrProjectNotFound}, wantProb: "project-not-found", wantStatus: 404},
+		{name: "actualizar proyecto 409 acciones abiertas sin confirmar", method: http.MethodPatch, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"status":"completed"}`, fake: &fakeKanban{err: kanban.OpenActionsError{Count: 2}}, wantProb: "open-actions", wantStatus: 409, check: checkOpenActionsBody},
+		// status fuera del enum: el spec ya lo rechaza y el servidor responde 422 sin llegar al caso de uso.
+		{name: "actualizar proyecto 422 estado inválido", method: http.MethodPatch, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"status":"otro"}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
 		{name: "crear proyecto 201 mínimo", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `"}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Armar el huerto", Status: inbox.ProjectActive}}, wantStatus: 201},
 		{name: "crear proyecto 201 completo", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Viaje a Mendoza","segment_id":"` + kanbanSegmentID + `","status":"future","description":"Reservar en marzo","target_date":"2027-03-15"}`, fake: &fakeKanban{project: fullProject}, wantStatus: 201},
 		{name: "crear proyecto 201 con null en los opcionales", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `","description":null,"target_date":null}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Armar el huerto", Status: inbox.ProjectActive}}, wantStatus: 201},
@@ -414,6 +454,7 @@ func TestKanbanRequiresAuth(t *testing.T) {
 		{http.MethodGet, "/api/v1/segments", ""},
 		{http.MethodGet, "/api/v1/projects", ""},
 		{http.MethodGet, "/api/v1/projects/" + kanbanProjectID, ""},
+		{http.MethodPatch, "/api/v1/projects/" + kanbanProjectID, `{"status":"completed"}`},
 		{http.MethodGet, "/api/v1/kanban/filters", ""},
 		{http.MethodPut, "/api/v1/kanban/filters", `{"segment_id":null,"project_id":null}`},
 		{http.MethodPatch, "/api/v1/next-actions/" + nextActionID, `{"context_id":"` + contextID + `"}`},

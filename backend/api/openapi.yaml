@@ -368,6 +368,48 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+    patch:
+      operationId: updateProject
+      summary: Cambia el estado del proyecto del usuario. Cerrar (completed o archived) con acciones abiertas exige close_open_actions true, si no responde 409 open-actions. Exige Content-Type application/json.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProjectRequest"
+      responses:
+        "200":
+          description: Proyecto con el estado nuevo y su conteo de acciones.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          description: "Proyecto inexistente o ajeno (RN-19): code project-not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "Cierre con acciones abiertas sin close_open_actions (RN-31): code open-actions y open_actions con la cantidad."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/OpenActionsProblem"
+        "422":
+          description: "status no es active, future, completed ni archived."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /kanban:
     get:
       operationId: getKanban
@@ -655,6 +697,17 @@ components:
                 type: string
               message:
                 type: string
+    OpenActionsProblem:
+      description: "Problem con code open-actions: cerrar con acciones abiertas sin close_open_actions (RN-31)."
+      allOf:
+        - $ref: "#/components/schemas/Problem"
+        - type: object
+          required: [open_actions]
+          properties:
+            open_actions:
+              type: integer
+              minimum: 1
+              description: Cantidad de acciones abiertas del proyecto.
     InboxItem:
       type: object
       required: [id, title, created_at]
@@ -823,6 +876,16 @@ components:
           type: [string, "null"]
           format: date
           description: "Fecha objetivo AAAA-MM-DD. Ausente o null: sin fecha."
+    UpdateProjectRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          $ref: "#/components/schemas/ProjectStatus"
+        close_open_actions:
+          type: boolean
+          default: false
+          description: "Solo aplica a completed y archived: con true, las acciones abiertas pasan a hechas en la misma operación (RN-31). Con active o future se ignora."
     ProjectList:
       type: object
       required: [projects]

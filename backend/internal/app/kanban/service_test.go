@@ -456,6 +456,66 @@ func TestProjectDetailError(t *testing.T) {
 	}
 }
 
+// El cambio llega al repo con el usuario, el proyecto, el destino, la confirmación y el instante del reloj; devuelve el proyecto con el estado nuevo.
+func TestUpdateProjectStatusPassesCommandToRepo(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	p, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectCompleted, true)
+	if err != nil {
+		t.Fatalf("UpdateProjectStatus: %v", err)
+	}
+	if p.ID != "proj-1" || p.Status != inbox.ProjectCompleted {
+		t.Fatalf("proyecto = %+v, want proj-1 completed", p)
+	}
+	if len(f.statusSets) != 1 {
+		t.Fatalf("llamadas al repo = %+v, want una", f.statusSets)
+	}
+	c := f.statusSets[0]
+	if c.userID != userA || c.projectID != "proj-1" || c.status != inbox.ProjectCompleted || !c.closeOpen || !c.at.Equal(now) {
+		t.Fatalf("llamada = %+v, want usuario A, proj-1, completed, closeOpen y now", c)
+	}
+}
+
+// Un proyecto ajeno o inexistente es inbox.ErrProjectNotFound (RN-19) y no cambia nada.
+func TestUpdateProjectStatusNotFound(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"proj-ajeno", "proj-inexistente"} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			svc, _ := newService(fixture())
+			if _, err := svc.UpdateProjectStatus(context.Background(), userA, id, inbox.ProjectArchived, false); !errors.Is(err, inbox.ErrProjectNotFound) {
+				t.Fatalf("err = %v, want inbox.ErrProjectNotFound", err)
+			}
+		})
+	}
+}
+
+// El cierre bloqueado (RN-31) sube como kanban.OpenActionsError con el conteo, sin pasar a ErrProjectNotFound.
+func TestUpdateProjectStatusKeepsOpenActionsError(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["UpdateProjectStatus"] = kanban.OpenActionsError{Count: 2}
+	svc, _ := newService(f)
+	_, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectCompleted, false)
+	var open kanban.OpenActionsError
+	if !errors.As(err, &open) || open.Count != 2 || errors.Is(err, inbox.ErrProjectNotFound) {
+		t.Fatalf("err = %v, want OpenActionsError{Count: 2}", err)
+	}
+}
+
+// Un error del repo que no es de no encontrado ni de cierre sube sin confundirse con ErrProjectNotFound.
+func TestUpdateProjectStatusError(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["UpdateProjectStatus"] = errBoom
+	svc, _ := newService(f)
+	_, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectActive, false)
+	if !errors.Is(err, errBoom) || errors.Is(err, inbox.ErrProjectNotFound) {
+		t.Fatalf("err = %v, want errBoom y no ErrProjectNotFound", err)
+	}
+}
+
 // withSegments da a A los segmentos sembrados, para que CreateProject encuentre el suyo.
 func withSegments(f *fakeRepo) *fakeRepo {
 	f.segsByUser[userA] = []inbox.Segment{{ID: "seg-trabajo", Name: "Trabajo", SortOrder: 1}}

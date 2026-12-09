@@ -591,6 +591,116 @@ func TestKanbanFindProjectDetail(t *testing.T) {
 	})
 }
 
+// projectStatus lee el estado guardado del proyecto, para afirmar que un cambio no se aplicó.
+func projectStatus(t *testing.T, repo KanbanRepository, userID, projectID string) inbox.ProjectStatus {
+	t.Helper()
+	d, err := repo.FindProjectDetail(context.Background(), userID, projectID)
+	if err != nil {
+		t.Fatalf("FindProjectDetail: %v", err)
+	}
+	return d.Project.Status
+}
+
+// UpdateProjectStatus aplica la regla de cierre (RN-31) dentro de su transacción: sin confirmación, cerrar con acciones abiertas no cambia nada; con confirmación, cierra las abiertas con done_at y cambia el estado.
+func TestKanbanUpdateProjectStatus(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	work := segs[0].ID
+	computer := e.contextID(t, repo, u.ID, "computer")
+
+	t.Run("cierre sin confirmar con acciones abiertas: OpenActionsError y nada cambia", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, work)
+		open := []string{newAction(t, e, u.ID, "abierta 1", computer, work, proj), newAction(t, e, u.ID, "abierta 2", computer, work, proj)}
+		_, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false, at)
+		var oae kanban.OpenActionsError
+		if !errors.As(err, &oae) || oae.Count != 2 {
+			t.Fatalf("err = %v, want OpenActionsError{Count: 2}", err)
+		}
+		if s := projectStatus(t, repo, u.ID, proj); s != inbox.ProjectActive {
+			t.Fatalf("estado = %q, want active (sin cambios)", s)
+		}
+		requireNotDone(t, e, open...)
+	})
+
+	t.Run("cierre confirmado: cierra las abiertas con done_at y cambia el estado", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, work)
+		open := []string{newAction(t, e, u.ID, "abierta 1", computer, work, proj), newAction(t, e, u.ID, "abierta 2", computer, work, proj)}
+		setDone(t, e, newAction(t, e, u.ID, "hecha", computer, work, proj))
+		got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, true, at)
+		if err != nil {
+			t.Fatalf("UpdateProjectStatus: %v", err)
+		}
+		if got.Status != inbox.ProjectArchived || got.ActionsTotal != 3 || got.ActionsDone != 3 {
+			t.Fatalf("proyecto = %+v, want archived con 3 de 3 hechas", got)
+		}
+		for _, id := range open {
+			if done, doneAt, _ := readAction(t, e, id); !done || !doneAt.Equal(at) {
+				t.Fatalf("acción %s: done = %v, done_at = %v, want true y %v", id, done, doneAt, at)
+			}
+		}
+	})
+
+	t.Run("cierre sin acciones abiertas: cambia el estado sin confirmar", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, work)
+		setDone(t, e, newAction(t, e, u.ID, "hecha", computer, work, proj))
+		got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false, at)
+		if err != nil || got.Status != inbox.ProjectCompleted {
+			t.Fatalf("got %+v, %v; want completed sin error", got, err)
+		}
+	})
+
+	t.Run("transiciones libres entre los cuatro estados; active y future no piden confirmación", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, work)
+		open := newAction(t, e, u.ID, "abierta", computer, work, proj)
+		for _, to := range []inbox.ProjectStatus{inbox.ProjectFuture, inbox.ProjectActive} {
+			got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, false, at)
+			if err != nil || got.Status != to {
+				t.Fatalf("pasar a %s: got %+v, %v; want sin error", to, got, err)
+			}
+		}
+		if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, false, at); !errors.As(err, new(kanban.OpenActionsError)) {
+			t.Fatalf("archivar sin confirmar: err = %v, want OpenActionsError", err)
+		}
+		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, true, at); err != nil || got.Status != inbox.ProjectArchived {
+			t.Fatalf("archivar confirmado: got %+v, %v", got, err)
+		}
+		// Reabrir: completed y archived vuelven a active sin confirmación; la acción ya quedó hecha por el cierre.
+		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectActive, false, at); err != nil || got.Status != inbox.ProjectActive {
+			t.Fatalf("reabrir: got %+v, %v", got, err)
+		}
+		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false, at); err != nil || got.Status != inbox.ProjectCompleted {
+			t.Fatalf("completar sin abiertas: got %+v, %v", got, err)
+		}
+		if done, _, _ := readAction(t, e, open); !done {
+			t.Fatalf("acción %s quedó abierta, want hecha por el cierre confirmado", open)
+		}
+	})
+
+	t.Run("proyecto ajeno: no encontrado y no cambia nada", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, work)
+		open := newAction(t, e, u.ID, "abierta", computer, work, proj)
+		if _, err := repo.UpdateProjectStatus(ctx, other.ID, proj, inbox.ProjectArchived, true, at); !errors.Is(err, kanban.ErrNotFound) {
+			t.Fatalf("err = %v, want kanban.ErrNotFound", err)
+		}
+		if s := projectStatus(t, repo, u.ID, proj); s != inbox.ProjectActive {
+			t.Fatalf("estado = %q, want active (sin cambios)", s)
+		}
+		requireNotDone(t, e, open)
+	})
+
+	t.Run("proyecto inexistente o id que no es uuid: no encontrado", func(t *testing.T) {
+		for _, id := range []string{e.newID(), "no-es-un-uuid"} {
+			if _, err := repo.UpdateProjectStatus(ctx, u.ID, id, inbox.ProjectArchived, true, at); !errors.Is(err, kanban.ErrNotFound) {
+				t.Fatalf("id %q: err = %v, want kanban.ErrNotFound", id, err)
+			}
+		}
+	})
+}
+
 // InsertProject guarda estado, descripción y fecha objetivo, y el listado los devuelve. Un segmento ajeno o inexistente es kanban.ErrNotFound (RN-19) y no guarda nada.
 func TestKanbanInsertProject(t *testing.T) {
 	e := newTestEnv(t)

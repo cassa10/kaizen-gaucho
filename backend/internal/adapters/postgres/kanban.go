@@ -93,6 +93,55 @@ func (r KanbanRepository) FindProjectDetail(ctx context.Context, userID, project
 	return inbox.ProjectDetail{Project: p, Actions: actions}, nil
 }
 
+// UpdateProjectStatus cambia el estado en una transacción. El FOR UPDATE bloquea el proyecto: ninguna acción abierta aparece entre el conteo y el cierre (R8). kanban.CheckClosure decide con el conteo leído; si bloquea, el rollback deja todo como estaba (RN-31). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, at time.Time) (inbox.Project, error) {
+	cid, ok := canonicalID(projectID)
+	if !ok {
+		return inbox.Project{}, kanban.ErrNotFound
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	var locked int
+	err = tx.QueryRow(ctx, `SELECT 1 FROM projects WHERE id = $2 AND user_id = $1 FOR UPDATE`, userID, cid).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return inbox.Project{}, kanban.ErrNotFound
+	}
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("bloquear proyecto: %w", err)
+	}
+	var open int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM next_actions WHERE user_id = $1 AND project_id = $2 AND NOT done`, userID, cid).Scan(&open); err != nil {
+		return inbox.Project{}, fmt.Errorf("contar acciones abiertas: %w", err)
+	}
+	if err := kanban.CheckClosure(status, open, closeOpen); err != nil {
+		return inbox.Project{}, err
+	}
+	if closeOpen && kanban.IsClosing(status) {
+		if _, err := tx.Exec(ctx, `UPDATE next_actions SET done = true, done_at = $3, updated_at = $3 WHERE user_id = $1 AND project_id = $2 AND NOT done`, userID, cid, at); err != nil {
+			return inbox.Project{}, fmt.Errorf("cerrar acciones abiertas: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE projects SET status = $3, updated_at = $4 WHERE id = $2 AND user_id = $1`, userID, cid, string(status), at); err != nil {
+		return inbox.Project{}, fmt.Errorf("cambiar estado: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return inbox.Project{}, fmt.Errorf("confirmar cambio de estado: %w", err)
+	}
+	rows, err := r.pool.Query(ctx, projectsSelect+` WHERE p.user_id = $1 AND p.id = $2`, userID, cid)
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("leer proyecto: %w", err)
+	}
+	p, err := pgx.CollectOneRow(rows, scanProject)
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("leer proyecto: %w", err)
+	}
+	return p, nil
+}
+
 // InsertProject guarda el proyecto con su user_id. Un segmento de otro usuario choca con la FK compuesta (23503): kanban.ErrNotFound (RN-19).
 func (r KanbanRepository) InsertProject(ctx context.Context, p inbox.Project) error {
 	_, err := r.pool.Exec(ctx,

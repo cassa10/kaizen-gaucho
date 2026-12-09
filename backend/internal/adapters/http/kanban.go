@@ -92,6 +92,12 @@ type createContextRequest struct {
 	Name string `json:"name"`
 }
 
+// updateProjectRequest: status es obligatorio; close_open_actions ausente es false (RN-31).
+type updateProjectRequest struct {
+	Status           string `json:"status"`
+	CloseOpenActions bool   `json:"close_open_actions"`
+}
+
 // createProjectRequest: status, description y target_date son opcionales. Ausente y null (que encoding/json deja en el cero del string) llegan vacíos al caso de uso.
 type createProjectRequest struct {
 	Title       string `json:"title"`
@@ -173,6 +179,25 @@ func (h *inboxHandler) getProject(w http.ResponseWriter, r *http.Request) {
 		actions = append(actions, toNextActionBody(a))
 	}
 	writeJSON(w, http.StatusOK, projectDetailBody{projectBody: toProjectBody(d.Project), Actions: actions})
+}
+
+// updateProject cambia el estado del proyecto. Acepta los cuatro estados, como el filtro del listado (el alta solo admite active y future).
+func (h *inboxHandler) updateProject(w http.ResponseWriter, r *http.Request) {
+	var body updateProjectRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	status, err := kanban.ParseProjectStatusFilter(body.Status)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	p, err := h.kanban.UpdateProjectStatus(r.Context(), userIDFrom(r.Context()), r.PathValue("id"), status, body.CloseOpenActions)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toProjectBody(p))
 }
 
 func (h *inboxHandler) createProject(w http.ResponseWriter, r *http.Request) {

@@ -76,6 +76,18 @@ func (s *Service) ProjectDetail(ctx context.Context, userID string, projectID st
 	return d, nil
 }
 
+// UpdateProjectStatus cambia el estado del proyecto con el instante del reloj. Lo ajeno o inexistente es inbox.ErrProjectNotFound (RN-19); el cierre bloqueado (RN-31) sube tal cual, envuelto, como kanban.OpenActionsError.
+func (s *Service) UpdateProjectStatus(ctx context.Context, userID string, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error) {
+	p, err := s.repo.UpdateProjectStatus(ctx, userID, projectID, status, closeOpen, s.clock.Now())
+	if errors.Is(err, kanban.ErrNotFound) {
+		return inbox.Project{}, inbox.ErrProjectNotFound
+	}
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("cambiar estado del proyecto: %w", err)
+	}
+	return p, nil
+}
+
 // CreateProject valida el pedido, comprueba que el segmento sea del usuario (RN-19) y guarda el proyecto. El estado por defecto es active (RN-30).
 func (s *Service) CreateProject(ctx context.Context, userID string, cmd inbound.CreateProjectCommand) (inbox.Project, error) {
 	title, err := kanban.ValidateProjectTitle(cmd.Title)

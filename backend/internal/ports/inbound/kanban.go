@@ -25,6 +25,8 @@ type Kanban interface {
 	CreateProject(ctx context.Context, userID string, cmd CreateProjectCommand) (inbox.Project, error)
 	// ProjectDetail devuelve un proyecto con sus acciones; lo ajeno o inexistente responde inbox.ErrProjectNotFound.
 	ProjectDetail(ctx context.Context, userID string, projectID string) (inbox.ProjectDetail, error)
+	// UpdateProjectStatus cambia el estado de un proyecto. Cerrar con acciones abiertas exige closeOpen (RN-31); lo ajeno o inexistente responde inbox.ErrProjectNotFound.
+	UpdateProjectStatus(ctx context.Context, userID string, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error)
 	Filters(ctx context.Context, userID string) (kanban.Filter, error)
 	SaveFilters(ctx context.Context, userID string, f kanban.Filter) error
 	MoveAction(ctx context.Context, userID, actionID, contextID string) error

@@ -191,7 +191,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** Cambia el estado del proyecto del usuario. Cerrar (completed o archived) con acciones abiertas exige close_open_actions true, si no responde 409 open-actions. Exige Content-Type application/json. */
+        patch: operations["updateProject"];
         trace?: never;
     };
     "/kanban": {
@@ -310,6 +311,11 @@ export interface components {
                 message: string;
             }[];
         };
+        /** @description Problem con code open-actions: cerrar con acciones abiertas sin close_open_actions (RN-31). */
+        OpenActionsProblem: components["schemas"]["Problem"] & {
+            /** @description Cantidad de acciones abiertas del proyecto. */
+            open_actions: number;
+        };
         InboxItem: {
             /** Format: uuid */
             id: string;
@@ -420,6 +426,14 @@ export interface components {
              * @description Fecha objetivo AAAA-MM-DD. Ausente o null: sin fecha.
              */
             target_date?: string | null;
+        };
+        UpdateProjectRequest: {
+            status: components["schemas"]["ProjectStatus"];
+            /**
+             * @description Solo aplica a completed y archived: con true, las acciones abiertas pasan a hechas en la misma operación (RN-31). Con active o future se ignora.
+             * @default false
+             */
+            close_open_actions: boolean;
         };
         ProjectList: {
             projects: components["schemas"]["Project"][];
@@ -948,6 +962,62 @@ export interface operations {
             };
             /** @description Proyecto inexistente o ajeno (RN-19): code project-not-found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del proyecto. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description Proyecto con el estado nuevo y su conteo de acciones. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            /** @description Proyecto inexistente o ajeno (RN-19): code project-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Cierre con acciones abiertas sin close_open_actions (RN-31): code open-actions y open_actions con la cantidad. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["OpenActionsProblem"];
+                };
+            };
+            /** @description status no es active, future, completed ni archived. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

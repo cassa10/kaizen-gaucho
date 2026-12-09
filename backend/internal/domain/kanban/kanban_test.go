@@ -130,6 +130,74 @@ func TestParseProjectStatusFilter(t *testing.T) {
 	}
 }
 
+func TestIsClosing(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in   inbox.ProjectStatus
+		want bool
+	}{
+		{in: inbox.ProjectActive, want: false},
+		{in: inbox.ProjectFuture, want: false},
+		{in: inbox.ProjectCompleted, want: true},
+		{in: inbox.ProjectArchived, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.in), func(t *testing.T) {
+			t.Parallel()
+			if got := IsClosing(tt.in); got != tt.want {
+				t.Fatalf("IsClosing(%q) = %v, want %v", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// Cerrar con acciones abiertas exige confirmación (RN-31). Un destino que no cierra ignora la confirmación.
+func TestCheckClosure(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		target      inbox.ProjectStatus
+		openActions int
+		closeOpen   bool
+		wantErr     bool
+	}{
+		{name: "completed con abiertas sin confirmar", target: inbox.ProjectCompleted, openActions: 2, wantErr: true},
+		{name: "archived con abiertas sin confirmar", target: inbox.ProjectArchived, openActions: 2, wantErr: true},
+		{name: "completed con abiertas confirmado", target: inbox.ProjectCompleted, openActions: 2, closeOpen: true},
+		{name: "archived con abiertas confirmado", target: inbox.ProjectArchived, openActions: 2, closeOpen: true},
+		{name: "completed sin abiertas", target: inbox.ProjectCompleted},
+		{name: "archived sin abiertas", target: inbox.ProjectArchived},
+		{name: "active con abiertas sin confirmar", target: inbox.ProjectActive, openActions: 2},
+		{name: "active con abiertas confirmado", target: inbox.ProjectActive, openActions: 2, closeOpen: true},
+		{name: "future con abiertas sin confirmar", target: inbox.ProjectFuture, openActions: 2},
+		{name: "future con abiertas confirmado", target: inbox.ProjectFuture, openActions: 2, closeOpen: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := CheckClosure(tt.target, tt.openActions, tt.closeOpen)
+			if !tt.wantErr {
+				if err != nil {
+					t.Fatalf("err = %v, want nil", err)
+				}
+				return
+			}
+			var open OpenActionsError
+			if !errors.As(err, &open) || open.Count != tt.openActions {
+				t.Fatalf("err = %v, want OpenActionsError{Count: %d}", err, tt.openActions)
+			}
+		})
+	}
+}
+
+// El check de cobertura exige que el método Error también se pruebe (100 % por función).
+func TestOpenActionsErrorMessage(t *testing.T) {
+	t.Parallel()
+	if got := (OpenActionsError{Count: 2}).Error(); !strings.Contains(got, "acciones abiertas") {
+		t.Fatalf("Error() = %q, want mensaje de acciones abiertas", got)
+	}
+}
+
 func TestNormalizeProjectDescription(t *testing.T) {
 	t.Parallel()
 	text := "Cambiar el plan"
