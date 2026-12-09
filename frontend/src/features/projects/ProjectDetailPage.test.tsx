@@ -586,12 +586,37 @@ describe("ProjectDetailPage: detalle y acciones", () => {
     serveReads(() => Promise.resolve(failure(500)));
     // Las observadoras de TanStack avisan en un turno posterior: se espera uno para ver el render.
     await act(async () => {
-      await queryClient.refetchQueries({ queryKey: [...PROJECTS_KEY, PROJECT_ID] });
+      await queryClient.refetchQueries({ queryKey: [...PROJECTS_KEY, "detail", PROJECT_ID] });
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    expect(queryClient.getQueryState([...PROJECTS_KEY, PROJECT_ID])?.status).toBe("error");
+    expect(queryClient.getQueryState([...PROJECTS_KEY, "detail", PROJECT_ID])?.status).toBe(
+      "error",
+    );
     expect(screen.getByRole("heading", { level: 1, name: "Armar el huerto" })).toBeTruthy();
     expect(screen.queryByText(strings.projectDetail.loadError)).toBeNull();
+  });
+
+  it("una lista cacheada bajo la clave de un estado no se toma por el detalle de ese id", async () => {
+    // El id de la ruta ("active") coincide con un estado de la lista: las dos claves no pueden colisionar.
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retryDelay: 0, retry: false } },
+    });
+    queryClient.setQueryData(
+      [...PROJECTS_KEY, "active"],
+      [{ id: PROJECT_ID, title: "Listado de activos" }],
+    );
+    serveReads(() => Promise.resolve(ok(detail())));
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/proyectos/active"]}>
+          <Routes>
+            <Route path="/proyectos/:id" element={<ProjectDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Armar el huerto" })).toBeTruthy();
   });
 });

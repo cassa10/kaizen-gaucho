@@ -82,7 +82,7 @@ export function isProjectGone(error: unknown): boolean {
 /** Proyecto con sus acciones. Su clave cuelga de PROJECTS_KEY: invalidar la lista también lo refresca. */
 export function useProject(id: string) {
   return useQuery({
-    queryKey: [...PROJECTS_KEY, id],
+    queryKey: [...PROJECTS_KEY, "detail", id],
     queryFn: async () => {
       const { data, response } = await api.GET("/projects/{id}", { params: { path: { id } } });
       if (!data) throw new HttpError(response.status);
