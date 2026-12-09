@@ -6,7 +6,6 @@ import { HttpError } from "../inbox/queries";
 import { KANBAN_KEY, PROJECTS_KEY, SEGMENTS_KEY, problemError } from "../kanban/queries";
 
 export type Project = components["schemas"]["Project"];
-export type ProjectDetail = components["schemas"]["ProjectDetail"];
 export type ProjectStatus = components["schemas"]["ProjectStatus"];
 export type CreateProjectBody = components["schemas"]["CreateProjectRequest"];
 export type CreateNextActionBody = components["schemas"]["CreateNextActionRequest"];
@@ -75,6 +74,11 @@ export class OpenActionsError extends HttpError {
   }
 }
 
+/** El proyecto no existe o es de otro usuario (RN-19). */
+export function isProjectGone(error: unknown): boolean {
+  return error instanceof HttpError && error.status === 404;
+}
+
 /** Proyecto con sus acciones. Su clave cuelga de PROJECTS_KEY: invalidar la lista también lo refresca. */
 export function useProject(id: string) {
   return useQuery({
@@ -84,10 +88,12 @@ export function useProject(id: string) {
       if (!data) throw new HttpError(response.status);
       return data;
     },
+    // Un 404 no se reintenta: el proyecto no existe y el aviso tiene que llegar sin esperar.
+    retry: (failureCount, error) => !isProjectGone(error) && failureCount < 3,
   });
 }
 
-/** Una acción cambia el progreso del proyecto (detalle y listado) y las tarjetas del tablero. */
+/** Cambia acciones (marcar, agregar o cerrar): el progreso del proyecto (detalle y listado) y el tablero. */
 function invalidateActions(queryClient: QueryClient) {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: PROJECTS_KEY }),
@@ -110,7 +116,8 @@ export function useUpdateProjectStatus(id: string) {
       }
       throw problemError(response.status, error);
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: PROJECTS_KEY }),
+    // Tras cualquier resultado. Un cierre con acciones abiertas las pasa a hechas: cambia el tablero.
+    onSettled: () => invalidateActions(queryClient),
   });
 }
 

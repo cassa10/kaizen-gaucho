@@ -177,7 +177,9 @@ export const strings = {
     loadError: "No pudimos cargar el proyecto por ahora. Volvé a intentarlo en un momento.",
     segment: (name: string) => `Segmento: ${name}`,
     progress: (done: number, total: number) =>
-      `${String(done)} de ${String(total)} acciones hechas`,
+      total === 1
+        ? `${String(done)} de 1 acción hecha`
+        : `${String(done)} de ${String(total)} acciones hechas`,
     pending: "Pendientes",
     done: "Hechas",
     noPending: "No hay acciones pendientes.",
@@ -191,7 +193,9 @@ export const strings = {
     closeDialog: {
       title: "Cerrar proyecto",
       question: (open: number) =>
-        `Este proyecto tiene ${String(open)} acciones abiertas. Si lo cerrás, pasan a hechas.`,
+        open === 1
+          ? "Este proyecto tiene 1 acción abierta. Si lo cerrás, pasa a hechas."
+          : `Este proyecto tiene ${String(open)} acciones abiertas. Si lo cerrás, pasan a hechas.`,
       confirm: "Cerrar proyecto",
     },
     errors: {

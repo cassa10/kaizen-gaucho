@@ -2,12 +2,12 @@ import { useId, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
-import { HttpError } from "../inbox/queries";
 import { useSegments } from "../kanban/queries";
 import { CloseProjectDialog } from "./CloseProjectDialog";
 import { NewActionForm } from "./NewActionForm";
 import {
   OpenActionsError,
+  isProjectGone,
   useCompleteNextAction,
   useProject,
   useUpdateProjectStatus,
@@ -24,10 +24,6 @@ const STATUSES: ProjectStatus[] = ["active", "future", "completed", "archived"];
 interface PendingClose {
   status: ProjectStatus;
   openActions: number;
-}
-
-function isProjectGone(error: unknown): boolean {
-  return error instanceof HttpError && error.status === 404;
 }
 
 /** Detalle de un proyecto: estado, acciones y alta de acciones. */
@@ -76,6 +72,11 @@ export function ProjectDetailPage() {
     );
   }
 
+  // El aviso de TanStack llega en un turno posterior: la casilla se guarda también en el handler.
+  function isCompleting(id: string) {
+    return completeAction.isPending && completeAction.variables === id;
+  }
+
   function renderActionRow(action: NextAction) {
     return (
       <li key={action.id} className="projects-row">
@@ -89,8 +90,9 @@ export function ProjectDetailPage() {
             <input
               type="checkbox"
               checked={false}
+              disabled={isCompleting(action.id)}
               onChange={() => {
-                completeAction.mutate(action.id);
+                if (!isCompleting(action.id)) completeAction.mutate(action.id);
               }}
             />
             {action.title}
@@ -106,7 +108,7 @@ export function ProjectDetailPage() {
         {strings.projectDetail.back}
       </Link>
       {project.isPending && <p role="status">{strings.projectDetail.loading}</p>}
-      {project.isError && (
+      {!detail && project.isError && (
         <p role="alert" className="projects-error">
           {isProjectGone(project.error)
             ? strings.projectDetail.notFound
@@ -117,9 +119,7 @@ export function ProjectDetailPage() {
         <>
           <h1 className="projects-title">{detail.title}</h1>
           <div className="project-meta">
-            {!segments.isPending && (
-              <p>{strings.projectDetail.segment(segmentName ?? detail.segment_id)}</p>
-            )}
+            {segmentName && <p>{strings.projectDetail.segment(segmentName)}</p>}
             <p>{strings.projectDetail.progress(detail.actions_done, detail.actions_total)}</p>
           </div>
           <div className="project-field project-status">

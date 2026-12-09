@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { strings } from "../../shared/lib/i18n";
 import { useContexts } from "../inbox/queries";
 import { actionFailure, useCreateNextAction } from "./queries";
@@ -14,6 +14,7 @@ export function NewActionForm({ projectId, returnFocusTo, onClose }: NewActionFo
   const id = useId();
   const [title, setTitle] = useState("");
   const [contextId, setContextId] = useState("");
+  const titleRef = useRef<HTMLInputElement>(null);
   const contexts = useContexts();
   const create = useCreateNextAction();
   const trimmed = title.trim();
@@ -37,10 +38,11 @@ export function NewActionForm({ projectId, returnFocusTo, onClose }: NewActionFo
     create.mutate(
       { title: trimmed, context_id: contextId, project_id: projectId },
       {
-        // Queda listo para la acción siguiente.
+        // Queda listo para la acción siguiente: el foco vuelve al título, que es lo que se escribe.
         onSuccess: () => {
           setTitle("");
           setContextId("");
+          titleRef.current?.focus();
         },
       },
     );
@@ -57,6 +59,7 @@ export function NewActionForm({ projectId, returnFocusTo, onClose }: NewActionFo
       <div className="project-field">
         <label htmlFor={`${id}-title`}>{strings.projectDetail.actionTitleLabel}</label>
         <input
+          ref={titleRef}
           id={`${id}-title`}
           type="text"
           autoComplete="off"

@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { KANBAN_KEY, PROJECTS_KEY, SEGMENTS_KEY } from "../kanban/queries";
 import { ProjectDetailPage } from "./ProjectDetailPage";
 import type { ProjectStatus } from "./queries";
 
@@ -73,11 +74,28 @@ function problem(status: number, code: string) {
   };
 }
 
-/** Responde las lecturas: el proyecto (lo que devuelva project) y los segmentos y contextos. */
-function serveReads(project: () => Promise<unknown>) {
+/** PATCH que el servidor rechaza con 409: cerrar con acciones abiertas sin confirmar (RN-31). */
+function openActionsConflict(openActions: number) {
+  return {
+    error: { ...problem(409, "open-actions"), open_actions: openActions },
+    response: new Response(null, { status: 409 }),
+  };
+}
+
+function failure(status: number) {
+  return { data: undefined, response: new Response(null, { status }) };
+}
+
+const okSegments = () => Promise.resolve(ok({ segments: [LABORAL] }));
+
+/** Responde las lecturas: el proyecto (lo que devuelva project) y los segmentos. Contextos: siempre CONTEXT. */
+function serveReads(
+  project: () => Promise<unknown>,
+  segments: () => Promise<unknown> = okSegments,
+) {
   get.mockImplementation((path: string) => {
     if (path === "/projects/{id}") return project();
-    if (path === "/segments") return Promise.resolve(ok({ segments: [LABORAL] }));
+    if (path === "/segments") return segments();
     if (path === "/contexts") return Promise.resolve(ok({ items: [CONTEXT] }));
     throw new Error(`GET sin mock: ${path}`);
   });
@@ -94,8 +112,14 @@ function serve(project: ProjectDetail) {
   });
 }
 
-function renderDetail() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+/**
+ * Sin reintentos salvo que el test pida los de por defecto. Sin espera entre reintentos: el proyecto
+ * reintenta con su propia regla (ver useProject), y esa espera no es lo que se prueba aquí.
+ */
+function renderDetail({ retries = false }: { retries?: boolean } = {}) {
+  const queries = retries ? { retryDelay: 0 } : { retryDelay: 0, retry: false };
+  const queryClient = new QueryClient({ defaultOptions: { queries } });
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[`/proyectos/${PROJECT_ID}`]}>
@@ -106,12 +130,14 @@ function renderDetail() {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return { queryClient, invalidate };
 }
 
 /** Renderiza y espera a que el proyecto esté cargado (el select de estado ya está en pantalla). */
 async function loadDetail() {
-  renderDetail();
+  const rendered = renderDetail();
   await screen.findByRole("combobox", { name: strings.projects.statusLabel });
+  return rendered;
 }
 
 function statusSelect() {
@@ -171,10 +197,31 @@ describe("ProjectDetailPage: detalle y acciones", () => {
     expect(screen.getByRole("checkbox", { name: DONE.title })).toBeTruthy();
   });
 
-  it("marcar una pendiente manda POST /next-actions/{id}/done y vuelve a pedir el proyecto", async () => {
+  it("con una sola acción, el progreso dice acción hecha", async () => {
+    serve(detail({ actions: [DONE], actions_total: 1, actions_done: 1 }));
+    await loadDetail();
+
+    expect(screen.getByText("1 de 1 acción hecha")).toBeTruthy();
+  });
+
+  it("si el nombre del segmento no se resuelve, no muestra su id", async () => {
+    serveReads(
+      () => Promise.resolve(ok(detail())),
+      () => Promise.resolve(failure(500)),
+    );
+    const { queryClient } = renderDetail();
+
+    await screen.findByRole("heading", { level: 1, name: "Armar el huerto" });
+    await waitFor(() => {
+      expect(queryClient.getQueryState(SEGMENTS_KEY)?.status).toBe("error");
+    });
+    expect(screen.queryByText(/Segmento:/)).toBeNull();
+  });
+
+  it("marcar una pendiente manda POST /next-actions/{id}/done, vuelve a pedir el proyecto y refresca el tablero", async () => {
     serve(detail());
     post.mockResolvedValueOnce(ok(action(1, { done: true })));
-    await loadDetail();
+    const { invalidate } = await loadDetail();
 
     fireEvent.click(screen.getByRole("checkbox", { name: PENDING.title }));
 
@@ -186,6 +233,37 @@ describe("ProjectDetailPage: detalle y acciones", () => {
     await waitFor(() => {
       expect(detailReads()).toBeGreaterThan(1);
     });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: KANBAN_KEY });
+  });
+
+  it("un doble clic en una pendiente manda un solo POST", async () => {
+    serve(detail());
+    post.mockReturnValueOnce(new Promise(() => undefined));
+    await loadDetail();
+
+    const checkbox = screen.getByRole("checkbox", { name: PENDING.title });
+    fireEvent.click(checkbox);
+    await waitFor(() => {
+      expect(checkbox).toHaveProperty("disabled", true);
+    });
+    fireEvent.click(checkbox);
+    // Un turno más: si el segundo clic mandara otro POST, ya estaría contado.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("si falla marcar una acción, avisa", async () => {
+    serve(detail());
+    post.mockResolvedValueOnce({
+      error: problem(500, "internal-error"),
+      response: new Response(null, { status: 500 }),
+    });
+    await loadDetail();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: PENDING.title }));
+
+    expect(await screen.findByText(strings.projectDetail.completeError)).toBeTruthy();
   });
 
   it("una acción hecha tiene el checkbox marcado y deshabilitado", async () => {
@@ -235,11 +313,8 @@ describe("ProjectDetailPage: detalle y acciones", () => {
 
   it("pasar a Completado con 2 acciones abiertas abre el diálogo y Cerrar proyecto manda PATCH con true", async () => {
     serve(detail());
-    patch.mockResolvedValueOnce({
-      error: { ...problem(409, "open-actions"), open_actions: 2 },
-      response: new Response(null, { status: 409 }),
-    });
-    await loadDetail();
+    patch.mockResolvedValueOnce(openActionsConflict(2));
+    const { invalidate } = await loadDetail();
 
     chooseStatus("completed");
 
@@ -263,14 +338,30 @@ describe("ProjectDetailPage: detalle y acciones", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
     expect(statusSelect()).toHaveProperty("value", "completed");
+    // Cerrar con acciones abiertas cambia el tablero: las acciones pasan a hechas.
+    await waitFor(() => {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: KANBAN_KEY });
+    });
+  });
+
+  it("con 1 acción abierta, el diálogo lo dice en singular", async () => {
+    serve(detail({ actions: [PENDING], actions_total: 1, actions_done: 0 }));
+    patch.mockResolvedValueOnce(openActionsConflict(1));
+    await loadDetail();
+
+    chooseStatus("completed");
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(
+        "Este proyecto tiene 1 acción abierta. Si lo cerrás, pasa a hechas.",
+      ),
+    ).toBeTruthy();
   });
 
   it("Cancelar en el diálogo de cierre no cambia el estado", async () => {
     serve(detail());
-    patch.mockResolvedValueOnce({
-      error: { ...problem(409, "open-actions"), open_actions: 2 },
-      response: new Response(null, { status: 409 }),
-    });
+    patch.mockResolvedValueOnce(openActionsConflict(2));
     await loadDetail();
 
     chooseStatus("completed");
@@ -281,6 +372,47 @@ describe("ProjectDetailPage: detalle y acciones", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
     expect(patch).toHaveBeenCalledTimes(1);
+    expect(statusSelect()).toHaveProperty("value", "active");
+  });
+
+  it("con el cierre en vuelo, Esc no cierra el diálogo", async () => {
+    serve(detail());
+    patch.mockResolvedValueOnce(openActionsConflict(2));
+    patch.mockReturnValueOnce(new Promise(() => undefined));
+    await loadDetail();
+
+    chooseStatus("completed");
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: strings.projectDetail.closeDialog.confirm }),
+    );
+    await waitFor(() => {
+      expect(patch).toHaveBeenCalledTimes(2);
+    });
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+  });
+
+  it("si falla la confirmación del cierre, avisa y el estado no cambia", async () => {
+    serve(detail());
+    patch.mockResolvedValueOnce(openActionsConflict(2));
+    patch.mockResolvedValueOnce({
+      error: problem(500, "internal-error"),
+      response: new Response(null, { status: 500 }),
+    });
+    await loadDetail();
+
+    chooseStatus("completed");
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: strings.projectDetail.closeDialog.confirm }),
+    );
+
+    expect(await screen.findByText(strings.projectDetail.statusError)).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
     expect(statusSelect()).toHaveProperty("value", "active");
   });
 
@@ -326,18 +458,22 @@ describe("ProjectDetailPage: detalle y acciones", () => {
     fireEvent.change(actionContextSelect(), { target: { value: CONTEXT.id } });
     expect(actionSubmit()).toHaveProperty("disabled", true);
     fireEvent.submit(actionTitleInput().closest("form") as HTMLFormElement);
+    // La mutación arranca fuera del ciclo de eventos: se espera un turno antes de afirmar.
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("con título y contexto, agregar acción manda POST con project_id y limpia el formulario", async () => {
+  it("con título y contexto, agregar acción manda POST con project_id, limpia el formulario, devuelve el foco al título y refresca el tablero", async () => {
     serve(detail());
     post.mockResolvedValueOnce(ok(action(3, { title: "Llamar al banco" })));
-    await loadDetail();
+    const { invalidate } = await loadDetail();
     await openActionForm();
 
     fireEvent.change(actionTitleInput(), { target: { value: "  Llamar al banco  " } });
     fireEvent.change(actionContextSelect(), { target: { value: CONTEXT.id } });
+    // Con teclado el foco está en Agregar: tras el alta debe volver al título, no quedar en el botón.
+    actionSubmit().focus();
     fireEvent.click(actionSubmit());
 
     await waitFor(() => {
@@ -349,6 +485,10 @@ describe("ProjectDetailPage: detalle y acciones", () => {
       expect(actionTitleInput()).toHaveProperty("value", "");
     });
     expect(actionContextSelect()).toHaveProperty("value", "");
+    expect(document.activeElement).toBe(actionTitleInput());
+    await waitFor(() => {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: KANBAN_KEY });
+    });
   });
 
   it("si el servidor responde 422 al agregar, muestra el motivo junto al campo", async () => {
@@ -375,10 +515,44 @@ describe("ProjectDetailPage: detalle y acciones", () => {
     });
   });
 
-  it("un proyecto inexistente muestra el aviso y un link de vuelta a proyectos", async () => {
-    serveReads(() =>
-      Promise.resolve({ data: undefined, response: new Response(null, { status: 404 }) }),
+  it("un 422 sin motivo muestra el aviso genérico", async () => {
+    serve(detail());
+    post.mockResolvedValueOnce({
+      error: problem(422, "validation-error"),
+      response: new Response(null, { status: 422 }),
+    });
+    await loadDetail();
+    await openActionForm();
+
+    fireEvent.change(actionTitleInput(), { target: { value: "Una acción" } });
+    fireEvent.change(actionContextSelect(), { target: { value: CONTEXT.id } });
+    fireEvent.click(actionSubmit());
+
+    const form = actionTitleInput().closest("form") as HTMLFormElement;
+    await waitFor(() => {
+      expect(within(form).getByRole("alert").textContent).toBe(
+        strings.projectDetail.errors.invalidAction,
+      );
+    });
+  });
+
+  it("Cancelar en el formulario lo cierra y devuelve el foco al botón de agregar", async () => {
+    serve(detail());
+    await loadDetail();
+    await openActionForm();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.cancel }));
+
+    expect(
+      screen.queryByRole("textbox", { name: strings.projectDetail.actionTitleLabel }),
+    ).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: strings.projectDetail.addAction }),
     );
+  });
+
+  it("un proyecto inexistente muestra el aviso y un link de vuelta a proyectos", async () => {
+    serveReads(() => Promise.resolve(failure(404)));
     renderDetail();
 
     expect(await screen.findByText(strings.projectDetail.notFound)).toBeTruthy();
@@ -389,13 +563,35 @@ describe("ProjectDetailPage: detalle y acciones", () => {
     expect(await screen.findByText("listado de proyectos")).toBeTruthy();
   });
 
+  it("un proyecto inexistente se pide una sola vez, aun con los reintentos por defecto", async () => {
+    serveReads(() => Promise.resolve(failure(404)));
+    renderDetail({ retries: true });
+
+    expect(await screen.findByText(strings.projectDetail.notFound)).toBeTruthy();
+    expect(detailReads()).toBe(1);
+  });
+
   it("si falla la carga por otra razón, muestra el aviso genérico", async () => {
-    serveReads(() =>
-      Promise.resolve({ data: undefined, response: new Response(null, { status: 500 }) }),
-    );
+    serveReads(() => Promise.resolve(failure(500)));
     renderDetail();
 
     expect(await screen.findByText(strings.projectDetail.loadError)).toBeTruthy();
     expect(screen.queryByText(strings.projectDetail.notFound)).toBeNull();
+  });
+
+  it("si una recarga falla con el proyecto ya cargado, lo sigue mostrando sin aviso de carga", async () => {
+    serve(detail());
+    const { queryClient } = await loadDetail();
+
+    serveReads(() => Promise.resolve(failure(500)));
+    // Las observadoras de TanStack avisan en un turno posterior: se espera uno para ver el render.
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: [...PROJECTS_KEY, PROJECT_ID] });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(queryClient.getQueryState([...PROJECTS_KEY, PROJECT_ID])?.status).toBe("error");
+    expect(screen.getByRole("heading", { level: 1, name: "Armar el huerto" })).toBeTruthy();
+    expect(screen.queryByText(strings.projectDetail.loadError)).toBeNull();
   });
 });
