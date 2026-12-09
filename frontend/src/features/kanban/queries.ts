@@ -1,11 +1,21 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { CONTEXTS_KEY, HttpError } from "../inbox/queries";
 
 const KANBAN_KEY = ["kanban"];
+const FILTERS_KEY = ["kanban-filters"];
+const SEGMENTS_KEY = ["segments"];
+const PROJECTS_KEY = ["projects"];
 type KanbanGroups = components["schemas"]["KanbanBoard"]["groups"];
+type KanbanFilters = components["schemas"]["KanbanFilters"];
 type Problem = components["schemas"]["Problem"];
 // El backend usa el mismo code para todo 422: el campo inválido va en errors[].
 const VALIDATION_CODE = "validation-error";
@@ -17,13 +27,72 @@ function problemError(status: number, error: Problem | undefined): HttpError {
   return new HttpError(status, error?.type, error?.code);
 }
 
-export function useKanban() {
+/** Tablero con esos filtros. Sin filtros leídos todavía no se pide: no se sabe qué mostrar. */
+export function useKanban(filters: KanbanFilters | undefined) {
   return useQuery({
-    queryKey: KANBAN_KEY,
+    queryKey: [...KANBAN_KEY, filters?.segment_id ?? null, filters?.project_id ?? null],
     queryFn: async () => {
-      const { data, response } = await api.GET("/kanban");
+      const { data, response } = await api.GET("/kanban", {
+        params: {
+          query: {
+            segment_id: filters?.segment_id ?? undefined,
+            project_id: filters?.project_id ?? undefined,
+          },
+        },
+      });
       if (!data) throw new HttpError(response.status);
       return data.groups;
+    },
+    enabled: filters !== undefined,
+    // Al cambiar un filtro, el tablero anterior queda hasta que llega el nuevo: no parpadea.
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useKanbanFilters() {
+  return useQuery({
+    queryKey: FILTERS_KEY,
+    queryFn: async () => {
+      const { data, response } = await api.GET("/kanban/filters");
+      if (!data) throw new HttpError(response.status);
+      return data;
+    },
+  });
+}
+
+export function useSaveKanbanFilters() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (filters: KanbanFilters) => {
+      const { data, error, response } = await api.PUT("/kanban/filters", { body: filters });
+      if (!data) throw problemError(response.status, error);
+      return data;
+    },
+    // La clave del tablero lleva los filtros: al guardarlos, el tablero se vuelve a pedir solo.
+    onSuccess: (saved) => {
+      queryClient.setQueryData(FILTERS_KEY, saved);
+    },
+  });
+}
+
+export function useSegments() {
+  return useQuery({
+    queryKey: SEGMENTS_KEY,
+    queryFn: async () => {
+      const { data, response } = await api.GET("/segments");
+      if (!data) throw new HttpError(response.status);
+      return data.segments;
+    },
+  });
+}
+
+export function useProjects() {
+  return useQuery({
+    queryKey: PROJECTS_KEY,
+    queryFn: async () => {
+      const { data, response } = await api.GET("/projects");
+      if (!data) throw new HttpError(response.status);
+      return data.projects;
     },
   });
 }
@@ -76,13 +145,19 @@ export function useMoveNextAction() {
   });
 }
 
-/** Si la acción está en esa columna del tablero en caché. Tras un movimiento el hook ya refrescó el tablero. */
+/** Si la acción está en esa columna de un tablero activo. Tras un movimiento el hook ya refrescó el tablero. */
 export function isInColumn(queryClient: QueryClient, actionId: string, contextId: string): boolean {
-  const groups = queryClient.getQueryData<KanbanGroups>(KANBAN_KEY) ?? [];
-  return groups.some(
-    (group) =>
-      group.context.id === contextId && group.actions.some((action) => action.id === actionId),
-  );
+  // Hay un tablero por combinación de filtros: los inactivos pueden estar viejos, no se miran.
+  return queryClient
+    .getQueryCache()
+    .findAll({ queryKey: KANBAN_KEY, type: "active" })
+    .some(({ queryKey }) => {
+      const groups = queryClient.getQueryData<KanbanGroups>(queryKey) ?? [];
+      return groups.some(
+        (group) =>
+          group.context.id === contextId && group.actions.some((action) => action.id === actionId),
+      );
+    });
 }
 
 /** Aviso de un movimiento fallido. Decide por body.code: 409 y 404 tienen texto propio. */

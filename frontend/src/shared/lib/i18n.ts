@@ -105,6 +105,13 @@ export const strings = {
       submit: "Marcar como hechas",
       done: (n: number) => `${String(n)} acciones marcadas como hechas`,
     },
+    filters: {
+      segment: "Segmento",
+      project: "Proyecto",
+      allSegments: "Todos los segmentos",
+      allProjects: "Todos los proyectos",
+      saveError: "No pudimos guardar el filtro. Probá de nuevo.",
+    },
     move: "Mover a columna…",
     moveFor: (title: string) => `Mover a columna… "${title}"`,
     moveDialogTitle: "Mover a columna",

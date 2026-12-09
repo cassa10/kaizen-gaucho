@@ -12,7 +12,9 @@ import { strings } from "../../shared/lib/i18n";
 import { KanbanPage } from "./KanbanPage";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
-vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn() } }));
+vi.mock("../../api/client", () => ({
+  api: { GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn(), PUT: vi.fn() },
+}));
 // El anuncio va a un nodo en body con retardo: se verifica el texto, no el nodo.
 vi.mock("@atlaskit/pragmatic-drag-and-drop-live-region", () => ({
   announce: vi.fn(),
@@ -32,6 +34,7 @@ type Group = components["schemas"]["KanbanBoard"]["groups"][number];
 const get = vi.mocked(api.GET);
 const post = vi.mocked(api.POST);
 const patch = vi.mocked(api.PATCH);
+const put = vi.mocked(api.PUT);
 
 const SEGMENT_ID = "50000000-0000-4000-8000-000000000001";
 const BATCH: Context = {
@@ -69,9 +72,52 @@ function group(context: Context, actions: Action[] = []): Group {
   return { context, actions };
 }
 
-// El tablero solo pide /kanban; los contextos no tienen consultas activas en esta página.
+function ok(data: unknown) {
+  // El mock no tipa el cuerpo de cada ruta: el tipo real lo fija el cliente generado.
+  return { data: data as never, response: new Response() };
+}
+
+function fail(status: number, code = "internal-error") {
+  return { error: problem(code, status), response: new Response(null, { status }) };
+}
+
+const NO_FILTERS = { segment_id: null, project_id: null };
+type Reply = ReturnType<typeof ok> | ReturnType<typeof fail>;
+
+/**
+ * Cada GET /kanban responde el siguiente turno de board; el último se repite.
+ * Filtros y listas van por ruta: filters y las listas tienen respuesta fija.
+ */
+function mockGets({
+  board,
+  filters = [ok(NO_FILTERS)],
+}: {
+  board: (Group[] | Reply)[];
+  filters?: Reply[];
+}) {
+  let boardCall = 0;
+  let filtersCall = 0;
+  get.mockImplementation((path: string) => {
+    if (path === "/kanban") {
+      const reply = board[Math.min(boardCall, board.length - 1)];
+      boardCall += 1;
+      return Promise.resolve(Array.isArray(reply) ? ok({ groups: reply }) : reply);
+    }
+    if (path === "/kanban/filters") {
+      const reply = filters[Math.min(filtersCall, filters.length - 1)];
+      filtersCall += 1;
+      return Promise.resolve(reply);
+    }
+    if (path === "/segments") {
+      return Promise.resolve(ok({ segments: [{ id: SEGMENT_ID, name: "Laboral" }] }));
+    }
+    if (path === "/projects") return Promise.resolve(ok({ projects: [] }));
+    throw new Error(`GET sin mock: ${path}`);
+  });
+}
+
 function mockBoard(groups: Group[]) {
-  get.mockResolvedValue({ data: { groups }, response: new Response() });
+  mockGets({ board: [groups] });
 }
 
 function problem(code: string, status: number) {
@@ -140,11 +186,7 @@ describe("KanbanPage: tablero", () => {
   });
 
   it("si falla el tablero muestra el aviso, y Reintentar lo vuelve a pedir", async () => {
-    get.mockResolvedValueOnce({
-      error: problem("internal-error", 500),
-      response: new Response(null, { status: 500 }),
-    });
-    mockBoard([group(CASA)]);
+    mockGets({ board: [fail(500), [group(CASA)]] });
     renderKanban();
 
     expect(await screen.findByRole("alert")).toHaveProperty(
@@ -263,16 +305,9 @@ describe("KanbanPage: lote under_10_min", () => {
   });
 
   it("una tarjeta que sale del lote y vuelve no aparece marcada", async () => {
-    get
-      .mockResolvedValueOnce({
-        data: { groups: [group(BATCH, [CALL, BUY])] },
-        response: new Response(),
-      })
-      .mockResolvedValueOnce({ data: { groups: [group(BATCH, [BUY])] }, response: new Response() })
-      .mockResolvedValue({
-        data: { groups: [group(BATCH, [CALL, BUY])] },
-        response: new Response(),
-      });
+    mockGets({
+      board: [[group(BATCH, [CALL, BUY])], [group(BATCH, [BUY])], [group(BATCH, [CALL, BUY])]],
+    });
     const { queryClient } = renderKanban();
     fireEvent.click(await screen.findByRole("checkbox", { name: CALL.title }));
 
@@ -306,7 +341,7 @@ describe("KanbanPage: lote under_10_min", () => {
 
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", message);
     await waitFor(() => {
-      expect(get).toHaveBeenCalledTimes(2);
+      expect(boardRequests()).toHaveLength(2);
     });
   });
 });
@@ -427,11 +462,75 @@ describe("KanbanPage: nuevo contexto", () => {
   });
 });
 
+describe("KanbanPage: filtros guardados", () => {
+  beforeEach(() => {
+    get.mockReset();
+    put.mockReset();
+  });
+
+  it("el tablero se pide con los filtros guardados", async () => {
+    mockGets({
+      board: [[group(BATCH, [CALL])]],
+      filters: [ok({ segment_id: SEGMENT_ID, project_id: null })],
+    });
+    renderKanban();
+
+    await screen.findByRole("region", { name: BATCH.name });
+    expect(get).toHaveBeenCalledWith("/kanban", {
+      params: { query: { segment_id: SEGMENT_ID } },
+    });
+  });
+
+  it("si fallan los filtros guardados avisa, y Reintentar los lee antes de pedir el tablero", async () => {
+    mockGets({ board: [[group(CASA)]], filters: [fail(500), ok(NO_FILTERS)] });
+    renderKanban();
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.kanban.loadError,
+    );
+    expect(boardRequests()).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: strings.kanban.retry }));
+
+    expect(await screen.findByRole("region", { name: "Casa" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("cambiar el segmento guarda el filtro y el tablero se vuelve a pedir con él", async () => {
+    mockGets({ board: [[group(BATCH, [CALL])]] });
+    put.mockResolvedValueOnce({
+      data: { segment_id: SEGMENT_ID, project_id: null },
+      response: new Response(),
+    });
+    renderKanban();
+    await screen.findByRole("region", { name: BATCH.name });
+    const segment = screen.getByRole("combobox", { name: strings.kanban.filters.segment });
+    await screen.findByRole("option", { name: "Laboral" });
+    await waitFor(() => {
+      expect(segment).toHaveProperty("disabled", false);
+    });
+
+    fireEvent.change(segment, { target: { value: SEGMENT_ID } });
+
+    await waitFor(() => {
+      expect(get).toHaveBeenCalledWith("/kanban", {
+        params: { query: { segment_id: SEGMENT_ID } },
+      });
+    });
+    expect(put).toHaveBeenCalledWith("/kanban/filters", {
+      body: { segment_id: SEGMENT_ID, project_id: null },
+    });
+  });
+});
+
 // Antes y después de mover: el refetch del tablero devuelve la segunda foto.
 function mockRefetch(before: Group[], after: Group[]) {
-  get
-    .mockResolvedValueOnce({ data: { groups: before }, response: new Response() })
-    .mockResolvedValue({ data: { groups: after }, response: new Response() });
+  mockGets({ board: [before, after] });
+}
+
+// Las veces que se pidió el tablero: los filtros y las listas tienen sus propias consultas.
+function boardRequests() {
+  return get.mock.calls.filter(([path]) => path === "/kanban");
 }
 
 function openMoveMenu(title: string) {
@@ -523,7 +622,7 @@ describe("KanbanPage: mover a columna", () => {
 
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", message);
     await waitFor(() => {
-      expect(get).toHaveBeenCalledTimes(2);
+      expect(boardRequests()).toHaveLength(2);
     });
     expect(announce).not.toHaveBeenCalled();
   });

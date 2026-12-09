@@ -49,6 +49,38 @@
   cursor: not-allowed;
 }
 
+.kanban-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.kanban-filter {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.kanban-filter label {
+  font-size: 0.875rem;
+  color: var(--color-muted);
+}
+
+.kanban-filter select {
+  min-width: 11rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+}
+
+.kanban-filter select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .kanban-error {
   margin: 0;
   padding: 0.5rem 0.75rem;
