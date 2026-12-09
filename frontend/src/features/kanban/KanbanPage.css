@@ -1,0 +1,296 @@
+.kanban {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+
+.kanban-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.kanban-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.kanban-primary,
+.kanban-secondary {
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.kanban-primary {
+  color: #fff;
+  background: var(--color-leather);
+  border: 1px solid var(--color-leather);
+}
+
+.kanban-secondary {
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+}
+
+.kanban-primary:disabled,
+.kanban-secondary:disabled,
+.kanban-move:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.kanban-error {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  background: var(--color-surface);
+  border-inline-start: 4px solid var(--color-danger);
+}
+
+.kanban-hint,
+.kanban-empty,
+.kanban-count,
+.kanban-batch-range {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--color-muted);
+}
+
+.kanban-board {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+}
+
+.kanban-column {
+  box-sizing: border-box;
+  flex: 1 0 17rem;
+  max-width: 18rem;
+  scroll-snap-align: start;
+  padding: 0.75rem;
+  background: var(--color-sunken);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  /* Contorno fuera del flujo: marcar el destino no mueve nada. Dentro del borde para no cortarlo el scroll del tablero. */
+  outline: 2px dashed transparent;
+  outline-offset: -4px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .kanban-column {
+    transition: outline-color 120ms ease-out;
+  }
+}
+
+.kanban-column[data-drop-target] {
+  outline-color: var(--color-ocre);
+}
+
+.kanban-column-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.kanban-column-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.kanban-count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.kanban-cards {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kanban-card {
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.625rem 0.75rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+}
+
+/* Seleccionada: borde celeste de 2px. El padding compensa el grosor para no mover la tarjeta. */
+.kanban-card.is-selected {
+  padding: calc(0.625rem - 1px) calc(0.75rem - 1px);
+  border: 2px solid var(--color-celeste);
+}
+
+/* Mientras se arrastra, la tarjeta de origen queda a medio tono. */
+.kanban-card.is-dragging {
+  opacity: 0.5;
+}
+
+.kanban-card-body {
+  display: grid;
+  gap: 0.5rem;
+  flex: 1;
+  min-width: 0;
+}
+
+/* Asa de arrastre: puntos, sin foco de teclado. El menú es la vía de teclado. */
+.kanban-grip {
+  flex: none;
+  align-self: stretch;
+  width: 0.75rem;
+  min-height: 1.5rem;
+  cursor: grab;
+  background-image: radial-gradient(circle, var(--color-line) 1px, transparent 1.5px);
+  background-size: 0.25rem 0.25rem;
+}
+
+.kanban-card-title {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.35;
+}
+
+.kanban-card-select {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+.kanban-check {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0.05rem 0 0;
+  accent-color: var(--color-celeste);
+}
+
+.kanban-move,
+.kanban-move-option {
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.kanban-move {
+  justify-self: start;
+}
+
+.kanban-move-dialog {
+  box-sizing: border-box;
+  width: min(22rem, calc(100% - 2rem));
+  padding: 1rem;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+}
+
+.kanban-move-dialog::backdrop {
+  background: rgb(30 43 42 / 0.4);
+}
+
+.kanban-move-title {
+  margin: 0 0 0.75rem;
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.kanban-move-options {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.kanban-move-option {
+  width: 100%;
+  text-align: start;
+}
+
+.kanban-new-context {
+  display: grid;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  max-width: 24rem;
+  padding: 0.75rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+}
+
+.kanban-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+}
+
+.kanban-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* Barra de lote: pegada abajo. En móvil queda sobre la barra de navegación, con la misma altura que el botón flotante. */
+.kanban-batch {
+  position: sticky;
+  bottom: 5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  box-sizing: border-box;
+  padding: 0.75rem 1rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+}
+
+.kanban-batch-count {
+  margin: 0;
+  font-weight: 600;
+}
+
+@media (min-width: 48rem) {
+  .kanban-batch {
+    bottom: 1rem;
+  }
+}

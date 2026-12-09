@@ -1,12 +1,20 @@
 :root {
-  --color-bg: #f3f0e6;
-  --color-text: #1f2a2e;
-  --color-green: #3c7a3b;
-  --color-celeste: #8fb8e0;
+  --color-bg: #edf1ec;
+  --color-text: #1e2b2a;
+  --color-green: #3d6b4e;
+  --color-celeste: #1d5fa8;
   --color-yellow: #f2c230;
-  --color-surface: #ffffff;
-  --color-line: #7d8789;
+  --color-surface: #fbfcfa;
+  /* Ajustado desde #8a9893: ese valor daba 2.92:1 sobre surface y no llegaba a 3:1. */
+  --color-line: #818f8a;
   --color-green-soft: #d3ecd0;
+  --color-sunken: #e0e7e2;
+  --color-muted: #56655f;
+  --color-leather: #7a3e22;
+  --color-ocre: #8a5a00;
+  --color-danger: #9b2335;
+  --font-display: "Palatino Linotype", Palatino, "Book Antiqua", serif;
+  --radius: 0.375rem;
 }
 
 body {
@@ -28,6 +36,6 @@ a {
 }
 
 :focus-visible {
-  outline: 3px solid var(--color-green);
+  outline: 3px solid var(--color-celeste);
   outline-offset: 2px;
 }

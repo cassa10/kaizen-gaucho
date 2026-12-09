@@ -6,7 +6,7 @@ import { strings } from "../../shared/lib/i18n";
 export type InboxBody = components["schemas"]["ProcessInboxItemRequest"];
 
 const INBOX_KEY = ["inbox-items"];
-const CONTEXTS_KEY = ["contexts"];
+export const CONTEXTS_KEY = ["contexts"];
 // Type exacto del problem+json del backend (problemBase + code). El 404 de ítem inexistente es "not-found".
 const CONTEXT_NOT_FOUND_TYPE = "https://kaicho.jocasforge.com.ar/problems/context-not-found";
 
@@ -14,11 +14,13 @@ const CONTEXT_NOT_FOUND_TYPE = "https://kaicho.jocasforge.com.ar/problems/contex
 export class HttpError extends Error {
   readonly status: number;
   readonly type: string | undefined;
+  readonly code: string | undefined;
 
-  constructor(status: number, type?: string) {
+  constructor(status: number, type?: string, code?: string) {
     super(`HTTP ${String(status)}`);
     this.status = status;
     this.type = type;
+    this.code = code;
   }
 }
 

@@ -1,0 +1,664 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
+import {
+  draggable,
+  dropTargetForElements,
+} from "@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../api/client";
+import type { components } from "../../api/generated/schema";
+import { strings } from "../../shared/lib/i18n";
+import { KanbanPage } from "./KanbanPage";
+
+// Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
+vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn() } }));
+// El anuncio va a un nodo en body con retardo: se verifica el texto, no el nodo.
+vi.mock("@atlaskit/pragmatic-drag-and-drop-live-region", () => ({
+  announce: vi.fn(),
+  cleanup: vi.fn(),
+}));
+// Los registros de pdnd se mockean: los tests capturan sus callbacks y los disparan a mano.
+const pdnd = vi.hoisted(() => ({ unregisterDraggable: vi.fn(), unregisterDrop: vi.fn() }));
+vi.mock("@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter", () => ({
+  draggable: vi.fn(() => pdnd.unregisterDraggable),
+  dropTargetForElements: vi.fn(() => pdnd.unregisterDrop),
+}));
+
+type Context = components["schemas"]["Context"];
+type Action = components["schemas"]["NextAction"];
+type Group = components["schemas"]["KanbanBoard"]["groups"][number];
+
+const get = vi.mocked(api.GET);
+const post = vi.mocked(api.POST);
+const patch = vi.mocked(api.PATCH);
+
+const SEGMENT_ID = "50000000-0000-4000-8000-000000000001";
+const BATCH: Context = {
+  id: "c0000000-0000-4000-8000-000000000001",
+  code: "under_10_min",
+  name: "Menos de 10 min",
+  is_system: true,
+};
+const CASA: Context = {
+  id: "c0000000-0000-4000-8000-000000000002",
+  code: "home",
+  name: "Casa",
+  is_system: true,
+};
+const TRABAJO: Context = {
+  id: "c0000000-0000-4000-8000-000000000003",
+  code: "work",
+  name: "Trabajo",
+  is_system: false,
+};
+
+function action(n: number, title: string, context: Context = BATCH): Action {
+  return {
+    id: `a0000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+    title,
+    context_id: context.id,
+    segment_id: SEGMENT_ID,
+  };
+}
+
+const CALL = action(1, "Llamar al contador");
+const BUY = action(2, "Comprar cargador");
+
+function group(context: Context, actions: Action[] = []): Group {
+  return { context, actions };
+}
+
+// El tablero solo pide /kanban; los contextos no tienen consultas activas en esta página.
+function mockBoard(groups: Group[]) {
+  get.mockResolvedValue({ data: { groups }, response: new Response() });
+}
+
+function problem(code: string, status: number) {
+  return {
+    type: `https://kaicho.jocasforge.com.ar/problems/${code}`,
+    title: "Error",
+    status,
+    code,
+  };
+}
+
+function renderKanban() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <KanbanPage />
+    </QueryClientProvider>,
+  );
+  return { ...view, queryClient };
+}
+
+// Un refresco del tablero, como el de fondo de TanStack tras una mutación o al volver a la pestaña.
+async function refetchBoard(queryClient: QueryClient) {
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: ["kanban"] });
+  });
+}
+
+function submitButton() {
+  return screen.getByRole("button", { name: strings.kanban.batch.submit });
+}
+
+function createButton() {
+  return screen.getByRole("button", { name: strings.kanban.createContext });
+}
+
+function openNewContextForm() {
+  fireEvent.click(screen.getByRole("button", { name: strings.kanban.newContext }));
+  return screen.getByRole("textbox", { name: strings.kanban.contextNameLabel });
+}
+
+describe("KanbanPage: tablero", () => {
+  beforeEach(() => {
+    get.mockReset();
+    post.mockReset();
+  });
+
+  it("una columna por contexto, en el orden del servidor, incluida la vacía", async () => {
+    mockBoard([group(BATCH, [CALL]), group(CASA)]);
+    renderKanban();
+
+    const headings = await screen.findAllByRole("heading", { level: 2 });
+    expect(headings.map((heading) => heading.textContent)).toEqual(["Menos de 10 min", "Casa"]);
+    const batchColumn = screen.getByRole("region", { name: "Menos de 10 min" });
+    expect(within(batchColumn).getByText("Llamar al contador")).toBeTruthy();
+    expect(within(batchColumn).getByText("1")).toBeTruthy();
+    const casa = screen.getByRole("region", { name: "Casa" });
+    expect(within(casa).getByText(strings.kanban.emptyColumn)).toBeTruthy();
+  });
+
+  it("mientras llega el tablero muestra que está cargando", async () => {
+    get.mockImplementation(() => new Promise<never>(() => undefined));
+    renderKanban();
+
+    expect(await screen.findByRole("status")).toHaveProperty("textContent", strings.kanban.loading);
+  });
+
+  it("si falla el tablero muestra el aviso, y Reintentar lo vuelve a pedir", async () => {
+    get.mockResolvedValueOnce({
+      error: problem("internal-error", 500),
+      response: new Response(null, { status: 500 }),
+    });
+    mockBoard([group(CASA)]);
+    renderKanban();
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.kanban.loadError,
+    );
+    fireEvent.click(screen.getByRole("button", { name: strings.kanban.retry }));
+
+    expect(await screen.findByRole("region", { name: "Casa" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("KanbanPage: lote under_10_min", () => {
+  beforeEach(() => {
+    get.mockReset();
+    post.mockReset();
+  });
+
+  it("solo las tarjetas del lote tienen checkbox, con el título como nombre", async () => {
+    mockBoard([group(BATCH, [CALL]), group(CASA, [action(3, "Regar las plantas", CASA)])]);
+    renderKanban();
+
+    expect(await screen.findByRole("checkbox", { name: "Llamar al contador" })).toBeTruthy();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+  });
+
+  it("la barra aparece con la selección y el botón se habilita solo con 2 a 10", async () => {
+    const actions = Array.from({ length: 11 }, (_, i) => action(i + 1, `Acción ${String(i + 1)}`));
+    mockBoard([group(BATCH, actions)]);
+    renderKanban();
+    const boxes = await screen.findAllByRole("checkbox");
+
+    fireEvent.click(boxes[0]);
+    expect(screen.getByText(strings.kanban.batch.selected(1))).toBeTruthy();
+    expect(screen.getByText(strings.kanban.batch.range)).toBeTruthy();
+    expect(submitButton()).toHaveProperty("disabled", true);
+
+    fireEvent.click(boxes[1]);
+    expect(submitButton()).toHaveProperty("disabled", false);
+
+    for (const box of boxes.slice(2, 10)) fireEvent.click(box);
+    expect(screen.getByText(strings.kanban.batch.selected(10))).toBeTruthy();
+    expect(submitButton()).toHaveProperty("disabled", false);
+
+    fireEvent.click(boxes[10]);
+    expect(submitButton()).toHaveProperty("disabled", true);
+  });
+
+  it("marca como hechas las elegidas, en orden del tablero, y limpia la selección", async () => {
+    mockBoard([group(BATCH, [CALL, BUY])]);
+    post.mockResolvedValueOnce({
+      data: { done_ids: [CALL.id, BUY.id] },
+      response: new Response(null, { status: 200 }),
+    });
+    renderKanban();
+    const [call, buy] = await screen.findAllByRole("checkbox");
+
+    fireEvent.click(buy);
+    fireEvent.click(call);
+    fireEvent.click(submitButton());
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: strings.kanban.batch.submit })).toBeNull();
+    });
+    expect(post).toHaveBeenCalledWith("/next-actions/batch-done", {
+      body: { ids: [CALL.id, BUY.id] },
+    });
+    expect(call).toHaveProperty("checked", false);
+    expect(announce).toHaveBeenCalledWith("2 acciones marcadas como hechas");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  });
+
+  it("al marcar con éxito salen solo las enviadas: lo marcado mientras tanto sigue marcado", async () => {
+    const WATER = action(3, "Regar las plantas");
+    mockBoard([group(BATCH, [CALL, BUY, WATER])]);
+    post.mockResolvedValueOnce({
+      data: { done_ids: [CALL.id, BUY.id] },
+      response: new Response(null, { status: 200 }),
+    });
+    renderKanban();
+    const [call, buy, water] = await screen.findAllByRole("checkbox");
+
+    fireEvent.click(call);
+    fireEvent.click(buy);
+    fireEvent.click(submitButton());
+    fireEvent.click(water);
+
+    await waitFor(() => {
+      expect(announce).toHaveBeenCalledWith("2 acciones marcadas como hechas");
+    });
+    expect(water).toHaveProperty("checked", true);
+    expect(screen.getByText(strings.kanban.batch.selected(1))).toBeTruthy();
+  });
+
+  it("un aviso de lote sigue visible si el refresco vacía la selección", async () => {
+    mockRefetch([group(BATCH, [CALL, BUY])], [group(BATCH)]);
+    post.mockResolvedValueOnce({
+      error: problem("validation-error", 422),
+      response: new Response(null, { status: 422 }),
+    });
+    renderKanban();
+    const [call, buy] = await screen.findAllByRole("checkbox");
+    fireEvent.click(call);
+    fireEvent.click(buy);
+    fireEvent.click(submitButton());
+
+    await waitFor(() => {
+      expect(screen.queryByRole("checkbox")).toBeNull();
+    });
+    expect(screen.queryByRole("button", { name: strings.kanban.batch.submit })).toBeNull();
+    expect(screen.getByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.kanban.errors.batchInvalid,
+    );
+  });
+
+  it("una tarjeta que sale del lote y vuelve no aparece marcada", async () => {
+    get
+      .mockResolvedValueOnce({
+        data: { groups: [group(BATCH, [CALL, BUY])] },
+        response: new Response(),
+      })
+      .mockResolvedValueOnce({ data: { groups: [group(BATCH, [BUY])] }, response: new Response() })
+      .mockResolvedValue({
+        data: { groups: [group(BATCH, [CALL, BUY])] },
+        response: new Response(),
+      });
+    const { queryClient } = renderKanban();
+    fireEvent.click(await screen.findByRole("checkbox", { name: CALL.title }));
+
+    await refetchBoard(queryClient);
+    await waitFor(() => {
+      expect(screen.queryByRole("checkbox", { name: CALL.title })).toBeNull();
+    });
+    await refetchBoard(queryClient);
+
+    await waitFor(() => {
+      expect(screen.getByRole("checkbox", { name: CALL.title })).toHaveProperty("checked", false);
+    });
+    expect(screen.queryByRole("button", { name: strings.kanban.batch.submit })).toBeNull();
+  });
+
+  it.each([
+    [422, "validation-error", strings.kanban.errors.batchInvalid],
+    [404, "not-found", strings.kanban.errors.batchNotFound],
+    [500, "internal-error", strings.kanban.errors.batch],
+  ])("con %i (%s) muestra su aviso y vuelve a pedir el tablero", async (status, code, message) => {
+    mockBoard([group(BATCH, [CALL, BUY])]);
+    post.mockResolvedValueOnce({
+      error: problem(code, status),
+      response: new Response(null, { status }),
+    });
+    renderKanban();
+    const [call, buy] = await screen.findAllByRole("checkbox");
+    fireEvent.click(call);
+    fireEvent.click(buy);
+    fireEvent.click(submitButton());
+
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", message);
+    await waitFor(() => {
+      expect(get).toHaveBeenCalledTimes(2);
+    });
+  });
+});
+
+describe("KanbanPage: nuevo contexto", () => {
+  beforeEach(() => {
+    get.mockReset();
+    post.mockReset();
+    mockBoard([group(BATCH)]);
+  });
+
+  it("rechaza el nombre vacío o de más de 60 caracteres tras recortar", async () => {
+    renderKanban();
+    await screen.findByRole("heading", { level: 2 });
+    const input = openNewContextForm();
+
+    fireEvent.change(input, { target: { value: "   " } });
+    expect(createButton()).toHaveProperty("disabled", true);
+
+    fireEvent.change(input, { target: { value: "a".repeat(61) } });
+    expect(createButton()).toHaveProperty("disabled", true);
+    expect(screen.getByText(strings.kanban.contextNameTooLong)).toBeTruthy();
+    // El aviso describe el campo y lo marca como inválido.
+    expect(
+      screen.getByRole("textbox", {
+        name: strings.kanban.contextNameLabel,
+        description: strings.kanban.contextNameTooLong,
+      }),
+    ).toBe(input);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+
+    fireEvent.change(input, { target: { value: `  ${"a".repeat(60)}  ` } });
+    expect(createButton()).toHaveProperty("disabled", false);
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("cuenta caracteres como el servidor: 60 emojis entran y 61 no", async () => {
+    renderKanban();
+    await screen.findByRole("heading", { level: 2 });
+    const input = openNewContextForm();
+
+    fireEvent.change(input, { target: { value: "😀".repeat(60) } });
+    expect(createButton()).toHaveProperty("disabled", false);
+
+    fireEvent.change(input, { target: { value: "😀".repeat(61) } });
+    expect(createButton()).toHaveProperty("disabled", true);
+  });
+
+  it("crea el contexto con el nombre recortado y cierra el formulario", async () => {
+    post.mockResolvedValueOnce({
+      data: TRABAJO,
+      response: new Response(null, { status: 201 }),
+    });
+    renderKanban();
+    await screen.findByRole("heading", { level: 2 });
+    const input = openNewContextForm();
+
+    fireEvent.change(input, { target: { value: "  Trabajo  " } });
+    fireEvent.click(createButton());
+
+    await waitFor(() => {
+      expect(screen.queryByRole("form", { name: strings.kanban.newContextForm })).toBeNull();
+    });
+    expect(post).toHaveBeenCalledWith("/contexts", { body: { name: "Trabajo" } });
+    expect(announce).toHaveBeenCalledWith("Contexto creado: Trabajo");
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: strings.kanban.newContext }),
+    );
+  });
+
+  it("tras crear, la columna nueva aparece en el tablero", async () => {
+    post.mockImplementationOnce(() => {
+      mockBoard([group(BATCH), group(TRABAJO)]);
+      return Promise.resolve({ data: TRABAJO, response: new Response(null, { status: 201 }) });
+    });
+    renderKanban();
+    await screen.findByRole("heading", { level: 2 });
+    const input = openNewContextForm();
+
+    fireEvent.change(input, { target: { value: "Trabajo" } });
+    fireEvent.click(createButton());
+
+    expect(await screen.findByRole("region", { name: "Trabajo" })).toBeTruthy();
+  });
+
+  it("un 422 del servidor muestra el aviso y conserva el nombre", async () => {
+    post.mockResolvedValueOnce({
+      error: problem("validation-error", 422),
+      response: new Response(null, { status: 422 }),
+    });
+    renderKanban();
+    await screen.findByRole("heading", { level: 2 });
+    const input = openNewContextForm();
+
+    fireEvent.change(input, { target: { value: "Trabajo" } });
+    fireEvent.click(createButton());
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.kanban.errors.contextName,
+    );
+    expect(input).toHaveProperty("value", "Trabajo");
+  });
+
+  it("Cancelar cierra el formulario sin crear nada", async () => {
+    renderKanban();
+    await screen.findByRole("heading", { level: 2 });
+    openNewContextForm();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.kanban.cancel }));
+
+    expect(screen.queryByRole("form", { name: strings.kanban.newContextForm })).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: strings.kanban.newContext }),
+    );
+  });
+});
+
+// Antes y después de mover: el refetch del tablero devuelve la segunda foto.
+function mockRefetch(before: Group[], after: Group[]) {
+  get
+    .mockResolvedValueOnce({ data: { groups: before }, response: new Response() })
+    .mockResolvedValue({ data: { groups: after }, response: new Response() });
+}
+
+function openMoveMenu(title: string) {
+  fireEvent.click(screen.getByRole("button", { name: strings.kanban.moveFor(title) }));
+  return screen.getByRole("dialog", { name: strings.kanban.moveDialogTitle });
+}
+
+describe("KanbanPage: mover a columna", () => {
+  beforeEach(() => {
+    get.mockReset();
+    post.mockReset();
+    patch.mockReset();
+    vi.mocked(announce).mockClear();
+  });
+
+  it("el menú ofrece las demás columnas y no la de la acción", async () => {
+    mockBoard([group(BATCH, [CALL]), group(CASA), group(TRABAJO)]);
+    renderKanban();
+    await screen.findByRole("heading", { level: 2, name: "Menos de 10 min" });
+
+    const dialog = openMoveMenu(CALL.title);
+    const options = within(dialog)
+      .getAllByRole("button")
+      .map((button) => button.textContent);
+    expect(options).toEqual(["Casa", "Trabajo", strings.kanban.cancel]);
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("elegir otra columna llama PATCH con el id de la acción y el contexto destino", async () => {
+    mockBoard([group(BATCH, [CALL]), group(CASA)]);
+    patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    renderKanban();
+    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+
+    fireEvent.click(within(openMoveMenu(CALL.title)).getByRole("button", { name: "Casa" }));
+
+    await waitFor(() => {
+      expect(patch).toHaveBeenCalledTimes(1);
+    });
+    expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+      params: { path: { id: CALL.id } },
+      body: { context_id: CASA.id },
+    });
+  });
+
+  it("al mover anuncia la columna nueva y el foco va a la tarjeta ahí", async () => {
+    mockRefetch([group(BATCH, [CALL]), group(CASA)], [group(BATCH), group(CASA, [CALL])]);
+    patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    renderKanban();
+    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+
+    fireEvent.click(within(openMoveMenu(CALL.title)).getByRole("button", { name: "Casa" }));
+
+    await waitFor(() => {
+      expect(announce).toHaveBeenCalledWith("Acción movida a Casa");
+    });
+    await waitFor(() => {
+      const card = screen.getByText(CALL.title).closest("li");
+      expect(document.activeElement).toBe(card);
+    });
+  });
+
+  it("si la acción ya no está en el tablero tras mover, el foco va al encabezado", async () => {
+    mockRefetch([group(BATCH, [CALL]), group(CASA)], [group(BATCH), group(CASA)]);
+    patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    renderKanban();
+    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+
+    fireEvent.click(within(openMoveMenu(CALL.title)).getByRole("button", { name: "Casa" }));
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    });
+  });
+
+  it.each([
+    [409, "already-done", strings.kanban.errors.moveDone],
+    [404, "not-found", strings.kanban.errors.moveNotFound],
+  ])("con %i (%s) muestra su aviso y vuelve a pedir el tablero", async (status, code, message) => {
+    mockBoard([group(BATCH, [CALL]), group(CASA)]);
+    patch.mockResolvedValueOnce({
+      error: problem(code, status),
+      response: new Response(null, { status }),
+    });
+    renderKanban();
+    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+
+    fireEvent.click(within(openMoveMenu(CALL.title)).getByRole("button", { name: "Casa" }));
+
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", message);
+    await waitFor(() => {
+      expect(get).toHaveBeenCalledTimes(2);
+    });
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it("Esc y Cancelar cierran el menú y devuelven el foco al botón que lo abrió", async () => {
+    mockBoard([group(BATCH, [CALL]), group(CASA)]);
+    renderKanban();
+    const opener = await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+
+    fireEvent.click(opener);
+    fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+
+    fireEvent.click(opener);
+    fireEvent.click(screen.getByRole("button", { name: strings.kanban.cancel }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("Tab no sale del menú: del último botón vuelve al primero", async () => {
+    mockBoard([group(BATCH, [CALL]), group(CASA), group(TRABAJO)]);
+    renderKanban();
+    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+
+    const dialog = openMoveMenu(CALL.title);
+    const buttons = within(dialog).getAllByRole("button");
+    buttons[buttons.length - 1].focus();
+    fireEvent.keyDown(dialog, { key: "Tab" });
+
+    expect(document.activeElement).toBe(buttons[0]);
+  });
+});
+
+// Dato de arrastre de la tarjeta con ese título: el getInitialData que registró el componente.
+// Se llama con un input vacío: el getInitialData de la app no lo lee.
+const NO_INPUT = {
+  altKey: false,
+  button: 0,
+  buttons: 0,
+  ctrlKey: false,
+  metaKey: false,
+  shiftKey: false,
+  clientX: 0,
+  clientY: 0,
+  pageX: 0,
+  pageY: 0,
+};
+
+type DropPayload = Parameters<
+  NonNullable<Parameters<typeof dropTargetForElements>[0]["onDrop"]>
+>[0];
+
+/** Suelta la tarjeta con ese título sobre la columna con ese nombre, como lo haría pdnd. */
+function dropCard(title: string, column: string, contextId: string) {
+  const card = screen.getByText(title).closest("li");
+  const section = screen.getByRole("region", { name: column });
+  const drag = vi.mocked(draggable).mock.calls.find(([args]) => args.element === card)?.[0];
+  const drop = vi
+    .mocked(dropTargetForElements)
+    .mock.calls.find(([args]) => args.element === section)?.[0];
+  const data = card && drag?.getInitialData?.({ element: card, dragHandle: null, input: NO_INPUT });
+  const onDrop = drop?.onDrop;
+  if (!data || !onDrop) throw new Error(`sin registro de arrastre para "${title}" en "${column}"`);
+  // pdnd manda más campos (location, etc.); el handler de la columna solo lee source y self.
+  const payload = { source: { data }, self: { data: { contextId } } };
+  act(() => {
+    onDrop(payload as unknown as DropPayload);
+  });
+}
+
+describe("KanbanPage: arrastre", () => {
+  beforeEach(() => {
+    get.mockReset();
+    post.mockReset();
+    patch.mockReset();
+    vi.mocked(draggable).mockClear();
+    vi.mocked(dropTargetForElements).mockClear();
+    pdnd.unregisterDraggable.mockClear();
+    pdnd.unregisterDrop.mockClear();
+  });
+
+  it("soltar una tarjeta en otra columna la mueve al contexto destino", async () => {
+    mockBoard([group(BATCH, [CALL]), group(CASA)]);
+    patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    renderKanban();
+    await screen.findByRole("region", { name: CASA.name });
+
+    dropCard(CALL.title, CASA.name, CASA.id);
+
+    await waitFor(() => {
+      expect(patch).toHaveBeenCalledTimes(1);
+    });
+    expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+      params: { path: { id: CALL.id } },
+      body: { context_id: CASA.id },
+    });
+  });
+
+  it("soltar en la columna de origen no pide ningún movimiento", async () => {
+    mockBoard([group(BATCH, [CALL]), group(CASA)]);
+    renderKanban();
+    await screen.findByRole("region", { name: CASA.name });
+
+    dropCard(CALL.title, BATCH.name, BATCH.id);
+
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("al desmontar, la tarjeta y las columnas se desregistran", async () => {
+    mockBoard([group(BATCH, [CALL]), group(CASA)]);
+    const { unmount } = renderKanban();
+    await screen.findByRole("region", { name: CASA.name });
+    expect(pdnd.unregisterDraggable).not.toHaveBeenCalled();
+
+    unmount();
+
+    expect(pdnd.unregisterDraggable).toHaveBeenCalledTimes(1);
+    expect(pdnd.unregisterDrop).toHaveBeenCalledTimes(2);
+  });
+
+  it("mientras una tarjeta se mueve, su menú y su arrastre quedan deshabilitados", async () => {
+    mockBoard([group(BATCH, [CALL]), group(CASA)]);
+    patch.mockImplementationOnce(() => new Promise<never>(() => undefined));
+    renderKanban();
+    const opener = await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+
+    fireEvent.click(within(openMoveMenu(CALL.title)).getByRole("button", { name: "Casa" }));
+
+    await waitFor(() => {
+      expect(opener).toHaveProperty("disabled", true);
+    });
+    expect(pdnd.unregisterDraggable).toHaveBeenCalledTimes(1);
+    // La tarjeta no vuelve a registrarse para arrastrar mientras se mueve.
+    expect(draggable).toHaveBeenCalledTimes(1);
+  });
+});
