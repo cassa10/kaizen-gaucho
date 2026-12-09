@@ -499,6 +499,39 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /next-actions:
+    post:
+      operationId: createNextAction
+      summary: Crea una Acción Siguiente abierta en un proyecto del usuario; hereda el segmento del proyecto. Se puede crear en un proyecto completed o archived. Exige Content-Type application/json.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateNextActionRequest"
+      responses:
+        "201":
+          description: Acción creada, abierta.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NextAction"
+        "404":
+          description: "Proyecto o contexto inexistente o ajeno (RN-19): code project-not-found o context-not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: "El título queda vacío tras recortar o supera 200 caracteres. context_id o project_id no son uuid o faltan."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /next-actions/batch-done:
     post:
       operationId: batchDoneNextActions
@@ -960,6 +993,23 @@ components:
           type: [string, "null"]
           format: uuid
           description: "Proyecto del filtro. Null: sin filtro."
+    CreateNextActionRequest:
+      type: object
+      required: [title, context_id, project_id]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: "Se recortan los espacios de los extremos. El límite de 200 caracteres se aplica al texto enviado, antes de recortar. Tras recortar no puede quedar vacío ni tener caracteres NUL."
+        context_id:
+          type: string
+          format: uuid
+          description: "Contexto de la acción. Uno ajeno o inexistente responde 404 (RN-19)."
+        project_id:
+          type: string
+          format: uuid
+          description: "Proyecto de la acción; la acción hereda su segmento. Uno ajeno o inexistente responde 404 (RN-19)."
     UpdateNextActionRequest:
       type: object
       required: [context_id]

@@ -19,6 +19,8 @@ type KanbanRepository interface {
 	ListProjects(ctx context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error)
 	// InsertProject guarda un proyecto del usuario p.UserID. Devuelve kanban.ErrNotFound si el segmento no es suyo (RN-19).
 	InsertProject(ctx context.Context, p inbox.Project) error
+	// InsertNextAction guarda una Acción Siguiente abierta del usuario en su proyecto, en una transacción que bloquea la fila del proyecto y hereda su segmento. Devuelve inbox.ErrProjectNotFound o inbox.ErrContextNotFound si el proyecto o el contexto no existen o son de otro usuario (RN-19).
+	InsertNextAction(ctx context.Context, a inbox.NextAction) (inbox.NextAction, error)
 	// FindProjectDetail devuelve el proyecto del usuario con sus acciones (abiertas primero). Devuelve kanban.ErrNotFound si no existe o es de otro usuario.
 	FindProjectDetail(ctx context.Context, userID string, projectID string) (inbox.ProjectDetail, error)
 	// UpdateProjectStatus cambia el estado del proyecto del usuario en una transacción que bloquea su fila y aplica la regla de cierre (RN-31). Devuelve kanban.OpenActionsError si cierra con acciones abiertas sin confirmar, y kanban.ErrNotFound si no existe o es de otro usuario.

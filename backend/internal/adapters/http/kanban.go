@@ -98,6 +98,13 @@ type updateProjectRequest struct {
 	CloseOpenActions bool   `json:"close_open_actions"`
 }
 
+// createNextActionRequest: los tres campos son obligatorios; un id ausente no es uuid y responde 422.
+type createNextActionRequest struct {
+	Title     string `json:"title"`
+	ContextID string `json:"context_id"`
+	ProjectID string `json:"project_id"`
+}
+
 // createProjectRequest: status, description y target_date son opcionales. Ausente y null (que encoding/json deja en el cero del string) llegan vacíos al caso de uso.
 type createProjectRequest struct {
 	Title       string `json:"title"`
@@ -217,6 +224,34 @@ func (h *inboxHandler) createProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, toProjectBody(p))
+}
+
+// createNextAction crea la acción en un proyecto del usuario. Los ids malformados responden 422 antes del caso de uso; el título lo valida el caso de uso.
+func (h *inboxHandler) createNextAction(w http.ResponseWriter, r *http.Request) {
+	var body createNextActionRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	var errs []fieldError
+	ctxID, ok := canonicalUUID(body.ContextID)
+	if !ok {
+		errs = append(errs, uuidFieldError("context_id"))
+	}
+	projID, ok := canonicalUUID(body.ProjectID)
+	if !ok {
+		errs = append(errs, uuidFieldError("project_id"))
+	}
+	if len(errs) > 0 {
+		writeValidation(w, r, errs)
+		return
+	}
+	cmd := inbound.CreateNextActionCommand{Title: body.Title, ContextID: ctxID, ProjectID: projID}
+	a, err := h.kanban.CreateNextAction(r.Context(), userIDFrom(r.Context()), cmd)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, toNextActionBody(a))
 }
 
 func (h *inboxHandler) filters(w http.ResponseWriter, r *http.Request) {

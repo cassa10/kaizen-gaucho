@@ -156,6 +156,52 @@ func (r KanbanRepository) InsertProject(ctx context.Context, p inbox.Project) er
 	return nil
 }
 
+// nextActionSelect es la proyección de una Acción Siguiente con el nombre de su segmento, sin WHERE: cada consulta agrega el suyo.
+const nextActionSelect = `SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id`
+
+// InsertNextAction guarda la acción en una transacción. El FOR UPDATE bloquea el proyecto y su segmento es el que hereda la acción. El chequeo explícito del contexto da inbox.ErrContextNotFound: sin él, la violación de FK sería un 500. La fila que se devuelve se lee dentro de la transacción.
+func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextAction) (inbox.NextAction, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	var segmentID string
+	err = tx.QueryRow(ctx, `SELECT segment_id::text FROM projects WHERE id = $2 AND user_id = $1 FOR UPDATE`, a.UserID, *a.ProjectID).Scan(&segmentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return inbox.NextAction{}, inbox.ErrProjectNotFound
+	}
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("bloquear proyecto: %w", err)
+	}
+	var found int
+	err = tx.QueryRow(ctx, `SELECT 1 FROM contexts WHERE id = $2 AND user_id = $1`, a.UserID, a.ContextID).Scan(&found)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return inbox.NextAction{}, inbox.ErrContextNotFound
+	}
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("buscar contexto: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, project_id, done) VALUES ($1, $2, $3, $4, $5, $6, false)`,
+		a.ID, a.UserID, a.Title, a.ContextID, segmentID, *a.ProjectID); err != nil {
+		return inbox.NextAction{}, fmt.Errorf("insertar acción: %w", err)
+	}
+	rows, err := tx.Query(ctx, nextActionSelect+` WHERE na.user_id = $1 AND na.id = $2`, a.UserID, a.ID)
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("leer acción: %w", err)
+	}
+	out, err := pgx.CollectOneRow(rows, scanNextAction)
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("leer acción: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return inbox.NextAction{}, fmt.Errorf("confirmar acción: %w", err)
+	}
+	return out, nil
+}
+
 // CheckFilter devuelve kanban.ErrNotFound si el segmento o el proyecto del filtro no existen para ese usuario (RN-19). Un campo nil no se revisa.
 func (r KanbanRepository) CheckFilter(ctx context.Context, userID string, f kanban.Filter) error {
 	var ok bool

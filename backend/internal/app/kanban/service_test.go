@@ -644,3 +644,89 @@ func TestCreateProjectErrors(t *testing.T) {
 		})
 	}
 }
+
+// CreateNextAction normaliza el título y guarda la acción con el id generado y el usuario del token. El segmento lo pone el repo, del proyecto.
+func TestCreateNextActionStoresNormalizedTitle(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	got, err := svc.CreateNextAction(context.Background(), userA, inbound.CreateNextActionCommand{Title: "  Llamar al banco  ", ContextID: "ctx-compu", ProjectID: "proj-1"})
+	if err != nil {
+		t.Fatalf("CreateNextAction: %v", err)
+	}
+	if got.ID != "new-1" || got.UserID != userA || got.Title != "Llamar al banco" || got.ContextID != "ctx-compu" || got.SegmentID != "seg-trabajo" || got.ProjectID == nil || *got.ProjectID != "proj-1" {
+		t.Fatalf("acción = %+v, want Llamar al banco en proj-1 con segmento seg-trabajo", got)
+	}
+	if len(f.inserted) != 1 || f.inserted[0] != got {
+		t.Fatalf("guardado = %+v, want la acción devuelta", f.inserted)
+	}
+}
+
+// Un título vacío tras recortar o de más de 200 caracteres responde inbox.ErrInvalidTitle antes de tocar el repo.
+func TestCreateNextActionValidatesTitleBeforeTouchingRepo(t *testing.T) {
+	t.Parallel()
+	for name, title := range map[string]string{"vacío": "", "solo espacios": "   ", "201 caracteres": strings.Repeat("a", 201)} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			f.fail["InsertNextAction"] = errBoom // si se llamara, el error sería otro
+			svc, _ := newService(f)
+			if _, err := svc.CreateNextAction(context.Background(), userA, inbound.CreateNextActionCommand{Title: title, ContextID: "ctx-compu", ProjectID: "proj-1"}); !errors.Is(err, inbox.ErrInvalidTitle) {
+				t.Fatalf("err = %v, want inbox.ErrInvalidTitle", err)
+			}
+			if len(f.inserted) != 0 {
+				t.Fatalf("pedido inválido guardó %+v", f.inserted)
+			}
+		})
+	}
+}
+
+// Un proyecto o un contexto ajenos o inexistentes responden lo que da el repo y no guardan nada (RN-19).
+func TestCreateNextActionRejectsForeignOrMissingProjectOrContext(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		cmd     inbound.CreateNextActionCommand
+		wantErr error
+	}{
+		{name: "proyecto ajeno", cmd: inbound.CreateNextActionCommand{Title: "Llamar", ContextID: "ctx-compu", ProjectID: "proj-ajeno"}, wantErr: inbox.ErrProjectNotFound},
+		{name: "proyecto inexistente", cmd: inbound.CreateNextActionCommand{Title: "Llamar", ContextID: "ctx-compu", ProjectID: "proj-nope"}, wantErr: inbox.ErrProjectNotFound},
+		{name: "contexto ajeno", cmd: inbound.CreateNextActionCommand{Title: "Llamar", ContextID: "ctx-ajeno", ProjectID: "proj-1"}, wantErr: inbox.ErrContextNotFound},
+		{name: "contexto inexistente", cmd: inbound.CreateNextActionCommand{Title: "Llamar", ContextID: "ctx-nope", ProjectID: "proj-1"}, wantErr: inbox.ErrContextNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, _ := newService(f)
+			if _, err := svc.CreateNextAction(context.Background(), userA, tt.cmd); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.inserted) != 0 {
+				t.Fatalf("pedido ajeno guardó %+v", f.inserted)
+			}
+		})
+	}
+}
+
+func TestCreateNextActionErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		setup func(f *fakeRepo, ids *fakeIDs)
+	}{
+		{name: "generar id falla", setup: func(_ *fakeRepo, ids *fakeIDs) { ids.err = errBoom }},
+		{name: "guardar falla", setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["InsertNextAction"] = errBoom }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, ids := newService(f)
+			tt.setup(f, ids)
+			if _, err := svc.CreateNextAction(context.Background(), userA, inbound.CreateNextActionCommand{Title: "Llamar", ContextID: "ctx-compu", ProjectID: "proj-1"}); !errors.Is(err, errBoom) {
+				t.Fatalf("err = %v, want errBoom", err)
+			}
+		})
+	}
+}

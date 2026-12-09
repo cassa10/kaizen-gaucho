@@ -230,6 +230,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/next-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Crea una Acción Siguiente abierta en un proyecto del usuario; hereda el segmento del proyecto. Se puede crear en un proyecto completed o archived. Exige Content-Type application/json. */
+        post: operations["createNextAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/next-actions/batch-done": {
         parameters: {
             query?: never;
@@ -479,6 +496,20 @@ export interface components {
              * @description Proyecto del filtro. Null: sin filtro.
              */
             project_id: string | null;
+        };
+        CreateNextActionRequest: {
+            /** @description Se recortan los espacios de los extremos. El límite de 200 caracteres se aplica al texto enviado, antes de recortar. Tras recortar no puede quedar vacío ni tener caracteres NUL. */
+            title: string;
+            /**
+             * Format: uuid
+             * @description Contexto de la acción. Uno ajeno o inexistente responde 404 (RN-19).
+             */
+            context_id: string;
+            /**
+             * Format: uuid
+             * @description Proyecto de la acción; la acción hereda su segmento. Uno ajeno o inexistente responde 404 (RN-19).
+             */
+            project_id: string;
         };
         UpdateNextActionRequest: {
             /** Format: uuid */
@@ -1125,6 +1156,49 @@ export interface operations {
                 };
             };
             /** @description segment_id o project_id no son uuid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createNextAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateNextActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Acción creada, abierta. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NextAction"];
+                };
+            };
+            /** @description Proyecto o contexto inexistente o ajeno (RN-19): code project-not-found o context-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description El título queda vacío tras recortar o supera 200 caracteres. context_id o project_id no son uuid o faltan. */
             422: {
                 headers: {
                     [name: string]: unknown;

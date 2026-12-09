@@ -128,6 +128,23 @@ func (s *Service) CreateProject(ctx context.Context, userID string, cmd inbound.
 	return p, nil
 }
 
+// CreateNextAction normaliza el título (inbox.NormalizeTitle) y guarda la acción en su proyecto con el id generado. El segmento lo hereda el repo, del proyecto.
+func (s *Service) CreateNextAction(ctx context.Context, userID string, cmd inbound.CreateNextActionCommand) (inbox.NextAction, error) {
+	title, err := inbox.NormalizeTitle(cmd.Title)
+	if err != nil {
+		return inbox.NextAction{}, err
+	}
+	id, err := s.ids.New()
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("generar id: %w", err)
+	}
+	a, err := s.repo.InsertNextAction(ctx, inbox.NextAction{ID: id, UserID: userID, Title: title, ContextID: cmd.ContextID, ProjectID: &cmd.ProjectID})
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("guardar acción: %w", err)
+	}
+	return a, nil
+}
+
 func (s *Service) Filters(ctx context.Context, userID string) (kanban.Filter, error) {
 	f, err := s.repo.Filters(ctx, userID)
 	if err != nil {

@@ -63,6 +63,7 @@ type fakeRepo struct {
 	moves      []move
 	batches    []batchCall
 	statusSets []statusCall
+	inserted   []inbox.NextAction
 }
 
 func newFakeRepo() *fakeRepo {
@@ -194,6 +195,27 @@ func (f *fakeRepo) InsertProject(_ context.Context, p inbox.Project) error {
 	}
 	f.projects = append(f.projects, p)
 	return nil
+}
+
+// InsertNextAction toma el segmento del proyecto del usuario y exige que el contexto sea suyo, como la base. Lo ajeno o inexistente responde inbox.ErrProjectNotFound o inbox.ErrContextNotFound.
+func (f *fakeRepo) InsertNextAction(ctx context.Context, a inbox.NextAction) (inbox.NextAction, error) {
+	if err := f.err("InsertNextAction"); err != nil {
+		return inbox.NextAction{}, err
+	}
+	found := false
+	for _, p := range f.projects {
+		if p.ID == *a.ProjectID && p.UserID == a.UserID {
+			a.SegmentID, found = p.SegmentID, true
+		}
+	}
+	if !found {
+		return inbox.NextAction{}, inbox.ErrProjectNotFound
+	}
+	if _, err := f.FindContext(ctx, a.UserID, a.ContextID); err != nil {
+		return inbox.NextAction{}, inbox.ErrContextNotFound
+	}
+	f.inserted = append(f.inserted, a)
+	return a, nil
 }
 
 func (f *fakeRepo) FindContext(_ context.Context, userID, id string) (inbox.Context, error) {

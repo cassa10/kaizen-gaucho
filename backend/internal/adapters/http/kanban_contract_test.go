@@ -34,6 +34,7 @@ type fakeKanban struct {
 	created inbox.Context
 	project inbox.Project
 	detail  inbox.ProjectDetail
+	action  inbox.NextAction
 
 	calls        int
 	gotUser      string
@@ -47,6 +48,13 @@ type fakeKanban struct {
 	gotProjectID string
 	gotTarget    inbox.ProjectStatus
 	gotCloseOpen bool
+	gotCreate    inbound.CreateNextActionCommand
+}
+
+func (f *fakeKanban) CreateNextAction(_ context.Context, userID string, cmd inbound.CreateNextActionCommand) (inbox.NextAction, error) {
+	f.calls++
+	f.gotUser, f.gotCreate = userID, cmd
+	return f.action, f.err
 }
 
 func (f *fakeKanban) Board(_ context.Context, userID string, flt kanban.Filter) ([]kanban.Group, error) {
@@ -322,6 +330,12 @@ func TestContractKanban(t *testing.T) {
 		{name: "crear proyecto 422 falta segment_id", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto"}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
 		{name: "crear proyecto 422 segment_id no es uuid", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"abc"}`, fake: &fakeKanban{}, wantProb: "validation-error", wantStatus: 422},
 		{name: "crear proyecto 400 JSON malformado", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
+		{name: "crear acción 201", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"Llamar al banco","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `"}`, fake: &fakeKanban{action: inbox.NextAction{ID: nextActionID, Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj}}, wantStatus: 201},
+		{name: "crear acción 404 proyecto ajeno o inexistente", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"Llamar al banco","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `"}`, fake: &fakeKanban{err: inbox.ErrProjectNotFound}, wantProb: "project-not-found", wantStatus: 404},
+		{name: "crear acción 404 contexto ajeno o inexistente", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"Llamar al banco","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `"}`, fake: &fakeKanban{err: inbox.ErrContextNotFound}, wantProb: "context-not-found", wantStatus: 404},
+		{name: "crear acción 422 título vacío", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `"}`, fake: &fakeKanban{err: inbox.ErrInvalidTitle}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
+		{name: "crear acción 422 context_id no es uuid", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"Llamar al banco","context_id":"abc","project_id":"` + kanbanProjectID + `"}`, fake: &fakeKanban{}, wantProb: "validation-error", wantStatus: 422},
+		{name: "crear acción 422 falta project_id", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"Llamar al banco","context_id":"` + contextID + `"}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -464,6 +478,7 @@ func TestKanbanRequiresAuth(t *testing.T) {
 		{http.MethodPost, "/api/v1/next-actions/batch-done", `{"ids":["` + nextActionID + `","` + otherActionID + `"]}`},
 		{http.MethodPost, "/api/v1/contexts", `{"name":"Taller"}`},
 		{http.MethodPost, "/api/v1/projects", `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `"}`},
+		{http.MethodPost, "/api/v1/next-actions", `{"title":"Llamar al banco","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `"}`},
 	}
 	for _, rt := range routes {
 		for _, hdr := range []map[string]string{nil, {"Authorization": "Bearer firma-mala"}} {

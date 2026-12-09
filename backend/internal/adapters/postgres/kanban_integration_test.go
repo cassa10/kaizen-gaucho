@@ -9,10 +9,13 @@ import (
 	"testing"
 	"time"
 
+	kanbansvc "github.com/cassa10/kaizen-gaucho/backend/internal/app/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
 // seededKanban devuelve el repo del kanban con los segmentos y contextos por defecto del usuario ya sembrados, y sus segmentos (Trabajo, Personal).
@@ -884,4 +887,95 @@ func TestKanbanFilters(t *testing.T) {
 			t.Fatalf("SegmentID = %v, err = %v; want nil", f.SegmentID, err)
 		}
 	})
+}
+
+// countNextActions cuenta las acciones del usuario, hechas o no: lo que un alta fallida no debe cambiar.
+func countNextActions(t *testing.T, e *testEnv, userID string) int {
+	t.Helper()
+	var n int
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM next_actions WHERE user_id = $1`, userID).Scan(&n); err != nil {
+		t.Fatalf("contar acciones: %v", err)
+	}
+	return n
+}
+
+// CreateNextAction pasa por el servicio: normaliza el título, hereda el segmento del proyecto y, con proyecto o contexto ajenos o inexistentes, responde 404 sin guardar nada (RN-19). Un proyecto completed o archived también acepta acciones.
+func TestKanbanCreateNextAction(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	_, otherSegs := seededKanban(t, e, other.ID)
+	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: at})
+	computer := e.contextID(t, repo, u.ID, "computer")
+	otherComputer := e.contextID(t, repo, other.ID, "computer")
+
+	t.Run("hereda el segmento del proyecto", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, segs[1].ID)
+		got, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "Llamar al banco", ContextID: computer, ProjectID: proj})
+		if err != nil {
+			t.Fatalf("CreateNextAction: %v", err)
+		}
+		var segmentID string
+		if err := e.pool.QueryRow(ctx, `SELECT segment_id::text FROM next_actions WHERE id = $1`, got.ID).Scan(&segmentID); err != nil {
+			t.Fatalf("leer acción: %v", err)
+		}
+		if segmentID != segs[1].ID || got.SegmentID != segs[1].ID || got.SegmentName != segs[1].Name {
+			t.Fatalf("segmento guardado = %q, devuelto = %q (%q); want %q (%q)", segmentID, got.SegmentID, got.SegmentName, segs[1].ID, segs[1].Name)
+		}
+		if got.ProjectID == nil || *got.ProjectID != proj || got.Done {
+			t.Fatalf("acción = %+v, want abierta en el proyecto", got)
+		}
+	})
+	t.Run("normaliza el título", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, segs[0].ID)
+		got, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "  Llamar al banco  ", ContextID: computer, ProjectID: proj})
+		if err != nil || got.Title != "Llamar al banco" {
+			t.Fatalf("got %+v, %v; want título recortado", got, err)
+		}
+		var title string
+		if err := e.pool.QueryRow(ctx, `SELECT title FROM next_actions WHERE id = $1`, got.ID).Scan(&title); err != nil || title != "Llamar al banco" {
+			t.Fatalf("título guardado = %q (%v); want recortado", title, err)
+		}
+	})
+	t.Run("proyecto ajeno o inexistente: 404 y no guarda nada", func(t *testing.T) {
+		before := countNextActions(t, e, u.ID)
+		for _, proj := range []string{newProject(t, e, other.ID, otherSegs[0].ID), e.newID()} {
+			if _, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "No entra", ContextID: computer, ProjectID: proj}); !errors.Is(err, inbox.ErrProjectNotFound) {
+				t.Fatalf("proyecto %s: err = %v, want inbox.ErrProjectNotFound", proj, err)
+			}
+		}
+		if n := countNextActions(t, e, u.ID); n != before {
+			t.Fatalf("acciones = %d, want %d sin cambios", n, before)
+		}
+	})
+	t.Run("contexto ajeno o inexistente: 404 y no guarda nada", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, segs[0].ID)
+		before := countNextActions(t, e, u.ID)
+		for _, c := range []string{otherComputer, e.newID()} {
+			if _, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "No entra", ContextID: c, ProjectID: proj}); !errors.Is(err, inbox.ErrContextNotFound) {
+				t.Fatalf("contexto %s: err = %v, want inbox.ErrContextNotFound", c, err)
+			}
+		}
+		if n := countNextActions(t, e, u.ID); n != before {
+			t.Fatalf("acciones = %d, want %d sin cambios", n, before)
+		}
+	})
+	for _, st := range []inbox.ProjectStatus{inbox.ProjectCompleted, inbox.ProjectArchived} {
+		t.Run("proyecto "+string(st)+": 201 y el estado no cambia", func(t *testing.T) {
+			proj := newProject(t, e, u.ID, segs[0].ID)
+			if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, st, false, at); err != nil {
+				t.Fatalf("cerrar proyecto: %v", err)
+			}
+			got, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "Acción tardía", ContextID: computer, ProjectID: proj})
+			if err != nil || got.SegmentID != segs[0].ID {
+				t.Fatalf("got %+v, %v; want acción creada en el proyecto", got, err)
+			}
+			if s := projectStatus(t, repo, u.ID, proj); s != st {
+				t.Fatalf("estado = %q, want %q", s, st)
+			}
+		})
+	}
 }
