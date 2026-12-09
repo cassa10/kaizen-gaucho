@@ -32,9 +32,13 @@ func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc i
 	mux.Handle("GET /api/v1/segments", secured(h.segments))
 	mux.Handle("GET /api/v1/projects", secured(h.projects))
 	mux.Handle("POST /api/v1/projects", secured(h.createProject))
+	mux.Handle("GET /api/v1/projects/{id}", secured(h.getProject))
+	mux.Handle("PATCH /api/v1/projects/{id}", secured(h.updateProject))
 	mux.Handle("GET /api/v1/kanban", secured(h.board))
 	mux.Handle("GET /api/v1/kanban/filters", secured(h.filters))
 	mux.Handle("PUT /api/v1/kanban/filters", secured(h.saveFilters))
+	mux.Handle("POST /api/v1/next-actions", secured(h.createNextAction))
+	mux.Handle("POST /api/v1/next-actions/{id}/done", secured(h.completeNextAction))
 	mux.Handle("PATCH /api/v1/next-actions/{id}", secured(h.moveAction))
 	mux.Handle("POST /api/v1/next-actions/batch-done", secured(h.batchDone))
 }
@@ -149,6 +153,11 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeValidation(w, r, []fieldError{field})
 		return
 	}
+	var open kanban.OpenActionsError
+	if errors.As(err, &open) {
+		writeOpenActionsProblem(w, r, open.Count)
+		return
+	}
 	switch {
 	case errors.Is(err, inbox.ErrNotFound):
 		writeProblem(w, r, http.StatusNotFound, "not-found", "El ítem no existe.")
@@ -158,6 +167,12 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, inbox.ErrSegmentNotFound):
 		// RN-19: un segmento ajeno responde igual que uno inexistente.
 		writeProblem(w, r, http.StatusNotFound, "segment-not-found", "El segmento no existe.")
+	case errors.Is(err, inbox.ErrProjectNotFound):
+		// RN-19: un proyecto ajeno responde igual que uno inexistente.
+		writeProblem(w, r, http.StatusNotFound, "project-not-found", "El proyecto no existe.")
+	case errors.Is(err, inbox.ErrNextActionNotFound):
+		// RN-19: una acción ajena responde igual que una inexistente.
+		writeProblem(w, r, http.StatusNotFound, "next-action-not-found", "La acción no existe.")
 	case errors.Is(err, inbox.ErrAlreadyProcessed):
 		writeProblem(w, r, http.StatusConflict, "already-processed", "El ítem ya fue procesado.")
 	case errors.Is(err, kanban.ErrNotFound):

@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Link } from "react-router";
 import { strings } from "../../shared/lib/i18n";
 import { useSegments } from "../kanban/queries";
 import { NewProjectDialog } from "./NewProjectDialog";
@@ -86,7 +87,9 @@ export function ProjectsPage() {
         <ul className="projects-list">
           {projects.data.map((project) => (
             <li key={project.id} className="projects-row">
-              <span className="projects-row-title">{project.title}</span>
+              <Link to={`/proyectos/${project.id}`} className="projects-row-title">
+                {project.title}
+              </Link>
               <span className="projects-row-meta">
                 {segments.data?.find((segment) => segment.id === project.segment_id)?.name}
               </span>

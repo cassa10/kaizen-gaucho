@@ -32,6 +32,7 @@ type nextActionBody struct {
 	SegmentID   string  `json:"segment_id"`
 	ProjectID   *string `json:"project_id"`
 	SegmentName string  `json:"segment_name"`
+	Done        bool    `json:"done"`
 }
 
 type segmentBody struct {
@@ -56,6 +57,12 @@ type projectBody struct {
 
 type projectListBody struct {
 	Projects []projectBody `json:"projects"`
+}
+
+// projectDetailBody suma las acciones a los campos de projectBody (embebido: el mapeo JSON es el mismo).
+type projectDetailBody struct {
+	projectBody
+	Actions []nextActionBody `json:"actions"`
 }
 
 type kanbanFiltersBody struct {
@@ -83,6 +90,19 @@ type batchDoneBody struct {
 
 type createContextRequest struct {
 	Name string `json:"name"`
+}
+
+// updateProjectRequest: status es obligatorio; close_open_actions ausente es false (RN-31).
+type updateProjectRequest struct {
+	Status           string `json:"status"`
+	CloseOpenActions bool   `json:"close_open_actions"`
+}
+
+// createNextActionRequest: los tres campos son obligatorios; un id ausente no es uuid y responde 422.
+type createNextActionRequest struct {
+	Title     string `json:"title"`
+	ContextID string `json:"context_id"`
+	ProjectID string `json:"project_id"`
 }
 
 // createProjectRequest: status, description y target_date son opcionales. Ausente y null (que encoding/json deja en el cero del string) llegan vacíos al caso de uso.
@@ -113,7 +133,7 @@ func (h *inboxHandler) board(w http.ResponseWriter, r *http.Request) {
 	for _, g := range groups {
 		actions := make([]nextActionBody, 0, len(g.Actions))
 		for _, a := range g.Actions {
-			actions = append(actions, nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName})
+			actions = append(actions, toNextActionBody(a))
 		}
 		body.Groups = append(body.Groups, kanbanGroupBody{Context: toContextBody(g.Context), Actions: actions})
 	}
@@ -155,6 +175,38 @@ func (h *inboxHandler) projects(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
+func (h *inboxHandler) getProject(w http.ResponseWriter, r *http.Request) {
+	d, err := h.kanban.ProjectDetail(r.Context(), userIDFrom(r.Context()), r.PathValue("id"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	actions := make([]nextActionBody, 0, len(d.Actions))
+	for _, a := range d.Actions {
+		actions = append(actions, toNextActionBody(a))
+	}
+	writeJSON(w, http.StatusOK, projectDetailBody{projectBody: toProjectBody(d.Project), Actions: actions})
+}
+
+// updateProject cambia el estado del proyecto. Acepta los cuatro estados, como el filtro del listado (el alta solo admite active y future).
+func (h *inboxHandler) updateProject(w http.ResponseWriter, r *http.Request) {
+	var body updateProjectRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	status, err := kanban.ParseProjectStatusFilter(body.Status)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	p, err := h.kanban.UpdateProjectStatus(r.Context(), userIDFrom(r.Context()), r.PathValue("id"), status, body.CloseOpenActions)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toProjectBody(p))
+}
+
 func (h *inboxHandler) createProject(w http.ResponseWriter, r *http.Request) {
 	var body createProjectRequest
 	if !readJSONBody(w, r, &body) {
@@ -172,6 +224,44 @@ func (h *inboxHandler) createProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, toProjectBody(p))
+}
+
+// createNextAction crea la acción en un proyecto del usuario. Los ids malformados responden 422 antes del caso de uso; el título lo valida el caso de uso.
+func (h *inboxHandler) createNextAction(w http.ResponseWriter, r *http.Request) {
+	var body createNextActionRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	var errs []fieldError
+	ctxID, ok := canonicalUUID(body.ContextID)
+	if !ok {
+		errs = append(errs, uuidFieldError("context_id"))
+	}
+	projID, ok := canonicalUUID(body.ProjectID)
+	if !ok {
+		errs = append(errs, uuidFieldError("project_id"))
+	}
+	if len(errs) > 0 {
+		writeValidation(w, r, errs)
+		return
+	}
+	cmd := inbound.CreateNextActionCommand{Title: body.Title, ContextID: ctxID, ProjectID: projID}
+	a, err := h.kanban.CreateNextAction(r.Context(), userIDFrom(r.Context()), cmd)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, toNextActionBody(a))
+}
+
+// completeNextAction marca hecha la acción. No lleva cuerpo; si ya estaba hecha responde 200 con la acción sin cambios. Un id que no es uuid responde 404, como en GET /projects/{id}.
+func (h *inboxHandler) completeNextAction(w http.ResponseWriter, r *http.Request) {
+	a, err := h.kanban.CompleteNextAction(r.Context(), userIDFrom(r.Context()), r.PathValue("id"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toNextActionBody(a))
 }
 
 func (h *inboxHandler) filters(w http.ResponseWriter, r *http.Request) {
@@ -303,6 +393,10 @@ func canonicalUUID(s string) (string, bool) {
 
 func toContextBody(c inbox.Context) contextBody {
 	return contextBody{ID: c.ID, Code: c.Code, Name: c.Name, IsSystem: c.IsSystem}
+}
+
+func toNextActionBody(a inbox.NextAction) nextActionBody {
+	return nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done}
 }
 
 func toProjectBody(p inbox.Project) projectBody {

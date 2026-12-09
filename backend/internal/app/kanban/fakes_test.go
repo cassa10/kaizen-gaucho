@@ -37,6 +37,14 @@ type batchCall struct {
 	doneAt time.Time
 }
 
+// statusCall es lo que el servicio le pide al repo para cambiar el estado de un proyecto.
+type statusCall struct {
+	userID, projectID string
+	status            inbox.ProjectStatus
+	closeOpen         bool
+	at                time.Time
+}
+
 // fakeRepo guarda todo en memoria y filtra por usuario como la base. fail inyecta un error por operación (nombre del método). Los métodos de Inbox que el kanban no usa quedan nil: si se llamaran, el test paniquea.
 type fakeRepo struct {
 	outbound.InboxRepository
@@ -54,6 +62,15 @@ type fakeRepo struct {
 	opened     int
 	moves      []move
 	batches    []batchCall
+	statusSets []statusCall
+	inserted   []inbox.NextAction
+	completed  []completeCall
+}
+
+// completeCall es lo que el servicio le pide al repo para marcar hecha una acción.
+type completeCall struct {
+	userID, actionID string
+	at               time.Time
 }
 
 func newFakeRepo() *fakeRepo {
@@ -131,6 +148,42 @@ func (f *fakeRepo) ListProjects(_ context.Context, userID string, status *inbox.
 	return out, nil
 }
 
+// FindProjectDetail devuelve el proyecto del usuario con las acciones que lo citan. Lo ajeno o inexistente es kanban.ErrNotFound.
+func (f *fakeRepo) FindProjectDetail(_ context.Context, userID, id string) (inbox.ProjectDetail, error) {
+	if err := f.err("FindProjectDetail"); err != nil {
+		return inbox.ProjectDetail{}, err
+	}
+	for _, p := range f.projects {
+		if p.ID == id && p.UserID == userID {
+			d := inbox.ProjectDetail{Project: p}
+			for _, a := range f.actions {
+				if a.na.UserID == userID && a.na.ProjectID != nil && *a.na.ProjectID == id {
+					na := a.na
+					na.Done = a.done
+					d.Actions = append(d.Actions, na)
+				}
+			}
+			return d, nil
+		}
+	}
+	return inbox.ProjectDetail{}, kanban.ErrNotFound
+}
+
+// UpdateProjectStatus guarda la llamada y cambia el estado del proyecto del usuario. La regla de cierre vive en domain (CheckClosure) y la aplica el adaptador: aquí el error se inyecta con fail. Lo ajeno o inexistente es kanban.ErrNotFound.
+func (f *fakeRepo) UpdateProjectStatus(_ context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, at time.Time) (inbox.Project, error) {
+	if err := f.err("UpdateProjectStatus"); err != nil {
+		return inbox.Project{}, err
+	}
+	f.statusSets = append(f.statusSets, statusCall{userID: userID, projectID: projectID, status: status, closeOpen: closeOpen, at: at})
+	for i, p := range f.projects {
+		if p.ID == projectID && p.UserID == userID {
+			f.projects[i].Status = status
+			return f.projects[i], nil
+		}
+	}
+	return inbox.Project{}, kanban.ErrNotFound
+}
+
 func (f *fakeRepo) FindSegment(_ context.Context, userID, id string) (inbox.Segment, error) {
 	if err := f.err("FindSegment"); err != nil {
 		return inbox.Segment{}, err
@@ -149,6 +202,43 @@ func (f *fakeRepo) InsertProject(_ context.Context, p inbox.Project) error {
 	}
 	f.projects = append(f.projects, p)
 	return nil
+}
+
+// InsertNextAction toma el segmento del proyecto del usuario y exige que el contexto sea suyo, como la base. Lo ajeno o inexistente responde inbox.ErrProjectNotFound o inbox.ErrContextNotFound.
+func (f *fakeRepo) InsertNextAction(ctx context.Context, a inbox.NextAction) (inbox.NextAction, error) {
+	if err := f.err("InsertNextAction"); err != nil {
+		return inbox.NextAction{}, err
+	}
+	found := false
+	for _, p := range f.projects {
+		if p.ID == *a.ProjectID && p.UserID == a.UserID {
+			a.SegmentID, found = p.SegmentID, true
+		}
+	}
+	if !found {
+		return inbox.NextAction{}, inbox.ErrProjectNotFound
+	}
+	if _, err := f.FindContext(ctx, a.UserID, a.ContextID); err != nil {
+		return inbox.NextAction{}, inbox.ErrContextNotFound
+	}
+	f.inserted = append(f.inserted, a)
+	return a, nil
+}
+
+// CompleteNextAction guarda la llamada y devuelve la acción del usuario marcada hecha. Lo ajeno o inexistente es kanban.ErrNotFound (RN-19). El estado guardado no cambia: la idempotencia la prueba la integración.
+func (f *fakeRepo) CompleteNextAction(_ context.Context, userID, actionID string, at time.Time) (inbox.NextAction, error) {
+	if err := f.err("CompleteNextAction"); err != nil {
+		return inbox.NextAction{}, err
+	}
+	f.completed = append(f.completed, completeCall{userID: userID, actionID: actionID, at: at})
+	for _, a := range f.actions {
+		if a.na.ID == actionID && a.na.UserID == userID {
+			na := a.na
+			na.Done = true
+			return na, nil
+		}
+	}
+	return inbox.NextAction{}, kanban.ErrNotFound
 }
 
 func (f *fakeRepo) FindContext(_ context.Context, userID, id string) (inbox.Context, error) {

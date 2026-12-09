@@ -408,6 +408,114 @@ func TestProjectsError(t *testing.T) {
 	}
 }
 
+// El detalle trae el proyecto con su conteo y solo sus acciones: no las de otro proyecto del usuario.
+func TestProjectDetailReturnsProjectWithItsActions(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	proj1, projFuture := "proj-1", "proj-futuro"
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-proj", UserID: userA, Title: "Del proyecto", ContextID: "ctx-compu", ProjectID: &proj1}})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-hecha", UserID: userA, Title: "Del proyecto y hecha", ContextID: "ctx-rock", ProjectID: &proj1}, done: true})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-otro", UserID: userA, Title: "De otro proyecto", ContextID: "ctx-compu", ProjectID: &projFuture}})
+	svc, _ := newService(f)
+	d, err := svc.ProjectDetail(context.Background(), userA, "proj-1")
+	if err != nil {
+		t.Fatalf("ProjectDetail: %v", err)
+	}
+	if d.Project.ID != "proj-1" || d.Project.ActionsTotal != 3 || d.Project.ActionsDone != 1 {
+		t.Fatalf("proyecto = %+v, want proj-1 con su conteo", d.Project)
+	}
+	// El done de la acción llega tal cual del repo: la hecha sale con Done true.
+	if len(d.Actions) != 2 || d.Actions[0].ID != "act-proj" || d.Actions[0].Done || d.Actions[1].ID != "act-hecha" || !d.Actions[1].Done {
+		t.Fatalf("acciones = %+v, want act-proj abierta y act-hecha con Done", d.Actions)
+	}
+}
+
+// Un proyecto ajeno o inexistente es inbox.ErrProjectNotFound (RN-19): no se distingue de uno que no existe.
+func TestProjectDetailNotFound(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"proj-ajeno", "proj-inexistente"} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			svc, _ := newService(fixture())
+			if _, err := svc.ProjectDetail(context.Background(), userA, id); !errors.Is(err, inbox.ErrProjectNotFound) {
+				t.Fatalf("err = %v, want inbox.ErrProjectNotFound", err)
+			}
+		})
+	}
+}
+
+// Un error del repo que no es de no encontrado sube tal cual, sin confundirse con ErrProjectNotFound.
+func TestProjectDetailError(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["FindProjectDetail"] = errBoom
+	svc, _ := newService(f)
+	_, err := svc.ProjectDetail(context.Background(), userA, "proj-1")
+	if !errors.Is(err, errBoom) || errors.Is(err, inbox.ErrProjectNotFound) {
+		t.Fatalf("err = %v, want errBoom y no ErrProjectNotFound", err)
+	}
+}
+
+// El cambio llega al repo con el usuario, el proyecto, el destino, la confirmación y el instante del reloj; devuelve el proyecto con el estado nuevo.
+func TestUpdateProjectStatusPassesCommandToRepo(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	p, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectCompleted, true)
+	if err != nil {
+		t.Fatalf("UpdateProjectStatus: %v", err)
+	}
+	if p.ID != "proj-1" || p.Status != inbox.ProjectCompleted {
+		t.Fatalf("proyecto = %+v, want proj-1 completed", p)
+	}
+	if len(f.statusSets) != 1 {
+		t.Fatalf("llamadas al repo = %+v, want una", f.statusSets)
+	}
+	c := f.statusSets[0]
+	if c.userID != userA || c.projectID != "proj-1" || c.status != inbox.ProjectCompleted || !c.closeOpen || !c.at.Equal(now) {
+		t.Fatalf("llamada = %+v, want usuario A, proj-1, completed, closeOpen y now", c)
+	}
+}
+
+// Un proyecto ajeno o inexistente es inbox.ErrProjectNotFound (RN-19) y no cambia nada.
+func TestUpdateProjectStatusNotFound(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"proj-ajeno", "proj-inexistente"} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			svc, _ := newService(fixture())
+			if _, err := svc.UpdateProjectStatus(context.Background(), userA, id, inbox.ProjectArchived, false); !errors.Is(err, inbox.ErrProjectNotFound) {
+				t.Fatalf("err = %v, want inbox.ErrProjectNotFound", err)
+			}
+		})
+	}
+}
+
+// El cierre bloqueado (RN-31) sube como kanban.OpenActionsError con el conteo, sin pasar a ErrProjectNotFound.
+func TestUpdateProjectStatusKeepsOpenActionsError(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["UpdateProjectStatus"] = kanban.OpenActionsError{Count: 2}
+	svc, _ := newService(f)
+	_, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectCompleted, false)
+	var open kanban.OpenActionsError
+	if !errors.As(err, &open) || open.Count != 2 || errors.Is(err, inbox.ErrProjectNotFound) {
+		t.Fatalf("err = %v, want OpenActionsError{Count: 2}", err)
+	}
+}
+
+// Un error del repo que no es de no encontrado ni de cierre sube sin confundirse con ErrProjectNotFound.
+func TestUpdateProjectStatusError(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["UpdateProjectStatus"] = errBoom
+	svc, _ := newService(f)
+	_, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectActive, false)
+	if !errors.Is(err, errBoom) || errors.Is(err, inbox.ErrProjectNotFound) {
+		t.Fatalf("err = %v, want errBoom y no ErrProjectNotFound", err)
+	}
+}
+
 // withSegments da a A los segmentos sembrados, para que CreateProject encuentre el suyo.
 func withSegments(f *fakeRepo) *fakeRepo {
 	f.segsByUser[userA] = []inbox.Segment{{ID: "seg-trabajo", Name: "Trabajo", SortOrder: 1}}
@@ -534,5 +642,134 @@ func TestCreateProjectErrors(t *testing.T) {
 				t.Fatalf("err = %v, want errBoom", err)
 			}
 		})
+	}
+}
+
+// CreateNextAction normaliza el título y guarda la acción con el id generado y el usuario del token. El segmento lo pone el repo, del proyecto.
+func TestCreateNextActionStoresNormalizedTitle(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	got, err := svc.CreateNextAction(context.Background(), userA, inbound.CreateNextActionCommand{Title: "  Llamar al banco  ", ContextID: "ctx-compu", ProjectID: "proj-1"})
+	if err != nil {
+		t.Fatalf("CreateNextAction: %v", err)
+	}
+	if got.ID != "new-1" || got.UserID != userA || got.Title != "Llamar al banco" || got.ContextID != "ctx-compu" || got.SegmentID != "seg-trabajo" || got.ProjectID == nil || *got.ProjectID != "proj-1" {
+		t.Fatalf("acción = %+v, want Llamar al banco en proj-1 con segmento seg-trabajo", got)
+	}
+	if len(f.inserted) != 1 || f.inserted[0] != got {
+		t.Fatalf("guardado = %+v, want la acción devuelta", f.inserted)
+	}
+}
+
+// Un título vacío tras recortar o de más de 200 caracteres responde inbox.ErrInvalidTitle antes de tocar el repo.
+func TestCreateNextActionValidatesTitleBeforeTouchingRepo(t *testing.T) {
+	t.Parallel()
+	for name, title := range map[string]string{"vacío": "", "solo espacios": "   ", "201 caracteres": strings.Repeat("a", 201)} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			f.fail["InsertNextAction"] = errBoom // si se llamara, el error sería otro
+			svc, _ := newService(f)
+			if _, err := svc.CreateNextAction(context.Background(), userA, inbound.CreateNextActionCommand{Title: title, ContextID: "ctx-compu", ProjectID: "proj-1"}); !errors.Is(err, inbox.ErrInvalidTitle) {
+				t.Fatalf("err = %v, want inbox.ErrInvalidTitle", err)
+			}
+			if len(f.inserted) != 0 {
+				t.Fatalf("pedido inválido guardó %+v", f.inserted)
+			}
+		})
+	}
+}
+
+// Un proyecto o un contexto ajenos o inexistentes responden lo que da el repo y no guardan nada (RN-19).
+func TestCreateNextActionRejectsForeignOrMissingProjectOrContext(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		cmd     inbound.CreateNextActionCommand
+		wantErr error
+	}{
+		{name: "proyecto ajeno", cmd: inbound.CreateNextActionCommand{Title: "Llamar", ContextID: "ctx-compu", ProjectID: "proj-ajeno"}, wantErr: inbox.ErrProjectNotFound},
+		{name: "proyecto inexistente", cmd: inbound.CreateNextActionCommand{Title: "Llamar", ContextID: "ctx-compu", ProjectID: "proj-nope"}, wantErr: inbox.ErrProjectNotFound},
+		{name: "contexto ajeno", cmd: inbound.CreateNextActionCommand{Title: "Llamar", ContextID: "ctx-ajeno", ProjectID: "proj-1"}, wantErr: inbox.ErrContextNotFound},
+		{name: "contexto inexistente", cmd: inbound.CreateNextActionCommand{Title: "Llamar", ContextID: "ctx-nope", ProjectID: "proj-1"}, wantErr: inbox.ErrContextNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, _ := newService(f)
+			if _, err := svc.CreateNextAction(context.Background(), userA, tt.cmd); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.inserted) != 0 {
+				t.Fatalf("pedido ajeno guardó %+v", f.inserted)
+			}
+		})
+	}
+}
+
+func TestCreateNextActionErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		setup func(f *fakeRepo, ids *fakeIDs)
+	}{
+		{name: "generar id falla", setup: func(_ *fakeRepo, ids *fakeIDs) { ids.err = errBoom }},
+		{name: "guardar falla", setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["InsertNextAction"] = errBoom }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, ids := newService(f)
+			tt.setup(f, ids)
+			if _, err := svc.CreateNextAction(context.Background(), userA, inbound.CreateNextActionCommand{Title: "Llamar", ContextID: "ctx-compu", ProjectID: "proj-1"}); !errors.Is(err, errBoom) {
+				t.Fatalf("err = %v, want errBoom", err)
+			}
+		})
+	}
+}
+
+// CompleteNextAction marca hecha la acción con el instante del reloj y la devuelve.
+func TestCompleteNextActionMarksDoneWithClock(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	got, err := svc.CompleteNextAction(context.Background(), userA, "act-1")
+	if err != nil {
+		t.Fatalf("CompleteNextAction: %v", err)
+	}
+	if got.ID != "act-1" || !got.Done {
+		t.Fatalf("acción = %+v, want act-1 hecha", got)
+	}
+	if len(f.completed) != 1 || f.completed[0].userID != userA || f.completed[0].actionID != "act-1" || !f.completed[0].at.Equal(now) {
+		t.Fatalf("llamadas = %+v, want una con usuario A, act-1 y now", f.completed)
+	}
+}
+
+// Una acción ajena o inexistente es inbox.ErrNextActionNotFound (RN-19).
+func TestCompleteNextActionNotFound(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"act-ajena", "act-inexistente"} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			svc, _ := newService(fixture())
+			if _, err := svc.CompleteNextAction(context.Background(), userA, id); !errors.Is(err, inbox.ErrNextActionNotFound) {
+				t.Fatalf("err = %v, want inbox.ErrNextActionNotFound", err)
+			}
+		})
+	}
+}
+
+// Un error del repo que no es de no encontrado sube sin confundirse con ErrNextActionNotFound.
+func TestCompleteNextActionError(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["CompleteNextAction"] = errBoom
+	svc, _ := newService(f)
+	_, err := svc.CompleteNextAction(context.Background(), userA, "act-1")
+	if !errors.Is(err, errBoom) || errors.Is(err, inbox.ErrNextActionNotFound) {
+		t.Fatalf("err = %v, want errBoom y no ErrNextActionNotFound", err)
 	}
 }

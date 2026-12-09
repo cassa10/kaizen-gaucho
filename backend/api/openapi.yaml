@@ -345,6 +345,71 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /projects/{id}:
+    get:
+      operationId: getProject
+      summary: Proyecto del usuario con sus acciones, abiertas primero y luego hechas. Un id ajeno o inexistente responde 404 (RN-19).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      responses:
+        "200":
+          description: Proyecto con sus acciones.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectDetail"
+        "404":
+          description: "Proyecto inexistente o ajeno (RN-19): code project-not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    patch:
+      operationId: updateProject
+      summary: Cambia el estado del proyecto del usuario. Cerrar (completed o archived) con acciones abiertas exige close_open_actions true, si no responde 409 open-actions. Exige Content-Type application/json.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProjectRequest"
+      responses:
+        "200":
+          description: Proyecto con el estado nuevo y su conteo de acciones.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          description: "Proyecto inexistente o ajeno (RN-19): code project-not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "Cierre con acciones abiertas sin close_open_actions (RN-31): code open-actions y open_actions con la cantidad."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/OpenActionsProblem"
+        "422":
+          description: "status no es active, future, completed ni archived."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /kanban:
     get:
       operationId: getKanban
@@ -434,6 +499,41 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /next-actions:
+    post:
+      operationId: createNextAction
+      summary: Crea una Acción Siguiente abierta en un proyecto del usuario; hereda el segmento del proyecto. Se puede crear en un proyecto completed o archived. Exige Content-Type application/json.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateNextActionRequest"
+      responses:
+        "201":
+          description: Acción creada, abierta.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NextAction"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          description: "Proyecto o contexto inexistente o ajeno (RN-19): code project-not-found o context-not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: "El título queda vacío tras recortar o supera 200 caracteres. context_id o project_id no son uuid o faltan."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /next-actions/batch-done:
     post:
       operationId: batchDoneNextActions
@@ -504,6 +604,29 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /next-actions/{id}/done:
+    post:
+      operationId: completeNextAction
+      summary: "Marca hecha una Acción Siguiente del usuario. Es idempotente: si ya estaba hecha, responde 200 con la acción sin cambios. No lleva cuerpo."
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/NextActionId"
+      responses:
+        "200":
+          description: Acción hecha, con done en true.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NextAction"
+        "404":
+          description: "Acción inexistente o ajena (RN-19): code next-action-not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
 components:
   securitySchemes:
     bearerAuth:
@@ -531,6 +654,14 @@ components:
       in: path
       required: true
       description: Id de la Acción Siguiente. Un id de otro usuario responde 404 (RN-19).
+      schema:
+        type: string
+        format: uuid
+    ProjectId:
+      name: id
+      in: path
+      required: true
+      description: Id del proyecto. Un id de otro usuario responde 404 (RN-19).
       schema:
         type: string
         format: uuid
@@ -624,6 +755,17 @@ components:
                 type: string
               message:
                 type: string
+    OpenActionsProblem:
+      description: "Problem con code open-actions: cerrar con acciones abiertas sin close_open_actions (RN-31)."
+      allOf:
+        - $ref: "#/components/schemas/Problem"
+        - type: object
+          required: [open_actions]
+          properties:
+            open_actions:
+              type: integer
+              minimum: 1
+              description: Cantidad de acciones abiertas del proyecto.
     InboxItem:
       type: object
       required: [id, title, created_at]
@@ -792,6 +934,16 @@ components:
           type: [string, "null"]
           format: date
           description: "Fecha objetivo AAAA-MM-DD. Ausente o null: sin fecha."
+    UpdateProjectRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          $ref: "#/components/schemas/ProjectStatus"
+        close_open_actions:
+          type: boolean
+          default: false
+          description: "Solo aplica a completed y archived: con true, las acciones abiertas pasan a hechas en la misma operación (RN-31). Con active o future se ignora."
     ProjectList:
       type: object
       required: [projects]
@@ -800,9 +952,20 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Project"
+    ProjectDetail:
+      allOf:
+        - $ref: "#/components/schemas/Project"
+        - type: object
+          required: [actions]
+          properties:
+            actions:
+              type: array
+              description: "Acciones del proyecto: abiertas primero, luego hechas. Dentro de cada grupo, por id."
+              items:
+                $ref: "#/components/schemas/NextAction"
     NextAction:
       type: object
-      required: [id, title, context_id, segment_id]
+      required: [id, title, context_id, segment_id, done]
       properties:
         id:
           type: string
@@ -822,6 +985,9 @@ components:
         segment_name:
           type: string
           description: Nombre del segmento de la acción.
+        done:
+          type: boolean
+          description: "Acción ya hecha. El tablero solo lista las abiertas."
     KanbanBoard:
       type: object
       required: [groups]
@@ -852,6 +1018,23 @@ components:
           type: [string, "null"]
           format: uuid
           description: "Proyecto del filtro. Null: sin filtro."
+    CreateNextActionRequest:
+      type: object
+      required: [title, context_id, project_id]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: "Se recortan los espacios de los extremos. El límite de 200 caracteres se aplica al texto enviado, antes de recortar. Tras recortar no puede quedar vacío ni tener caracteres NUL."
+        context_id:
+          type: string
+          format: uuid
+          description: "Contexto de la acción. Uno ajeno o inexistente responde 404 (RN-19)."
+        project_id:
+          type: string
+          format: uuid
+          description: "Proyecto de la acción; la acción hereda su segmento. Uno ajeno o inexistente responde 404 (RN-19)."
     UpdateNextActionRequest:
       type: object
       required: [context_id]

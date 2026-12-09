@@ -1,0 +1,50 @@
+.project-back {
+  justify-self: start;
+}
+
+.project-meta {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.project-status {
+  justify-items: start;
+}
+
+.project-status select {
+  max-width: 16rem;
+}
+
+.project-add {
+  justify-self: start;
+}
+
+.project-section {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.project-section-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.project-action {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+}
+
+.project-action-form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.project-action-error {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--color-danger);
+}

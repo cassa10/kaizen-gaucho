@@ -10,7 +10,7 @@ import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { CONTEXTS_KEY, HttpError } from "../inbox/queries";
 
-const KANBAN_KEY = ["kanban"];
+export const KANBAN_KEY = ["kanban"];
 const FILTERS_KEY = ["kanban-filters"];
 export const SEGMENTS_KEY = ["segments"];
 export const PROJECTS_KEY = ["projects"];

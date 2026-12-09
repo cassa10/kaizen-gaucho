@@ -50,6 +50,12 @@ type Project struct {
 	ActionsDone  int
 }
 
+// ProjectDetail es un Proyecto con sus Acciones Siguientes: abiertas primero, luego hechas.
+type ProjectDetail struct {
+	Project Project
+	Actions []NextAction
+}
+
 // SegmentSeed y ContextSeed son lo que se siembra por usuario la primera vez que se usa el Inbox, los contextos o los segmentos.
 type SegmentSeed struct {
 	Name      string

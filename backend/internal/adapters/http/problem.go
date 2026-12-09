@@ -36,3 +36,18 @@ func writeProblem(w http.ResponseWriter, r *http.Request, status int, code, deta
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(newProblem(r, status, code, detail))
 }
+
+// openActionsProblem es el 409 de un cierre con acciones abiertas sin confirmar: el problem de siempre más open_actions (RN-31).
+type openActionsProblem struct {
+	problem
+	OpenActions int `json:"open_actions"`
+}
+
+func writeOpenActionsProblem(w http.ResponseWriter, r *http.Request, count int) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusConflict)
+	_ = json.NewEncoder(w).Encode(openActionsProblem{
+		problem:     newProblem(r, http.StatusConflict, "open-actions", "Hay acciones abiertas. Confirmá el cierre para marcarlas como hechas."),
+		OpenActions: count,
+	})
+}

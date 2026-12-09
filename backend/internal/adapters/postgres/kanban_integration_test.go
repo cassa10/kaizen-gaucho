@@ -9,10 +9,13 @@ import (
 	"testing"
 	"time"
 
+	kanbansvc "github.com/cassa10/kaizen-gaucho/backend/internal/app/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
 // seededKanban devuelve el repo del kanban con los segmentos y contextos por defecto del usuario ya sembrados, y sus segmentos (Trabajo, Personal).
@@ -533,6 +536,209 @@ func TestKanbanListProjectsProgress(t *testing.T) {
 	}
 }
 
+// FindProjectDetail devuelve el proyecto con el conteo de ListProjects y solo sus acciones: abiertas por id, luego hechas. Lo ajeno o inexistente es kanban.ErrNotFound (RN-19); un id que no es uuid también.
+func TestKanbanFindProjectDetail(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	work, personal := segs[0].ID, segs[1].ID
+	computer := e.contextID(t, repo, u.ID, "computer")
+	proj := newProject(t, e, u.ID, work)
+	otherProj := newProject(t, e, u.ID, personal)
+	open := []string{newAction(t, e, u.ID, "abierta 1", computer, work, proj), newAction(t, e, u.ID, "abierta 2", computer, personal, proj)}
+	done := newAction(t, e, u.ID, "hecha", computer, work, proj)
+	setDone(t, e, done)
+	newAction(t, e, u.ID, "de otro proyecto", computer, work, otherProj)
+	newAction(t, e, u.ID, "sin proyecto", computer, work, nil)
+	slices.Sort(open)
+	want := append(slices.Clone(open), done)
+
+	got, err := repo.FindProjectDetail(ctx, u.ID, proj)
+	if err != nil {
+		t.Fatalf("FindProjectDetail: %v", err)
+	}
+
+	t.Run("proyecto con el conteo de ListProjects", func(t *testing.T) {
+		wantProject := inbox.Project{ID: proj, SegmentID: work, Title: "Proyecto de prueba", Status: inbox.ProjectActive, ActionsTotal: 3, ActionsDone: 1}
+		if got.Project != wantProject {
+			t.Fatalf("proyecto = %+v, want %+v", got.Project, wantProject)
+		}
+	})
+	t.Run("acciones: abiertas por id con done false, luego la hecha con done true", func(t *testing.T) {
+		if ids := actionIDs(got.Actions); !slices.Equal(ids, want) {
+			t.Fatalf("acciones = %v, want %v (abiertas por id, luego hechas)", ids, want)
+		}
+		for _, a := range got.Actions {
+			if a.UserID != u.ID || a.ProjectID == nil || *a.ProjectID != proj {
+				t.Fatalf("acción = %+v, want del usuario y del proyecto", a)
+			}
+			if wantDone := a.ID == done; a.Done != wantDone {
+				t.Fatalf("acción %s: done = %v, want %v", a.ID, a.Done, wantDone)
+			}
+		}
+	})
+
+	t.Run("proyecto ajeno: no encontrado", func(t *testing.T) {
+		if _, err := repo.FindProjectDetail(ctx, other.ID, proj); !errors.Is(err, kanban.ErrNotFound) {
+			t.Fatalf("err = %v, want kanban.ErrNotFound", err)
+		}
+	})
+	t.Run("proyecto inexistente o id que no es uuid: no encontrado", func(t *testing.T) {
+		for _, id := range []string{e.newID(), "no-es-un-uuid"} {
+			if _, err := repo.FindProjectDetail(ctx, u.ID, id); !errors.Is(err, kanban.ErrNotFound) {
+				t.Fatalf("id %q: err = %v, want kanban.ErrNotFound", id, err)
+			}
+		}
+	})
+}
+
+// projectStatus lee el estado guardado del proyecto, para afirmar que un cambio no se aplicó.
+func projectStatus(t *testing.T, repo KanbanRepository, userID, projectID string) inbox.ProjectStatus {
+	t.Helper()
+	d, err := repo.FindProjectDetail(context.Background(), userID, projectID)
+	if err != nil {
+		t.Fatalf("FindProjectDetail: %v", err)
+	}
+	return d.Project.Status
+}
+
+// UpdateProjectStatus aplica la regla de cierre (RN-31) dentro de su transacción: sin confirmación, cerrar con acciones abiertas no cambia nada; con confirmación, cierra las abiertas con done_at y cambia el estado.
+func TestKanbanUpdateProjectStatus(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	work := segs[0].ID
+	computer := e.contextID(t, repo, u.ID, "computer")
+
+	t.Run("cierre sin confirmar con acciones abiertas: OpenActionsError y nada cambia", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, work)
+		open := []string{newAction(t, e, u.ID, "abierta 1", computer, work, proj), newAction(t, e, u.ID, "abierta 2", computer, work, proj)}
+		_, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false, at)
+		var oae kanban.OpenActionsError
+		if !errors.As(err, &oae) || oae.Count != 2 {
+			t.Fatalf("err = %v, want OpenActionsError{Count: 2}", err)
+		}
+		if s := projectStatus(t, repo, u.ID, proj); s != inbox.ProjectActive {
+			t.Fatalf("estado = %q, want active (sin cambios)", s)
+		}
+		requireNotDone(t, e, open...)
+	})
+
+	t.Run("cierre confirmado: cierra las abiertas con done_at y cambia el estado", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, work)
+		open := []string{newAction(t, e, u.ID, "abierta 1", computer, work, proj), newAction(t, e, u.ID, "abierta 2", computer, work, proj)}
+		setDone(t, e, newAction(t, e, u.ID, "hecha", computer, work, proj))
+		got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, true, at)
+		if err != nil {
+			t.Fatalf("UpdateProjectStatus: %v", err)
+		}
+		if got.Status != inbox.ProjectArchived || got.ActionsTotal != 3 || got.ActionsDone != 3 {
+			t.Fatalf("proyecto = %+v, want archived con 3 de 3 hechas", got)
+		}
+		for _, id := range open {
+			if done, doneAt, _ := readAction(t, e, id); !done || !doneAt.Equal(at) {
+				t.Fatalf("acción %s: done = %v, done_at = %v, want true y %v", id, done, doneAt, at)
+			}
+		}
+	})
+
+	t.Run("cierre sin acciones abiertas: cambia el estado sin confirmar", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, work)
+		setDone(t, e, newAction(t, e, u.ID, "hecha", computer, work, proj))
+		got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false, at)
+		if err != nil || got.Status != inbox.ProjectCompleted {
+			t.Fatalf("got %+v, %v; want completed sin error", got, err)
+		}
+	})
+
+	t.Run("transiciones libres entre los cuatro estados; active y future no piden confirmación", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, work)
+		open := newAction(t, e, u.ID, "abierta", computer, work, proj)
+		for _, to := range []inbox.ProjectStatus{inbox.ProjectFuture, inbox.ProjectActive} {
+			got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, false, at)
+			if err != nil || got.Status != to {
+				t.Fatalf("pasar a %s: got %+v, %v; want sin error", to, got, err)
+			}
+		}
+		if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, false, at); !errors.As(err, new(kanban.OpenActionsError)) {
+			t.Fatalf("archivar sin confirmar: err = %v, want OpenActionsError", err)
+		}
+		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, true, at); err != nil || got.Status != inbox.ProjectArchived {
+			t.Fatalf("archivar confirmado: got %+v, %v", got, err)
+		}
+		// Reabrir: completed y archived vuelven a active sin confirmación; la acción ya quedó hecha por el cierre.
+		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectActive, false, at); err != nil || got.Status != inbox.ProjectActive {
+			t.Fatalf("reabrir: got %+v, %v", got, err)
+		}
+		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false, at); err != nil || got.Status != inbox.ProjectCompleted {
+			t.Fatalf("completar sin abiertas: got %+v, %v", got, err)
+		}
+		if done, _, _ := readAction(t, e, open); !done {
+			t.Fatalf("acción %s quedó abierta, want hecha por el cierre confirmado", open)
+		}
+	})
+
+	// RN-31: con un destino que no cierra, la confirmación se ignora y las acciones abiertas no cambian.
+	t.Run("active y future con confirmación: no cierran acciones", func(t *testing.T) {
+		for _, to := range []inbox.ProjectStatus{inbox.ProjectActive, inbox.ProjectFuture} {
+			proj := newProject(t, e, u.ID, work)
+			open := newAction(t, e, u.ID, "abierta", computer, work, proj)
+			got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, true, at)
+			if err != nil || got.Status != to || got.ActionsDone != 0 {
+				t.Fatalf("pasar a %s con confirmación: got %+v, %v; want estado nuevo y sin hechas", to, got, err)
+			}
+			requireNotDone(t, e, open)
+		}
+	})
+
+	// Cualquier par de estados distintos se puede pasar sin acciones abiertas (RN-30).
+	states := []inbox.ProjectStatus{inbox.ProjectActive, inbox.ProjectFuture, inbox.ProjectCompleted, inbox.ProjectArchived}
+	for _, from := range states {
+		for _, to := range states {
+			if from == to {
+				continue
+			}
+			t.Run("sin acciones: "+string(from)+" a "+string(to), func(t *testing.T) {
+				proj := newProject(t, e, u.ID, work)
+				if from != inbox.ProjectActive {
+					if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, from, false, at); err != nil {
+						t.Fatalf("preparar en %s: %v", from, err)
+					}
+				}
+				got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, false, at)
+				if err != nil || got.Status != to {
+					t.Fatalf("pasar a %s: got %+v, %v; want sin error", to, got, err)
+				}
+			})
+		}
+	}
+
+	t.Run("proyecto ajeno: no encontrado y no cambia nada", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, work)
+		open := newAction(t, e, u.ID, "abierta", computer, work, proj)
+		if _, err := repo.UpdateProjectStatus(ctx, other.ID, proj, inbox.ProjectArchived, true, at); !errors.Is(err, kanban.ErrNotFound) {
+			t.Fatalf("err = %v, want kanban.ErrNotFound", err)
+		}
+		if s := projectStatus(t, repo, u.ID, proj); s != inbox.ProjectActive {
+			t.Fatalf("estado = %q, want active (sin cambios)", s)
+		}
+		requireNotDone(t, e, open)
+	})
+
+	t.Run("proyecto inexistente o id que no es uuid: no encontrado", func(t *testing.T) {
+		for _, id := range []string{e.newID(), "no-es-un-uuid"} {
+			if _, err := repo.UpdateProjectStatus(ctx, u.ID, id, inbox.ProjectArchived, true, at); !errors.Is(err, kanban.ErrNotFound) {
+				t.Fatalf("id %q: err = %v, want kanban.ErrNotFound", id, err)
+			}
+		}
+	})
+}
+
 // InsertProject guarda estado, descripción y fecha objetivo, y el listado los devuelve. Un segmento ajeno o inexistente es kanban.ErrNotFound (RN-19) y no guarda nada.
 func TestKanbanInsertProject(t *testing.T) {
 	e := newTestEnv(t)
@@ -680,5 +886,156 @@ func TestKanbanFilters(t *testing.T) {
 		if err != nil || f.SegmentID != nil {
 			t.Fatalf("SegmentID = %v, err = %v; want nil", f.SegmentID, err)
 		}
+	})
+}
+
+// countNextActions cuenta las acciones del usuario, hechas o no: lo que un alta fallida no debe cambiar.
+func countNextActions(t *testing.T, e *testEnv, userID string) int {
+	t.Helper()
+	var n int
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM next_actions WHERE user_id = $1`, userID).Scan(&n); err != nil {
+		t.Fatalf("contar acciones: %v", err)
+	}
+	return n
+}
+
+// CreateNextAction pasa por el servicio: normaliza el título, hereda el segmento del proyecto y, con proyecto o contexto ajenos o inexistentes, responde 404 sin guardar nada (RN-19). Un proyecto completed o archived también acepta acciones.
+func TestKanbanCreateNextAction(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	_, otherSegs := seededKanban(t, e, other.ID)
+	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: at})
+	computer := e.contextID(t, repo, u.ID, "computer")
+	otherComputer := e.contextID(t, repo, other.ID, "computer")
+
+	t.Run("hereda el segmento del proyecto", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, segs[1].ID)
+		got, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "Llamar al banco", ContextID: computer, ProjectID: proj})
+		if err != nil {
+			t.Fatalf("CreateNextAction: %v", err)
+		}
+		var segmentID string
+		if err := e.pool.QueryRow(ctx, `SELECT segment_id::text FROM next_actions WHERE id = $1`, got.ID).Scan(&segmentID); err != nil {
+			t.Fatalf("leer acción: %v", err)
+		}
+		if segmentID != segs[1].ID || got.SegmentID != segs[1].ID || got.SegmentName != segs[1].Name {
+			t.Fatalf("segmento guardado = %q, devuelto = %q (%q); want %q (%q)", segmentID, got.SegmentID, got.SegmentName, segs[1].ID, segs[1].Name)
+		}
+		if got.ProjectID == nil || *got.ProjectID != proj || got.Done {
+			t.Fatalf("acción = %+v, want abierta en el proyecto", got)
+		}
+	})
+	t.Run("normaliza el título", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, segs[0].ID)
+		got, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "  Llamar al banco  ", ContextID: computer, ProjectID: proj})
+		if err != nil || got.Title != "Llamar al banco" {
+			t.Fatalf("got %+v, %v; want título recortado", got, err)
+		}
+		var title string
+		if err := e.pool.QueryRow(ctx, `SELECT title FROM next_actions WHERE id = $1`, got.ID).Scan(&title); err != nil || title != "Llamar al banco" {
+			t.Fatalf("título guardado = %q (%v); want recortado", title, err)
+		}
+	})
+	t.Run("proyecto ajeno o inexistente: 404 y no guarda nada", func(t *testing.T) {
+		before := countNextActions(t, e, u.ID)
+		for _, proj := range []string{newProject(t, e, other.ID, otherSegs[0].ID), e.newID()} {
+			if _, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "No entra", ContextID: computer, ProjectID: proj}); !errors.Is(err, inbox.ErrProjectNotFound) {
+				t.Fatalf("proyecto %s: err = %v, want inbox.ErrProjectNotFound", proj, err)
+			}
+		}
+		if n := countNextActions(t, e, u.ID); n != before {
+			t.Fatalf("acciones = %d, want %d sin cambios", n, before)
+		}
+	})
+	t.Run("contexto ajeno o inexistente: 404 y no guarda nada", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, segs[0].ID)
+		before := countNextActions(t, e, u.ID)
+		for _, c := range []string{otherComputer, e.newID()} {
+			if _, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "No entra", ContextID: c, ProjectID: proj}); !errors.Is(err, inbox.ErrContextNotFound) {
+				t.Fatalf("contexto %s: err = %v, want inbox.ErrContextNotFound", c, err)
+			}
+		}
+		if n := countNextActions(t, e, u.ID); n != before {
+			t.Fatalf("acciones = %d, want %d sin cambios", n, before)
+		}
+	})
+	for _, st := range []inbox.ProjectStatus{inbox.ProjectCompleted, inbox.ProjectArchived} {
+		t.Run("proyecto "+string(st)+": 201 y el estado no cambia", func(t *testing.T) {
+			proj := newProject(t, e, u.ID, segs[0].ID)
+			if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, st, false, at); err != nil {
+				t.Fatalf("cerrar proyecto: %v", err)
+			}
+			got, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "Acción tardía", ContextID: computer, ProjectID: proj})
+			if err != nil || got.SegmentID != segs[0].ID {
+				t.Fatalf("got %+v, %v; want acción creada en el proyecto", got, err)
+			}
+			if s := projectStatus(t, repo, u.ID, proj); s != st {
+				t.Fatalf("estado = %q, want %q", s, st)
+			}
+		})
+	}
+}
+
+// readUpdatedAt lee updated_at de la acción: las pruebas afirman que una segunda marca no lo reescribe.
+func readUpdatedAt(t *testing.T, e *testEnv, actionID string) time.Time {
+	t.Helper()
+	var at time.Time
+	if err := e.pool.QueryRow(context.Background(), `SELECT updated_at FROM next_actions WHERE id = $1`, actionID).Scan(&at); err != nil {
+		t.Fatalf("leer updated_at: %v", err)
+	}
+	return at
+}
+
+// CompleteNextAction es idempotente: la primera vez marca hecha con done_at; la segunda responde la acción sin cambios y no reescribe done_at ni updated_at. Lo ajeno, lo inexistente y un id que no es uuid responden inbox.ErrNextActionNotFound y no cambian nada (RN-19).
+func TestKanbanCompleteNextAction(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	first := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	later := first.Add(time.Hour)
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	_, otherSegs := seededKanban(t, e, other.ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	otherComputer := e.contextID(t, repo, other.ID, "computer")
+	proj := newProject(t, e, u.ID, segs[0].ID)
+	action := newAction(t, e, u.ID, "Llamar al banco", computer, segs[0].ID, proj)
+	foreign := newAction(t, e, other.ID, "Del otro", otherComputer, otherSegs[0].ID, newProject(t, e, other.ID, otherSegs[0].ID))
+	svcFirst := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: first})
+	svcLater := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: later})
+
+	t.Run("primera vez: queda hecha con done_at", func(t *testing.T) {
+		got, err := svcFirst.CompleteNextAction(ctx, u.ID, action)
+		if err != nil || !got.Done || got.ID != action {
+			t.Fatalf("got %+v, %v; want hecha", got, err)
+		}
+		if done, doneAt, _ := readAction(t, e, action); !done || !doneAt.Equal(first) {
+			t.Fatalf("done = %v, done_at = %v; want true y %v", done, doneAt, first)
+		}
+	})
+	t.Run("segunda vez: 200 sin cambios; done_at y updated_at no se reescriben", func(t *testing.T) {
+		wantUpdated := readUpdatedAt(t, e, action)
+		got, err := svcLater.CompleteNextAction(ctx, u.ID, action)
+		if err != nil || !got.Done {
+			t.Fatalf("got %+v, %v; want hecha sin error", got, err)
+		}
+		if done, doneAt, _ := readAction(t, e, action); !done || !doneAt.Equal(first) {
+			t.Fatalf("done_at = %v, want %v sin cambios", doneAt, first)
+		}
+		if updated := readUpdatedAt(t, e, action); !updated.Equal(wantUpdated) {
+			t.Fatalf("updated_at = %v, want %v sin cambios", updated, wantUpdated)
+		}
+	})
+	t.Run("ajena, inexistente o id que no es uuid: no encontrada y no cambia nada", func(t *testing.T) {
+		for _, id := range []string{foreign, e.newID(), "no-es-un-uuid"} {
+			if _, err := svcFirst.CompleteNextAction(ctx, u.ID, id); !errors.Is(err, inbox.ErrNextActionNotFound) {
+				t.Fatalf("id %q: err = %v, want inbox.ErrNextActionNotFound", id, err)
+			}
+		}
+		requireNotDone(t, e, foreign)
 	})
 }

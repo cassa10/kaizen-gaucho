@@ -159,7 +159,7 @@ export const strings = {
     segmentsLoading: "Cargando tus segmentos…",
     targetDateLabel: "Fecha objetivo (opcional)",
     statusLabel: "Estado",
-    status: { active: "Activo", future: "Bolsa" },
+    status: { active: "Activo", future: "Bolsa", completed: "Completado", archived: "Archivado" },
     create: "Crear proyecto",
     cancel: "Cancelar",
     created: (title: string) => `Proyecto creado: ${title}`,
@@ -168,6 +168,40 @@ export const strings = {
       invalid: "Revisá los datos y probá de nuevo.",
       unprocessable: (reason: string) => `No se pudo crear el proyecto: ${reason}`,
       segmentGone: "Ese segmento ya no existe. Elegí otro.",
+    },
+  },
+  projectDetail: {
+    back: "← Volver a proyectos",
+    loading: "Cargando el proyecto…",
+    notFound: "No encontramos este proyecto.",
+    loadError: "No pudimos cargar el proyecto por ahora. Volvé a intentarlo en un momento.",
+    segment: (name: string) => `Segmento: ${name}`,
+    progress: (done: number, total: number) =>
+      total === 1
+        ? `${String(done)} de 1 acción hecha`
+        : `${String(done)} de ${String(total)} acciones hechas`,
+    pending: "Pendientes",
+    done: "Hechas",
+    noPending: "No hay acciones pendientes.",
+    noDone: "Todavía no hay acciones hechas.",
+    completeError: "No pudimos marcar la acción. Probá de nuevo.",
+    statusError: "No pudimos cambiar el estado. Probá de nuevo.",
+    addAction: "+ Agregar acción",
+    actionTitleLabel: "Título de la acción",
+    actionContextLabel: "Contexto",
+    actionSave: "Agregar",
+    closeDialog: {
+      title: "Cerrar proyecto",
+      question: (open: number) =>
+        open === 1
+          ? "Este proyecto tiene 1 acción abierta. Si lo cerrás, pasa a hechas."
+          : `Este proyecto tiene ${String(open)} acciones abiertas. Si lo cerrás, pasan a hechas.`,
+      confirm: "Cerrar proyecto",
+    },
+    errors: {
+      createAction: "No pudimos agregar la acción. Probá de nuevo.",
+      invalidAction: "Revisá los datos y probá de nuevo.",
+      unprocessable: (reason: string) => `No se pudo agregar la acción: ${reason}`,
     },
   },
 } as const;

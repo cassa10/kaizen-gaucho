@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { MemoryRouter } from "react-router";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
 import { ProjectsPage } from "./ProjectsPage";
@@ -15,7 +16,10 @@ vi.mock("@atlaskit/pragmatic-drag-and-drop-live-region", () => ({
   cleanup: vi.fn(),
 }));
 
-const get = vi.mocked(api.GET);
+// openapi-fetch tipa GET genérico: con /projects/{id} en el spec, mock.calls quedaba never. La forma de la llamada se tipa a mano.
+const get = vi.mocked(api.GET) as unknown as Mock<
+  (path: string, ...rest: unknown[]) => Promise<unknown>
+>;
 const post = vi.mocked(api.POST);
 
 const LABORAL = { id: "50000000-0000-4000-8000-000000000001", name: "Laboral" };
@@ -79,7 +83,9 @@ function renderProjects() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <ProjectsPage />
+      <MemoryRouter>
+        <ProjectsPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -161,6 +167,15 @@ describe("ProjectsPage: listado", () => {
     expect(within(mudanza as HTMLElement).getByText(PERSONAL.name)).toBeTruthy();
     expect(within(mudanza as HTMLElement).getByText("67 % · 3 acciones")).toBeTruthy();
     expect(get).toHaveBeenCalledWith("/projects", { params: { query: { status: "active" } } });
+  });
+
+  it("el título de cada fila es un link a su detalle", async () => {
+    const huerto = project(1, { title: "Armar el huerto" });
+    mockGets({ active: [huerto] });
+    renderProjects();
+
+    const link = await screen.findByRole("link", { name: "Armar el huerto" });
+    expect(link.getAttribute("href")).toBe(`/proyectos/${huerto.id}`);
   });
 
   it("un proyecto sin acciones muestra 0 %", async () => {

@@ -14,3 +14,8 @@ var (
 	ErrInvalidProjectDescription = errors.New("kanban: descripción de proyecto inválida") // 422
 	ErrInvalidTargetDate         = errors.New("kanban: fecha objetivo inválida")          // 422
 )
+
+// OpenActionsError: cerrar un proyecto con acciones abiertas sin confirmar (RN-31). El handler la responde 409 con open_actions = Count.
+type OpenActionsError struct{ Count int }
+
+func (OpenActionsError) Error() string { return "kanban: cierre con acciones abiertas sin confirmar" }

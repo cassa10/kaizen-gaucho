@@ -5,7 +5,7 @@ import {
   draggable,
   dropTargetForElements,
 } from "@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
@@ -31,7 +31,10 @@ type Context = components["schemas"]["Context"];
 type Action = components["schemas"]["NextAction"];
 type Group = components["schemas"]["KanbanBoard"]["groups"][number];
 
-const get = vi.mocked(api.GET);
+// openapi-fetch tipa GET genérico: con /projects/{id} en el spec, mock.calls quedaba never. La forma de la llamada se tipa a mano.
+const get = vi.mocked(api.GET) as unknown as Mock<
+  (path: string, ...rest: unknown[]) => Promise<unknown>
+>;
 const post = vi.mocked(api.POST);
 const patch = vi.mocked(api.PATCH);
 const put = vi.mocked(api.PUT);
@@ -62,6 +65,7 @@ function action(n: number, title: string, context: Context = BATCH): Action {
     title,
     context_id: context.id,
     segment_id: SEGMENT_ID,
+    done: false,
   };
 }
 

@@ -64,6 +64,30 @@ func (s *Service) Projects(ctx context.Context, userID string, status *inbox.Pro
 	return projs, nil
 }
 
+// ProjectDetail devuelve el proyecto con sus acciones. Lo ajeno o inexistente es inbox.ErrProjectNotFound (RN-19).
+func (s *Service) ProjectDetail(ctx context.Context, userID string, projectID string) (inbox.ProjectDetail, error) {
+	d, err := s.repo.FindProjectDetail(ctx, userID, projectID)
+	if errors.Is(err, kanban.ErrNotFound) {
+		return inbox.ProjectDetail{}, inbox.ErrProjectNotFound
+	}
+	if err != nil {
+		return inbox.ProjectDetail{}, fmt.Errorf("buscar proyecto: %w", err)
+	}
+	return d, nil
+}
+
+// UpdateProjectStatus cambia el estado del proyecto con el instante del reloj. Lo ajeno o inexistente es inbox.ErrProjectNotFound (RN-19); el cierre bloqueado (RN-31) sube tal cual, envuelto, como kanban.OpenActionsError.
+func (s *Service) UpdateProjectStatus(ctx context.Context, userID string, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error) {
+	p, err := s.repo.UpdateProjectStatus(ctx, userID, projectID, status, closeOpen, s.clock.Now())
+	if errors.Is(err, kanban.ErrNotFound) {
+		return inbox.Project{}, inbox.ErrProjectNotFound
+	}
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("cambiar estado del proyecto: %w", err)
+	}
+	return p, nil
+}
+
 // CreateProject valida el pedido, comprueba que el segmento sea del usuario (RN-19) y guarda el proyecto. El estado por defecto es active (RN-30).
 func (s *Service) CreateProject(ctx context.Context, userID string, cmd inbound.CreateProjectCommand) (inbox.Project, error) {
 	title, err := kanban.ValidateProjectTitle(cmd.Title)
@@ -102,6 +126,35 @@ func (s *Service) CreateProject(ctx context.Context, userID string, cmd inbound.
 		return inbox.Project{}, fmt.Errorf("guardar proyecto: %w", err)
 	}
 	return p, nil
+}
+
+// CreateNextAction normaliza el título (inbox.NormalizeTitle) y guarda la acción en su proyecto con el id generado. El segmento lo hereda el repo, del proyecto.
+func (s *Service) CreateNextAction(ctx context.Context, userID string, cmd inbound.CreateNextActionCommand) (inbox.NextAction, error) {
+	title, err := inbox.NormalizeTitle(cmd.Title)
+	if err != nil {
+		return inbox.NextAction{}, err
+	}
+	id, err := s.ids.New()
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("generar id: %w", err)
+	}
+	a, err := s.repo.InsertNextAction(ctx, inbox.NextAction{ID: id, UserID: userID, Title: title, ContextID: cmd.ContextID, ProjectID: &cmd.ProjectID})
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("guardar acción: %w", err)
+	}
+	return a, nil
+}
+
+// CompleteNextAction marca hecha la acción con el instante del reloj. Lo ajeno o inexistente es inbox.ErrNextActionNotFound (RN-19); una acción ya hecha vuelve sin cambios.
+func (s *Service) CompleteNextAction(ctx context.Context, userID, actionID string) (inbox.NextAction, error) {
+	a, err := s.repo.CompleteNextAction(ctx, userID, actionID, s.clock.Now())
+	if errors.Is(err, kanban.ErrNotFound) {
+		return inbox.NextAction{}, inbox.ErrNextActionNotFound
+	}
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("completar acción: %w", err)
+	}
+	return a, nil
 }
 
 func (s *Service) Filters(ctx context.Context, userID string) (kanban.Filter, error) {

@@ -32,7 +32,7 @@ func NewKanbanRepository(pool *pgxpool.Pool, ids outbound.IDGenerator) KanbanRep
 // El JOIN con segments trae el nombre del segmento y exige el mismo usuario (RN-19). segment_id es NOT NULL con FK compuesta: no pierde filas.
 func (r KanbanRepository) OpenActions(ctx context.Context, userID string, f kanban.Filter) ([]inbox.NextAction, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND ($2::uuid IS NULL OR na.segment_id = $2) AND ($3::uuid IS NULL OR na.project_id = $3) ORDER BY na.created_at, na.id`,
+		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND ($2::uuid IS NULL OR na.segment_id = $2) AND ($3::uuid IS NULL OR na.project_id = $3) ORDER BY na.created_at, na.id`,
 		userID, f.SegmentID, f.ProjectID)
 	if err != nil {
 		return nil, fmt.Errorf("listar acciones: %w", err)
@@ -44,11 +44,14 @@ func (r KanbanRepository) OpenActions(ctx context.Context, userID string, f kanb
 	return actions, nil
 }
 
-// ListProjects devuelve los proyectos del usuario, por título, con el conteo de sus acciones: actions_total cuenta todas las acciones del proyecto (hechas o no) y actions_done las hechas (RN-32).
-// El agregado filtra por user_id igual que projects (RN-19). Un status nil no filtra.
+// projectsSelect es la proyección de un proyecto con el conteo de sus acciones: actions_total cuenta todas (hechas o no) y actions_done las hechas (RN-32).
+// ListProjects y FindProjectDetail la comparten para que el conteo sea el mismo. El agregado filtra por user_id igual que projects (RN-19).
+const projectsSelect = `SELECT p.id::text, p.segment_id::text, p.title, p.status, p.description, p.target_date, COALESCE(a.total, 0), COALESCE(a.done, 0) FROM projects p LEFT JOIN (SELECT project_id, count(*) AS total, count(*) FILTER (WHERE done) AS done FROM next_actions WHERE user_id = $1 AND project_id IS NOT NULL GROUP BY project_id) a ON a.project_id = p.id`
+
+// ListProjects devuelve los proyectos del usuario, por título, con el conteo de sus acciones (RN-32). Un status nil no filtra.
 func (r KanbanRepository) ListProjects(ctx context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT p.id::text, p.segment_id::text, p.title, p.status, p.description, p.target_date, COALESCE(a.total, 0), COALESCE(a.done, 0) FROM projects p LEFT JOIN (SELECT project_id, count(*) AS total, count(*) FILTER (WHERE done) AS done FROM next_actions WHERE user_id = $1 AND project_id IS NOT NULL GROUP BY project_id) a ON a.project_id = p.id WHERE p.user_id = $1 AND ($2::text IS NULL OR p.status = $2) ORDER BY lower(p.title), p.id`,
+		projectsSelect+` WHERE p.user_id = $1 AND ($2::text IS NULL OR p.status = $2) ORDER BY lower(p.title), p.id`,
 		userID, status)
 	if err != nil {
 		return nil, fmt.Errorf("listar proyectos: %w", err)
@@ -58,6 +61,85 @@ func (r KanbanRepository) ListProjects(ctx context.Context, userID string, statu
 		return nil, fmt.Errorf("leer proyectos: %w", err)
 	}
 	return projs, nil
+}
+
+// FindProjectDetail devuelve el proyecto del usuario con sus acciones: abiertas primero, luego hechas, por id en cada grupo. Un id que no es uuid no existe (como FindItem). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+func (r KanbanRepository) FindProjectDetail(ctx context.Context, userID, projectID string) (inbox.ProjectDetail, error) {
+	cid, ok := canonicalID(projectID)
+	if !ok {
+		return inbox.ProjectDetail{}, kanban.ErrNotFound
+	}
+	rows, err := r.pool.Query(ctx, projectsSelect+` WHERE p.user_id = $1 AND p.id = $2`, userID, cid)
+	if err != nil {
+		return inbox.ProjectDetail{}, fmt.Errorf("buscar proyecto: %w", err)
+	}
+	p, err := pgx.CollectOneRow(rows, scanProject)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return inbox.ProjectDetail{}, kanban.ErrNotFound
+	}
+	if err != nil {
+		return inbox.ProjectDetail{}, fmt.Errorf("leer proyecto: %w", err)
+	}
+	rows, err = r.pool.Query(ctx,
+		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND na.project_id = $2 ORDER BY na.done, na.id`,
+		userID, cid)
+	if err != nil {
+		return inbox.ProjectDetail{}, fmt.Errorf("listar acciones del proyecto: %w", err)
+	}
+	actions, err := pgx.CollectRows(rows, scanNextAction)
+	if err != nil {
+		return inbox.ProjectDetail{}, fmt.Errorf("leer acciones del proyecto: %w", err)
+	}
+	return inbox.ProjectDetail{Project: p, Actions: actions}, nil
+}
+
+// UpdateProjectStatus cambia el estado en una transacción. El FOR UPDATE bloquea el proyecto: ninguna acción abierta aparece entre el conteo y el cierre. kanban.CheckClosure decide con el conteo leído; si bloquea, el rollback deja todo como estaba (RN-31). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, at time.Time) (inbox.Project, error) {
+	cid, ok := canonicalID(projectID)
+	if !ok {
+		return inbox.Project{}, kanban.ErrNotFound
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	var locked int
+	err = tx.QueryRow(ctx, `SELECT 1 FROM projects WHERE id = $2 AND user_id = $1 FOR UPDATE`, userID, cid).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return inbox.Project{}, kanban.ErrNotFound
+	}
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("bloquear proyecto: %w", err)
+	}
+	var open int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM next_actions WHERE user_id = $1 AND project_id = $2 AND NOT done`, userID, cid).Scan(&open); err != nil {
+		return inbox.Project{}, fmt.Errorf("contar acciones abiertas: %w", err)
+	}
+	if err := kanban.CheckClosure(status, open, closeOpen); err != nil {
+		return inbox.Project{}, err
+	}
+	if closeOpen && kanban.IsClosing(status) {
+		if _, err := tx.Exec(ctx, `UPDATE next_actions SET done = true, done_at = $3, updated_at = $3 WHERE user_id = $1 AND project_id = $2 AND NOT done`, userID, cid, at); err != nil {
+			return inbox.Project{}, fmt.Errorf("cerrar acciones abiertas: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE projects SET status = $3, updated_at = $4 WHERE id = $2 AND user_id = $1`, userID, cid, string(status), at); err != nil {
+		return inbox.Project{}, fmt.Errorf("cambiar estado: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return inbox.Project{}, fmt.Errorf("confirmar cambio de estado: %w", err)
+	}
+	rows, err := r.pool.Query(ctx, projectsSelect+` WHERE p.user_id = $1 AND p.id = $2`, userID, cid)
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("leer proyecto: %w", err)
+	}
+	p, err := pgx.CollectOneRow(rows, scanProject)
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("leer proyecto: %w", err)
+	}
+	return p, nil
 }
 
 // InsertProject guarda el proyecto con su user_id. Un segmento de otro usuario choca con la FK compuesta (23503): kanban.ErrNotFound (RN-19).
@@ -72,6 +154,85 @@ func (r KanbanRepository) InsertProject(ctx context.Context, p inbox.Project) er
 		return fmt.Errorf("insertar proyecto: %w", err)
 	}
 	return nil
+}
+
+// nextActionSelect es la proyección de una Acción Siguiente con el nombre de su segmento, sin WHERE: cada consulta agrega el suyo.
+const nextActionSelect = `SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id`
+
+// InsertNextAction guarda la acción en una transacción. El FOR UPDATE bloquea el proyecto y su segmento es el que hereda la acción. El chequeo explícito del contexto da inbox.ErrContextNotFound: sin él, la violación de FK sería un 500. La fila que se devuelve se lee dentro de la transacción.
+func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextAction) (inbox.NextAction, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	var segmentID string
+	err = tx.QueryRow(ctx, `SELECT segment_id::text FROM projects WHERE id = $2 AND user_id = $1 FOR UPDATE`, a.UserID, *a.ProjectID).Scan(&segmentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return inbox.NextAction{}, inbox.ErrProjectNotFound
+	}
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("bloquear proyecto: %w", err)
+	}
+	var found int
+	err = tx.QueryRow(ctx, `SELECT 1 FROM contexts WHERE id = $2 AND user_id = $1`, a.UserID, a.ContextID).Scan(&found)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return inbox.NextAction{}, inbox.ErrContextNotFound
+	}
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("buscar contexto: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, project_id, done) VALUES ($1, $2, $3, $4, $5, $6, false)`,
+		a.ID, a.UserID, a.Title, a.ContextID, segmentID, *a.ProjectID); err != nil {
+		return inbox.NextAction{}, fmt.Errorf("insertar acción: %w", err)
+	}
+	rows, err := tx.Query(ctx, nextActionSelect+` WHERE na.user_id = $1 AND na.id = $2`, a.UserID, a.ID)
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("leer acción: %w", err)
+	}
+	out, err := pgx.CollectOneRow(rows, scanNextAction)
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("leer acción: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return inbox.NextAction{}, fmt.Errorf("confirmar acción: %w", err)
+	}
+	return out, nil
+}
+
+// CompleteNextAction marca hecha la acción con un UPDATE que solo toca las abiertas y devuelve la fila con su segmento. Si no devuelve fila, una lectura distingue la acción ya hecha (se devuelve sin cambios) de la inexistente o ajena (kanban.ErrNotFound, RN-19). Un id que no es uuid no existe (como FindProjectDetail).
+func (r KanbanRepository) CompleteNextAction(ctx context.Context, userID, actionID string, at time.Time) (inbox.NextAction, error) {
+	cid, ok := canonicalID(actionID)
+	if !ok {
+		return inbox.NextAction{}, kanban.ErrNotFound
+	}
+	rows, err := r.pool.Query(ctx,
+		`UPDATE next_actions na SET done = true, done_at = $3, updated_at = $3 FROM segments s WHERE na.user_id = $1 AND na.id = $2 AND NOT na.done AND s.id = na.segment_id AND s.user_id = na.user_id RETURNING na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done`,
+		userID, cid, at)
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("marcar acción hecha: %w", err)
+	}
+	a, err := pgx.CollectOneRow(rows, scanNextAction)
+	if err == nil {
+		return a, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return inbox.NextAction{}, fmt.Errorf("leer acción marcada: %w", err)
+	}
+	rows, err = r.pool.Query(ctx, nextActionSelect+` WHERE na.user_id = $1 AND na.id = $2`, userID, cid)
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("buscar acción: %w", err)
+	}
+	a, err = pgx.CollectOneRow(rows, scanNextAction)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return inbox.NextAction{}, kanban.ErrNotFound
+	}
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("leer acción: %w", err)
+	}
+	return a, nil
 }
 
 // CheckFilter devuelve kanban.ErrNotFound si el segmento o el proyecto del filtro no existen para ese usuario (RN-19). Un campo nil no se revisa.
@@ -228,10 +389,10 @@ func isForeignKeyViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation
 }
 
-// scanNextAction lee las columnas de OpenActions, en el mismo orden del SELECT.
+// scanNextAction lee las columnas de OpenActions y FindProjectDetail, en el mismo orden del SELECT.
 func scanNextAction(row pgx.CollectableRow) (inbox.NextAction, error) {
 	var a inbox.NextAction
-	err := row.Scan(&a.ID, &a.UserID, &a.Title, &a.ContextID, &a.SegmentID, &a.SegmentName, &a.ProjectID)
+	err := row.Scan(&a.ID, &a.UserID, &a.Title, &a.ContextID, &a.SegmentID, &a.SegmentName, &a.ProjectID, &a.Done)
 	return a, err
 }
 

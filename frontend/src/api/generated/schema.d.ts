@@ -177,6 +177,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Proyecto del usuario con sus acciones, abiertas primero y luego hechas. Un id ajeno o inexistente responde 404 (RN-19). */
+        get: operations["getProject"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Cambia el estado del proyecto del usuario. Cerrar (completed o archived) con acciones abiertas exige close_open_actions true, si no responde 409 open-actions. Exige Content-Type application/json. */
+        patch: operations["updateProject"];
+        trace?: never;
+    };
     "/kanban": {
         parameters: {
             query?: never;
@@ -206,6 +224,23 @@ export interface paths {
         /** Guarda los filtros del tablero Kanban. Exige Content-Type application/json. */
         put: operations["updateKanbanFilters"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/next-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Crea una Acción Siguiente abierta en un proyecto del usuario; hereda el segmento del proyecto. Se puede crear en un proyecto completed o archived. Exige Content-Type application/json. */
+        post: operations["createNextAction"];
         delete?: never;
         options?: never;
         head?: never;
@@ -244,6 +279,23 @@ export interface paths {
         head?: never;
         /** Mueve una Acción Siguiente a otro contexto del usuario. Exige Content-Type application/json. */
         patch: operations["updateNextActionContext"];
+        trace?: never;
+    };
+    "/next-actions/{id}/done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Marca hecha una Acción Siguiente del usuario. Es idempotente: si ya estaba hecha, responde 200 con la acción sin cambios. No lleva cuerpo. */
+        post: operations["completeNextAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
 }
@@ -292,6 +344,11 @@ export interface components {
                 field: string;
                 message: string;
             }[];
+        };
+        /** @description Problem con code open-actions: cerrar con acciones abiertas sin close_open_actions (RN-31). */
+        OpenActionsProblem: components["schemas"]["Problem"] & {
+            /** @description Cantidad de acciones abiertas del proyecto. */
+            open_actions: number;
         };
         InboxItem: {
             /** Format: uuid */
@@ -404,8 +461,20 @@ export interface components {
              */
             target_date?: string | null;
         };
+        UpdateProjectRequest: {
+            status: components["schemas"]["ProjectStatus"];
+            /**
+             * @description Solo aplica a completed y archived: con true, las acciones abiertas pasan a hechas en la misma operación (RN-31). Con active o future se ignora.
+             * @default false
+             */
+            close_open_actions: boolean;
+        };
         ProjectList: {
             projects: components["schemas"]["Project"][];
+        };
+        ProjectDetail: components["schemas"]["Project"] & {
+            /** @description Acciones del proyecto: abiertas primero, luego hechas. Dentro de cada grupo, por id. */
+            actions: components["schemas"]["NextAction"][];
         };
         NextAction: {
             /** Format: uuid */
@@ -422,6 +491,8 @@ export interface components {
             project_id?: string | null;
             /** @description Nombre del segmento de la acción. */
             segment_name?: string;
+            /** @description Acción ya hecha. El tablero solo lista las abiertas. */
+            done: boolean;
         };
         KanbanBoard: {
             /** @description Un grupo por contexto del usuario, incluidos los vacíos, en el orden de los contextos. */
@@ -442,6 +513,20 @@ export interface components {
              * @description Proyecto del filtro. Null: sin filtro.
              */
             project_id: string | null;
+        };
+        CreateNextActionRequest: {
+            /** @description Se recortan los espacios de los extremos. El límite de 200 caracteres se aplica al texto enviado, antes de recortar. Tras recortar no puede quedar vacío ni tener caracteres NUL. */
+            title: string;
+            /**
+             * Format: uuid
+             * @description Contexto de la acción. Uno ajeno o inexistente responde 404 (RN-19).
+             */
+            context_id: string;
+            /**
+             * Format: uuid
+             * @description Proyecto de la acción; la acción hereda su segmento. Uno ajeno o inexistente responde 404 (RN-19).
+             */
+            project_id: string;
         };
         UpdateNextActionRequest: {
             /** Format: uuid */
@@ -472,6 +557,8 @@ export interface components {
         InboxItemId: string;
         /** @description Id de la Acción Siguiente. Un id de otro usuario responde 404 (RN-19). */
         NextActionId: string;
+        /** @description Id del proyecto. Un id de otro usuario responde 404 (RN-19). */
+        ProjectId: string;
     };
     requestBodies: never;
     headers: never;
@@ -900,6 +987,95 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    getProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del proyecto. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Proyecto con sus acciones. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Proyecto inexistente o ajeno (RN-19): code project-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del proyecto. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description Proyecto con el estado nuevo y su conteo de acciones. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            /** @description Proyecto inexistente o ajeno (RN-19): code project-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Cierre con acciones abiertas sin close_open_actions (RN-31): code open-actions y open_actions con la cantidad. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["OpenActionsProblem"];
+                };
+            };
+            /** @description status no es active, future, completed ni archived. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     getKanban: {
         parameters: {
             query?: {
@@ -1008,6 +1184,50 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    createNextAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateNextActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Acción creada, abierta. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NextAction"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            /** @description Proyecto o contexto inexistente o ajeno (RN-19): code project-not-found o context-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description El título queda vacío tras recortar o supera 200 caracteres. context_id o project_id no son uuid o faltan. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     batchDoneNextActions: {
         parameters: {
             query?: never;
@@ -1094,6 +1314,39 @@ export interface operations {
             };
             /** @description context_id no es uuid. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    completeNextAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id de la Acción Siguiente. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["NextActionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Acción hecha, con done en true. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NextAction"];
+                };
+            };
+            /** @description Acción inexistente o ajena (RN-19): code next-action-not-found. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
