@@ -384,7 +384,7 @@ export interface components {
             actions_done: number;
         };
         CreateProjectRequest: {
-            /** @description Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 120 caracteres; si no, 422. */
+            /** @description Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 120 caracteres; si no, 422. Un NUL (\u0000) se rechaza con 422. */
             title: string;
             /**
              * Format: uuid
@@ -396,7 +396,7 @@ export interface components {
              * @enum {string}
              */
             status?: "active" | "future";
-            /** @description Se recortan los espacios de los extremos. Vacía o null: el proyecto queda sin descripción. Sin tope de largo. */
+            /** @description Se recortan los espacios de los extremos. Vacía o null: el proyecto queda sin descripción. Sin tope de largo. Un NUL (\u0000) se rechaza con 422. */
             description?: string | null;
             /**
              * Format: date
