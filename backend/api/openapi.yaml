@@ -345,6 +345,29 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /projects/{id}:
+    get:
+      operationId: getProject
+      summary: Proyecto del usuario con sus acciones, abiertas primero y luego hechas. Un id ajeno o inexistente responde 404 (RN-19).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      responses:
+        "200":
+          description: Proyecto con sus acciones.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectDetail"
+        "404":
+          description: "Proyecto inexistente o ajeno (RN-19): code project-not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /kanban:
     get:
       operationId: getKanban
@@ -531,6 +554,14 @@ components:
       in: path
       required: true
       description: Id de la Acción Siguiente. Un id de otro usuario responde 404 (RN-19).
+      schema:
+        type: string
+        format: uuid
+    ProjectId:
+      name: id
+      in: path
+      required: true
+      description: Id del proyecto. Un id de otro usuario responde 404 (RN-19).
       schema:
         type: string
         format: uuid
@@ -800,6 +831,17 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Project"
+    ProjectDetail:
+      allOf:
+        - $ref: "#/components/schemas/Project"
+        - type: object
+          required: [actions]
+          properties:
+            actions:
+              type: array
+              description: "Acciones del proyecto: abiertas primero, luego hechas. Dentro de cada grupo, por id."
+              items:
+                $ref: "#/components/schemas/NextAction"
     NextAction:
       type: object
       required: [id, title, context_id, segment_id]

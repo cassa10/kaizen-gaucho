@@ -23,6 +23,8 @@ type Kanban interface {
 	// Projects lista los proyectos del usuario; un status nil no filtra.
 	Projects(ctx context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error)
 	CreateProject(ctx context.Context, userID string, cmd CreateProjectCommand) (inbox.Project, error)
+	// ProjectDetail devuelve un proyecto con sus acciones; lo ajeno o inexistente responde inbox.ErrProjectNotFound.
+	ProjectDetail(ctx context.Context, userID string, projectID string) (inbox.ProjectDetail, error)
 	Filters(ctx context.Context, userID string) (kanban.Filter, error)
 	SaveFilters(ctx context.Context, userID string, f kanban.Filter) error
 	MoveAction(ctx context.Context, userID, actionID, contextID string) error

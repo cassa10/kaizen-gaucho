@@ -32,6 +32,7 @@ func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc i
 	mux.Handle("GET /api/v1/segments", secured(h.segments))
 	mux.Handle("GET /api/v1/projects", secured(h.projects))
 	mux.Handle("POST /api/v1/projects", secured(h.createProject))
+	mux.Handle("GET /api/v1/projects/{id}", secured(h.getProject))
 	mux.Handle("GET /api/v1/kanban", secured(h.board))
 	mux.Handle("GET /api/v1/kanban/filters", secured(h.filters))
 	mux.Handle("PUT /api/v1/kanban/filters", secured(h.saveFilters))
@@ -158,6 +159,9 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, inbox.ErrSegmentNotFound):
 		// RN-19: un segmento ajeno responde igual que uno inexistente.
 		writeProblem(w, r, http.StatusNotFound, "segment-not-found", "El segmento no existe.")
+	case errors.Is(err, inbox.ErrProjectNotFound):
+		// RN-19: un proyecto ajeno responde igual que uno inexistente.
+		writeProblem(w, r, http.StatusNotFound, "project-not-found", "El proyecto no existe.")
 	case errors.Is(err, inbox.ErrAlreadyProcessed):
 		writeProblem(w, r, http.StatusConflict, "already-processed", "El ítem ya fue procesado.")
 	case errors.Is(err, kanban.ErrNotFound):

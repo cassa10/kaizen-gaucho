@@ -408,6 +408,52 @@ func TestProjectsError(t *testing.T) {
 	}
 }
 
+// El detalle trae el proyecto con su conteo y solo sus acciones: no las de otro proyecto del usuario.
+func TestProjectDetailReturnsProjectWithItsActions(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	proj1, projFuture := "proj-1", "proj-futuro"
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-proj", UserID: userA, Title: "Del proyecto", ContextID: "ctx-compu", ProjectID: &proj1}})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-otro", UserID: userA, Title: "De otro proyecto", ContextID: "ctx-compu", ProjectID: &projFuture}})
+	svc, _ := newService(f)
+	d, err := svc.ProjectDetail(context.Background(), userA, "proj-1")
+	if err != nil {
+		t.Fatalf("ProjectDetail: %v", err)
+	}
+	if d.Project.ID != "proj-1" || d.Project.ActionsTotal != 3 || d.Project.ActionsDone != 1 {
+		t.Fatalf("proyecto = %+v, want proj-1 con su conteo", d.Project)
+	}
+	if len(d.Actions) != 1 || d.Actions[0].ID != "act-proj" {
+		t.Fatalf("acciones = %+v, want solo act-proj", d.Actions)
+	}
+}
+
+// Un proyecto ajeno o inexistente es inbox.ErrProjectNotFound (RN-19): no se distingue de uno que no existe.
+func TestProjectDetailNotFound(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"proj-ajeno", "proj-inexistente"} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			svc, _ := newService(fixture())
+			if _, err := svc.ProjectDetail(context.Background(), userA, id); !errors.Is(err, inbox.ErrProjectNotFound) {
+				t.Fatalf("err = %v, want inbox.ErrProjectNotFound", err)
+			}
+		})
+	}
+}
+
+// Un error del repo que no es de no encontrado sube tal cual, sin confundirse con ErrProjectNotFound.
+func TestProjectDetailError(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["FindProjectDetail"] = errBoom
+	svc, _ := newService(f)
+	_, err := svc.ProjectDetail(context.Background(), userA, "proj-1")
+	if !errors.Is(err, errBoom) || errors.Is(err, inbox.ErrProjectNotFound) {
+		t.Fatalf("err = %v, want errBoom y no ErrProjectNotFound", err)
+	}
+}
+
 // withSegments da a A los segmentos sembrados, para que CreateProject encuentre el suyo.
 func withSegments(f *fakeRepo) *fakeRepo {
 	f.segsByUser[userA] = []inbox.Segment{{ID: "seg-trabajo", Name: "Trabajo", SortOrder: 1}}

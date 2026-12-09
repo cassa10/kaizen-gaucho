@@ -44,11 +44,14 @@ func (r KanbanRepository) OpenActions(ctx context.Context, userID string, f kanb
 	return actions, nil
 }
 
-// ListProjects devuelve los proyectos del usuario, por título, con el conteo de sus acciones: actions_total cuenta todas las acciones del proyecto (hechas o no) y actions_done las hechas (RN-32).
-// El agregado filtra por user_id igual que projects (RN-19). Un status nil no filtra.
+// projectsSelect es la proyección de un proyecto con el conteo de sus acciones: actions_total cuenta todas (hechas o no) y actions_done las hechas (RN-32).
+// ListProjects y FindProjectDetail la comparten para que el conteo sea el mismo. El agregado filtra por user_id igual que projects (RN-19).
+const projectsSelect = `SELECT p.id::text, p.segment_id::text, p.title, p.status, p.description, p.target_date, COALESCE(a.total, 0), COALESCE(a.done, 0) FROM projects p LEFT JOIN (SELECT project_id, count(*) AS total, count(*) FILTER (WHERE done) AS done FROM next_actions WHERE user_id = $1 AND project_id IS NOT NULL GROUP BY project_id) a ON a.project_id = p.id`
+
+// ListProjects devuelve los proyectos del usuario, por título, con el conteo de sus acciones (RN-32). Un status nil no filtra.
 func (r KanbanRepository) ListProjects(ctx context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT p.id::text, p.segment_id::text, p.title, p.status, p.description, p.target_date, COALESCE(a.total, 0), COALESCE(a.done, 0) FROM projects p LEFT JOIN (SELECT project_id, count(*) AS total, count(*) FILTER (WHERE done) AS done FROM next_actions WHERE user_id = $1 AND project_id IS NOT NULL GROUP BY project_id) a ON a.project_id = p.id WHERE p.user_id = $1 AND ($2::text IS NULL OR p.status = $2) ORDER BY lower(p.title), p.id`,
+		projectsSelect+` WHERE p.user_id = $1 AND ($2::text IS NULL OR p.status = $2) ORDER BY lower(p.title), p.id`,
 		userID, status)
 	if err != nil {
 		return nil, fmt.Errorf("listar proyectos: %w", err)
@@ -58,6 +61,36 @@ func (r KanbanRepository) ListProjects(ctx context.Context, userID string, statu
 		return nil, fmt.Errorf("leer proyectos: %w", err)
 	}
 	return projs, nil
+}
+
+// FindProjectDetail devuelve el proyecto del usuario con sus acciones: abiertas primero, luego hechas, por id en cada grupo. Un id que no es uuid no existe (como FindItem). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+func (r KanbanRepository) FindProjectDetail(ctx context.Context, userID, projectID string) (inbox.ProjectDetail, error) {
+	cid, ok := canonicalID(projectID)
+	if !ok {
+		return inbox.ProjectDetail{}, kanban.ErrNotFound
+	}
+	rows, err := r.pool.Query(ctx, projectsSelect+` WHERE p.user_id = $1 AND p.id = $2`, userID, cid)
+	if err != nil {
+		return inbox.ProjectDetail{}, fmt.Errorf("buscar proyecto: %w", err)
+	}
+	p, err := pgx.CollectOneRow(rows, scanProject)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return inbox.ProjectDetail{}, kanban.ErrNotFound
+	}
+	if err != nil {
+		return inbox.ProjectDetail{}, fmt.Errorf("leer proyecto: %w", err)
+	}
+	rows, err = r.pool.Query(ctx,
+		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND na.project_id = $2 ORDER BY na.done, na.id`,
+		userID, cid)
+	if err != nil {
+		return inbox.ProjectDetail{}, fmt.Errorf("listar acciones del proyecto: %w", err)
+	}
+	actions, err := pgx.CollectRows(rows, scanNextAction)
+	if err != nil {
+		return inbox.ProjectDetail{}, fmt.Errorf("leer acciones del proyecto: %w", err)
+	}
+	return inbox.ProjectDetail{Project: p, Actions: actions}, nil
 }
 
 // InsertProject guarda el proyecto con su user_id. Un segmento de otro usuario choca con la FK compuesta (23503): kanban.ErrNotFound (RN-19).

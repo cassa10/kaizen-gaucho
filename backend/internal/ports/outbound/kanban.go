@@ -19,6 +19,8 @@ type KanbanRepository interface {
 	ListProjects(ctx context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error)
 	// InsertProject guarda un proyecto del usuario p.UserID. Devuelve kanban.ErrNotFound si el segmento no es suyo (RN-19).
 	InsertProject(ctx context.Context, p inbox.Project) error
+	// FindProjectDetail devuelve el proyecto del usuario con sus acciones (abiertas primero). Devuelve kanban.ErrNotFound si no existe o es de otro usuario.
+	FindProjectDetail(ctx context.Context, userID string, projectID string) (inbox.ProjectDetail, error)
 	// FindAction devuelve kanban.ErrNotFound si la acción no existe o es de otro usuario.
 	FindAction(ctx context.Context, userID, id string) (kanban.ActionSnapshot, error)
 	// MoveAction cambia el contexto de la acción. Devuelve kanban.ErrAlreadyDone si la acción ya estaba hecha al escribir.

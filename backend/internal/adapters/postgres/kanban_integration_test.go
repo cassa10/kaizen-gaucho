@@ -533,6 +533,56 @@ func TestKanbanListProjectsProgress(t *testing.T) {
 	}
 }
 
+// FindProjectDetail devuelve el proyecto con el conteo de ListProjects y solo sus acciones: abiertas por id, luego hechas. Lo ajeno o inexistente es kanban.ErrNotFound (RN-19); un id que no es uuid también.
+func TestKanbanFindProjectDetail(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	work, personal := segs[0].ID, segs[1].ID
+	computer := e.contextID(t, repo, u.ID, "computer")
+	proj := newProject(t, e, u.ID, work)
+	otherProj := newProject(t, e, u.ID, personal)
+	open := []string{newAction(t, e, u.ID, "abierta 1", computer, work, proj), newAction(t, e, u.ID, "abierta 2", computer, personal, proj)}
+	done := newAction(t, e, u.ID, "hecha", computer, work, proj)
+	setDone(t, e, done)
+	newAction(t, e, u.ID, "de otro proyecto", computer, work, otherProj)
+	newAction(t, e, u.ID, "sin proyecto", computer, work, nil)
+	slices.Sort(open)
+	want := append(slices.Clone(open), done)
+
+	got, err := repo.FindProjectDetail(ctx, u.ID, proj)
+	if err != nil {
+		t.Fatalf("FindProjectDetail: %v", err)
+	}
+	wantProject := inbox.Project{ID: proj, SegmentID: work, Title: "Proyecto de prueba", Status: inbox.ProjectActive, ActionsTotal: 3, ActionsDone: 1}
+	if got.Project != wantProject {
+		t.Fatalf("proyecto = %+v, want %+v", got.Project, wantProject)
+	}
+	if ids := actionIDs(got.Actions); !slices.Equal(ids, want) {
+		t.Fatalf("acciones = %v, want %v (abiertas por id, luego hechas)", ids, want)
+	}
+	for _, a := range got.Actions {
+		if a.UserID != u.ID || a.ProjectID == nil || *a.ProjectID != proj {
+			t.Fatalf("acción = %+v, want del usuario y del proyecto", a)
+		}
+	}
+
+	t.Run("proyecto ajeno: no encontrado", func(t *testing.T) {
+		if _, err := repo.FindProjectDetail(ctx, other.ID, proj); !errors.Is(err, kanban.ErrNotFound) {
+			t.Fatalf("err = %v, want kanban.ErrNotFound", err)
+		}
+	})
+	t.Run("proyecto inexistente o id que no es uuid: no encontrado", func(t *testing.T) {
+		for _, id := range []string{e.newID(), "no-es-un-uuid"} {
+			if _, err := repo.FindProjectDetail(ctx, u.ID, id); !errors.Is(err, kanban.ErrNotFound) {
+				t.Fatalf("id %q: err = %v, want kanban.ErrNotFound", id, err)
+			}
+		}
+	})
+}
+
 // InsertProject guarda estado, descripción y fecha objetivo, y el listado los devuelve. Un segmento ajeno o inexistente es kanban.ErrNotFound (RN-19) y no guarda nada.
 func TestKanbanInsertProject(t *testing.T) {
 	e := newTestEnv(t)

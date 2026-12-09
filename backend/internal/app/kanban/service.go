@@ -64,6 +64,18 @@ func (s *Service) Projects(ctx context.Context, userID string, status *inbox.Pro
 	return projs, nil
 }
 
+// ProjectDetail devuelve el proyecto con sus acciones. Lo ajeno o inexistente es inbox.ErrProjectNotFound (RN-19).
+func (s *Service) ProjectDetail(ctx context.Context, userID string, projectID string) (inbox.ProjectDetail, error) {
+	d, err := s.repo.FindProjectDetail(ctx, userID, projectID)
+	if errors.Is(err, kanban.ErrNotFound) {
+		return inbox.ProjectDetail{}, inbox.ErrProjectNotFound
+	}
+	if err != nil {
+		return inbox.ProjectDetail{}, fmt.Errorf("buscar proyecto: %w", err)
+	}
+	return d, nil
+}
+
 // CreateProject valida el pedido, comprueba que el segmento sea del usuario (RN-19) y guarda el proyecto. El estado por defecto es active (RN-30).
 func (s *Service) CreateProject(ctx context.Context, userID string, cmd inbound.CreateProjectCommand) (inbox.Project, error) {
 	title, err := kanban.ValidateProjectTitle(cmd.Title)

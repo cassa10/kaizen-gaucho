@@ -15,6 +15,7 @@ var (
 	ErrSegmentRequired         = errors.New("inbox: falta el segmento")
 	ErrSegmentNotAllowed       = errors.New("inbox: el outcome no lleva segmento")
 	ErrSegmentNotFound         = errors.New("inbox: segmento inexistente")
+	ErrProjectNotFound         = errors.New("inbox: proyecto inexistente")
 	ErrProjectStatusRequired   = errors.New("inbox: falta el estado del proyecto")
 	ErrProjectStatusNotAllowed = errors.New("inbox: el outcome no lleva estado de proyecto")
 	ErrInvalidProjectStatus    = errors.New("inbox: estado de proyecto inválido")

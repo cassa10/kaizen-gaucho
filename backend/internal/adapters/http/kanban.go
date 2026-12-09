@@ -58,6 +58,12 @@ type projectListBody struct {
 	Projects []projectBody `json:"projects"`
 }
 
+// projectDetailBody suma las acciones a los campos de projectBody (embebido: el mapeo JSON es el mismo).
+type projectDetailBody struct {
+	projectBody
+	Actions []nextActionBody `json:"actions"`
+}
+
 type kanbanFiltersBody struct {
 	SegmentID *string `json:"segment_id"`
 	ProjectID *string `json:"project_id"`
@@ -153,6 +159,19 @@ func (h *inboxHandler) projects(w http.ResponseWriter, r *http.Request) {
 		body.Projects = append(body.Projects, toProjectBody(p))
 	}
 	writeJSON(w, http.StatusOK, body)
+}
+
+func (h *inboxHandler) getProject(w http.ResponseWriter, r *http.Request) {
+	d, err := h.kanban.ProjectDetail(r.Context(), userIDFrom(r.Context()), r.PathValue("id"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	actions := make([]nextActionBody, 0, len(d.Actions))
+	for _, a := range d.Actions {
+		actions = append(actions, nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName})
+	}
+	writeJSON(w, http.StatusOK, projectDetailBody{projectBody: toProjectBody(d.Project), Actions: actions})
 }
 
 func (h *inboxHandler) createProject(w http.ResponseWriter, r *http.Request) {

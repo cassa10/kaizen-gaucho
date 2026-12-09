@@ -33,16 +33,18 @@ type fakeKanban struct {
 	filter  kanban.Filter
 	created inbox.Context
 	project inbox.Project
+	detail  inbox.ProjectDetail
 
-	calls      int
-	gotUser    string
-	gotFilter  kanban.Filter
-	gotAction  string
-	gotContext string
-	gotIDs     []string
-	gotName    string
-	gotStatus  *inbox.ProjectStatus
-	gotProject inbound.CreateProjectCommand
+	calls        int
+	gotUser      string
+	gotFilter    kanban.Filter
+	gotAction    string
+	gotContext   string
+	gotIDs       []string
+	gotName      string
+	gotStatus    *inbox.ProjectStatus
+	gotProject   inbound.CreateProjectCommand
+	gotProjectID string
 }
 
 func (f *fakeKanban) Board(_ context.Context, userID string, flt kanban.Filter) ([]kanban.Group, error) {
@@ -67,6 +69,12 @@ func (f *fakeKanban) CreateProject(_ context.Context, userID string, cmd inbound
 	f.calls++
 	f.gotUser, f.gotProject = userID, cmd
 	return f.project, f.err
+}
+
+func (f *fakeKanban) ProjectDetail(_ context.Context, userID, projectID string) (inbox.ProjectDetail, error) {
+	f.calls++
+	f.gotUser, f.gotProjectID = userID, projectID
+	return f.detail, f.err
 }
 
 func (f *fakeKanban) Filters(_ context.Context, userID string) (kanban.Filter, error) {
@@ -147,6 +155,28 @@ func checkProjectsBody(t *testing.T, f *fakeKanban, body string) {
 	}
 	if !reflect.DeepEqual(got.Projects, want) {
 		t.Fatalf("proyectos = %+v, want %+v", got.Projects, want)
+	}
+}
+
+// checkProjectDetailBody compara el proyecto y las acciones de la respuesta con los del fake. Un null en actions falla: el spec exige array.
+func checkProjectDetailBody(t *testing.T, f *fakeKanban, body string) {
+	t.Helper()
+	var got projectDetailBody
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	p := f.detail.Project
+	wantProject := projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone}
+	if p.TargetDate != nil {
+		d := p.TargetDate.Format("2006-01-02")
+		wantProject.TargetDate = &d
+	}
+	wantActions := make([]nextActionBody, 0, len(f.detail.Actions))
+	for _, a := range f.detail.Actions {
+		wantActions = append(wantActions, nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName})
+	}
+	if !reflect.DeepEqual(got.projectBody, wantProject) || !reflect.DeepEqual(got.Actions, wantActions) {
+		t.Fatalf("detalle = %+v, want %+v con acciones %+v", got, wantProject, wantActions)
 	}
 }
 
@@ -233,6 +263,10 @@ func TestContractKanban(t *testing.T) {
 		{name: "proyectos 200 con status", method: http.MethodGet, path: "/api/v1/projects?status=future", fake: &fakeKanban{projs: []inbox.Project{fullProject}}, wantStatus: 200, check: checkProjectsBody},
 		// status fuera del enum: el spec ya lo rechaza y el servidor responde 422 sin llegar al caso de uso.
 		{name: "proyectos 422 status inválido", method: http.MethodGet, path: "/api/v1/projects?status=otro", fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
+		{name: "proyecto 200 con acciones", method: http.MethodGet, path: "/api/v1/projects/" + kanbanProjectID, fake: &fakeKanban{detail: inbox.ProjectDetail{Project: fullProject, Actions: []inbox.NextAction{{ID: nextActionID, Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj}}}}, wantStatus: 200, check: checkProjectDetailBody},
+		// Sin acciones, actions va en []: el spec no admite null.
+		{name: "proyecto 200 sin acciones", method: http.MethodGet, path: "/api/v1/projects/" + kanbanProjectID, fake: &fakeKanban{detail: inbox.ProjectDetail{Project: fullProject}}, wantStatus: 200, check: checkProjectDetailBody},
+		{name: "proyecto 404 ajeno o inexistente", method: http.MethodGet, path: "/api/v1/projects/" + kanbanProjectID, fake: &fakeKanban{err: inbox.ErrProjectNotFound}, wantProb: "project-not-found", wantStatus: 404},
 		{name: "crear proyecto 201 mínimo", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `"}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Armar el huerto", Status: inbox.ProjectActive}}, wantStatus: 201},
 		{name: "crear proyecto 201 completo", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Viaje a Mendoza","segment_id":"` + kanbanSegmentID + `","status":"future","description":"Reservar en marzo","target_date":"2027-03-15"}`, fake: &fakeKanban{project: fullProject}, wantStatus: 201},
 		{name: "crear proyecto 201 con null en los opcionales", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `","description":null,"target_date":null}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Armar el huerto", Status: inbox.ProjectActive}}, wantStatus: 201},
@@ -379,6 +413,7 @@ func TestKanbanRequiresAuth(t *testing.T) {
 		{http.MethodGet, "/api/v1/kanban", ""},
 		{http.MethodGet, "/api/v1/segments", ""},
 		{http.MethodGet, "/api/v1/projects", ""},
+		{http.MethodGet, "/api/v1/projects/" + kanbanProjectID, ""},
 		{http.MethodGet, "/api/v1/kanban/filters", ""},
 		{http.MethodPut, "/api/v1/kanban/filters", `{"segment_id":null,"project_id":null}`},
 		{http.MethodPatch, "/api/v1/next-actions/" + nextActionID, `{"context_id":"` + contextID + `"}`},

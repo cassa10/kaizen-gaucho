@@ -131,6 +131,25 @@ func (f *fakeRepo) ListProjects(_ context.Context, userID string, status *inbox.
 	return out, nil
 }
 
+// FindProjectDetail devuelve el proyecto del usuario con las acciones que lo citan. Lo ajeno o inexistente es kanban.ErrNotFound.
+func (f *fakeRepo) FindProjectDetail(_ context.Context, userID, id string) (inbox.ProjectDetail, error) {
+	if err := f.err("FindProjectDetail"); err != nil {
+		return inbox.ProjectDetail{}, err
+	}
+	for _, p := range f.projects {
+		if p.ID == id && p.UserID == userID {
+			d := inbox.ProjectDetail{Project: p}
+			for _, a := range f.actions {
+				if a.na.UserID == userID && a.na.ProjectID != nil && *a.na.ProjectID == id {
+					d.Actions = append(d.Actions, a.na)
+				}
+			}
+			return d, nil
+		}
+	}
+	return inbox.ProjectDetail{}, kanban.ErrNotFound
+}
+
 func (f *fakeRepo) FindSegment(_ context.Context, userID, id string) (inbox.Segment, error) {
 	if err := f.err("FindSegment"); err != nil {
 		return inbox.Segment{}, err
