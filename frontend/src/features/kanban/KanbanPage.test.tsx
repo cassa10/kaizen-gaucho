@@ -412,9 +412,11 @@ describe("KanbanPage: nuevo contexto", () => {
     });
     expect(post).toHaveBeenCalledWith("/contexts", { body: { name: "Trabajo" } });
     expect(announce).toHaveBeenCalledWith("Contexto creado: Trabajo");
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: strings.kanban.newContext }),
-    );
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: strings.kanban.newContext }),
+      );
+    });
   });
 
   it("tras crear, la columna nueva aparece en el tablero", async () => {
