@@ -9,7 +9,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 )
 
-// Ritual son los seis pasos del ritual de la mañana. FreeTime va indentado bajo Calendar en la pantalla.
+// Ritual son los seis pasos del ritual de la mañana. FreeTime va indentado bajo Calendar en la pantalla: sin Calendar no se puede tildar (Plan.Validate).
 type Ritual struct {
 	Calendar         bool
 	FreeTime         bool
@@ -47,8 +47,11 @@ type View struct {
 // maxSecondaries es el tope de acciones secundarias de un plan.
 const maxSecondaries = 2
 
-// Validate exige hasta dos secundarias, sin repetir y distintas de la Roca. El plan vacío es válido.
+// Validate exige hasta dos secundarias, sin repetir y distintas de la Roca, y que el tiempo libre vaya con el calendario. El plan vacío es válido.
 func (p Plan) Validate() error {
+	if p.Ritual.FreeTime && !p.Ritual.Calendar {
+		return ErrFreeTimeWithoutCalendar
+	}
 	if len(p.SecondaryIDs) > maxSecondaries {
 		return ErrTooManySecondaries
 	}

@@ -27,6 +27,8 @@ func TestValidateAcceptsValidPlans(t *testing.T) {
 		{name: "Roca y una secundaria", plan: Plan{RockID: ptr("a"), SecondaryIDs: []string{"b"}}},
 		{name: "Roca y dos secundarias", plan: Plan{RockID: ptr("a"), SecondaryIDs: []string{"b", "c"}}},
 		{name: "secundarias sin Roca", plan: Plan{SecondaryIDs: []string{"b", "c"}}},
+		{name: "calendario sin tiempo libre", plan: Plan{Ritual: Ritual{Calendar: true}}},
+		{name: "calendario con tiempo libre", plan: Plan{Ritual: Ritual{Calendar: true, FreeTime: true}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -38,7 +40,7 @@ func TestValidateAcceptsValidPlans(t *testing.T) {
 	}
 }
 
-// Una tercera secundaria, una secundaria repetida o la Roca entre las secundarias se rechazan.
+// Una tercera secundaria, una secundaria repetida, la Roca entre las secundarias o el tiempo libre sin calendario se rechazan.
 func TestValidateRejectsInvalidPlans(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -49,6 +51,7 @@ func TestValidateRejectsInvalidPlans(t *testing.T) {
 		{name: "tres secundarias", plan: Plan{RockID: ptr("a"), SecondaryIDs: []string{"b", "c", "d"}}, want: ErrTooManySecondaries},
 		{name: "secundaria repetida", plan: Plan{RockID: ptr("a"), SecondaryIDs: []string{"b", "b"}}, want: ErrDuplicateSecondary},
 		{name: "Roca entre las secundarias", plan: Plan{RockID: ptr("a"), SecondaryIDs: []string{"b", "a"}}, want: ErrRockAsSecondary},
+		{name: "tiempo libre sin calendario", plan: Plan{Ritual: Ritual{FreeTime: true}}, want: ErrFreeTimeWithoutCalendar},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
