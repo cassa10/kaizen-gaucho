@@ -844,7 +844,7 @@ components:
                 $ref: "#/components/schemas/NextAction"
     NextAction:
       type: object
-      required: [id, title, context_id, segment_id]
+      required: [id, title, context_id, segment_id, done]
       properties:
         id:
           type: string
@@ -864,6 +864,9 @@ components:
         segment_name:
           type: string
           description: Nombre del segmento de la acción.
+        done:
+          type: boolean
+          description: "Acción ya hecha. El tablero solo lista las abiertas."
     KanbanBoard:
       type: object
       required: [groups]

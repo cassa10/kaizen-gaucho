@@ -177,6 +177,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Proyecto del usuario con sus acciones, abiertas primero y luego hechas. Un id ajeno o inexistente responde 404 (RN-19). */
+        get: operations["getProject"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/kanban": {
         parameters: {
             query?: never;
@@ -407,6 +424,10 @@ export interface components {
         ProjectList: {
             projects: components["schemas"]["Project"][];
         };
+        ProjectDetail: components["schemas"]["Project"] & {
+            /** @description Acciones del proyecto: abiertas primero, luego hechas. Dentro de cada grupo, por id. */
+            actions: components["schemas"]["NextAction"][];
+        };
         NextAction: {
             /** Format: uuid */
             id: string;
@@ -422,6 +443,8 @@ export interface components {
             project_id?: string | null;
             /** @description Nombre del segmento de la acción. */
             segment_name?: string;
+            /** @description Acción ya hecha. El tablero solo lista las abiertas. */
+            done: boolean;
         };
         KanbanBoard: {
             /** @description Un grupo por contexto del usuario, incluidos los vacíos, en el orden de los contextos. */
@@ -472,6 +495,8 @@ export interface components {
         InboxItemId: string;
         /** @description Id de la Acción Siguiente. Un id de otro usuario responde 404 (RN-19). */
         NextActionId: string;
+        /** @description Id del proyecto. Un id de otro usuario responde 404 (RN-19). */
+        ProjectId: string;
     };
     requestBodies: never;
     headers: never;
@@ -890,6 +915,39 @@ export interface operations {
             };
             /** @description El título queda vacío o supera 120 caracteres tras recortar. El estado no es active ni future. La descripción tiene caracteres NUL. target_date no es una fecha AAAA-MM-DD. segment_id no es uuid. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del proyecto. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Proyecto con sus acciones. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Proyecto inexistente o ajeno (RN-19): code project-not-found. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

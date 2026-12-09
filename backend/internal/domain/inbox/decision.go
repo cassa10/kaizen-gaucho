@@ -112,6 +112,7 @@ type NextAction struct {
 	SegmentID   string
 	SegmentName string
 	ProjectID   *string
+	Done        bool
 	IsReminder  bool
 	ReminderAt  *time.Time
 }

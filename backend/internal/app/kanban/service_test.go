@@ -414,6 +414,7 @@ func TestProjectDetailReturnsProjectWithItsActions(t *testing.T) {
 	f := fixture()
 	proj1, projFuture := "proj-1", "proj-futuro"
 	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-proj", UserID: userA, Title: "Del proyecto", ContextID: "ctx-compu", ProjectID: &proj1}})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-hecha", UserID: userA, Title: "Del proyecto y hecha", ContextID: "ctx-rock", ProjectID: &proj1}, done: true})
 	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-otro", UserID: userA, Title: "De otro proyecto", ContextID: "ctx-compu", ProjectID: &projFuture}})
 	svc, _ := newService(f)
 	d, err := svc.ProjectDetail(context.Background(), userA, "proj-1")
@@ -423,8 +424,9 @@ func TestProjectDetailReturnsProjectWithItsActions(t *testing.T) {
 	if d.Project.ID != "proj-1" || d.Project.ActionsTotal != 3 || d.Project.ActionsDone != 1 {
 		t.Fatalf("proyecto = %+v, want proj-1 con su conteo", d.Project)
 	}
-	if len(d.Actions) != 1 || d.Actions[0].ID != "act-proj" {
-		t.Fatalf("acciones = %+v, want solo act-proj", d.Actions)
+	// El done de la acción llega tal cual del repo: la hecha sale con Done true.
+	if len(d.Actions) != 2 || d.Actions[0].ID != "act-proj" || d.Actions[0].Done || d.Actions[1].ID != "act-hecha" || !d.Actions[1].Done {
+		t.Fatalf("acciones = %+v, want act-proj abierta y act-hecha con Done", d.Actions)
 	}
 }
 

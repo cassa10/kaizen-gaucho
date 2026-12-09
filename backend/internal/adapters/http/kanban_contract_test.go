@@ -173,7 +173,7 @@ func checkProjectDetailBody(t *testing.T, f *fakeKanban, body string) {
 	}
 	wantActions := make([]nextActionBody, 0, len(f.detail.Actions))
 	for _, a := range f.detail.Actions {
-		wantActions = append(wantActions, nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName})
+		wantActions = append(wantActions, nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done})
 	}
 	if !reflect.DeepEqual(got.projectBody, wantProject) || !reflect.DeepEqual(got.Actions, wantActions) {
 		t.Fatalf("detalle = %+v, want %+v con acciones %+v", got, wantProject, wantActions)
@@ -263,7 +263,7 @@ func TestContractKanban(t *testing.T) {
 		{name: "proyectos 200 con status", method: http.MethodGet, path: "/api/v1/projects?status=future", fake: &fakeKanban{projs: []inbox.Project{fullProject}}, wantStatus: 200, check: checkProjectsBody},
 		// status fuera del enum: el spec ya lo rechaza y el servidor responde 422 sin llegar al caso de uso.
 		{name: "proyectos 422 status inválido", method: http.MethodGet, path: "/api/v1/projects?status=otro", fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
-		{name: "proyecto 200 con acciones", method: http.MethodGet, path: "/api/v1/projects/" + kanbanProjectID, fake: &fakeKanban{detail: inbox.ProjectDetail{Project: fullProject, Actions: []inbox.NextAction{{ID: nextActionID, Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj}}}}, wantStatus: 200, check: checkProjectDetailBody},
+		{name: "proyecto 200 con acciones", method: http.MethodGet, path: "/api/v1/projects/" + kanbanProjectID, fake: &fakeKanban{detail: inbox.ProjectDetail{Project: fullProject, Actions: []inbox.NextAction{{ID: nextActionID, Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj}, {ID: otherActionID, Title: "Ya hecha", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj, Done: true}}}}, wantStatus: 200, check: checkProjectDetailBody},
 		// Sin acciones, actions va en []: el spec no admite null.
 		{name: "proyecto 200 sin acciones", method: http.MethodGet, path: "/api/v1/projects/" + kanbanProjectID, fake: &fakeKanban{detail: inbox.ProjectDetail{Project: fullProject}}, wantStatus: 200, check: checkProjectDetailBody},
 		{name: "proyecto 404 ajeno o inexistente", method: http.MethodGet, path: "/api/v1/projects/" + kanbanProjectID, fake: &fakeKanban{err: inbox.ErrProjectNotFound}, wantProb: "project-not-found", wantStatus: 404},

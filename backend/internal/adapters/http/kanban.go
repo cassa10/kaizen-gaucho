@@ -32,6 +32,7 @@ type nextActionBody struct {
 	SegmentID   string  `json:"segment_id"`
 	ProjectID   *string `json:"project_id"`
 	SegmentName string  `json:"segment_name"`
+	Done        bool    `json:"done"`
 }
 
 type segmentBody struct {
@@ -119,7 +120,7 @@ func (h *inboxHandler) board(w http.ResponseWriter, r *http.Request) {
 	for _, g := range groups {
 		actions := make([]nextActionBody, 0, len(g.Actions))
 		for _, a := range g.Actions {
-			actions = append(actions, nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName})
+			actions = append(actions, toNextActionBody(a))
 		}
 		body.Groups = append(body.Groups, kanbanGroupBody{Context: toContextBody(g.Context), Actions: actions})
 	}
@@ -169,7 +170,7 @@ func (h *inboxHandler) getProject(w http.ResponseWriter, r *http.Request) {
 	}
 	actions := make([]nextActionBody, 0, len(d.Actions))
 	for _, a := range d.Actions {
-		actions = append(actions, nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName})
+		actions = append(actions, toNextActionBody(a))
 	}
 	writeJSON(w, http.StatusOK, projectDetailBody{projectBody: toProjectBody(d.Project), Actions: actions})
 }
@@ -322,6 +323,10 @@ func canonicalUUID(s string) (string, bool) {
 
 func toContextBody(c inbox.Context) contextBody {
 	return contextBody{ID: c.ID, Code: c.Code, Name: c.Name, IsSystem: c.IsSystem}
+}
+
+func toNextActionBody(a inbox.NextAction) nextActionBody {
+	return nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done}
 }
 
 func toProjectBody(p inbox.Project) projectBody {

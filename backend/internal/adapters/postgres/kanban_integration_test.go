@@ -556,18 +556,26 @@ func TestKanbanFindProjectDetail(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FindProjectDetail: %v", err)
 	}
-	wantProject := inbox.Project{ID: proj, SegmentID: work, Title: "Proyecto de prueba", Status: inbox.ProjectActive, ActionsTotal: 3, ActionsDone: 1}
-	if got.Project != wantProject {
-		t.Fatalf("proyecto = %+v, want %+v", got.Project, wantProject)
-	}
-	if ids := actionIDs(got.Actions); !slices.Equal(ids, want) {
-		t.Fatalf("acciones = %v, want %v (abiertas por id, luego hechas)", ids, want)
-	}
-	for _, a := range got.Actions {
-		if a.UserID != u.ID || a.ProjectID == nil || *a.ProjectID != proj {
-			t.Fatalf("acción = %+v, want del usuario y del proyecto", a)
+
+	t.Run("proyecto con el conteo de ListProjects", func(t *testing.T) {
+		wantProject := inbox.Project{ID: proj, SegmentID: work, Title: "Proyecto de prueba", Status: inbox.ProjectActive, ActionsTotal: 3, ActionsDone: 1}
+		if got.Project != wantProject {
+			t.Fatalf("proyecto = %+v, want %+v", got.Project, wantProject)
 		}
-	}
+	})
+	t.Run("acciones: abiertas por id con done false, luego la hecha con done true", func(t *testing.T) {
+		if ids := actionIDs(got.Actions); !slices.Equal(ids, want) {
+			t.Fatalf("acciones = %v, want %v (abiertas por id, luego hechas)", ids, want)
+		}
+		for _, a := range got.Actions {
+			if a.UserID != u.ID || a.ProjectID == nil || *a.ProjectID != proj {
+				t.Fatalf("acción = %+v, want del usuario y del proyecto", a)
+			}
+			if wantDone := a.ID == done; a.Done != wantDone {
+				t.Fatalf("acción %s: done = %v, want %v", a.ID, a.Done, wantDone)
+			}
+		}
+	})
 
 	t.Run("proyecto ajeno: no encontrado", func(t *testing.T) {
 		if _, err := repo.FindProjectDetail(ctx, other.ID, proj); !errors.Is(err, kanban.ErrNotFound) {

@@ -141,7 +141,9 @@ func (f *fakeRepo) FindProjectDetail(_ context.Context, userID, id string) (inbo
 			d := inbox.ProjectDetail{Project: p}
 			for _, a := range f.actions {
 				if a.na.UserID == userID && a.na.ProjectID != nil && *a.na.ProjectID == id {
-					d.Actions = append(d.Actions, a.na)
+					na := a.na
+					na.Done = a.done
+					d.Actions = append(d.Actions, na)
 				}
 			}
 			return d, nil

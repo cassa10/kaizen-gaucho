@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
 import { endSession, startSession } from "../../state/session";
@@ -10,7 +10,10 @@ import { DecisionPanel } from "./DecisionPanel";
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
 vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
 
-const get = vi.mocked(api.GET);
+// openapi-fetch tipa GET genérico: con /projects/{id} en el spec, mock.calls quedaba never. La forma de la llamada se tipa a mano.
+const get = vi.mocked(api.GET) as unknown as Mock<
+  (path: string, ...rest: unknown[]) => Promise<unknown>
+>;
 const post = vi.mocked(api.POST);
 
 const ITEM_ID = "11111111-1111-4111-8111-111111111111";
