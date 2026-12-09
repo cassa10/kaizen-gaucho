@@ -1,9 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { HttpError } from "../inbox/queries";
-import { KANBAN_KEY } from "../kanban/queries";
-
-const TODAY_KEY = ["today"];
+import { KANBAN_KEY, TODAY_KEY } from "../kanban/queries";
 
 /** Para hoy del usuario, con el vencimiento que calcula el servidor (ADR-0011). */
 export function useToday() {

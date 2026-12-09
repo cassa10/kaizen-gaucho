@@ -678,8 +678,11 @@ describe("KanbanPage: Para hoy", () => {
       name: strings.today.toggleFor(CALL.title),
     });
     expect(marked.getAttribute("aria-pressed")).toBe("true");
+    // El estado también se ve como texto, no solo por color.
+    expect(marked.textContent).toBe(strings.today.marked);
     const unmarked = screen.getByRole("button", { name: strings.today.toggleFor(BUY.title) });
     expect(unmarked.getAttribute("aria-pressed")).toBe("false");
+    expect(unmarked.textContent).toBe(strings.today.label);
   });
 
   it("marcar Para hoy llama PATCH con today true", async () => {
@@ -733,6 +736,24 @@ describe("KanbanPage: Para hoy", () => {
     expect(await screen.findByRole("alert")).toHaveProperty(
       "textContent",
       strings.today.errors.set,
+    );
+  });
+
+  it("un recordatorio que no va a hoy muestra su aviso propio", async () => {
+    mockBoard([group(BATCH, [CALL]), group(CASA)]);
+    patch.mockResolvedValueOnce({
+      error: problem("reminder-not-todayable", 422),
+      response: new Response(null, { status: 422 }),
+    });
+    renderKanban();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: strings.today.toggleFor(CALL.title) }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.today.errors.reminderNotTodayable,
     );
   });
 });

@@ -512,6 +512,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TodayView"
+        "404":
+          description: "Usuario sin fila en la base: code not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
   /next-actions:

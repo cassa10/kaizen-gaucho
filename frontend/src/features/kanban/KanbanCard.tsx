@@ -11,6 +11,7 @@ import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { useSetToday } from "../today/queries";
 import type { MoveRequest } from "./dnd";
+import { todayFailure } from "./queries";
 import { useDraggableCard } from "./useCardDnd";
 
 type Action = components["schemas"]["NextAction"];
@@ -97,12 +98,12 @@ export function KanbanCard({
               setToday.mutate({ id: action.id, today: !inToday });
             }}
           >
-            {strings.today.label}
+            {inToday ? strings.today.marked : strings.today.label}
           </button>
         </div>
         {setToday.isError && (
           <p role="alert" className="kanban-error">
-            {strings.today.errors.set}
+            {todayFailure(setToday.error)}
           </p>
         )}
       </div>

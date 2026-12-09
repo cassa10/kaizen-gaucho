@@ -16,6 +16,8 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // seededKanban devuelve el repo del kanban con los segmentos y contextos por defecto del usuario ya sembrados, y sus segmentos (Trabajo, Personal).
@@ -1044,7 +1046,7 @@ func TestKanbanCompleteNextAction(t *testing.T) {
 func readActionDate(t *testing.T, e *testEnv, actionID string) *string {
 	t.Helper()
 	var d *string
-	if err := e.pool.QueryRow(context.Background(), `SELECT action_date::text FROM next_actions WHERE id = $1`, actionID).Scan(&d); err != nil {
+	if err := e.pool.QueryRow(context.Background(), `SELECT to_char(action_date, 'YYYY-MM-DD') FROM next_actions WHERE id = $1`, actionID).Scan(&d); err != nil {
 		t.Fatalf("leer fecha: %v", err)
 	}
 	return d
@@ -1203,4 +1205,71 @@ func TestKanbanToday(t *testing.T) {
 			t.Fatalf("err = %v, want ErrNotFound", err)
 		}
 	})
+}
+
+// La fecha sale AAAA-MM-DD sin importar el DateStyle de la conexión: con SQL, DMY un ::text daría DD/MM/AAAA. El pool de prueba fuerza ese estilo en cada conexión.
+func TestKanbanActionDateIgnoresDateStyle(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	cfg := testPool.Config().Copy()
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, `SET DateStyle = 'SQL, DMY'`)
+		return err
+	}
+	dmy, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("pool DMY: %v", err)
+	}
+	t.Cleanup(dmy.Close)
+	var style string
+	if err := dmy.QueryRow(ctx, `SELECT current_setting('DateStyle')`).Scan(&style); err != nil || style != "SQL, DMY" {
+		t.Fatalf("DateStyle = %q (%v), want SQL, DMY", style, err)
+	}
+
+	const day = "2026-12-08"
+	want := func(t *testing.T, where string, got *string) {
+		t.Helper()
+		if got == nil {
+			t.Fatalf("%s: action_date sin fecha, want %s", where, day)
+		}
+		if *got != day {
+			t.Fatalf("%s: action_date = %q, want %s", where, *got, day)
+		}
+	}
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	proj := newProject(t, e, u.ID, segs[0].ID)
+	abierta := newAction(t, e, u.ID, "Abierta", computer, segs[0].ID, nil)
+	setActionDate(t, e, abierta, day)
+	enProyecto := newAction(t, e, u.ID, "En proyecto", computer, segs[0].ID, proj)
+	setActionDate(t, e, enProyecto, day)
+	hecha := newAction(t, e, u.ID, "Se completa", computer, segs[0].ID, nil)
+	setActionDate(t, e, hecha, day)
+
+	dmyRepo := NewKanbanRepository(dmy, ids.Generator{})
+	open, err := dmyRepo.OpenActions(ctx, u.ID, kanban.Filter{})
+	if err != nil || len(open) != 3 {
+		t.Fatalf("OpenActions: %d acciones, err %v, want 3", len(open), err)
+	}
+	for _, a := range open {
+		want(t, "OpenActions", a.ActionDate)
+	}
+	today, err := dmyRepo.TodayActions(ctx, u.ID, day)
+	if err != nil || len(today) != 3 {
+		t.Fatalf("TodayActions: %d acciones, err %v, want 3", len(today), err)
+	}
+	for _, a := range today {
+		want(t, "TodayActions", a.ActionDate)
+	}
+	detail, err := dmyRepo.FindProjectDetail(ctx, u.ID, proj)
+	if err != nil || len(detail.Actions) != 1 {
+		t.Fatalf("FindProjectDetail: %d acciones, err %v, want 1", len(detail.Actions), err)
+	}
+	want(t, "FindProjectDetail", detail.Actions[0].ActionDate)
+	completed, err := dmyRepo.CompleteNextAction(ctx, u.ID, hecha, time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("CompleteNextAction: %v", err)
+	}
+	want(t, "CompleteNextAction", completed.ActionDate)
 }

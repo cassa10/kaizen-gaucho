@@ -14,11 +14,14 @@ export const KANBAN_KEY = ["kanban"];
 const FILTERS_KEY = ["kanban-filters"];
 export const SEGMENTS_KEY = ["segments"];
 export const PROJECTS_KEY = ["projects"];
+// Junto a las otras claves: tablero y proyectos la invalidan sin importar features/today (sin ciclo de imports).
+export const TODAY_KEY = ["today"];
 type KanbanGroups = components["schemas"]["KanbanBoard"]["groups"];
 type KanbanFilters = components["schemas"]["KanbanFilters"];
 type Problem = components["schemas"]["Problem"];
-// El backend usa el mismo code para todo 422: el campo inválido va en errors[].
+// Los 422 de validación llevan validation-error y el campo inválido va en errors[]. Otros 422 traen su propio code.
 const VALIDATION_CODE = "validation-error";
+const REMINDER_NOT_TODAYABLE_CODE = "reminder-not-todayable";
 const NOT_FOUND_CODE = "not-found";
 const ALREADY_DONE_CODE = "already-done";
 
@@ -124,8 +127,12 @@ export function useBatchDone() {
       if (!data) throw problemError(response.status, error);
       return data;
     },
-    // También tras un error: el tablero se vuelve a pedir para no ofrecer acciones ya hechas.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: KANBAN_KEY }),
+    // También tras un error: el tablero y Para hoy se vuelven a pedir para no ofrecer acciones ya hechas.
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: KANBAN_KEY }),
+        queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
+      ]),
   });
 }
 
@@ -176,6 +183,14 @@ export function batchFailure(error: unknown): string {
     if (error.code === NOT_FOUND_CODE) return strings.kanban.errors.batchNotFound;
   }
   return strings.kanban.errors.batch;
+}
+
+/** Aviso de un Para hoy que no se pudo fijar. El recordatorio tiene su propio texto (422 reminder-not-todayable). */
+export function todayFailure(error: unknown): string {
+  if (error instanceof HttpError && error.code === REMINDER_NOT_TODAYABLE_CODE) {
+    return strings.today.errors.reminderNotTodayable;
+  }
+  return strings.today.errors.set;
 }
 
 /** Aviso de un contexto que no se pudo crear. Un 422 es nombre inválido. */

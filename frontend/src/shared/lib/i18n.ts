@@ -214,8 +214,10 @@ export const strings = {
     remove: "Quitar de hoy",
     removeFor: (title: string) => `Quitar de hoy "${title}"`,
     toggleFor: (title: string) => `Para hoy "${title}"`,
+    marked: "✓ Para hoy",
     errors: {
       set: "No pudimos cambiar Para hoy. Probá de nuevo.",
+      reminderNotTodayable: "Un recordatorio no se puede marcar para hoy.",
     },
   },
 } as const;

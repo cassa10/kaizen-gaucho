@@ -3,12 +3,18 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
-import { PROJECTS_KEY } from "../kanban/queries";
-import { useCreateProject, type CreateProjectBody } from "./queries";
+import { PROJECTS_KEY, TODAY_KEY } from "../kanban/queries";
+import {
+  useCompleteNextAction,
+  useCreateProject,
+  useUpdateProjectStatus,
+  type CreateProjectBody,
+} from "./queries";
 
-vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
+vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn() } }));
 
 const post = vi.mocked(api.POST);
+const patch = vi.mocked(api.PATCH);
 
 const BODY: CreateProjectBody = {
   title: "Armar el huerto",
@@ -69,6 +75,52 @@ describe("useCreateProject", () => {
 
     await waitFor(() => {
       expect(onCreated).toHaveBeenCalledWith(BODY);
+    });
+  });
+});
+
+describe("Para hoy se refresca al cambiar acciones y proyectos", () => {
+  const ACTION_ID = "50000000-0000-4000-8000-000000000002";
+  const PROJECT_ID = "50000000-0000-4000-8000-000000000003";
+
+  function setup<T>(useHook: () => T) {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    return { invalidate, ...renderHook(useHook, { wrapper }) };
+  }
+
+  it("al marcar una acción hecha", async () => {
+    post.mockResolvedValueOnce({
+      data: {} as never,
+      response: new Response(null, { status: 200 }),
+    });
+    const { result, invalidate } = setup(() => useCompleteNextAction());
+
+    act(() => {
+      result.current.mutate(ACTION_ID);
+    });
+
+    await waitFor(() => {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: TODAY_KEY });
+    });
+  });
+
+  it("al cambiar el estado de un proyecto", async () => {
+    patch.mockResolvedValueOnce({
+      data: {} as never,
+      response: new Response(null, { status: 200 }),
+    });
+    const { result, invalidate } = setup(() => useUpdateProjectStatus(PROJECT_ID));
+
+    act(() => {
+      result.current.mutate({ status: "future", close_open_actions: false });
+    });
+
+    await waitFor(() => {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: TODAY_KEY });
     });
   });
 });

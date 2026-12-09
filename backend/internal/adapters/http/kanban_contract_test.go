@@ -313,6 +313,14 @@ func checkContextFieldError(t *testing.T, _ *fakeKanban, body string) {
 	}
 }
 
+// checkBothInput exige que el caso de uso reciba context_id y today juntos: el 422 lo decide él, el adaptador no puede descartar ninguno.
+func checkBothInput(t *testing.T, f *fakeKanban, _ string) {
+	t.Helper()
+	if f.gotInput.ContextID == nil || f.gotInput.Today == nil {
+		t.Fatalf("entrada = %+v, want context_id y today", f.gotInput)
+	}
+}
+
 func TestContractKanban(t *testing.T) {
 	t.Parallel()
 	_, router := loadSpec(t)
@@ -376,8 +384,11 @@ func TestContractKanban(t *testing.T) {
 		{name: "fijar hoy 404 acción ajena o inexistente", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true}`, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
 		// Ni context_id ni today: el caso de uso responde ErrInvalidUpdate. El spec no lo marca como inválido (no lleva minProperties): la petición pasa y el 422 lo da el servidor.
 		{name: "actualizar 422 sin campos", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{}`, fake: &fakeKanban{err: kanban.ErrInvalidUpdate}, wantProb: "validation-error", wantStatus: 422, check: checkContextFieldError},
+		// Los dos a la vez tampoco: el spec no lo rechaza, el caso de uso responde ErrInvalidUpdate. El check exige que el adaptador pase los dos campos.
+		{name: "actualizar 422 context_id y today a la vez", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"context_id":"` + contextID + `","today":true}`, fake: &fakeKanban{err: kanban.ErrInvalidUpdate}, wantProb: "validation-error", wantStatus: 422, check: checkBothInput},
 		{name: "hoy 200 vacío", method: http.MethodGet, path: "/api/v1/today", fake: &fakeKanban{today: kanban.TodayView{Date: today}}, wantStatus: 200, check: checkTodayBody},
 		{name: "hoy 200 con vencida", method: http.MethodGet, path: "/api/v1/today", fake: &fakeKanban{today: todayWithOverdue}, wantStatus: 200, check: checkTodayBody},
+		{name: "hoy 404 usuario sin fila", method: http.MethodGet, path: "/api/v1/today", fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
 		{name: "lote 200", method: http.MethodPost, path: "/api/v1/next-actions/batch-done", ctype: validJSON, body: batchBody, fake: &fakeKanban{}, wantStatus: 200},
 		{name: "lote 200 ids en mayúsculas", method: http.MethodPost, path: "/api/v1/next-actions/batch-done", ctype: validJSON, body: `{"ids":["` + strings.ToUpper(nextActionID) + `","` + strings.ToUpper(otherActionID) + `"]}`, fake: &fakeKanban{}, wantStatus: 200},
 		{name: "lote 404 acción ajena", method: http.MethodPost, path: "/api/v1/next-actions/batch-done", ctype: validJSON, body: batchBody, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
