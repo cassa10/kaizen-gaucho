@@ -1,6 +1,7 @@
 import { Route, Routes } from "react-router";
 import { LoginPage } from "../features/auth/LoginPage";
 import { InboxPage } from "../features/inbox/InboxPage";
+import { KanbanPage } from "../features/kanban/KanbanPage";
 import { AppShell } from "./AppShell";
 import { NotFoundPage } from "./NotFoundPage";
 import { PublicOnly, RequireAuth } from "./guards";
@@ -14,6 +15,7 @@ export function AppRoutes() {
       <Route element={<RequireAuth />}>
         <Route element={<AppShell />}>
           <Route path="/" element={<InboxPage />} />
+          <Route path="/kanban" element={<KanbanPage />} />
         </Route>
       </Route>
       <Route path="*" element={<NotFoundPage />} />
