@@ -254,6 +254,16 @@ func (h *inboxHandler) createNextAction(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusCreated, toNextActionBody(a))
 }
 
+// completeNextAction marca hecha la acción. No lleva cuerpo; si ya estaba hecha responde 200 con la acción sin cambios. Un id que no es uuid responde 404, como en GET /projects/{id}.
+func (h *inboxHandler) completeNextAction(w http.ResponseWriter, r *http.Request) {
+	a, err := h.kanban.CompleteNextAction(r.Context(), userIDFrom(r.Context()), r.PathValue("id"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toNextActionBody(a))
+}
+
 func (h *inboxHandler) filters(w http.ResponseWriter, r *http.Request) {
 	f, err := h.kanban.Filters(r.Context(), userIDFrom(r.Context()))
 	if err != nil {

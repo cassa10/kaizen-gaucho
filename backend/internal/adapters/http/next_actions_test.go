@@ -127,3 +127,51 @@ func TestCreateNextActionNotFoundIsProblem(t *testing.T) {
 		})
 	}
 }
+
+// Marcar hecha responde 200 con la acción, sin cuerpo en el pedido; el id sale de la ruta y el usuario del token.
+func TestCompleteNextActionReturns200(t *testing.T) {
+	t.Parallel()
+	proj := kanbanProjectID
+	action := inbox.NextAction{ID: nextActionID, UserID: "user-1", Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj, Done: true}
+	fake := &fakeKanban{action: action}
+	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake)
+	rec := do(h, http.MethodPost, "/api/v1/next-actions/"+nextActionID+"/done", "", "", nil, map[string]string{"Authorization": bearerGood})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", cc)
+	}
+	var got nextActionBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	if want := toNextActionBody(action); !reflect.DeepEqual(got, want) || !got.Done {
+		t.Fatalf("acción = %+v, want %+v hecha", got, want)
+	}
+	if fake.gotAction != nextActionID || fake.gotUser != "user-1" {
+		t.Fatalf("acción = %q, user = %q; want %q y user-1", fake.gotAction, fake.gotUser, nextActionID)
+	}
+}
+
+// Una acción ajena o inexistente responde 404 next-action-not-found como application/problem+json (RN-19). Un id que no es uuid sigue el mismo camino, como en GET /projects/{id}.
+func TestCompleteNextActionNotFoundIsProblem(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{nextActionID, "abc"} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeKanban{err: inbox.ErrNextActionNotFound}
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake)
+			rec := do(h, http.MethodPost, "/api/v1/next-actions/"+id+"/done", "", "", nil, map[string]string{"Authorization": bearerGood})
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404 (%s)", rec.Code, rec.Body.String())
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+				t.Fatalf("Content-Type = %q, want application/problem+json", ct)
+			}
+			if got := problemCode(t, rec); got != "next-action-not-found" {
+				t.Fatalf("code = %q, want next-action-not-found", got)
+			}
+		})
+	}
+}

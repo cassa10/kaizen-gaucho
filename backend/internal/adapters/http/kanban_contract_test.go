@@ -57,6 +57,12 @@ func (f *fakeKanban) CreateNextAction(_ context.Context, userID string, cmd inbo
 	return f.action, f.err
 }
 
+func (f *fakeKanban) CompleteNextAction(_ context.Context, userID, actionID string) (inbox.NextAction, error) {
+	f.calls++
+	f.gotUser, f.gotAction = userID, actionID
+	return f.action, f.err
+}
+
 func (f *fakeKanban) Board(_ context.Context, userID string, flt kanban.Filter) ([]kanban.Group, error) {
 	f.calls++
 	f.gotUser, f.gotFilter = userID, flt
@@ -336,6 +342,8 @@ func TestContractKanban(t *testing.T) {
 		{name: "crear acción 422 título vacío", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `"}`, fake: &fakeKanban{err: inbox.ErrInvalidTitle}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
 		{name: "crear acción 422 context_id no es uuid", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"Llamar al banco","context_id":"abc","project_id":"` + kanbanProjectID + `"}`, fake: &fakeKanban{}, wantProb: "validation-error", wantStatus: 422},
 		{name: "crear acción 422 falta project_id", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"Llamar al banco","context_id":"` + contextID + `"}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
+		{name: "hecha 200", method: http.MethodPost, path: actionPath + "/done", fake: &fakeKanban{action: inbox.NextAction{ID: nextActionID, Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", Done: true}}, wantStatus: 200},
+		{name: "hecha 404 acción ajena o inexistente", method: http.MethodPost, path: actionPath + "/done", fake: &fakeKanban{err: inbox.ErrNextActionNotFound}, wantProb: "next-action-not-found", wantStatus: 404},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -479,6 +487,7 @@ func TestKanbanRequiresAuth(t *testing.T) {
 		{http.MethodPost, "/api/v1/contexts", `{"name":"Taller"}`},
 		{http.MethodPost, "/api/v1/projects", `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `"}`},
 		{http.MethodPost, "/api/v1/next-actions", `{"title":"Llamar al banco","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `"}`},
+		{http.MethodPost, "/api/v1/next-actions/" + nextActionID + "/done", ""},
 	}
 	for _, rt := range routes {
 		for _, hdr := range []map[string]string{nil, {"Authorization": "Bearer firma-mala"}} {

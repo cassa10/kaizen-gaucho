@@ -145,6 +145,18 @@ func (s *Service) CreateNextAction(ctx context.Context, userID string, cmd inbou
 	return a, nil
 }
 
+// CompleteNextAction marca hecha la acción con el instante del reloj. Lo ajeno o inexistente es inbox.ErrNextActionNotFound (RN-19); una acción ya hecha vuelve sin cambios.
+func (s *Service) CompleteNextAction(ctx context.Context, userID, actionID string) (inbox.NextAction, error) {
+	a, err := s.repo.CompleteNextAction(ctx, userID, actionID, s.clock.Now())
+	if errors.Is(err, kanban.ErrNotFound) {
+		return inbox.NextAction{}, inbox.ErrNextActionNotFound
+	}
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("completar acción: %w", err)
+	}
+	return a, nil
+}
+
 func (s *Service) Filters(ctx context.Context, userID string) (kanban.Filter, error) {
 	f, err := s.repo.Filters(ctx, userID)
 	if err != nil {

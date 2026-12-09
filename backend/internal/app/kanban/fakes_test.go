@@ -64,6 +64,13 @@ type fakeRepo struct {
 	batches    []batchCall
 	statusSets []statusCall
 	inserted   []inbox.NextAction
+	completed  []completeCall
+}
+
+// completeCall es lo que el servicio le pide al repo para marcar hecha una acción.
+type completeCall struct {
+	userID, actionID string
+	at               time.Time
 }
 
 func newFakeRepo() *fakeRepo {
@@ -216,6 +223,22 @@ func (f *fakeRepo) InsertNextAction(ctx context.Context, a inbox.NextAction) (in
 	}
 	f.inserted = append(f.inserted, a)
 	return a, nil
+}
+
+// CompleteNextAction guarda la llamada y devuelve la acción del usuario marcada hecha. Lo ajeno o inexistente es kanban.ErrNotFound (RN-19). El estado guardado no cambia: la idempotencia la prueba la integración.
+func (f *fakeRepo) CompleteNextAction(_ context.Context, userID, actionID string, at time.Time) (inbox.NextAction, error) {
+	if err := f.err("CompleteNextAction"); err != nil {
+		return inbox.NextAction{}, err
+	}
+	f.completed = append(f.completed, completeCall{userID: userID, actionID: actionID, at: at})
+	for _, a := range f.actions {
+		if a.na.ID == actionID && a.na.UserID == userID {
+			na := a.na
+			na.Done = true
+			return na, nil
+		}
+	}
+	return inbox.NextAction{}, kanban.ErrNotFound
 }
 
 func (f *fakeRepo) FindContext(_ context.Context, userID, id string) (inbox.Context, error) {

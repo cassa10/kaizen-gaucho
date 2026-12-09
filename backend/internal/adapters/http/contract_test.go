@@ -210,6 +210,7 @@ func TestContractRoutedOperationsAreInSpec(t *testing.T) {
 		{http.MethodPost, "/inbox-items/{id}/process"},
 		{http.MethodGet, "/contexts"},
 		{http.MethodPost, "/next-actions"},
+		{http.MethodPost, "/next-actions/{id}/done"},
 	}
 	for _, r := range routed {
 		item := doc.Paths.Find(r.path)

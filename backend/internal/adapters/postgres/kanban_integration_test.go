@@ -979,3 +979,63 @@ func TestKanbanCreateNextAction(t *testing.T) {
 		})
 	}
 }
+
+// readUpdatedAt lee updated_at de la acción: las pruebas afirman que una segunda marca no lo reescribe.
+func readUpdatedAt(t *testing.T, e *testEnv, actionID string) time.Time {
+	t.Helper()
+	var at time.Time
+	if err := e.pool.QueryRow(context.Background(), `SELECT updated_at FROM next_actions WHERE id = $1`, actionID).Scan(&at); err != nil {
+		t.Fatalf("leer updated_at: %v", err)
+	}
+	return at
+}
+
+// CompleteNextAction es idempotente: la primera vez marca hecha con done_at; la segunda responde la acción sin cambios y no reescribe done_at ni updated_at. Lo ajeno, lo inexistente y un id que no es uuid responden inbox.ErrNextActionNotFound y no cambian nada (RN-19).
+func TestKanbanCompleteNextAction(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	first := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	later := first.Add(time.Hour)
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	_, otherSegs := seededKanban(t, e, other.ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	otherComputer := e.contextID(t, repo, other.ID, "computer")
+	proj := newProject(t, e, u.ID, segs[0].ID)
+	action := newAction(t, e, u.ID, "Llamar al banco", computer, segs[0].ID, proj)
+	foreign := newAction(t, e, other.ID, "Del otro", otherComputer, otherSegs[0].ID, newProject(t, e, other.ID, otherSegs[0].ID))
+	svcFirst := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: first})
+	svcLater := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: later})
+
+	t.Run("primera vez: queda hecha con done_at", func(t *testing.T) {
+		got, err := svcFirst.CompleteNextAction(ctx, u.ID, action)
+		if err != nil || !got.Done || got.ID != action {
+			t.Fatalf("got %+v, %v; want hecha", got, err)
+		}
+		if done, doneAt, _ := readAction(t, e, action); !done || !doneAt.Equal(first) {
+			t.Fatalf("done = %v, done_at = %v; want true y %v", done, doneAt, first)
+		}
+	})
+	t.Run("segunda vez: 200 sin cambios; done_at y updated_at no se reescriben", func(t *testing.T) {
+		wantUpdated := readUpdatedAt(t, e, action)
+		got, err := svcLater.CompleteNextAction(ctx, u.ID, action)
+		if err != nil || !got.Done {
+			t.Fatalf("got %+v, %v; want hecha sin error", got, err)
+		}
+		if done, doneAt, _ := readAction(t, e, action); !done || !doneAt.Equal(first) {
+			t.Fatalf("done_at = %v, want %v sin cambios", doneAt, first)
+		}
+		if updated := readUpdatedAt(t, e, action); !updated.Equal(wantUpdated) {
+			t.Fatalf("updated_at = %v, want %v sin cambios", updated, wantUpdated)
+		}
+	})
+	t.Run("ajena, inexistente o id que no es uuid: no encontrada y no cambia nada", func(t *testing.T) {
+		for _, id := range []string{foreign, e.newID(), "no-es-un-uuid"} {
+			if _, err := svcFirst.CompleteNextAction(ctx, u.ID, id); !errors.Is(err, inbox.ErrNextActionNotFound) {
+				t.Fatalf("id %q: err = %v, want inbox.ErrNextActionNotFound", id, err)
+			}
+		}
+		requireNotDone(t, e, foreign)
+	})
+}

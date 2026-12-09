@@ -730,3 +730,46 @@ func TestCreateNextActionErrors(t *testing.T) {
 		})
 	}
 }
+
+// CompleteNextAction marca hecha la acción con el instante del reloj y la devuelve.
+func TestCompleteNextActionMarksDoneWithClock(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	got, err := svc.CompleteNextAction(context.Background(), userA, "act-1")
+	if err != nil {
+		t.Fatalf("CompleteNextAction: %v", err)
+	}
+	if got.ID != "act-1" || !got.Done {
+		t.Fatalf("acción = %+v, want act-1 hecha", got)
+	}
+	if len(f.completed) != 1 || f.completed[0].userID != userA || f.completed[0].actionID != "act-1" || !f.completed[0].at.Equal(now) {
+		t.Fatalf("llamadas = %+v, want una con usuario A, act-1 y now", f.completed)
+	}
+}
+
+// Una acción ajena o inexistente es inbox.ErrNextActionNotFound (RN-19).
+func TestCompleteNextActionNotFound(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"act-ajena", "act-inexistente"} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			svc, _ := newService(fixture())
+			if _, err := svc.CompleteNextAction(context.Background(), userA, id); !errors.Is(err, inbox.ErrNextActionNotFound) {
+				t.Fatalf("err = %v, want inbox.ErrNextActionNotFound", err)
+			}
+		})
+	}
+}
+
+// Un error del repo que no es de no encontrado sube sin confundirse con ErrNextActionNotFound.
+func TestCompleteNextActionError(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["CompleteNextAction"] = errBoom
+	svc, _ := newService(f)
+	_, err := svc.CompleteNextAction(context.Background(), userA, "act-1")
+	if !errors.Is(err, errBoom) || errors.Is(err, inbox.ErrNextActionNotFound) {
+		t.Fatalf("err = %v, want errBoom y no ErrNextActionNotFound", err)
+	}
+}

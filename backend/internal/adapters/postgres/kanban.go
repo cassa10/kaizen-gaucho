@@ -202,6 +202,39 @@ func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextActi
 	return out, nil
 }
 
+// CompleteNextAction marca hecha la acción con un UPDATE que solo toca las abiertas y devuelve la fila con su segmento. Si no devuelve fila, una lectura distingue la acción ya hecha (se devuelve sin cambios) de la inexistente o ajena (kanban.ErrNotFound, RN-19). Un id que no es uuid no existe (como FindProjectDetail).
+func (r KanbanRepository) CompleteNextAction(ctx context.Context, userID, actionID string, at time.Time) (inbox.NextAction, error) {
+	cid, ok := canonicalID(actionID)
+	if !ok {
+		return inbox.NextAction{}, kanban.ErrNotFound
+	}
+	rows, err := r.pool.Query(ctx,
+		`UPDATE next_actions na SET done = true, done_at = $3, updated_at = $3 FROM segments s WHERE na.user_id = $1 AND na.id = $2 AND NOT na.done AND s.id = na.segment_id AND s.user_id = na.user_id RETURNING na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done`,
+		userID, cid, at)
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("marcar acción hecha: %w", err)
+	}
+	a, err := pgx.CollectOneRow(rows, scanNextAction)
+	if err == nil {
+		return a, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return inbox.NextAction{}, fmt.Errorf("leer acción marcada: %w", err)
+	}
+	rows, err = r.pool.Query(ctx, nextActionSelect+` WHERE na.user_id = $1 AND na.id = $2`, userID, cid)
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("buscar acción: %w", err)
+	}
+	a, err = pgx.CollectOneRow(rows, scanNextAction)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return inbox.NextAction{}, kanban.ErrNotFound
+	}
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("leer acción: %w", err)
+	}
+	return a, nil
+}
+
 // CheckFilter devuelve kanban.ErrNotFound si el segmento o el proyecto del filtro no existen para ese usuario (RN-19). Un campo nil no se revisa.
 func (r KanbanRepository) CheckFilter(ctx context.Context, userID string, f kanban.Filter) error {
 	var ok bool

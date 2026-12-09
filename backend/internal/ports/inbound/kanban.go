@@ -36,6 +36,8 @@ type Kanban interface {
 	UpdateProjectStatus(ctx context.Context, userID string, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error)
 	// CreateNextAction crea una Acción Siguiente abierta en un proyecto del usuario y hereda su segmento. Lo ajeno o inexistente, proyecto o contexto, responde inbox.ErrProjectNotFound o inbox.ErrContextNotFound (RN-19).
 	CreateNextAction(ctx context.Context, userID string, cmd CreateNextActionCommand) (inbox.NextAction, error)
+	// CompleteNextAction marca hecha una Acción Siguiente del usuario; si ya estaba hecha, la devuelve sin cambios. Lo ajeno o inexistente responde inbox.ErrNextActionNotFound (RN-19).
+	CompleteNextAction(ctx context.Context, userID string, actionID string) (inbox.NextAction, error)
 	Filters(ctx context.Context, userID string) (kanban.Filter, error)
 	SaveFilters(ctx context.Context, userID string, f kanban.Filter) error
 	MoveAction(ctx context.Context, userID, actionID, contextID string) error

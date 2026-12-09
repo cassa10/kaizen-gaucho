@@ -281,6 +281,23 @@ export interface paths {
         patch: operations["updateNextActionContext"];
         trace?: never;
     };
+    "/next-actions/{id}/done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Marca hecha una Acción Siguiente del usuario. Es idempotente: si ya estaba hecha, responde 200 con la acción sin cambios. No lleva cuerpo. */
+        post: operations["completeNextAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1296,6 +1313,39 @@ export interface operations {
             };
             /** @description context_id no es uuid. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    completeNextAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id de la Acción Siguiente. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["NextActionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Acción hecha, con done en true. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NextAction"];
+                };
+            };
+            /** @description Acción inexistente o ajena (RN-19): code next-action-not-found. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -602,6 +602,29 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /next-actions/{id}/done:
+    post:
+      operationId: completeNextAction
+      summary: "Marca hecha una Acción Siguiente del usuario. Es idempotente: si ya estaba hecha, responde 200 con la acción sin cambios. No lleva cuerpo."
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/NextActionId"
+      responses:
+        "200":
+          description: Acción hecha, con done en true.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NextAction"
+        "404":
+          description: "Acción inexistente o ajena (RN-19): code next-action-not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
 components:
   securitySchemes:
     bearerAuth:
