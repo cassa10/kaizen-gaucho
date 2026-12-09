@@ -166,10 +166,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Proyectos del usuario, ordenados por título. Sin filtro por estado. */
+        /** Proyectos del usuario, ordenados por título, con el conteo de sus acciones. Sin status devuelve todos los estados. */
         get: operations["listProjects"];
         put?: never;
-        post?: never;
+        /** Crea un proyecto del usuario en un segmento propio. Exige Content-Type application/json. */
+        post: operations["createProject"];
         delete?: never;
         options?: never;
         head?: never;
@@ -361,12 +362,47 @@ export interface components {
         SegmentList: {
             segments: components["schemas"]["Segment"][];
         };
+        /** @enum {string} */
+        ProjectStatus: "active" | "future" | "completed" | "archived";
         Project: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
             segment_id: string;
             title: string;
+            status: components["schemas"]["ProjectStatus"];
+            /** @description Null: el proyecto no tiene descripción. */
+            description: string | null;
+            /**
+             * Format: date
+             * @description Fecha objetivo, sin hora. Null: sin fecha.
+             */
+            target_date: string | null;
+            /** @description Acciones del proyecto, hechas o no. */
+            actions_total: number;
+            /** @description Acciones del proyecto ya hechas. El progreso es actions_done / actions_total; con 0 acciones es 0 % (RN-32). */
+            actions_done: number;
+        };
+        CreateProjectRequest: {
+            /** @description Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 120 caracteres; si no, 422. */
+            title: string;
+            /**
+             * Format: uuid
+             * @description Segmento del proyecto. Uno ajeno o inexistente responde 404 (RN-19).
+             */
+            segment_id: string;
+            /**
+             * @description Estado inicial. Sin status, active. completed y archived no se crean (RN-30).
+             * @enum {string}
+             */
+            status?: "active" | "future";
+            /** @description Se recortan los espacios de los extremos. Vacía o null: el proyecto queda sin descripción. Sin tope de largo. */
+            description?: string | null;
+            /**
+             * Format: date
+             * @description Fecha objetivo AAAA-MM-DD. Ausente o null: sin fecha.
+             */
+            target_date?: string | null;
         };
         ProjectList: {
             projects: components["schemas"]["Project"][];
@@ -789,7 +825,10 @@ export interface operations {
     };
     listProjects: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Filtra los proyectos por estado. */
+                status?: components["schemas"]["ProjectStatus"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -803,6 +842,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectList"];
+                };
+            };
+            /** @description status no es active, future, completed ni archived. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description Proyecto creado, sin acciones todavía. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            /** @description Segmento inexistente o ajeno (RN-19): code segment-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description El título queda vacío o supera 120 caracteres tras recortar. El estado no es active ni future. La descripción tiene caracteres NUL. target_date no es una fecha AAAA-MM-DD. segment_id no es uuid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             default: components["responses"]["Problem"];

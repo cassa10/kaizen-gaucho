@@ -8,11 +8,13 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3filter"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
 const (
@@ -30,6 +32,7 @@ type fakeKanban struct {
 	projs   []inbox.Project
 	filter  kanban.Filter
 	created inbox.Context
+	project inbox.Project
 
 	calls      int
 	gotUser    string
@@ -38,6 +41,8 @@ type fakeKanban struct {
 	gotContext string
 	gotIDs     []string
 	gotName    string
+	gotStatus  *inbox.ProjectStatus
+	gotProject inbound.CreateProjectCommand
 }
 
 func (f *fakeKanban) Board(_ context.Context, userID string, flt kanban.Filter) ([]kanban.Group, error) {
@@ -52,10 +57,16 @@ func (f *fakeKanban) Segments(_ context.Context, userID string) ([]inbox.Segment
 	return f.segs, f.err
 }
 
-func (f *fakeKanban) Projects(_ context.Context, userID string) ([]inbox.Project, error) {
+func (f *fakeKanban) Projects(_ context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error) {
 	f.calls++
-	f.gotUser = userID
+	f.gotUser, f.gotStatus = userID, status
 	return f.projs, f.err
+}
+
+func (f *fakeKanban) CreateProject(_ context.Context, userID string, cmd inbound.CreateProjectCommand) (inbox.Project, error) {
+	f.calls++
+	f.gotUser, f.gotProject = userID, cmd
+	return f.project, f.err
 }
 
 func (f *fakeKanban) Filters(_ context.Context, userID string) (kanban.Filter, error) {
@@ -118,7 +129,7 @@ func checkSegmentsBody(t *testing.T, f *fakeKanban, body string) {
 	}
 }
 
-// checkProjectsBody compara los proyectos de la respuesta con los del fake: un intercambio de id y segment_id falla.
+// checkProjectsBody compara los proyectos de la respuesta con los del fake: un intercambio de id y segment_id, o de actions_total y actions_done, falla.
 func checkProjectsBody(t *testing.T, f *fakeKanban, body string) {
 	t.Helper()
 	var got projectListBody
@@ -127,10 +138,29 @@ func checkProjectsBody(t *testing.T, f *fakeKanban, body string) {
 	}
 	want := make([]projectBody, 0, len(f.projs))
 	for _, p := range f.projs {
-		want = append(want, projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title})
+		b := projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone}
+		if p.TargetDate != nil {
+			d := p.TargetDate.Format("2006-01-02")
+			b.TargetDate = &d
+		}
+		want = append(want, b)
 	}
 	if !reflect.DeepEqual(got.Projects, want) {
 		t.Fatalf("proyectos = %+v, want %+v", got.Projects, want)
+	}
+}
+
+// checkDescriptionFieldError exige que el 422 señale el campo description: sin eso el cliente no sabe qué corregir.
+func checkDescriptionFieldError(t *testing.T, _ *fakeKanban, body string) {
+	t.Helper()
+	var got struct {
+		Errors []fieldError `json:"errors"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	if len(got.Errors) != 1 || got.Errors[0].Field != "description" {
+		t.Fatalf("errors = %+v, want un error en description", got.Errors)
 	}
 }
 
@@ -154,6 +184,10 @@ func TestContractKanban(t *testing.T) {
 	)
 	// Un contexto propio con nombre de 61 caracteres: el spec no marca el largo, el servidor responde 422 (tras recortar).
 	longName := `{"name":"` + strings.Repeat("a", 61) + `"}`
+	longProjectTitle := `{"title":"` + strings.Repeat("a", 121) + `","segment_id":"` + kanbanSegmentID + `"}`
+	// El fake devuelve el proyecto armado: estado, descripción, fecha objetivo y conteo salen en la respuesta.
+	desc, target := "Reservar en marzo", time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC)
+	fullProject := inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Viaje a Mendoza", Status: inbox.ProjectFuture, Description: &desc, TargetDate: &target, ActionsTotal: 4, ActionsDone: 2}
 
 	tests := []kanbanContract{
 		{name: "tablero 200", method: http.MethodGet, path: "/api/v1/kanban", fake: &fakeKanban{groups: []kanban.Group{group}}, wantStatus: 200},
@@ -193,8 +227,24 @@ func TestContractKanban(t *testing.T) {
 		{name: "segmentos 200", method: http.MethodGet, path: "/api/v1/segments", fake: &fakeKanban{segs: []inbox.Segment{{ID: kanbanSegmentID, Name: "Trabajo", SortOrder: 1}}}, wantStatus: 200, check: checkSegmentsBody},
 		// Sin segmentos, el array va en []: el spec no admite null.
 		{name: "segmentos 200 vacío", method: http.MethodGet, path: "/api/v1/segments", fake: &fakeKanban{}, wantStatus: 200, check: checkSegmentsBody},
-		{name: "proyectos 200", method: http.MethodGet, path: "/api/v1/projects", fake: &fakeKanban{projs: []inbox.Project{{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Renovar licencia"}}}, wantStatus: 200, check: checkProjectsBody},
+		{name: "proyectos 200", method: http.MethodGet, path: "/api/v1/projects", fake: &fakeKanban{projs: []inbox.Project{{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Renovar licencia", Status: inbox.ProjectActive, ActionsTotal: 3, ActionsDone: 1}}}, wantStatus: 200, check: checkProjectsBody},
+		{name: "proyectos 200 con descripción y fecha", method: http.MethodGet, path: "/api/v1/projects", fake: &fakeKanban{projs: []inbox.Project{fullProject}}, wantStatus: 200, check: checkProjectsBody},
 		{name: "proyectos 200 vacío", method: http.MethodGet, path: "/api/v1/projects", fake: &fakeKanban{}, wantStatus: 200, check: checkProjectsBody},
+		{name: "proyectos 200 con status", method: http.MethodGet, path: "/api/v1/projects?status=future", fake: &fakeKanban{projs: []inbox.Project{fullProject}}, wantStatus: 200, check: checkProjectsBody},
+		// status fuera del enum: el spec ya lo rechaza y el servidor responde 422 sin llegar al caso de uso.
+		{name: "proyectos 422 status inválido", method: http.MethodGet, path: "/api/v1/projects?status=otro", fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
+		{name: "crear proyecto 201 mínimo", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `"}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Armar el huerto", Status: inbox.ProjectActive}}, wantStatus: 201},
+		{name: "crear proyecto 201 completo", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Viaje a Mendoza","segment_id":"` + kanbanSegmentID + `","status":"future","description":"Reservar en marzo","target_date":"2027-03-15"}`, fake: &fakeKanban{project: fullProject}, wantStatus: 201},
+		{name: "crear proyecto 201 con null en los opcionales", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `","description":null,"target_date":null}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Armar el huerto", Status: inbox.ProjectActive}}, wantStatus: 201},
+		{name: "crear proyecto 404 segmento ajeno", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `"}`, fake: &fakeKanban{err: inbox.ErrSegmentNotFound}, wantProb: "segment-not-found", wantStatus: 404},
+		{name: "crear proyecto 422 título vacío", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"","segment_id":"` + kanbanSegmentID + `"}`, fake: &fakeKanban{err: kanban.ErrInvalidProjectTitle}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
+		{name: "crear proyecto 422 título de 121 caracteres", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: longProjectTitle, fake: &fakeKanban{err: kanban.ErrInvalidProjectTitle}, wantProb: "validation-error", wantStatus: 422},
+		{name: "crear proyecto 422 descripción con NUL", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `","description":"a\u0000"}`, fake: &fakeKanban{err: kanban.ErrInvalidProjectDescription}, wantProb: "validation-error", wantStatus: 422, check: checkDescriptionFieldError},
+		{name: "crear proyecto 422 estado completed", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `","status":"completed"}`, fake: &fakeKanban{err: kanban.ErrInvalidProjectStatus}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
+		{name: "crear proyecto 422 fecha inválida", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `","target_date":"2027-02-30"}`, fake: &fakeKanban{err: kanban.ErrInvalidTargetDate}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
+		{name: "crear proyecto 422 falta segment_id", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto"}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
+		{name: "crear proyecto 422 segment_id no es uuid", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"abc"}`, fake: &fakeKanban{}, wantProb: "validation-error", wantStatus: 422},
+		{name: "crear proyecto 400 JSON malformado", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -334,6 +384,7 @@ func TestKanbanRequiresAuth(t *testing.T) {
 		{http.MethodPatch, "/api/v1/next-actions/" + nextActionID, `{"context_id":"` + contextID + `"}`},
 		{http.MethodPost, "/api/v1/next-actions/batch-done", `{"ids":["` + nextActionID + `","` + otherActionID + `"]}`},
 		{http.MethodPost, "/api/v1/contexts", `{"name":"Taller"}`},
+		{http.MethodPost, "/api/v1/projects", `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `"}`},
 	}
 	for _, rt := range routes {
 		for _, hdr := range []map[string]string{nil, {"Authorization": "Bearer firma-mala"}} {
@@ -371,6 +422,34 @@ func TestKanbanActionFields(t *testing.T) {
 			fake := &fakeKanban{groups: []kanban.Group{{Context: inbox.Context{ID: contextID, Code: "rock", Name: "Roca", IsSystem: true}, Actions: []inbox.NextAction{tt.action}}}}
 			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake)
 			rec := do(h, http.MethodGet, "/api/v1/kanban", "", "", nil, map[string]string{"Authorization": bearerGood})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), tt.want) {
+				t.Fatalf("body = %s, want %s", rec.Body.String(), tt.want)
+			}
+		})
+	}
+}
+
+// description y target_date van siempre en cada proyecto: null si faltan; la fecha sale como AAAA-MM-DD, sin hora.
+func TestKanbanProjectFields(t *testing.T) {
+	t.Parallel()
+	desc, target := "Reservar en marzo", time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name    string
+		project inbox.Project
+		want    string
+	}{
+		{name: "sin descripción ni fecha", project: inbox.Project{ID: kanbanProjectID, Status: inbox.ProjectActive}, want: `"description":null,"target_date":null,"actions_total":0,"actions_done":0`},
+		{name: "con descripción y fecha", project: inbox.Project{ID: kanbanProjectID, Status: inbox.ProjectActive, Description: &desc, TargetDate: &target, ActionsTotal: 5, ActionsDone: 2}, want: `"description":"Reservar en marzo","target_date":"2027-03-15","actions_total":5,"actions_done":2`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeKanban{projs: []inbox.Project{tt.project}}
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake)
+			rec := do(h, http.MethodGet, "/api/v1/projects", "", "", nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
 			}
@@ -427,6 +506,39 @@ func TestKanbanPassesParsedInput(t *testing.T) {
 			check: func(t *testing.T, f *fakeKanban) {
 				if f.gotName != "Taller" {
 					t.Fatalf("nombre = %q, want Taller", f.gotName)
+				}
+			},
+		},
+		{
+			name: "proyectos sin status no filtra", method: http.MethodGet, path: "/api/v1/projects", wantStatus: 200,
+			check: func(t *testing.T, f *fakeKanban) {
+				if f.gotStatus != nil || f.gotUser != "user-1" {
+					t.Fatalf("status = %v, user = %q; want nil y user-1", f.gotStatus, f.gotUser)
+				}
+			},
+		},
+		{
+			name: "proyectos pasa el status de la query", method: http.MethodGet, path: "/api/v1/projects?status=archived", wantStatus: 200,
+			check: func(t *testing.T, f *fakeKanban) {
+				if f.gotStatus == nil || *f.gotStatus != inbox.ProjectArchived {
+					t.Fatalf("status = %v, want archived", f.gotStatus)
+				}
+			},
+		},
+		{
+			name: "crear proyecto pasa los campos y canoniza el segmento", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"  Viaje  ","segment_id":"` + strings.ToUpper(seg) + `","status":"future","description":"Reservar","target_date":"2027-03-15"}`, wantStatus: 201,
+			check: func(t *testing.T, f *fakeKanban) {
+				want := inbound.CreateProjectCommand{Title: "  Viaje  ", SegmentID: seg, Status: "future", Description: "Reservar", TargetDate: "2027-03-15"}
+				if f.gotProject != want || f.gotUser != "user-1" {
+					t.Fatalf("comando = %+v, user = %q; want %+v y user-1", f.gotProject, f.gotUser, want)
+				}
+			},
+		},
+		{
+			name: "crear proyecto sin opcionales los pasa vacíos", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Viaje","segment_id":"` + seg + `"}`, wantStatus: 201,
+			check: func(t *testing.T, f *fakeKanban) {
+				if want := (inbound.CreateProjectCommand{Title: "Viaje", SegmentID: seg}); f.gotProject != want {
+					t.Fatalf("comando = %+v, want %+v", f.gotProject, want)
 				}
 			},
 		},

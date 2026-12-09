@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
 func TestBoardGroupsOpenActionsByContext(t *testing.T) {
@@ -364,17 +366,35 @@ func TestSegmentsErrors(t *testing.T) {
 	}
 }
 
-// Los proyectos son del usuario: el de otro no aparece (RN-19).
+// Los proyectos son del usuario: el de otro no aparece (RN-19). Sin estado, vienen todos con su conteo de acciones.
 func TestProjectsListsOnlyOwnProjects(t *testing.T) {
 	t.Parallel()
 	f := fixture()
 	svc, _ := newService(f)
-	projs, err := svc.Projects(context.Background(), userA)
+	projs, err := svc.Projects(context.Background(), userA, nil)
 	if err != nil {
 		t.Fatalf("Projects: %v", err)
 	}
-	if len(projs) != 1 || projs[0].ID != "proj-1" || projs[0].SegmentID != "seg-trabajo" || projs[0].Title != "Renovar licencia" {
-		t.Fatalf("proyectos = %+v, want solo proj-1", projs)
+	if len(projs) != 2 || projs[0].ID != "proj-1" || projs[1].ID != "proj-futuro" {
+		t.Fatalf("proyectos = %+v, want proj-1 y proj-futuro", projs)
+	}
+	if p := projs[0]; p.SegmentID != "seg-trabajo" || p.Title != "Renovar licencia" || p.Status != inbox.ProjectActive || p.ActionsTotal != 3 || p.ActionsDone != 1 {
+		t.Fatalf("proj-1 = %+v, want segmento, título, estado y conteo del repo", p)
+	}
+}
+
+// El estado pedido llega al repo y filtra.
+func TestProjectsFiltersByStatus(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	future := inbox.ProjectFuture
+	projs, err := svc.Projects(context.Background(), userA, &future)
+	if err != nil {
+		t.Fatalf("Projects: %v", err)
+	}
+	if len(projs) != 1 || projs[0].ID != "proj-futuro" {
+		t.Fatalf("proyectos = %+v, want solo proj-futuro", projs)
 	}
 }
 
@@ -383,7 +403,136 @@ func TestProjectsError(t *testing.T) {
 	f := fixture()
 	f.fail["ListProjects"] = errBoom
 	svc, _ := newService(f)
-	if _, err := svc.Projects(context.Background(), userA); !errors.Is(err, errBoom) {
+	if _, err := svc.Projects(context.Background(), userA, nil); !errors.Is(err, errBoom) {
 		t.Fatalf("err = %v, want errBoom", err)
+	}
+}
+
+// withSegments da a A los segmentos sembrados, para que CreateProject encuentre el suyo.
+func withSegments(f *fakeRepo) *fakeRepo {
+	f.segsByUser[userA] = []inbox.Segment{{ID: "seg-trabajo", Name: "Trabajo", SortOrder: 1}}
+	return f
+}
+
+// El proyecto se guarda con el usuario del token, el título recortado, active por defecto, descripción vacía como nil y sin fecha. No siembra: el segmento ya existe.
+func TestCreateProjectStoresProjectWithDefaults(t *testing.T) {
+	t.Parallel()
+	f := withSegments(fixture())
+	svc, _ := newService(f)
+	got, err := svc.CreateProject(context.Background(), userA, inbound.CreateProjectCommand{Title: "  Armar el huerto  ", SegmentID: "seg-trabajo", Description: "  "})
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	want := inbox.Project{ID: "new-1", UserID: userA, SegmentID: "seg-trabajo", Title: "Armar el huerto", Status: inbox.ProjectActive}
+	if got != want {
+		t.Fatalf("proyecto = %+v, want %+v", got, want)
+	}
+	if last := f.projects[len(f.projects)-1]; last != want {
+		t.Fatalf("guardado = %+v, want %+v", last, want)
+	}
+	if f.seeded != 0 {
+		t.Fatalf("seeded = %d, want 0", f.seeded)
+	}
+}
+
+func TestCreateProjectStoresOptionalFields(t *testing.T) {
+	t.Parallel()
+	f := withSegments(fixture())
+	svc, _ := newService(f)
+	got, err := svc.CreateProject(context.Background(), userA, inbound.CreateProjectCommand{
+		Title: "Viaje a Mendoza", SegmentID: "seg-trabajo", Status: "future", Description: "  Reservar en marzo ", TargetDate: "2027-03-15",
+	})
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	if got.Status != inbox.ProjectFuture || got.Description == nil || *got.Description != "Reservar en marzo" {
+		t.Fatalf("proyecto = %+v, want future y descripción recortada", got)
+	}
+	if want := time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC); got.TargetDate == nil || !got.TargetDate.Equal(want) {
+		t.Fatalf("fecha = %v, want %v", got.TargetDate, want)
+	}
+}
+
+// Un pedido inválido responde antes de buscar el segmento ni guardar.
+func TestCreateProjectValidatesBeforeTouchingRepo(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		cmd     inbound.CreateProjectCommand
+		wantErr error
+	}{
+		{name: "título vacío", cmd: inbound.CreateProjectCommand{Title: "  ", SegmentID: "seg-trabajo"}, wantErr: kanban.ErrInvalidProjectTitle},
+		{name: "título de 121 caracteres", cmd: inbound.CreateProjectCommand{Title: strings.Repeat("a", 121), SegmentID: "seg-trabajo"}, wantErr: kanban.ErrInvalidProjectTitle},
+		{name: "estado completed", cmd: inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", Status: "completed"}, wantErr: kanban.ErrInvalidProjectStatus},
+		{name: "estado archived", cmd: inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", Status: "archived"}, wantErr: kanban.ErrInvalidProjectStatus},
+		{name: "descripción con NUL", cmd: inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", Description: "a\x00"}, wantErr: kanban.ErrInvalidProjectDescription},
+		{name: "fecha inválida", cmd: inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", TargetDate: "15/03/2027"}, wantErr: kanban.ErrInvalidTargetDate},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := withSegments(fixture())
+			f.fail["FindSegment"] = errBoom // si se llamara, el error sería otro
+			svc, _ := newService(f)
+			before := len(f.projects)
+			if _, err := svc.CreateProject(context.Background(), userA, tt.cmd); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.projects) != before {
+				t.Fatalf("pedido inválido guardó un proyecto: %+v", f.projects)
+			}
+		})
+	}
+}
+
+// Un segmento inexistente o de otro usuario responde segment-not-found (RN-19) y no guarda nada.
+func TestCreateProjectRejectsForeignSegment(t *testing.T) {
+	t.Parallel()
+	for _, segID := range []string{"seg-ajeno", "nope"} {
+		f := withSegments(fixture())
+		svc, _ := newService(f)
+		before := len(f.projects)
+		_, err := svc.CreateProject(context.Background(), userA, inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: segID})
+		if !errors.Is(err, inbox.ErrSegmentNotFound) {
+			t.Fatalf("segmento %q: err = %v, want ErrSegmentNotFound", segID, err)
+		}
+		if len(f.projects) != before {
+			t.Fatalf("segmento %q: guardó un proyecto: %+v", segID, f.projects)
+		}
+	}
+}
+
+// Si el segmento se borra entre buscarlo y guardar, la FK responde kanban.ErrNotFound: el cliente recibe segment-not-found.
+func TestCreateProjectSegmentDeletedBeforeInsert(t *testing.T) {
+	t.Parallel()
+	f := withSegments(fixture())
+	f.fail["InsertProject"] = kanban.ErrNotFound
+	svc, _ := newService(f)
+	_, err := svc.CreateProject(context.Background(), userA, inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo"})
+	if !errors.Is(err, inbox.ErrSegmentNotFound) {
+		t.Fatalf("err = %v, want ErrSegmentNotFound", err)
+	}
+}
+
+func TestCreateProjectErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		setup func(f *fakeRepo, ids *fakeIDs)
+	}{
+		{name: "buscar segmento falla", setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["FindSegment"] = errBoom }},
+		{name: "generar id falla", setup: func(_ *fakeRepo, ids *fakeIDs) { ids.err = errBoom }},
+		{name: "guardar falla", setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["InsertProject"] = errBoom }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := withSegments(fixture())
+			svc, ids := newService(f)
+			tt.setup(f, ids)
+			if _, err := svc.CreateProject(context.Background(), userA, inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo"}); !errors.Is(err, errBoom) {
+				t.Fatalf("err = %v, want errBoom", err)
+			}
+		})
 	}
 }

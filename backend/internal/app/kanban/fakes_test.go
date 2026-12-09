@@ -65,7 +65,7 @@ func newFakeRepo() *fakeRepo {
 	}
 }
 
-// fixture arma un usuario con dos contextos, tres acciones (una hecha) y un proyecto, y un usuario ajeno con su propio contexto, acción, segmento y proyecto. El usuario A no tiene segmentos: los siembra EnsureDefaults.
+// fixture arma un usuario con dos contextos, tres acciones (una hecha) y dos proyectos (activo y futuro), y un usuario ajeno con su propio contexto, acción, segmento y proyecto. El usuario A no tiene segmentos: los siembra EnsureDefaults.
 func fixture() *fakeRepo {
 	f := newFakeRepo()
 	f.addContext(userA, inbox.Context{ID: "ctx-rock", Code: "rock", Name: "Roca", IsSystem: true})
@@ -76,8 +76,9 @@ func fixture() *fakeRepo {
 	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-ajena", UserID: userB, Title: "Del otro", ContextID: "ctx-ajeno"}, code: "computer"})
 	f.segsByUser[userB] = []inbox.Segment{{ID: "seg-ajeno", Name: "Ajeno", SortOrder: 1}}
 	f.projects = []inbox.Project{
-		{ID: "proj-1", UserID: userA, SegmentID: "seg-trabajo", Title: "Renovar licencia"},
-		{ID: "proj-ajeno", UserID: userB, SegmentID: "seg-ajeno", Title: "Del otro"},
+		{ID: "proj-1", UserID: userA, SegmentID: "seg-trabajo", Title: "Renovar licencia", Status: inbox.ProjectActive, ActionsTotal: 3, ActionsDone: 1},
+		{ID: "proj-futuro", UserID: userA, SegmentID: "seg-personal", Title: "Viaje", Status: inbox.ProjectFuture},
+		{ID: "proj-ajeno", UserID: userB, SegmentID: "seg-ajeno", Title: "Del otro", Status: inbox.ProjectActive},
 	}
 	return f
 }
@@ -116,17 +117,38 @@ func (f *fakeRepo) ListSegments(_ context.Context, userID string) ([]inbox.Segme
 	return f.segsByUser[userID], nil
 }
 
-func (f *fakeRepo) ListProjects(_ context.Context, userID string) ([]inbox.Project, error) {
+// ListProjects devuelve los proyectos del usuario con el estado pedido (nil: todos). El conteo de acciones ya viene en cada proyecto: calcularlo es cosa de la base.
+func (f *fakeRepo) ListProjects(_ context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error) {
 	if err := f.err("ListProjects"); err != nil {
 		return nil, err
 	}
 	var out []inbox.Project
 	for _, p := range f.projects {
-		if p.UserID == userID {
+		if p.UserID == userID && (status == nil || p.Status == *status) {
 			out = append(out, p)
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeRepo) FindSegment(_ context.Context, userID, id string) (inbox.Segment, error) {
+	if err := f.err("FindSegment"); err != nil {
+		return inbox.Segment{}, err
+	}
+	for _, s := range f.segsByUser[userID] {
+		if s.ID == id {
+			return s, nil
+		}
+	}
+	return inbox.Segment{}, inbox.ErrNotFound
+}
+
+func (f *fakeRepo) InsertProject(_ context.Context, p inbox.Project) error {
+	if err := f.err("InsertProject"); err != nil {
+		return err
+	}
+	f.projects = append(f.projects, p)
+	return nil
 }
 
 func (f *fakeRepo) FindContext(_ context.Context, userID, id string) (inbox.Context, error) {

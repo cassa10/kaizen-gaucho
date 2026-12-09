@@ -1,0 +1,649 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../api/client";
+import { strings } from "../../shared/lib/i18n";
+import { ProjectsPage } from "./ProjectsPage";
+import type { Project } from "./queries";
+
+// Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
+vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
+// El anuncio va a un nodo en body con retardo: se verifica el texto, no el nodo.
+vi.mock("@atlaskit/pragmatic-drag-and-drop-live-region", () => ({
+  announce: vi.fn(),
+  cleanup: vi.fn(),
+}));
+
+const get = vi.mocked(api.GET);
+const post = vi.mocked(api.POST);
+
+const LABORAL = { id: "50000000-0000-4000-8000-000000000001", name: "Laboral" };
+const PERSONAL = { id: "50000000-0000-4000-8000-000000000002", name: "Personal" };
+
+function project(n: number, overrides: Partial<Project> = {}): Project {
+  return {
+    id: `b0000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+    segment_id: LABORAL.id,
+    title: `Proyecto ${String(n)}`,
+    status: "active",
+    description: null,
+    target_date: null,
+    actions_total: 0,
+    actions_done: 0,
+    ...overrides,
+  };
+}
+
+function many(count: number, status: Project["status"] = "active"): Project[] {
+  return Array.from({ length: count }, (_, i) => project(i + 1, { status }));
+}
+
+function ok(data: unknown) {
+  // El mock no tipa el cuerpo de cada ruta: el tipo real lo fija el cliente generado.
+  return { data: data as never, response: new Response() };
+}
+
+function fail(status: number, code: string, errors?: { field: string; message: string }[]) {
+  return {
+    error: {
+      type: `https://kaicho.jocasforge.com.ar/problems/${code}`,
+      title: "Error",
+      status,
+      code,
+      errors,
+    },
+    response: new Response(null, { status }),
+  };
+}
+
+function segmentsOk() {
+  return Promise.resolve(ok({ segments: [LABORAL, PERSONAL] }));
+}
+
+/** GET /projects responde la lista del estado pedido; sin lista para ese estado, vacía. */
+function mockGets(
+  byStatus: Record<string, Project[]>,
+  segments: () => Promise<unknown> = segmentsOk,
+) {
+  get.mockImplementation(((path: string, init?: { params?: { query?: { status?: string } } }) => {
+    if (path === "/segments") return segments();
+    if (path === "/projects") {
+      return Promise.resolve(ok({ projects: byStatus[init?.params?.query?.status ?? ""] ?? [] }));
+    }
+    throw new Error(`GET sin mock: ${path}`);
+  }) as never);
+}
+
+function renderProjects() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <ProjectsPage />
+    </QueryClientProvider>,
+  );
+}
+
+function projectCalls() {
+  return get.mock.calls.filter(([path]) => path === "/projects");
+}
+
+async function openDialog() {
+  fireEvent.click(screen.getByRole("button", { name: strings.projects.newProject }));
+  const dialog = screen.getByRole("dialog");
+  // Los segmentos ya pueden estar en caché; si no, el select no tiene opciones todavía.
+  await within(dialog).findByRole("option", { name: LABORAL.name });
+  return dialog;
+}
+
+function createButton() {
+  return screen.getByRole("button", { name: strings.projects.create });
+}
+
+function cancelButton() {
+  return screen.getByRole("button", { name: strings.projects.cancel });
+}
+
+function chooseSegment(segment: { id: string }) {
+  fireEvent.change(screen.getByRole("combobox", { name: strings.projects.segmentLabel }), {
+    target: { value: segment.id },
+  });
+}
+
+function typeTitle(value: string) {
+  fireEvent.change(screen.getByRole("textbox", { name: strings.projects.titleLabel }), {
+    target: { value },
+  });
+}
+
+/** Un POST que se resuelve cuando el test lo decide: sirve para ver el estado "enviando". */
+function deferredPost() {
+  let resolve!: (value: unknown) => void;
+  post.mockReturnValueOnce(
+    new Promise((r) => {
+      resolve = r;
+    }),
+  );
+  return () => {
+    resolve({ data: project(9), response: new Response(null, { status: 201 }) });
+  };
+}
+
+describe("ProjectsPage: listado", () => {
+  beforeEach(() => {
+    get.mockReset();
+    post.mockReset();
+    vi.mocked(announce).mockReset();
+  });
+
+  it("lista los activos con su segmento y su progreso redondeado", async () => {
+    mockGets({
+      active: [
+        project(1, { title: "Armar el huerto", actions_total: 4, actions_done: 1 }),
+        project(2, {
+          title: "Mudanza",
+          segment_id: PERSONAL.id,
+          actions_total: 3,
+          actions_done: 2,
+        }),
+      ],
+    });
+    renderProjects();
+
+    const huerto = (await screen.findByText("Armar el huerto")).closest("li");
+    const mudanza = screen.getByText("Mudanza").closest("li");
+    expect(huerto).not.toBeNull();
+    expect(mudanza).not.toBeNull();
+    await waitFor(() => {
+      expect(within(huerto as HTMLElement).getByText(LABORAL.name)).toBeTruthy();
+    });
+    expect(within(huerto as HTMLElement).getByText("25 % · 4 acciones")).toBeTruthy();
+    expect(within(mudanza as HTMLElement).getByText(PERSONAL.name)).toBeTruthy();
+    expect(within(mudanza as HTMLElement).getByText("67 % · 3 acciones")).toBeTruthy();
+    expect(get).toHaveBeenCalledWith("/projects", { params: { query: { status: "active" } } });
+  });
+
+  it("un proyecto sin acciones muestra 0 %", async () => {
+    mockGets({ active: [project(1, { actions_total: 0, actions_done: 0 })] });
+    renderProjects();
+
+    expect(await screen.findByText("0 % · 0 acciones")).toBeTruthy();
+  });
+
+  it("con una sola acción dice acción, no acciones", async () => {
+    mockGets({ active: [project(1, { actions_total: 1, actions_done: 1 })] });
+    renderProjects();
+
+    expect(await screen.findByText("100 % · 1 acción")).toBeTruthy();
+  });
+
+  it("sin proyectos muestra el estado vacío de la pestaña", async () => {
+    mockGets({});
+    renderProjects();
+
+    expect(await screen.findByText(strings.projects.empty.active)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.tabs.future }));
+    expect(await screen.findByText(strings.projects.empty.future)).toBeTruthy();
+  });
+
+  it("mientras llega la lista muestra que está cargando", async () => {
+    get.mockImplementation(() => new Promise<never>(() => undefined));
+    renderProjects();
+
+    expect(await screen.findByRole("status")).toHaveProperty(
+      "textContent",
+      strings.projects.loading,
+    );
+  });
+
+  it("si falla la lista muestra el aviso", async () => {
+    get.mockResolvedValue(fail(500, "internal-error"));
+    renderProjects();
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.projects.loadError,
+    );
+  });
+
+  it("si falla la lista, Reintentar la vuelve a pedir", async () => {
+    let failing = true;
+    get.mockImplementation((path: string) => {
+      if (path === "/segments") return segmentsOk();
+      return Promise.resolve(
+        failing
+          ? fail(500, "internal-error")
+          : ok({ projects: [project(1, { title: "Mudanza" })] }),
+      );
+    });
+    renderProjects();
+    await screen.findByText(strings.projects.loadError);
+    failing = false;
+
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.retry }));
+
+    expect(await screen.findByText("Mudanza")).toBeTruthy();
+    expect(screen.queryByText(strings.projects.loadError)).toBeNull();
+    expect(screen.queryByRole("button", { name: strings.projects.retry })).toBeNull();
+  });
+
+  it("con 5 proyectos activos no avisa el foco", async () => {
+    mockGets({ active: many(5) });
+    renderProjects();
+
+    await waitFor(() => {
+      expect(screen.getAllByRole("listitem")).toHaveLength(5);
+    });
+    expect(screen.queryByText(strings.projects.focusNote(5))).toBeNull();
+  });
+
+  it("con 6 proyectos activos avisa el foco, lo anuncia como estado y lista los 6", async () => {
+    mockGets({ active: many(6) });
+    renderProjects();
+
+    const note = await screen.findByText(strings.projects.focusNote(6));
+    expect(note.getAttribute("role")).toBe("status");
+    expect(screen.getAllByRole("listitem")).toHaveLength(6);
+  });
+
+  it("el progreso no muestra 100 % mientras queden acciones", async () => {
+    mockGets({ active: [project(1, { actions_total: 200, actions_done: 199 })] });
+    renderProjects();
+
+    expect(await screen.findByText("99 % · 200 acciones")).toBeTruthy();
+  });
+
+  it("la Bolsa no dispara el aviso aunque tenga más de 5", async () => {
+    mockGets({ active: many(2), future: many(8, "future") });
+    renderProjects();
+    await screen.findByText("Proyecto 1");
+
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.tabs.future }));
+
+    await waitFor(() => {
+      expect(screen.getAllByRole("listitem")).toHaveLength(8);
+    });
+    expect(screen.queryByText(strings.projects.focusNote(8))).toBeNull();
+  });
+
+  it("cambiar de pestaña pide los proyectos de ese estado", async () => {
+    mockGets({
+      active: [project(1, { title: "Armar el huerto" })],
+      future: [project(2, { title: "Aprender carpintería", status: "future" })],
+    });
+    renderProjects();
+    await screen.findByText("Armar el huerto");
+    const active = screen.getByRole("button", { name: strings.projects.tabs.active });
+    const future = screen.getByRole("button", { name: strings.projects.tabs.future });
+    expect(active.getAttribute("aria-pressed")).toBe("true");
+    expect(future.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(future);
+
+    expect(await screen.findByText("Aprender carpintería")).toBeTruthy();
+    expect(screen.queryByText("Armar el huerto")).toBeNull();
+    expect(future.getAttribute("aria-pressed")).toBe("true");
+    expect(get).toHaveBeenCalledWith("/projects", { params: { query: { status: "future" } } });
+    expect(projectCalls()).toHaveLength(2);
+
+    fireEvent.click(active);
+    expect(await screen.findByText("Armar el huerto")).toBeTruthy();
+  });
+});
+
+describe("ProjectsPage: nuevo proyecto", () => {
+  beforeEach(() => {
+    get.mockReset();
+    post.mockReset();
+    vi.mocked(announce).mockReset();
+  });
+
+  it("abre el diálogo con Activo elegido y sin segmento, y Crear deshabilitado", async () => {
+    mockGets({});
+    renderProjects();
+
+    const dialog = await openDialog();
+
+    const segment = within(dialog).getByRole("combobox", { name: strings.projects.segmentLabel });
+    expect(segment).toHaveProperty("value", "");
+    expect(
+      within(dialog).getByRole("option", { name: strings.projects.segmentPlaceholder }),
+    ).toHaveProperty("disabled", true);
+    expect(
+      within(dialog).getByRole("radio", { name: strings.projects.status.active }),
+    ).toHaveProperty("checked", true);
+    expect(createButton()).toHaveProperty("disabled", true);
+  });
+
+  it("Crear sigue deshabilitado hasta elegir un segmento", async () => {
+    mockGets({});
+    renderProjects();
+    await openDialog();
+
+    typeTitle("Armar el huerto");
+    expect(createButton()).toHaveProperty("disabled", true);
+
+    chooseSegment(PERSONAL);
+    expect(createButton()).toHaveProperty("disabled", false);
+  });
+
+  it("mientras llegan los segmentos lo avisa y Crear sigue deshabilitado", () => {
+    mockGets({}, () => new Promise<never>(() => undefined));
+    renderProjects();
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.newProject }));
+    const dialog = screen.getByRole("dialog");
+
+    const hint = within(dialog).getByText(strings.projects.segmentsLoading);
+    expect(hint.getAttribute("role")).toBe("status");
+    typeTitle("Armar el huerto");
+    expect(createButton()).toHaveProperty("disabled", true);
+  });
+
+  it("si fallan los segmentos muestra el aviso y Crear sigue deshabilitado", async () => {
+    mockGets({}, () =>
+      Promise.resolve({ error: undefined, response: new Response(null, { status: 500 }) }),
+    );
+    renderProjects();
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.newProject }));
+    const dialog = screen.getByRole("dialog");
+
+    const alert = await within(dialog).findByText(strings.inbox.errors.segments);
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(within(dialog).queryByText(strings.projects.segmentsLoading)).toBeNull();
+    typeTitle("Armar el huerto");
+    expect(createButton()).toHaveProperty("disabled", true);
+  });
+
+  it("un título de 121 caracteres avisa y deshabilita Crear; uno de 120 runas, no", async () => {
+    mockGets({});
+    renderProjects();
+    await openDialog();
+    chooseSegment(LABORAL);
+
+    typeTitle("a".repeat(121));
+    expect(screen.getByText(strings.projects.titleTooLong)).toBeTruthy();
+    expect(createButton()).toHaveProperty("disabled", true);
+
+    typeTitle("a".repeat(120));
+    expect(screen.queryByText(strings.projects.titleTooLong)).toBeNull();
+    expect(createButton()).toHaveProperty("disabled", false);
+
+    // 120 emojis son 240 unidades UTF-16 pero 120 runas: el servidor los acepta.
+    typeTitle("😀".repeat(120));
+    expect(screen.queryByText(strings.projects.titleTooLong)).toBeNull();
+    expect(createButton()).toHaveProperty("disabled", false);
+  });
+
+  it("crea con el título recortado y manda solo lo que se llenó", async () => {
+    mockGets({});
+    post.mockResolvedValueOnce({
+      data: project(9, { title: "Armar el huerto" }),
+      response: new Response(null, { status: 201 }),
+    });
+    renderProjects();
+    await screen.findByText(strings.projects.empty.active);
+    await openDialog();
+
+    typeTitle("  Armar el huerto  ");
+    chooseSegment(LABORAL);
+    fireEvent.click(createButton());
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+    // toHaveBeenCalledWith trata undefined como ausente, pero "" no: descripción y fecha vacías no viajan.
+    expect(post).toHaveBeenCalledWith("/projects", {
+      body: { title: "Armar el huerto", segment_id: LABORAL.id, status: "active" },
+    });
+    expect(announce).toHaveBeenCalledWith(strings.projects.created("Armar el huerto"));
+    // La lista se vuelve a pedir tras crear.
+    await waitFor(() => {
+      expect(projectCalls()).toHaveLength(2);
+    });
+  });
+
+  it("crea un proyecto de la Bolsa desde Activos: lo anuncia y pasa a esa pestaña", async () => {
+    const carpinteria = project(9, { title: "Aprender carpintería", status: "future" });
+    mockGets({ future: [carpinteria] });
+    post.mockResolvedValueOnce({
+      data: carpinteria,
+      response: new Response(null, { status: 201 }),
+    });
+    renderProjects();
+    await screen.findByText(strings.projects.empty.active);
+    const dialog = await openDialog();
+
+    typeTitle("Aprender carpintería");
+    fireEvent.change(
+      within(dialog).getByRole("textbox", { name: strings.projects.descriptionLabel }),
+      { target: { value: "  Muebles simples  " } },
+    );
+    chooseSegment(PERSONAL);
+    fireEvent.change(within(dialog).getByLabelText(strings.projects.targetDateLabel), {
+      target: { value: "2027-03-15" },
+    });
+    fireEvent.click(within(dialog).getByRole("radio", { name: strings.projects.status.future }));
+    fireEvent.click(createButton());
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(post).toHaveBeenCalledWith("/projects", {
+      body: {
+        title: "Aprender carpintería",
+        segment_id: PERSONAL.id,
+        status: "future",
+        description: "Muebles simples",
+        target_date: "2027-03-15",
+      },
+    });
+    expect(announce).toHaveBeenCalledWith(strings.projects.created("Aprender carpintería"));
+    expect(
+      screen
+        .getByRole("button", { name: strings.projects.tabs.future })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(get).toHaveBeenCalledWith("/projects", { params: { query: { status: "future" } } });
+    expect(await screen.findByText("Aprender carpintería")).toBeTruthy();
+  });
+
+  it("un título en blanco no se puede enviar", async () => {
+    mockGets({});
+    renderProjects();
+    await openDialog();
+    chooseSegment(LABORAL);
+
+    typeTitle("   ");
+
+    expect(createButton()).toHaveProperty("disabled", true);
+    fireEvent.submit(screen.getByRole("dialog").querySelector("form") as HTMLFormElement);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("mientras se crea, Cancelar queda deshabilitado y Esc no cierra el diálogo", async () => {
+    mockGets({});
+    const finish = deferredPost();
+    renderProjects();
+    await openDialog();
+    typeTitle("Armar el huerto");
+    chooseSegment(LABORAL);
+
+    fireEvent.click(createButton());
+
+    await waitFor(() => {
+      expect(cancelButton()).toHaveProperty("disabled", true);
+    });
+    const esc = new Event("cancel", { cancelable: true });
+    fireEvent(screen.getByRole("dialog"), esc);
+    expect(esc.defaultPrevented).toBe(true);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+
+    finish();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+
+  it("un segundo envío con el alta en vuelo no manda otro POST", async () => {
+    mockGets({});
+    const finish = deferredPost();
+    renderProjects();
+    const form = (await openDialog()).querySelector("form") as HTMLFormElement;
+    typeTitle("Armar el huerto");
+    chooseSegment(LABORAL);
+
+    fireEvent.submit(form);
+    await waitFor(() => {
+      expect(createButton()).toHaveProperty("disabled", true);
+    });
+    fireEvent.submit(form);
+
+    expect(post).toHaveBeenCalledTimes(1);
+    finish();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+
+  it("si el servidor responde 422, muestra su motivo y deja el diálogo abierto", async () => {
+    mockGets({});
+    post.mockResolvedValueOnce(
+      fail(422, "validation-error", [
+        { field: "title", message: "El título tiene que tener entre 1 y 120 caracteres." },
+      ]),
+    );
+    renderProjects();
+    await openDialog();
+
+    typeTitle("Armar el huerto");
+    chooseSegment(LABORAL);
+    fireEvent.click(createButton());
+
+    await waitFor(() => {
+      expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toBe(
+        strings.projects.errors.unprocessable(
+          "El título tiene que tener entre 1 y 120 caracteres.",
+        ),
+      );
+    });
+    expect(screen.getByRole("textbox", { name: strings.projects.titleLabel })).toHaveProperty(
+      "value",
+      "Armar el huerto",
+    );
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it("si el servidor responde 422 sin motivo, muestra el aviso de datos inválidos", async () => {
+    mockGets({});
+    post.mockResolvedValueOnce(fail(422, "validation-error"));
+    renderProjects();
+    await openDialog();
+
+    typeTitle("Armar el huerto");
+    chooseSegment(LABORAL);
+    fireEvent.click(createButton());
+
+    await waitFor(() => {
+      expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toBe(
+        strings.projects.errors.invalid,
+      );
+    });
+  });
+
+  it("si el segmento ya no existe (404), avisa, vuelve a pedir los segmentos y borra la elección", async () => {
+    mockGets({});
+    post.mockResolvedValueOnce(fail(404, "segment-not-found"));
+    renderProjects();
+    await openDialog();
+    const segmentCalls = () => get.mock.calls.filter(([path]) => path === "/segments").length;
+    const before = segmentCalls();
+
+    typeTitle("Armar el huerto");
+    chooseSegment(LABORAL);
+    fireEvent.click(createButton());
+
+    await waitFor(() => {
+      expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toBe(
+        strings.projects.errors.segmentGone,
+      );
+    });
+    await waitFor(() => {
+      expect(segmentCalls()).toBeGreaterThan(before);
+    });
+    // No se pasa a otro segmento en silencio: Crear exige elegir de nuevo.
+    expect(screen.getByRole("combobox", { name: strings.projects.segmentLabel })).toHaveProperty(
+      "value",
+      "",
+    );
+    expect(createButton()).toHaveProperty("disabled", true);
+  });
+
+  it("tocar un campo después de un error borra el aviso", async () => {
+    mockGets({});
+    post.mockResolvedValueOnce(fail(404, "segment-not-found"));
+    renderProjects();
+    await openDialog();
+    typeTitle("Armar el huerto");
+    chooseSegment(LABORAL);
+    fireEvent.click(createButton());
+    await waitFor(() => {
+      expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toBe(
+        strings.projects.errors.segmentGone,
+      );
+    });
+
+    chooseSegment(PERSONAL);
+
+    expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toBe("");
+  });
+
+  it("si falla por otra razón, muestra el aviso genérico", async () => {
+    mockGets({});
+    post.mockResolvedValueOnce({
+      error: undefined,
+      response: new Response(null, { status: 500 }),
+    });
+    renderProjects();
+    await openDialog();
+
+    typeTitle("Armar el huerto");
+    chooseSegment(LABORAL);
+    fireEvent.click(createButton());
+
+    await waitFor(() => {
+      expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toBe(
+        strings.projects.errors.save,
+      );
+    });
+  });
+
+  it("Cancelar cierra el diálogo sin enviar y devuelve el foco al botón", async () => {
+    mockGets({});
+    renderProjects();
+    await openDialog();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.cancel }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(post).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: strings.projects.newProject }),
+    );
+  });
+
+  it("Esc cierra el diálogo", async () => {
+    mockGets({});
+    renderProjects();
+    await openDialog();
+
+    fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+});

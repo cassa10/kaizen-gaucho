@@ -401,27 +401,190 @@ func TestKanbanListProjects(t *testing.T) {
 	gamma := insert(u.ID, segs[0].ID, "gamma")
 	foreign := insert(other.ID, otherSegs[0].ID, "Del otro")
 
-	got, err := repo.ListProjects(ctx, u.ID)
+	got, err := repo.ListProjects(ctx, u.ID, nil)
 	if err != nil {
 		t.Fatalf("ListProjects: %v", err)
 	}
+	// Sin estado ni descripción ni fecha en el INSERT: active por defecto, sin descripción, sin fecha y sin acciones.
 	want := []inbox.Project{
-		{ID: alpha, SegmentID: segs[0].ID, Title: "Alfa"},
-		{ID: beta, SegmentID: segs[1].ID, Title: "beta"},
-		{ID: gamma, SegmentID: segs[0].ID, Title: "gamma"},
+		{ID: alpha, SegmentID: segs[0].ID, Title: "Alfa", Status: inbox.ProjectActive},
+		{ID: beta, SegmentID: segs[1].ID, Title: "beta", Status: inbox.ProjectActive},
+		{ID: gamma, SegmentID: segs[0].ID, Title: "gamma", Status: inbox.ProjectActive},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("proyectos = %+v, want %+v", got, want)
 	}
 
-	otherProjs, err := repo.ListProjects(ctx, other.ID)
+	otherProjs, err := repo.ListProjects(ctx, other.ID, nil)
 	if err != nil || len(otherProjs) != 1 || otherProjs[0].ID != foreign {
 		t.Fatalf("proyectos del otro = %+v, %v; want solo %s", otherProjs, err, foreign)
 	}
 
-	none, err := repo.ListProjects(ctx, e.newUser(identidad.RoleMember).ID)
+	none, err := repo.ListProjects(ctx, e.newUser(identidad.RoleMember).ID, nil)
 	if err != nil || len(none) != 0 {
 		t.Fatalf("proyectos de un usuario sin proyectos = %+v, %v; want vacío", none, err)
+	}
+}
+
+// ListProjects filtra por estado, solo entre los proyectos del usuario. Un estado sin proyectos da una lista vacía.
+func TestKanbanListProjectsByStatus(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	_, otherSegs := seededKanban(t, e, other.ID)
+	insert := func(userID, segmentID, title, status string) string {
+		t.Helper()
+		id := e.newID()
+		if _, err := e.pool.Exec(ctx, `INSERT INTO projects (id, user_id, segment_id, title, status) VALUES ($1, $2, $3, $4, $5)`, id, userID, segmentID, title, status); err != nil {
+			t.Fatalf("insertar proyecto: %v", err)
+		}
+		return id
+	}
+	active := insert(u.ID, segs[0].ID, "a activo", "active")
+	future := insert(u.ID, segs[0].ID, "b futuro", "future")
+	completed := insert(u.ID, segs[1].ID, "c completado", "completed")
+	archived := insert(u.ID, segs[1].ID, "d archivado", "archived")
+	insert(other.ID, otherSegs[0].ID, "ajeno activo", "active")
+
+	cases := []struct {
+		status inbox.ProjectStatus
+		want   []string
+	}{
+		{inbox.ProjectActive, []string{active}},
+		{inbox.ProjectFuture, []string{future}},
+		{inbox.ProjectCompleted, []string{completed}},
+		{inbox.ProjectArchived, []string{archived}},
+	}
+	for _, tt := range cases {
+		t.Run(string(tt.status), func(t *testing.T) {
+			got, err := repo.ListProjects(ctx, u.ID, &tt.status)
+			if err != nil {
+				t.Fatalf("ListProjects: %v", err)
+			}
+			ids := make([]string, 0, len(got))
+			for _, p := range got {
+				if p.Status != tt.status {
+					t.Fatalf("estado = %q, want %q", p.Status, tt.status)
+				}
+				ids = append(ids, p.ID)
+			}
+			if !slices.Equal(ids, tt.want) {
+				t.Fatalf("ids = %v, want %v", ids, tt.want)
+			}
+		})
+	}
+	t.Run("sin filtro trae todos los estados", func(t *testing.T) {
+		got, err := repo.ListProjects(ctx, u.ID, nil)
+		if err != nil || len(got) != 4 {
+			t.Fatalf("proyectos = %+v, %v; want los 4 del usuario", got, err)
+		}
+	})
+	// El otro usuario solo tiene un proyecto activo: los archivados del usuario no se le cuelan.
+	t.Run("un estado sin proyectos propios da vacío", func(t *testing.T) {
+		archivedStatus := inbox.ProjectArchived
+		got, err := repo.ListProjects(ctx, other.ID, &archivedStatus)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("proyectos = %+v, %v; want vacío", got, err)
+		}
+	})
+}
+
+// El progreso cuenta las acciones del proyecto: actions_total, hechas o no; actions_done, las hechas (RN-32). Un proyecto sin acciones da 0 y 0, y las acciones de otro proyecto o sin proyecto no suman.
+func TestKanbanListProjectsProgress(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	work := segs[0].ID
+	insert := func(title string) string {
+		t.Helper()
+		id := e.newID()
+		if _, err := e.pool.Exec(ctx, `INSERT INTO projects (id, user_id, segment_id, title) VALUES ($1, $2, $3, $4)`, id, u.ID, work, title); err != nil {
+			t.Fatalf("insertar proyecto: %v", err)
+		}
+		return id
+	}
+	mixed, allDone, empty := insert("a mixto"), insert("b todo hecho"), insert("c vacío")
+	newAction(t, e, u.ID, "abierta 1", computer, work, mixed)
+	newAction(t, e, u.ID, "abierta 2", computer, work, mixed)
+	setDone(t, e, newAction(t, e, u.ID, "hecha", computer, work, mixed))
+	setDone(t, e, newAction(t, e, u.ID, "hecha 1", computer, work, allDone))
+	setDone(t, e, newAction(t, e, u.ID, "hecha 2", computer, work, allDone))
+	newAction(t, e, u.ID, "sin proyecto", computer, work, nil)
+
+	got, err := repo.ListProjects(ctx, u.ID, nil)
+	if err != nil {
+		t.Fatalf("ListProjects: %v", err)
+	}
+	type progress struct {
+		id          string
+		total, done int
+	}
+	var counts []progress
+	for _, p := range got {
+		counts = append(counts, progress{p.ID, p.ActionsTotal, p.ActionsDone})
+	}
+	want := []progress{{mixed, 3, 1}, {allDone, 2, 2}, {empty, 0, 0}}
+	if !slices.Equal(counts, want) {
+		t.Fatalf("conteos = %+v, want %+v", counts, want)
+	}
+}
+
+// InsertProject guarda estado, descripción y fecha objetivo, y el listado los devuelve. Un segmento ajeno o inexistente es kanban.ErrNotFound (RN-19) y no guarda nada.
+func TestKanbanInsertProject(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	_, otherSegs := seededKanban(t, e, other.ID)
+
+	t.Run("feliz con todos los campos", func(t *testing.T) {
+		desc, target := "Reservar en marzo", time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC)
+		p := inbox.Project{ID: e.newID(), UserID: u.ID, SegmentID: segs[1].ID, Title: "Viaje", Status: inbox.ProjectFuture, Description: &desc, TargetDate: &target}
+		if err := repo.InsertProject(ctx, p); err != nil {
+			t.Fatalf("InsertProject: %v", err)
+		}
+		got, err := repo.ListProjects(ctx, u.ID, nil)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("ListProjects = %+v, %v; want el proyecto", got, err)
+		}
+		g := got[0]
+		if g.ID != p.ID || g.SegmentID != segs[1].ID || g.Title != "Viaje" || g.Status != inbox.ProjectFuture {
+			t.Fatalf("proyecto = %+v, want %+v", g, p)
+		}
+		if g.Description == nil || *g.Description != desc || g.TargetDate == nil || !g.TargetDate.Equal(target) {
+			t.Fatalf("descripción = %v, fecha = %v; want %q y %v", g.Description, g.TargetDate, desc, target)
+		}
+	})
+	t.Run("sin descripción ni fecha queda en NULL", func(t *testing.T) {
+		id := e.newID()
+		if err := repo.InsertProject(ctx, inbox.Project{ID: id, UserID: u.ID, SegmentID: segs[0].ID, Title: "Mínimo", Status: inbox.ProjectActive}); err != nil {
+			t.Fatalf("InsertProject: %v", err)
+		}
+		var desc, target *string
+		if err := e.pool.QueryRow(ctx, `SELECT description, target_date::text FROM projects WHERE id = $1`, id).Scan(&desc, &target); err != nil {
+			t.Fatalf("leer proyecto: %v", err)
+		}
+		if desc != nil || target != nil {
+			t.Fatalf("descripción = %v, fecha = %v; want NULL y NULL", desc, target)
+		}
+	})
+	for _, tt := range []struct{ name, segmentID string }{{"segmento ajeno", otherSegs[0].ID}, {"segmento inexistente", e.newID()}} {
+		t.Run(tt.name, func(t *testing.T) {
+			id := e.newID()
+			err := repo.InsertProject(ctx, inbox.Project{ID: id, UserID: u.ID, SegmentID: tt.segmentID, Title: "No entra", Status: inbox.ProjectActive})
+			if !errors.Is(err, kanban.ErrNotFound) {
+				t.Fatalf("err = %v, want ErrNotFound", err)
+			}
+			var n int
+			if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM projects WHERE id = $1`, id).Scan(&n); err != nil || n != 0 {
+				t.Fatalf("filas = %d, %v; want 0", n, err)
+			}
+		})
 	}
 }
 

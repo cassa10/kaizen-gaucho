@@ -13,7 +13,7 @@ import { CONTEXTS_KEY, HttpError } from "../inbox/queries";
 const KANBAN_KEY = ["kanban"];
 const FILTERS_KEY = ["kanban-filters"];
 export const SEGMENTS_KEY = ["segments"];
-const PROJECTS_KEY = ["projects"];
+export const PROJECTS_KEY = ["projects"];
 type KanbanGroups = components["schemas"]["KanbanBoard"]["groups"];
 type KanbanFilters = components["schemas"]["KanbanFilters"];
 type Problem = components["schemas"]["Problem"];
@@ -23,8 +23,8 @@ const NOT_FOUND_CODE = "not-found";
 const ALREADY_DONE_CODE = "already-done";
 
 // openapi-fetch deja error en undefined si un 5xx llega sin cuerpo: por eso el tipo lo admite.
-function problemError(status: number, error: Problem | undefined): HttpError {
-  return new HttpError(status, error?.type, error?.code);
+export function problemError(status: number, error: Problem | undefined): HttpError {
+  return new HttpError(status, error?.type, error?.code, error?.errors?.[0]?.message);
 }
 
 /** Tablero con esos filtros. Sin filtros leídos todavía no se pide: no se sabe qué mostrar. */
