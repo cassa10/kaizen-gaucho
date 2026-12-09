@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { api } from "../api/client";
@@ -13,6 +13,7 @@ import { AppRoutes } from "./router";
 vi.mock("../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
 
 const get = vi.mocked(api.GET);
+const post = vi.mocked(api.POST);
 
 function renderShell() {
   get.mockImplementation((path) => {
@@ -47,6 +48,7 @@ function renderShell() {
 describe("AppShell", () => {
   beforeEach(() => {
     get.mockReset();
+    post.mockReset();
   });
 
   it("enlaza Inbox, con su contador, y deja las demás secciones como botones deshabilitados", async () => {
@@ -110,5 +112,149 @@ describe("AppShell", () => {
     expect(document.activeElement).toBe(
       screen.getByPlaceholderText(strings.inbox.capturePlaceholder),
     );
+  });
+
+  it("en el Inbox + Capturar no abre diálogo: enfoca y pulsa el campo", async () => {
+    renderShell();
+    await screen.findByRole("link", { name: "Inbox 1" });
+
+    fireEvent.click(screen.getByRole("button", { name: strings.shell.capture }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const input = screen.getByPlaceholderText(strings.inbox.capturePlaceholder);
+    expect(document.activeElement).toBe(input);
+    expect(input.classList.contains("is-pulsing")).toBe(true);
+  });
+
+  it("dos clicks repiten el pulso y animationend lo quita", async () => {
+    renderShell();
+    await screen.findByRole("link", { name: "Inbox 1" });
+    const input = screen.getByPlaceholderText(strings.inbox.capturePlaceholder);
+    const capture = screen.getByRole("button", { name: strings.shell.capture });
+
+    fireEvent.click(capture);
+    // jsdom no tiene AnimationEvent: React escucha la variante con prefijo.
+    fireEvent(input, new Event("webkitAnimationEnd", { bubbles: true }));
+    expect(input.classList.contains("is-pulsing")).toBe(false);
+
+    fireEvent.click(capture);
+    expect(input.classList.contains("is-pulsing")).toBe(true);
+    fireEvent.click(capture);
+    expect(input.classList.contains("is-pulsing")).toBe(true);
+  });
+
+  it("el botón flotante en el Inbox también enfoca y pulsa el campo", async () => {
+    renderShell();
+    await screen.findByRole("link", { name: "Inbox 1" });
+
+    fireEvent.click(screen.getByRole("button", { name: strings.shell.captureFab }));
+
+    const input = screen.getByPlaceholderText(strings.inbox.capturePlaceholder);
+    expect(document.activeElement).toBe(input);
+    expect(input.classList.contains("is-pulsing")).toBe(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  describe("captura desde otra pantalla", () => {
+    async function renderKanban() {
+      setSession({ status: "authenticated", accessToken: "t", expiresAt: Date.now() + 900_000 });
+      const bodies: Record<string, unknown> = {
+        "/kanban": { groups: [] },
+        "/kanban/filters": { segment_id: null, project_id: null },
+        "/segments": { segments: [] },
+        "/projects": { projects: [] },
+        "/inbox-items": { items: [], count: 0 },
+        "/contexts": { items: [] },
+      };
+      get.mockImplementation((path) =>
+        Promise.resolve({
+          data: (bodies[path] ?? { items: [] }) as never,
+          response: new Response(),
+        }),
+      );
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={["/kanban"]}>
+            <AppRoutes />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await screen.findByRole("heading", { level: 1, name: strings.kanban.title });
+    }
+
+    it("+ Capturar abre el diálogo, captura y confirma", async () => {
+      post.mockResolvedValue({ data: { id: "1" }, response: new Response() });
+      await renderKanban();
+
+      fireEvent.click(screen.getByRole("button", { name: strings.shell.capture }));
+      const input = screen.getByLabelText(strings.shell.captureDialogLabel);
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      fireEvent.change(input, { target: { value: "Comprar yerba" } });
+      fireEvent.click(screen.getByRole("button", { name: strings.shell.captureDialogSave }));
+
+      await waitFor(() => {
+        expect(within(screen.getByRole("dialog")).getByRole("status").textContent).toBe(
+          strings.shell.captureDialogAdded,
+        );
+      });
+      expect(post).toHaveBeenCalledWith("/inbox-items", { body: { title: "Comprar yerba" } });
+      expect(input).toHaveProperty("value", "");
+      expect(document.activeElement).toBe(input);
+    });
+
+    it("si falla, muestra la alerta y conserva el texto", async () => {
+      post.mockResolvedValue({
+        data: undefined,
+        response: new Response(null, { status: 500 }),
+      });
+      await renderKanban();
+
+      fireEvent.click(screen.getByRole("button", { name: strings.shell.capture }));
+      const input = screen.getByLabelText(strings.shell.captureDialogLabel);
+      fireEvent.change(input, { target: { value: "Comprar yerba" } });
+      fireEvent.click(screen.getByRole("button", { name: strings.shell.captureDialogSave }));
+
+      await waitFor(() => {
+        expect(screen.getByRole("alert").textContent).toBe(strings.inbox.errors.save);
+      });
+      expect(input).toHaveProperty("value", "Comprar yerba");
+
+      fireEvent.change(input, { target: { value: "Comprar yerba y azúcar" } });
+      expect(screen.getByRole("alert").textContent).toBe("");
+    });
+
+    it("cierra el diálogo al cambiar de ruta", async () => {
+      await renderKanban();
+      fireEvent.click(screen.getByRole("button", { name: strings.shell.capture }));
+      expect(screen.getByRole("dialog")).toBeTruthy();
+
+      fireEvent.click(await screen.findByRole("link", { name: /^Inbox/ }));
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+    });
+
+    it("Esc cierra el diálogo y devuelve el foco al botón", async () => {
+      await renderKanban();
+      const opener = screen.getByRole("button", { name: strings.shell.capture });
+
+      fireEvent.click(opener);
+      fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(document.activeElement).toBe(opener);
+    });
+
+    it("el botón flotante también abre el diálogo", async () => {
+      await renderKanban();
+
+      fireEvent.click(screen.getByRole("button", { name: strings.shell.captureFab }));
+
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    });
   });
 });
