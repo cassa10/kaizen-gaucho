@@ -6,9 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	// La imagen distroless no trae zoneinfo; el binario lo embebe (ADR-0011).
-	_ "time/tzdata"
-
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"

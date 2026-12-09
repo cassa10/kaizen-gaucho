@@ -173,16 +173,26 @@ func TestPutEditsOnlyTodayAndTomorrow(t *testing.T) {
 	}
 }
 
-// "Hoy" es el del usuario, no el de UTC: a las 02:00 UTC del 9 todavía es el 8 en Buenos Aires, así que el 7 ya no se edita y el 9 sí.
+// "Hoy" es el del usuario, no el de UTC: a las 02:00 UTC del 9 son las 23:00 del 8 en Buenos Aires. Con esa zona el 8 es hoy (en UTC sería ayer) y pasa; el 10 es hoy+2 (en UTC sería mañana) y se rechaza.
 func TestPutUsesUserTimezoneNotUTC(t *testing.T) {
 	t.Parallel()
-	f := fixture()
-	svc := NewService(f, &fakeIDs{}, clock.Fake{T: time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)})
-	if _, err := svc.Put(context.Background(), userA, "2026-12-07", inbound.DailyPlanInput{}); !errors.Is(err, dailyplan.ErrDateNotEditable) {
-		t.Fatalf("Put del 7: err = %v, want ErrDateNotEditable", err)
+	tests := []struct {
+		date string
+		want error
+	}{
+		{date: "2026-12-07", want: dailyplan.ErrDateNotEditable},
+		{date: "2026-12-08"},
+		{date: "2026-12-09"},
+		{date: "2026-12-10", want: dailyplan.ErrDateNotEditable},
 	}
-	if _, err := svc.Put(context.Background(), userA, "2026-12-09", inbound.DailyPlanInput{}); err != nil {
-		t.Fatalf("Put del 9 (mañana en Buenos Aires): %v", err)
+	for _, tt := range tests {
+		t.Run(tt.date, func(t *testing.T) {
+			t.Parallel()
+			svc := NewService(fixture(), &fakeIDs{}, clock.Fake{T: time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)})
+			if _, err := svc.Put(context.Background(), userA, tt.date, inbound.DailyPlanInput{}); !errors.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+		})
 	}
 }
 
