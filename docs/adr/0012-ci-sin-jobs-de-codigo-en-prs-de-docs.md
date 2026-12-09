@@ -1,4 +1,4 @@
-# ADR-0012: CI sin jobs de código en PRs de solo documentación (Propuesto, 2026-12-09)
+# ADR-0012: CI sin jobs de código en PRs de solo documentación (Aceptado, 2026-12-09)
 
 ## Contexto
 
