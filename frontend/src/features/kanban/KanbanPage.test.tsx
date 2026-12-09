@@ -662,6 +662,81 @@ describe("KanbanPage: mover a columna", () => {
   });
 });
 
+describe("KanbanPage: Para hoy", () => {
+  const TODAY_DATE = "2026-12-09";
+
+  beforeEach(() => {
+    get.mockReset();
+    patch.mockReset();
+  });
+
+  it("el botón Para hoy va marcado solo en las acciones con fecha", async () => {
+    mockBoard([group(BATCH, [{ ...CALL, action_date: TODAY_DATE }, BUY]), group(CASA)]);
+    renderKanban();
+
+    const marked = await screen.findByRole("button", {
+      name: strings.today.toggleFor(CALL.title),
+    });
+    expect(marked.getAttribute("aria-pressed")).toBe("true");
+    const unmarked = screen.getByRole("button", { name: strings.today.toggleFor(BUY.title) });
+    expect(unmarked.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("marcar Para hoy llama PATCH con today true", async () => {
+    mockBoard([group(BATCH, [CALL, BUY]), group(CASA)]);
+    patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    renderKanban();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: strings.today.toggleFor(BUY.title) }),
+    );
+
+    await waitFor(() => {
+      expect(patch).toHaveBeenCalledTimes(1);
+    });
+    expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+      params: { path: { id: BUY.id } },
+      body: { today: true },
+    });
+  });
+
+  it("quitar Para hoy llama PATCH con today false", async () => {
+    mockBoard([group(BATCH, [{ ...CALL, action_date: TODAY_DATE }]), group(CASA)]);
+    patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    renderKanban();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: strings.today.toggleFor(CALL.title) }),
+    );
+
+    await waitFor(() => {
+      expect(patch).toHaveBeenCalledTimes(1);
+    });
+    expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+      params: { path: { id: CALL.id } },
+      body: { today: false },
+    });
+  });
+
+  it("si falla, muestra el aviso junto a la tarjeta", async () => {
+    mockBoard([group(BATCH, [CALL]), group(CASA)]);
+    patch.mockResolvedValueOnce({
+      error: problem("validation-error", 422),
+      response: new Response(null, { status: 422 }),
+    });
+    renderKanban();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: strings.today.toggleFor(CALL.title) }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.today.errors.set,
+    );
+  });
+});
+
 // Dato de arrastre de la tarjeta con ese título: el getInitialData que registró el componente.
 // Se llama con un input vacío: el getInitialData de la app no lo lee.
 const NO_INPUT = {

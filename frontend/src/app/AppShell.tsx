@@ -54,9 +54,9 @@ export function AppShell() {
               </>
             )}
           </NavLink>
-          <button type="button" disabled className="app-nav-item is-disabled">
+          <NavLink to="/hoy" className="app-nav-item">
             {strings.shell.today}
-          </button>
+          </NavLink>
           <NavLink to="/kanban" className="app-nav-item">
             {strings.shell.kanban}
           </NavLink>

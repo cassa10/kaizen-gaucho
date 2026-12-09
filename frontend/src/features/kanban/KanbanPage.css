@@ -44,7 +44,8 @@
 
 .kanban-primary:disabled,
 .kanban-secondary:disabled,
-.kanban-move:disabled {
+.kanban-move:disabled,
+.kanban-today:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
@@ -188,6 +189,12 @@
   min-width: 0;
 }
 
+.kanban-card-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 /* Asa de arrastre: puntos, sin foco de teclado. El menú es la vía de teclado. */
 .kanban-grip {
   flex: none;
@@ -221,7 +228,8 @@
 }
 
 .kanban-move,
-.kanban-move-option {
+.kanban-move-option,
+.kanban-today {
   min-height: 2.75rem;
   padding: 0.5rem 0.75rem;
   font: inherit;
@@ -235,6 +243,12 @@
 
 .kanban-move {
   justify-self: start;
+}
+
+/* Marcada: la acción está en Para hoy. */
+.kanban-today[aria-pressed="true"] {
+  background: var(--color-green-soft);
+  border-color: var(--color-green);
 }
 
 .kanban-move-dialog {
