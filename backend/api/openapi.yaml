@@ -518,6 +518,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NextAction"
+        "400":
+          $ref: "#/components/responses/Problem"
         "404":
           description: "Proyecto o contexto inexistente o ajeno (RN-19): code project-not-found o context-not-found."
           content:

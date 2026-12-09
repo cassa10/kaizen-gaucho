@@ -1206,6 +1206,7 @@ export interface operations {
                     "application/json": components["schemas"]["NextAction"];
                 };
             };
+            400: components["responses"]["Problem"];
             /** @description Proyecto o contexto inexistente o ajeno (RN-19): code project-not-found o context-not-found. */
             404: {
                 headers: {
