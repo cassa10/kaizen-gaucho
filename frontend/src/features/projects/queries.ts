@@ -1,13 +1,17 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { HttpError } from "../inbox/queries";
-import { PROJECTS_KEY, SEGMENTS_KEY, problemError } from "../kanban/queries";
+import { KANBAN_KEY, PROJECTS_KEY, SEGMENTS_KEY, problemError } from "../kanban/queries";
 
 export type Project = components["schemas"]["Project"];
+export type ProjectDetail = components["schemas"]["ProjectDetail"];
 export type ProjectStatus = components["schemas"]["ProjectStatus"];
 export type CreateProjectBody = components["schemas"]["CreateProjectRequest"];
+export type CreateNextActionBody = components["schemas"]["CreateNextActionRequest"];
+type UpdateProjectBody = components["schemas"]["UpdateProjectRequest"];
+type OpenActionsProblem = components["schemas"]["OpenActionsProblem"];
 
 const SEGMENT_NOT_FOUND_CODE = "segment-not-found";
 
@@ -59,4 +63,89 @@ export function projectFailure(error: unknown): string {
     }
   }
   return strings.projects.errors.save;
+}
+
+/** El cierre con acciones abiertas pide confirmación: el 409 trae el conteo que manda el servidor (RN-31). */
+export class OpenActionsError extends HttpError {
+  readonly openActions: number;
+
+  constructor(problem: OpenActionsProblem) {
+    super(409, problem.type, problem.code);
+    this.openActions = problem.open_actions;
+  }
+}
+
+/** Proyecto con sus acciones. Su clave cuelga de PROJECTS_KEY: invalidar la lista también lo refresca. */
+export function useProject(id: string) {
+  return useQuery({
+    queryKey: [...PROJECTS_KEY, id],
+    queryFn: async () => {
+      const { data, response } = await api.GET("/projects/{id}", { params: { path: { id } } });
+      if (!data) throw new HttpError(response.status);
+      return data;
+    },
+  });
+}
+
+/** Una acción cambia el progreso del proyecto (detalle y listado) y las tarjetas del tablero. */
+function invalidateActions(queryClient: QueryClient) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: PROJECTS_KEY }),
+    queryClient.invalidateQueries({ queryKey: KANBAN_KEY }),
+  ]);
+}
+
+export function useUpdateProjectStatus(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: UpdateProjectBody) => {
+      const { data, error, response } = await api.PATCH("/projects/{id}", {
+        params: { path: { id } },
+        body,
+      });
+      if (data) return data;
+      // Un 409 no es un fallo: es la pregunta de confirmación del cierre.
+      if (response.status === 409 && "open_actions" in error) {
+        throw new OpenActionsError(error);
+      }
+      throw problemError(response.status, error);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: PROJECTS_KEY }),
+  });
+}
+
+export function useCreateNextAction() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: CreateNextActionBody) => {
+      const { data, error, response } = await api.POST("/next-actions", { body });
+      if (!data) throw problemError(response.status, error);
+      return data;
+    },
+    onSettled: () => invalidateActions(queryClient),
+  });
+}
+
+export function useCompleteNextAction() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error, response } = await api.POST("/next-actions/{id}/done", {
+        params: { path: { id } },
+      });
+      if (!data) throw problemError(response.status, error);
+      return data;
+    },
+    onSettled: () => invalidateActions(queryClient),
+  });
+}
+
+/** Aviso de una acción que no se pudo agregar. Un 422 trae el motivo del servidor. */
+export function actionFailure(error: unknown): string {
+  if (error instanceof HttpError && error.status === 422) {
+    return error.reason === undefined
+      ? strings.projectDetail.errors.invalidAction
+      : strings.projectDetail.errors.unprocessable(error.reason);
+  }
+  return strings.projectDetail.errors.createAction;
 }

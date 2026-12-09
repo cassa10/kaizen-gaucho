@@ -1,0 +1,206 @@
+import { useId, useRef, useState } from "react";
+import { Link, useParams } from "react-router";
+import type { components } from "../../api/generated/schema";
+import { strings } from "../../shared/lib/i18n";
+import { HttpError } from "../inbox/queries";
+import { useSegments } from "../kanban/queries";
+import { CloseProjectDialog } from "./CloseProjectDialog";
+import { NewActionForm } from "./NewActionForm";
+import {
+  OpenActionsError,
+  useCompleteNextAction,
+  useProject,
+  useUpdateProjectStatus,
+  type ProjectStatus,
+} from "./queries";
+import "./ProjectsPage.css";
+import "./ProjectDetailPage.css";
+
+type NextAction = components["schemas"]["NextAction"];
+
+// Activo y Bolsa son organizativos; completed y archived cierran el proyecto (RN-31).
+const STATUSES: ProjectStatus[] = ["active", "future", "completed", "archived"];
+
+interface PendingClose {
+  status: ProjectStatus;
+  openActions: number;
+}
+
+function isProjectGone(error: unknown): boolean {
+  return error instanceof HttpError && error.status === 404;
+}
+
+/** Detalle de un proyecto: estado, acciones y alta de acciones. */
+export function ProjectDetailPage() {
+  const { id = "" } = useParams();
+  const project = useProject(id);
+  const segments = useSegments();
+  const changeStatus = useUpdateProjectStatus(id);
+  const completeAction = useCompleteNextAction();
+  const statusId = useId();
+  const statusRef = useRef<HTMLSelectElement>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
+  const [adding, setAdding] = useState(false);
+  // Cierre que espera confirmación: lo abre el 409 del PATCH, con el conteo que manda el servidor.
+  const [closing, setClosing] = useState<PendingClose | null>(null);
+  const detail = project.data;
+  const segmentName = segments.data?.find((segment) => segment.id === detail?.segment_id)?.name;
+  const pendingActions = detail?.actions.filter((action) => !action.done) ?? [];
+  const doneActions = detail?.actions.filter((action) => action.done) ?? [];
+  // El 409 no cuenta como fallo: lo resuelve el diálogo.
+  const statusFailed =
+    changeStatus.error !== null && !(changeStatus.error instanceof OpenActionsError);
+
+  // Sin close_open_actions, el servidor responde 409 solo al cerrar con acciones abiertas.
+  function changeTo(status: ProjectStatus) {
+    changeStatus.mutate(
+      { status, close_open_actions: false },
+      {
+        onError: (failure) => {
+          if (failure instanceof OpenActionsError) {
+            setClosing({ status, openActions: failure.openActions });
+          }
+        },
+      },
+    );
+  }
+
+  function confirmClose(status: ProjectStatus) {
+    changeStatus.mutate(
+      { status, close_open_actions: true },
+      {
+        onSettled: () => {
+          setClosing(null);
+        },
+      },
+    );
+  }
+
+  function renderActionRow(action: NextAction) {
+    return (
+      <li key={action.id} className="projects-row">
+        {action.done ? (
+          <label className="project-action">
+            <input type="checkbox" checked disabled />
+            {action.title}
+          </label>
+        ) : (
+          <label className="project-action">
+            <input
+              type="checkbox"
+              checked={false}
+              onChange={() => {
+                completeAction.mutate(action.id);
+              }}
+            />
+            {action.title}
+          </label>
+        )}
+      </li>
+    );
+  }
+
+  return (
+    <div className="projects project-detail">
+      <Link to="/proyectos" className="project-back">
+        {strings.projectDetail.back}
+      </Link>
+      {project.isPending && <p role="status">{strings.projectDetail.loading}</p>}
+      {project.isError && (
+        <p role="alert" className="projects-error">
+          {isProjectGone(project.error)
+            ? strings.projectDetail.notFound
+            : strings.projectDetail.loadError}
+        </p>
+      )}
+      {detail && (
+        <>
+          <h1 className="projects-title">{detail.title}</h1>
+          <div className="project-meta">
+            {!segments.isPending && (
+              <p>{strings.projectDetail.segment(segmentName ?? detail.segment_id)}</p>
+            )}
+            <p>{strings.projectDetail.progress(detail.actions_done, detail.actions_total)}</p>
+          </div>
+          <div className="project-field project-status">
+            <label htmlFor={statusId}>{strings.projects.statusLabel}</label>
+            <select
+              id={statusId}
+              ref={statusRef}
+              value={detail.status}
+              disabled={changeStatus.isPending}
+              onChange={(event) => {
+                changeTo(event.target.value as ProjectStatus);
+              }}
+            >
+              {STATUSES.map((status) => (
+                <option key={status} value={status}>
+                  {strings.projects.status[status]}
+                </option>
+              ))}
+            </select>
+            {statusFailed && (
+              <p role="alert" className="projects-error">
+                {strings.projectDetail.statusError}
+              </p>
+            )}
+          </div>
+          <section className="project-section">
+            <h2 className="project-section-title">{strings.projectDetail.pending}</h2>
+            {pendingActions.length === 0 ? (
+              <p className="projects-empty">{strings.projectDetail.noPending}</p>
+            ) : (
+              <ul className="projects-list">{pendingActions.map(renderActionRow)}</ul>
+            )}
+          </section>
+          <section className="project-section">
+            <h2 className="project-section-title">{strings.projectDetail.done}</h2>
+            {doneActions.length === 0 ? (
+              <p className="projects-empty">{strings.projectDetail.noDone}</p>
+            ) : (
+              <ul className="projects-list">{doneActions.map(renderActionRow)}</ul>
+            )}
+          </section>
+          {completeAction.isError && (
+            <p role="alert" className="projects-error">
+              {strings.projectDetail.completeError}
+            </p>
+          )}
+          {/* El botón queda montado: al cerrar el formulario el foco vuelve acá. */}
+          <button
+            ref={addRef}
+            type="button"
+            className="projects-new project-add"
+            onClick={() => {
+              setAdding(true);
+            }}
+          >
+            {strings.projectDetail.addAction}
+          </button>
+          {adding && (
+            <NewActionForm
+              projectId={id}
+              returnFocusTo={addRef}
+              onClose={() => {
+                setAdding(false);
+              }}
+            />
+          )}
+          {closing && (
+            <CloseProjectDialog
+              openActions={closing.openActions}
+              pending={changeStatus.isPending}
+              returnFocusTo={statusRef}
+              onConfirm={() => {
+                confirmClose(closing.status);
+              }}
+              onClose={() => {
+                setClosing(null);
+              }}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}

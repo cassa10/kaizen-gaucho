@@ -2,6 +2,7 @@ import { Route, Routes } from "react-router";
 import { LoginPage } from "../features/auth/LoginPage";
 import { InboxPage } from "../features/inbox/InboxPage";
 import { KanbanPage } from "../features/kanban/KanbanPage";
+import { ProjectDetailPage } from "../features/projects/ProjectDetailPage";
 import { ProjectsPage } from "../features/projects/ProjectsPage";
 import { AppShell } from "./AppShell";
 import { NotFoundPage } from "./NotFoundPage";
@@ -18,6 +19,7 @@ export function AppRoutes() {
           <Route path="/" element={<InboxPage />} />
           <Route path="/kanban" element={<KanbanPage />} />
           <Route path="/proyectos" element={<ProjectsPage />} />
+          <Route path="/proyectos/:id" element={<ProjectDetailPage />} />
         </Route>
       </Route>
       <Route path="*" element={<NotFoundPage />} />
