@@ -72,7 +72,7 @@ func TestContractInbox(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), tt.fake, &fakeKanban{})
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), tt.fake, &fakeKanban{}, &fakeDailyPlans{})
 			rec := do(h, tt.method, tt.path, tt.ctype, tt.body, nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != tt.wantStatus {
 				t.Fatalf("status = %d, want %d (%s)", rec.Code, tt.wantStatus, rec.Body.String())

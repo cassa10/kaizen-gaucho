@@ -247,6 +247,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/daily-plans/{date}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Plan del día del usuario para una fecha local (RN-35): la Roca, las secundarias y el ritual. Acepta cualquier fecha válida. Sin plan guardado responde 200 con el plan vacío. */
+        get: operations["getDailyPlan"];
+        /** Guarda el plan del día completo (RN-35). Es idempotente: reemplaza el plan de la fecha. Solo se edita el de hoy y el de mañana en la zona horaria del usuario. Exige Content-Type application/json. */
+        put: operations["putDailyPlan"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/next-actions": {
         parameters: {
             query?: never;
@@ -532,6 +550,55 @@ export interface components {
              */
             due_status: "none" | "overdue";
         };
+        /** @description Los seis pasos del ritual de la mañana. true: el paso está hecho. */
+        DailyPlanRitual: {
+            /** @description Mirar el calendario de hoy y de mañana. */
+            calendar: boolean;
+            /** @description Anotar cuánto tiempo libre hay. Va bajo calendar: con true, calendar tiene que ser true; si no, 422. */
+            free_time: boolean;
+            /** @description Procesar el Inbox. */
+            inbox: boolean;
+            /** @description Mirar En Espera. */
+            waiting: boolean;
+            /** @description Mirar las prioridades semanales. */
+            weekly_priorities: boolean;
+            /** @description Mirar Acciones Siguientes y elegir la Roca y las otras según el tiempo. */
+            next_actions: boolean;
+        };
+        DailyPlanInput: {
+            /**
+             * Format: uuid
+             * @description Acción de la Roca. Null: sin Roca. Tiene que ser una acción propia, abierta y que no sea recordatorio; una ajena o inexistente responde 404 (RN-19).
+             */
+            rock_id: string | null;
+            /** @description Acciones secundarias, hasta 2, sin repetir y sin la Roca; si no, 422. Mismas reglas de elegibilidad que la Roca. */
+            secondary_ids: string[];
+            ritual: components["schemas"]["DailyPlanRitual"];
+        };
+        DailyPlanItem: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** @description Acción ya hecha: el plan la sigue mostrando. */
+            done: boolean;
+            /**
+             * @description overdue: la acción sigue abierta y su action_date es anterior a hoy (del usuario, no de la fecha del plan). none: el resto, incluidas las hechas.
+             * @enum {string}
+             */
+            due_status: "none" | "overdue";
+        };
+        DailyPlanView: {
+            /**
+             * Format: date
+             * @description Fecha local del plan (AAAA-MM-DD).
+             */
+            date: string;
+            /** @description La Roca del día. Null: sin Roca. */
+            rock: components["schemas"]["DailyPlanItem"] | null;
+            /** @description Acciones secundarias, en el orden en que se guardaron. Sin secundarias, []. */
+            secondary: components["schemas"]["DailyPlanItem"][];
+            ritual: components["schemas"]["DailyPlanRitual"];
+        };
         KanbanBoard: {
             /** @description Un grupo por contexto del usuario, incluidos los vacíos, en el orden de los contextos. */
             groups: {
@@ -603,6 +670,8 @@ export interface components {
         NextActionId: string;
         /** @description Id del proyecto. Un id de otro usuario responde 404 (RN-19). */
         ProjectId: string;
+        /** @description Fecha local del plan, AAAA-MM-DD. */
+        PlanDate: string;
     };
     requestBodies: never;
     headers: never;
@@ -1248,6 +1317,95 @@ export interface operations {
             };
             /** @description Usuario sin fila en la base: code not-found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getDailyPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Fecha local del plan, AAAA-MM-DD. */
+                date: components["parameters"]["PlanDate"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Plan de la fecha. Sin plan guardado: rock null, secondary [] y el ritual sin tildar. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DailyPlanView"];
+                };
+            };
+            /** @description Usuario sin fila en la base: code not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description La fecha no es AAAA-MM-DD válida: code validation-error con errors[]. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    putDailyPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Fecha local del plan, AAAA-MM-DD. */
+                date: components["parameters"]["PlanDate"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DailyPlanInput"];
+            };
+        };
+        responses: {
+            /** @description Plan guardado. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DailyPlanView"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            /** @description Alguna acción nueva inexistente o ajena (RN-19), o usuario sin fila: code not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description code validation-error con errors[]: la fecha no es AAAA-MM-DD válida; falta rock_id, secondary_ids o ritual; algún id no es uuid; hay más de dos secundarias, repetidas o la Roca entre ellas; free_time sin calendar. code plan-date-not-editable: la fecha no es hoy ni mañana. code action-not-plannable: una acción nueva está hecha o es un recordatorio; una que ya estaba en el plan se acepta aunque esté hecha. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

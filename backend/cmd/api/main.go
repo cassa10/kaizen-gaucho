@@ -13,6 +13,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/adapters/crypto"
 	adapterhttp "github.com/cassa10/kaizen-gaucho/backend/internal/adapters/http"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/adapters/postgres"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/app/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/identidad"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/kanban"
@@ -70,6 +71,7 @@ func run() error {
 
 	inboxSvc := inbox.NewService(postgres.NewInboxRepository(pool, ids.Generator{}), ids.Generator{}, clk)
 	kanbanSvc := kanban.NewService(postgres.NewKanbanRepository(pool, ids.Generator{}), ids.Generator{}, clk)
+	dailyPlanSvc := dailyplan.NewService(postgres.NewDailyPlanRepository(pool, ids.Generator{}), ids.Generator{}, clk)
 
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
@@ -77,7 +79,7 @@ func run() error {
 			Identity: identity,
 			Tokens:   tokens,
 			Clock:    clk,
-		}, inboxSvc, kanbanSvc),
+		}, inboxSvc, kanbanSvc, dailyPlanSvc),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

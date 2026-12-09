@@ -55,7 +55,7 @@ func TestContract(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			rec := serve(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}), http.MethodGet, tt.path, nil)
+			rec := serve(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}), http.MethodGet, tt.path, nil)
 
 			opReq := httptest.NewRequest(http.MethodGet, tt.opPath, nil)
 			route, pathParams, err := router.FindRoute(opReq)
@@ -118,7 +118,7 @@ func TestContractAuth(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(tt.identity), &fakeInbox{}, &fakeKanban{})
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(tt.identity), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{})
 			for range tt.warmFails {
 				do(h, tt.method, tt.path, tt.ctype, tt.body, tt.cookie, tt.header)
 			}
