@@ -240,6 +240,193 @@ paths:
                 $ref: "#/components/schemas/ContextList"
         default:
           $ref: "#/components/responses/Problem"
+    post:
+      operationId: createContext
+      summary: Crea un contexto propio del usuario. Exige Content-Type application/json.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateContextRequest"
+      responses:
+        "201":
+          description: Contexto propio creado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Context"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "422":
+          description: "El nombre queda vacío o supera 60 caracteres tras recortar."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /kanban:
+    get:
+      operationId: getKanban
+      summary: Tablero Kanban del usuario. Un grupo por contexto, incluidos los vacíos, en el orden de los contextos. Cada grupo lista sus acciones no hechas. Sin query no filtra; los filtros guardados se leen con GET /kanban/filters.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: segment_id
+          in: query
+          required: false
+          description: Filtra las acciones por este segmento. Un id ajeno o inexistente responde 404 (RN-19).
+          schema:
+            type: string
+            format: uuid
+        - name: project_id
+          in: query
+          required: false
+          description: Filtra las acciones por este proyecto. Un id ajeno o inexistente responde 404 (RN-19).
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Tablero del usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KanbanBoard"
+        "404":
+          description: "segment_id o project_id inexistente o ajeno (RN-19)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: "segment_id o project_id no son uuid."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /kanban/filters:
+    get:
+      operationId: getKanbanFilters
+      summary: Filtros guardados del tablero Kanban del usuario.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Filtros guardados.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KanbanFilters"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      operationId: updateKanbanFilters
+      summary: Guarda los filtros del tablero Kanban. Exige Content-Type application/json.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KanbanFilters"
+      responses:
+        "200":
+          description: Filtros guardados.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KanbanFilters"
+        "404":
+          description: "Segmento o proyecto inexistente o ajeno (RN-19)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: "segment_id o project_id no son uuid."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /next-actions/batch-done:
+    post:
+      operationId: batchDoneNextActions
+      summary: Marca como hechas varias Acciones Siguientes del contexto under_10_min en un solo paso. Exige Content-Type application/json.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchDoneRequest"
+      responses:
+        "200":
+          description: Acciones marcadas como hechas.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchDoneResult"
+        "404":
+          description: "Alguna acción inexistente o ajena (RN-19). Tiene prioridad sobre la elegibilidad (422); el tamaño de la lista y los duplicados se validan antes."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: "Alguna acción no está en el contexto under_10_min o ya está hecha. La lista no tiene de 2 a 10 ids, tiene duplicados o algún id no es uuid."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /next-actions/{id}:
+    patch:
+      operationId: updateNextActionContext
+      summary: Mueve una Acción Siguiente a otro contexto del usuario. Exige Content-Type application/json.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/NextActionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateNextActionRequest"
+      responses:
+        "204":
+          description: Acción movida al contexto nuevo.
+        "404":
+          description: "Acción o contexto inexistente o ajeno (RN-19)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: La Acción Siguiente ya está hecha.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: "context_id no es uuid."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
 components:
   securitySchemes:
     bearerAuth:
@@ -259,6 +446,14 @@ components:
       in: path
       required: true
       description: Id del ítem del Inbox. Un id de otro usuario responde 404 (RN-19).
+      schema:
+        type: string
+        format: uuid
+    NextActionId:
+      name: id
+      in: path
+      required: true
+      description: Id de la Acción Siguiente. Un id de otro usuario responde 404 (RN-19).
       schema:
         type: string
         format: uuid
@@ -436,3 +631,84 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Context"
+    CreateContextRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: "Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 60 caracteres; si no, 422."
+    NextAction:
+      type: object
+      required: [id, title, context_id, segment_id]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        context_id:
+          type: string
+          format: uuid
+        segment_id:
+          type: string
+          format: uuid
+    KanbanBoard:
+      type: object
+      required: [groups]
+      properties:
+        groups:
+          type: array
+          description: "Un grupo por contexto del usuario, incluidos los vacíos, en el orden de los contextos."
+          items:
+            type: object
+            required: [context, actions]
+            properties:
+              context:
+                $ref: "#/components/schemas/Context"
+              actions:
+                type: array
+                description: "Acciones no hechas del contexto."
+                items:
+                  $ref: "#/components/schemas/NextAction"
+    KanbanFilters:
+      type: object
+      required: [segment_id, project_id]
+      properties:
+        segment_id:
+          type: [string, "null"]
+          format: uuid
+          description: "Segmento del filtro. Null: sin filtro."
+        project_id:
+          type: [string, "null"]
+          format: uuid
+          description: "Proyecto del filtro. Null: sin filtro."
+    UpdateNextActionRequest:
+      type: object
+      required: [context_id]
+      properties:
+        context_id:
+          type: string
+          format: uuid
+    BatchDoneRequest:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          minItems: 2
+          maxItems: 10
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+    BatchDoneResult:
+      type: object
+      required: [done_ids]
+      properties:
+        done_ids:
+          type: array
+          items:
+            type: string
+            format: uuid

@@ -1,0 +1,120 @@
+// Package kanban tiene los casos de uso del tablero por contexto (E4). Depende solo de domain y ports.
+package kanban
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
+)
+
+// Service implementa inbound.Kanban.
+type Service struct {
+	repo  outbound.KanbanRepository
+	ids   outbound.IDGenerator
+	clock outbound.Clock
+}
+
+var _ inbound.Kanban = (*Service)(nil)
+
+func NewService(repo outbound.KanbanRepository, ids outbound.IDGenerator, clock outbound.Clock) *Service {
+	return &Service{repo: repo, ids: ids, clock: clock}
+}
+
+// Board arma el tablero: una columna por contexto del usuario, en su orden, con las acciones abiertas que cumplen el filtro. Siembra antes de revisar el filtro: los segmentos por defecto tienen que existir; un filtro ajeno o inexistente responde kanban.ErrNotFound (404) sin listar acciones.
+func (s *Service) Board(ctx context.Context, userID string, f kanban.Filter) ([]kanban.Group, error) {
+	if err := s.seed(ctx, userID); err != nil {
+		return nil, err
+	}
+	contexts, err := s.repo.ListContexts(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("listar contextos: %w", err)
+	}
+	if err := s.repo.CheckFilter(ctx, userID, f); err != nil {
+		return nil, fmt.Errorf("revisar filtro: %w", err)
+	}
+	actions, err := s.repo.OpenActions(ctx, userID, f)
+	if err != nil {
+		return nil, fmt.Errorf("listar acciones: %w", err)
+	}
+	return kanban.GroupByContext(contexts, actions), nil
+}
+
+func (s *Service) Filters(ctx context.Context, userID string) (kanban.Filter, error) {
+	f, err := s.repo.Filters(ctx, userID)
+	if err != nil {
+		return kanban.Filter{}, fmt.Errorf("leer filtros: %w", err)
+	}
+	return f, nil
+}
+
+func (s *Service) SaveFilters(ctx context.Context, userID string, f kanban.Filter) error {
+	if err := s.repo.SaveFilters(ctx, userID, f); err != nil {
+		return fmt.Errorf("guardar filtros: %w", err)
+	}
+	return nil
+}
+
+// MoveAction pasa la acción a otro contexto del usuario. Se verifican la acción y el contexto (404) antes de mirar si la acción está hecha (409).
+func (s *Service) MoveAction(ctx context.Context, userID, actionID, contextID string) error {
+	action, err := s.repo.FindAction(ctx, userID, actionID)
+	if err != nil {
+		return fmt.Errorf("buscar acción: %w", err)
+	}
+	if _, err := s.repo.FindContext(ctx, userID, contextID); err != nil {
+		if errors.Is(err, inbox.ErrNotFound) {
+			return kanban.ErrNotFound
+		}
+		return fmt.Errorf("buscar contexto: %w", err)
+	}
+	if action.Done {
+		return kanban.ErrAlreadyDone
+	}
+	if err := s.repo.MoveAction(ctx, userID, actionID, contextID); err != nil {
+		return fmt.Errorf("mover acción: %w", err)
+	}
+	return nil
+}
+
+// BatchDone valida el lote y lo marca hecho con el instante del reloj. El repo decide la elegibilidad dentro de su transacción.
+func (s *Service) BatchDone(ctx context.Context, userID string, ids []string) error {
+	if err := kanban.ValidateBatchIDs(ids); err != nil {
+		return err
+	}
+	if err := s.repo.BatchDone(ctx, userID, ids, s.clock.Now()); err != nil {
+		return fmt.Errorf("marcar lote: %w", err)
+	}
+	return nil
+}
+
+// CreateContext guarda un contexto propio al final de la lista del usuario. Siembra antes para que los predefinidos queden primero.
+func (s *Service) CreateContext(ctx context.Context, userID, rawName string) (inbox.Context, error) {
+	name, err := kanban.ValidateContextName(rawName)
+	if err != nil {
+		return inbox.Context{}, err
+	}
+	if err := s.seed(ctx, userID); err != nil {
+		return inbox.Context{}, err
+	}
+	id, err := s.ids.New()
+	if err != nil {
+		return inbox.Context{}, fmt.Errorf("generar id: %w", err)
+	}
+	c := inbox.Context{ID: id, Code: kanban.CustomContextCode(id), Name: name}
+	if err := s.repo.InsertContext(ctx, userID, c); err != nil {
+		return inbox.Context{}, fmt.Errorf("guardar contexto: %w", err)
+	}
+	return c, nil
+}
+
+// seed siembra los contextos por defecto del usuario, como el Inbox (E3).
+func (s *Service) seed(ctx context.Context, userID string) error {
+	if err := s.repo.EnsureDefaults(ctx, userID); err != nil {
+		return fmt.Errorf("sembrar defaults: %w", err)
+	}
+	return nil
+}

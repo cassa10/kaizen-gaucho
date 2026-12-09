@@ -1,0 +1,202 @@
+package kanban
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
+)
+
+var (
+	now     = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	errBoom = errors.New("boom")
+)
+
+const (
+	userA = "user-1"
+	userB = "user-2"
+)
+
+// fakeAction es una Acción Siguiente con su estado y el código de su contexto.
+type fakeAction struct {
+	na   inbox.NextAction
+	done bool
+	code string
+}
+
+type move struct{ userID, actionID, contextID string }
+
+type batchCall struct {
+	userID string
+	ids    []string
+	doneAt time.Time
+}
+
+// fakeRepo guarda todo en memoria y filtra por usuario como la base. fail inyecta un error por operación (nombre del método). Los métodos de Inbox que el kanban no usa quedan nil: si se llamaran, el test paniquea.
+type fakeRepo struct {
+	outbound.InboxRepository
+
+	fail map[string]error
+
+	seeded    int
+	ctxByUser map[string][]inbox.Context
+	actions   []fakeAction
+	filters   map[string]kanban.Filter
+	checked   kanban.Filter
+	gotFilter kanban.Filter
+	opened    int
+	moves     []move
+	batches   []batchCall
+}
+
+func newFakeRepo() *fakeRepo {
+	return &fakeRepo{
+		fail:      map[string]error{},
+		ctxByUser: map[string][]inbox.Context{},
+		filters:   map[string]kanban.Filter{},
+	}
+}
+
+// fixture arma un usuario con dos contextos y tres acciones (una hecha), y un usuario ajeno con su propio contexto y acción.
+func fixture() *fakeRepo {
+	f := newFakeRepo()
+	f.addContext(userA, inbox.Context{ID: "ctx-rock", Code: "rock", Name: "Roca", IsSystem: true})
+	f.addContext(userA, inbox.Context{ID: "ctx-compu", Code: "computer", Name: "Compu", IsSystem: true})
+	f.addContext(userB, inbox.Context{ID: "ctx-ajeno", Code: "computer", Name: "Compu", IsSystem: true})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-1", UserID: userA, Title: "Revisar contrato", ContextID: "ctx-compu"}, code: "computer"})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-2", UserID: userA, Title: "Ya hecha", ContextID: "ctx-rock"}, done: true, code: "rock"})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-ajena", UserID: userB, Title: "Del otro", ContextID: "ctx-ajeno"}, code: "computer"})
+	return f
+}
+
+func (f *fakeRepo) addContext(user string, c inbox.Context) {
+	f.ctxByUser[user] = append(f.ctxByUser[user], c)
+}
+
+func (f *fakeRepo) addAction(a fakeAction) { f.actions = append(f.actions, a) }
+
+func (f *fakeRepo) err(op string) error { return f.fail[op] }
+
+func (f *fakeRepo) EnsureDefaults(context.Context, string) error {
+	if err := f.err("EnsureDefaults"); err != nil {
+		return err
+	}
+	f.seeded++
+	return nil
+}
+
+func (f *fakeRepo) ListContexts(_ context.Context, userID string) ([]inbox.Context, error) {
+	if err := f.err("ListContexts"); err != nil {
+		return nil, err
+	}
+	return f.ctxByUser[userID], nil
+}
+
+func (f *fakeRepo) FindContext(_ context.Context, userID, id string) (inbox.Context, error) {
+	if err := f.err("FindContext"); err != nil {
+		return inbox.Context{}, err
+	}
+	for _, c := range f.ctxByUser[userID] {
+		if c.ID == id {
+			return c, nil
+		}
+	}
+	return inbox.Context{}, inbox.ErrNotFound
+}
+
+// CheckFilter guarda el filtro revisado. Que el segmento o proyecto sea del usuario lo decide la base.
+func (f *fakeRepo) CheckFilter(_ context.Context, _ string, flt kanban.Filter) error {
+	f.checked = flt
+	return f.err("CheckFilter")
+}
+
+// OpenActions devuelve las abiertas del usuario y guarda el filtro recibido. Aplicar el filtro en SQL es cosa de la base.
+func (f *fakeRepo) OpenActions(_ context.Context, userID string, flt kanban.Filter) ([]inbox.NextAction, error) {
+	f.opened++
+	if err := f.err("OpenActions"); err != nil {
+		return nil, err
+	}
+	f.gotFilter = flt
+	var out []inbox.NextAction
+	for _, a := range f.actions {
+		if a.na.UserID == userID && !a.done {
+			out = append(out, a.na)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) FindAction(_ context.Context, userID, id string) (kanban.ActionSnapshot, error) {
+	if err := f.err("FindAction"); err != nil {
+		return kanban.ActionSnapshot{}, err
+	}
+	for _, a := range f.actions {
+		if a.na.ID == id && a.na.UserID == userID {
+			return kanban.ActionSnapshot{ID: id, Done: a.done, ContextCode: a.code}, nil
+		}
+	}
+	return kanban.ActionSnapshot{}, kanban.ErrNotFound
+}
+
+func (f *fakeRepo) MoveAction(_ context.Context, userID, actionID, contextID string) error {
+	if err := f.err("MoveAction"); err != nil {
+		return err
+	}
+	f.moves = append(f.moves, move{userID: userID, actionID: actionID, contextID: contextID})
+	return nil
+}
+
+func (f *fakeRepo) BatchDone(_ context.Context, userID string, ids []string, doneAt time.Time) error {
+	if err := f.err("BatchDone"); err != nil {
+		return err
+	}
+	f.batches = append(f.batches, batchCall{userID: userID, ids: ids, doneAt: doneAt})
+	return nil
+}
+
+func (f *fakeRepo) InsertContext(_ context.Context, userID string, c inbox.Context) error {
+	if err := f.err("InsertContext"); err != nil {
+		return err
+	}
+	f.addContext(userID, c)
+	return nil
+}
+
+func (f *fakeRepo) Filters(_ context.Context, userID string) (kanban.Filter, error) {
+	if err := f.err("Filters"); err != nil {
+		return kanban.Filter{}, err
+	}
+	return f.filters[userID], nil
+}
+
+func (f *fakeRepo) SaveFilters(_ context.Context, userID string, flt kanban.Filter) error {
+	if err := f.err("SaveFilters"); err != nil {
+		return err
+	}
+	f.filters[userID] = flt
+	return nil
+}
+
+// fakeIDs genera ids predecibles: new-1, new-2...
+type fakeIDs struct {
+	n   int
+	err error
+}
+
+func (f *fakeIDs) New() (string, error) {
+	if f.err != nil {
+		return "", f.err
+	}
+	f.n++
+	return fmt.Sprintf("new-%d", f.n), nil
+}
+
+func newService(f *fakeRepo) (*Service, *fakeIDs) {
+	ids := &fakeIDs{}
+	return NewService(f, ids, clock.Fake{T: now}), ids
+}

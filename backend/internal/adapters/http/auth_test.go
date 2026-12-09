@@ -113,7 +113,7 @@ func testAuthDeps(id inbound.Identity) AuthDeps {
 }
 
 func testRouter(id inbound.Identity) http.Handler {
-	return NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(id), &fakeInbox{})
+	return NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(id), &fakeInbox{}, &fakeKanban{})
 }
 
 // do envía una petición con IP fija (el límite de login se cuenta por RemoteAddr).
@@ -719,7 +719,7 @@ func TestLoginRetryAfterWindowRemainder(t *testing.T) {
 	t.Parallel()
 	clk := &relojMovible{now: testNow}
 	id := &fakeIdentity{loginErr: identidad.ErrInvalidCredentials}
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", AuthDeps{Identity: id, Tokens: fakeVerifier{}, Clock: clk}, &fakeInbox{})
+	h := NewRouter(discardLogger(), fakeReady{}, "dev", AuthDeps{Identity: id, Tokens: fakeVerifier{}, Clock: clk}, &fakeInbox{}, &fakeKanban{})
 	for range loginMaxFailures {
 		do(h, http.MethodPost, "/api/v1/auth/login", validJSON, loginBody, nil, nil)
 	}

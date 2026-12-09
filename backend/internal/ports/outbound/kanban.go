@@ -1,0 +1,29 @@
+package outbound
+
+import (
+	"context"
+	"time"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+)
+
+// KanbanRepository es el acceso del kanban. Reusa los métodos del Inbox (contextos, siembra y contexto por id). Toda consulta filtra por user_id (RN-19): un recurso ajeno no se encuentra.
+type KanbanRepository interface {
+	InboxRepository
+	// CheckFilter devuelve kanban.ErrNotFound si el segmento o el proyecto del filtro no existen o son de otro usuario. Un campo nil no se revisa.
+	CheckFilter(ctx context.Context, userID string, f kanban.Filter) error
+	// OpenActions devuelve las Acciones Siguientes abiertas del usuario que cumplen el filtro.
+	OpenActions(ctx context.Context, userID string, f kanban.Filter) ([]inbox.NextAction, error)
+	// FindAction devuelve kanban.ErrNotFound si la acción no existe o es de otro usuario.
+	FindAction(ctx context.Context, userID, id string) (kanban.ActionSnapshot, error)
+	// MoveAction cambia el contexto de la acción. Devuelve kanban.ErrAlreadyDone si la acción ya estaba hecha al escribir.
+	MoveAction(ctx context.Context, userID, actionID, contextID string) error
+	// BatchDone bloquea las acciones pedidas, llama a kanban.CheckBatch y, si pasa, las marca hechas con doneAt en una transacción.
+	BatchDone(ctx context.Context, userID string, ids []string, doneAt time.Time) error
+	// InsertContext guarda un contexto propio al final de la lista (sort_order = máximo + 1).
+	InsertContext(ctx context.Context, userID string, c inbox.Context) error
+	// Filters devuelve el filtro guardado del usuario en user_settings, vacío si no hay.
+	Filters(ctx context.Context, userID string) (kanban.Filter, error)
+	SaveFilters(ctx context.Context, userID string, f kanban.Filter) error
+}

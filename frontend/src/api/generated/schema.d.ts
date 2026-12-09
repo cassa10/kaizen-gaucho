@@ -134,11 +134,81 @@ export interface paths {
         /** Contextos del usuario. Los siete predefinidos se siembran la primera vez. */
         get: operations["listContexts"];
         put?: never;
+        /** Crea un contexto propio del usuario. Exige Content-Type application/json. */
+        post: operations["createContext"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kanban": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tablero Kanban del usuario. Un grupo por contexto, incluidos los vacíos, en el orden de los contextos. Cada grupo lista sus acciones no hechas. Sin query no filtra; los filtros guardados se leen con GET /kanban/filters. */
+        get: operations["getKanban"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/kanban/filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Filtros guardados del tablero Kanban del usuario. */
+        get: operations["getKanbanFilters"];
+        /** Guarda los filtros del tablero Kanban. Exige Content-Type application/json. */
+        put: operations["updateKanbanFilters"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/next-actions/batch-done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Marca como hechas varias Acciones Siguientes del contexto under_10_min en un solo paso. Exige Content-Type application/json. */
+        post: operations["batchDoneNextActions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/next-actions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Mueve una Acción Siguiente a otro contexto del usuario. Exige Content-Type application/json. */
+        patch: operations["updateNextActionContext"];
         trace?: never;
     };
 }
@@ -240,6 +310,49 @@ export interface components {
         ContextList: {
             items: components["schemas"]["Context"][];
         };
+        CreateContextRequest: {
+            /** @description Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 60 caracteres; si no, 422. */
+            name: string;
+        };
+        NextAction: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** Format: uuid */
+            context_id: string;
+            /** Format: uuid */
+            segment_id: string;
+        };
+        KanbanBoard: {
+            /** @description Un grupo por contexto del usuario, incluidos los vacíos, en el orden de los contextos. */
+            groups: {
+                context: components["schemas"]["Context"];
+                /** @description Acciones no hechas del contexto. */
+                actions: components["schemas"]["NextAction"][];
+            }[];
+        };
+        KanbanFilters: {
+            /**
+             * Format: uuid
+             * @description Segmento del filtro. Null: sin filtro.
+             */
+            segment_id: string | null;
+            /**
+             * Format: uuid
+             * @description Proyecto del filtro. Null: sin filtro.
+             */
+            project_id: string | null;
+        };
+        UpdateNextActionRequest: {
+            /** Format: uuid */
+            context_id: string;
+        };
+        BatchDoneRequest: {
+            ids: string[];
+        };
+        BatchDoneResult: {
+            done_ids: string[];
+        };
     };
     responses: {
         /** @description Error RFC 9457. */
@@ -257,6 +370,8 @@ export interface components {
         RefreshCookie: string;
         /** @description Id del ítem del Inbox. Un id de otro usuario responde 404 (RN-19). */
         InboxItemId: string;
+        /** @description Id de la Acción Siguiente. Un id de otro usuario responde 404 (RN-19). */
+        NextActionId: string;
     };
     requestBodies: never;
     headers: never;
@@ -547,6 +662,245 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ContextList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateContextRequest"];
+            };
+        };
+        responses: {
+            /** @description Contexto propio creado. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Context"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            /** @description El nombre queda vacío o supera 60 caracteres tras recortar. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getKanban: {
+        parameters: {
+            query?: {
+                /** @description Filtra las acciones por este segmento. Un id ajeno o inexistente responde 404 (RN-19). */
+                segment_id?: string;
+                /** @description Filtra las acciones por este proyecto. Un id ajeno o inexistente responde 404 (RN-19). */
+                project_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tablero del usuario. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KanbanBoard"];
+                };
+            };
+            /** @description segment_id o project_id inexistente o ajeno (RN-19). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description segment_id o project_id no son uuid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getKanbanFilters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Filtros guardados. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KanbanFilters"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateKanbanFilters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KanbanFilters"];
+            };
+        };
+        responses: {
+            /** @description Filtros guardados. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KanbanFilters"];
+                };
+            };
+            /** @description Segmento o proyecto inexistente o ajeno (RN-19). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description segment_id o project_id no son uuid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    batchDoneNextActions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchDoneRequest"];
+            };
+        };
+        responses: {
+            /** @description Acciones marcadas como hechas. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDoneResult"];
+                };
+            };
+            /** @description Alguna acción inexistente o ajena (RN-19). Tiene prioridad sobre la elegibilidad (422); el tamaño de la lista y los duplicados se validan antes. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Alguna acción no está en el contexto under_10_min o ya está hecha. La lista no tiene de 2 a 10 ids, tiene duplicados o algún id no es uuid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateNextActionContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id de la Acción Siguiente. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["NextActionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateNextActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Acción movida al contexto nuevo. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Acción o contexto inexistente o ajeno (RN-19). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description La Acción Siguiente ya está hecha. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description context_id no es uuid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             default: components["responses"]["Problem"];

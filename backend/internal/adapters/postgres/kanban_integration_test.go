@@ -1,0 +1,443 @@
+//go:build integration
+
+package postgres
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
+)
+
+// seededKanban devuelve el repo del kanban con los segmentos y contextos por defecto del usuario ya sembrados, y sus segmentos (Trabajo, Personal).
+func seededKanban(t *testing.T, e *testEnv, userID string) (KanbanRepository, []inbox.Segment) {
+	t.Helper()
+	repo := NewKanbanRepository(e.pool, ids.Generator{})
+	if err := repo.EnsureDefaults(context.Background(), userID); err != nil {
+		t.Fatalf("EnsureDefaults: %v", err)
+	}
+	segs, err := repo.ListSegments(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("ListSegments: %v", err)
+	}
+	return repo, segs
+}
+
+// contextID devuelve el id del contexto sembrado con ese código.
+func (e *testEnv) contextID(t *testing.T, repo KanbanRepository, userID, code string) string {
+	t.Helper()
+	return e.contextByCode(t, repo.InboxRepository, userID, code).ID
+}
+
+// newAction inserta una Acción Siguiente abierta, directo en SQL, para armar el caso sin pasar por el dominio.
+func newAction(t *testing.T, e *testEnv, userID, title, contextID, segmentID string, projectID any) string {
+	t.Helper()
+	id := e.newID()
+	if _, err := e.pool.Exec(context.Background(),
+		`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, project_id) VALUES ($1, $2, $3, $4, $5, $6)`,
+		id, userID, title, contextID, segmentID, projectID); err != nil {
+		t.Fatalf("insertar acción: %v", err)
+	}
+	return id
+}
+
+// newProject inserta un proyecto del usuario en el segmento dado.
+func newProject(t *testing.T, e *testEnv, userID, segmentID string) string {
+	t.Helper()
+	id := e.newID()
+	if _, err := e.pool.Exec(context.Background(),
+		`INSERT INTO projects (id, user_id, segment_id, title) VALUES ($1, $2, $3, 'Proyecto de prueba')`,
+		id, userID, segmentID); err != nil {
+		t.Fatalf("insertar proyecto: %v", err)
+	}
+	return id
+}
+
+// setDone marca la acción hecha. done y done_at van juntos (next_actions_done_coherence).
+func setDone(t *testing.T, e *testEnv, actionID string) {
+	t.Helper()
+	if _, err := e.pool.Exec(context.Background(), `UPDATE next_actions SET done = true, done_at = now() WHERE id = $1`, actionID); err != nil {
+		t.Fatalf("marcar hecha: %v", err)
+	}
+}
+
+// readAction lee lo que las pruebas afirman de una acción: si está hecha, cuándo (cero si no) y en qué contexto.
+func readAction(t *testing.T, e *testEnv, actionID string) (done bool, doneAt time.Time, contextID string) {
+	t.Helper()
+	var at *time.Time
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT done, done_at, context_id::text FROM next_actions WHERE id = $1`, actionID).Scan(&done, &at, &contextID); err != nil {
+		t.Fatalf("leer acción: %v", err)
+	}
+	if at != nil {
+		doneAt = *at
+	}
+	return done, doneAt, contextID
+}
+
+// requireNotDone afirma que ninguna de las acciones quedó hecha: un lote rechazado no cambia nada.
+func requireNotDone(t *testing.T, e *testEnv, actions ...string) {
+	t.Helper()
+	for _, id := range actions {
+		if done, _, _ := readAction(t, e, id); done {
+			t.Fatalf("acción %s quedó hecha, want sin cambios", id)
+		}
+	}
+}
+
+// actionIDs devuelve los ids en el orden recibido.
+func actionIDs(actions []inbox.NextAction) []string {
+	out := make([]string, 0, len(actions))
+	for _, a := range actions {
+		out = append(out, a.ID)
+	}
+	return out
+}
+
+// Las Acciones Siguientes abiertas se filtran por segmento y proyecto (AND), salen en orden de creación y no traen las hechas ni las ajenas.
+func TestKanbanOpenActions(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	otherRepo, otherSegs := seededKanban(t, e, other.ID)
+	work, personal := segs[0].ID, segs[1].ID
+	computer := e.contextID(t, repo, u.ID, "computer")
+	rock := e.contextID(t, repo, u.ID, "rock")
+	proj := newProject(t, e, u.ID, work)
+
+	a := newAction(t, e, u.ID, "a", computer, work, nil)
+	b := newAction(t, e, u.ID, "b", computer, personal, proj)
+	f := newAction(t, e, u.ID, "f", rock, work, proj)
+	setDone(t, e, newAction(t, e, u.ID, "hecha", computer, work, nil))
+	newAction(t, e, other.ID, "ajena", e.contextID(t, otherRepo, other.ID, "computer"), otherSegs[0].ID, nil)
+
+	cases := []struct {
+		name   string
+		filter kanban.Filter
+		want   []string
+	}{
+		{"sin filtro", kanban.Filter{}, []string{a, b, f}},
+		{"por segmento", kanban.Filter{SegmentID: &work}, []string{a, f}},
+		{"por proyecto", kanban.Filter{ProjectID: &proj}, []string{b, f}},
+		{"segmento y proyecto con AND", kanban.Filter{SegmentID: &work, ProjectID: &proj}, []string{f}},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := repo.OpenActions(ctx, u.ID, tt.filter)
+			if err != nil {
+				t.Fatalf("OpenActions: %v", err)
+			}
+			if !slices.Equal(actionIDs(got), tt.want) {
+				t.Fatalf("ids = %v, want %v", actionIDs(got), tt.want)
+			}
+		})
+	}
+
+	t.Run("devuelve id, usuario, título, contexto y segmento", func(t *testing.T) {
+		got, err := repo.OpenActions(ctx, u.ID, kanban.Filter{SegmentID: &work, ProjectID: &proj})
+		if err != nil {
+			t.Fatalf("OpenActions: %v", err)
+		}
+		want := inbox.NextAction{ID: f, UserID: u.ID, Title: "f", ContextID: rock, SegmentID: work}
+		if len(got) != 1 || got[0] != want {
+			t.Fatalf("acciones = %+v, want [%+v]", got, want)
+		}
+	})
+}
+
+// FindAction resuelve la acción con el código de su contexto. Lo ajeno y lo inexistente son kanban.ErrNotFound (RN-19).
+func TestKanbanFindAction(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	otherRepo, otherSegs := seededKanban(t, e, other.ID)
+	a := newAction(t, e, u.ID, "a", e.contextID(t, repo, u.ID, "computer"), segs[0].ID, nil)
+	ajena := newAction(t, e, other.ID, "ajena", e.contextID(t, otherRepo, other.ID, "computer"), otherSegs[0].ID, nil)
+
+	t.Run("feliz", func(t *testing.T) {
+		got, err := repo.FindAction(ctx, u.ID, a)
+		if err != nil {
+			t.Fatalf("FindAction: %v", err)
+		}
+		if want := (kanban.ActionSnapshot{ID: a, Done: false, ContextCode: "computer"}); got != want {
+			t.Fatalf("snapshot = %+v, want %+v", got, want)
+		}
+	})
+	for _, tt := range []struct{ name, id string }{{"ajena", ajena}, {"inexistente", e.newID()}} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := repo.FindAction(ctx, u.ID, tt.id); !errors.Is(err, kanban.ErrNotFound) {
+				t.Fatalf("err = %v, want ErrNotFound", err)
+			}
+		})
+	}
+}
+
+// MoveAction cambia el contexto de la acción. Lo ajeno y lo inexistente, la acción y el contexto, son kanban.ErrNotFound; una acción hecha, kanban.ErrAlreadyDone. Ningún error cambia la acción.
+func TestKanbanMoveAction(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	otherRepo, otherSegs := seededKanban(t, e, other.ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	rock := e.contextID(t, repo, u.ID, "rock")
+	otherComputer := e.contextID(t, otherRepo, other.ID, "computer")
+	otherRock := e.contextID(t, otherRepo, other.ID, "rock")
+
+	t.Run("feliz", func(t *testing.T) {
+		a := newAction(t, e, u.ID, "Mover", computer, segs[0].ID, nil)
+		if err := repo.MoveAction(ctx, u.ID, a, rock); err != nil {
+			t.Fatalf("MoveAction: %v", err)
+		}
+		if _, _, got := readAction(t, e, a); got != rock {
+			t.Fatalf("contexto = %s, want %s", got, rock)
+		}
+	})
+	t.Run("acción ajena", func(t *testing.T) {
+		ajena := newAction(t, e, other.ID, "Ajena", otherComputer, otherSegs[0].ID, nil)
+		if err := repo.MoveAction(ctx, u.ID, ajena, rock); !errors.Is(err, kanban.ErrNotFound) {
+			t.Fatalf("err = %v, want ErrNotFound", err)
+		}
+		if _, _, got := readAction(t, e, ajena); got != otherComputer {
+			t.Fatalf("contexto ajeno = %s, want sin cambios (%s)", got, otherComputer)
+		}
+	})
+	t.Run("acción inexistente", func(t *testing.T) {
+		if err := repo.MoveAction(ctx, u.ID, e.newID(), rock); !errors.Is(err, kanban.ErrNotFound) {
+			t.Fatalf("err = %v, want ErrNotFound", err)
+		}
+	})
+	t.Run("contexto ajeno", func(t *testing.T) {
+		a := newAction(t, e, u.ID, "Contexto ajeno", computer, segs[0].ID, nil)
+		if err := repo.MoveAction(ctx, u.ID, a, otherRock); !errors.Is(err, kanban.ErrNotFound) {
+			t.Fatalf("err = %v, want ErrNotFound", err)
+		}
+		if _, _, got := readAction(t, e, a); got != computer {
+			t.Fatalf("contexto = %s, want sin cambios (%s)", got, computer)
+		}
+	})
+	t.Run("contexto inexistente", func(t *testing.T) {
+		a := newAction(t, e, u.ID, "Contexto inexistente", computer, segs[0].ID, nil)
+		if err := repo.MoveAction(ctx, u.ID, a, e.newID()); !errors.Is(err, kanban.ErrNotFound) {
+			t.Fatalf("err = %v, want ErrNotFound", err)
+		}
+	})
+	t.Run("acción hecha", func(t *testing.T) {
+		a := newAction(t, e, u.ID, "Hecha", computer, segs[0].ID, nil)
+		setDone(t, e, a)
+		if err := repo.MoveAction(ctx, u.ID, a, rock); !errors.Is(err, kanban.ErrAlreadyDone) {
+			t.Fatalf("err = %v, want ErrAlreadyDone", err)
+		}
+		if done, _, got := readAction(t, e, a); !done || got != computer {
+			t.Fatalf("hecha = %v, contexto = %s; want hecha y en %s", done, got, computer)
+		}
+	})
+}
+
+// BatchDone marca hechas las acciones del lote o ninguna: el repo corre CheckBatch dentro de una transacción.
+func TestKanbanBatchDone(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	otherRepo, otherSegs := seededKanban(t, e, other.ID)
+	under := e.contextID(t, repo, u.ID, "under_10_min")
+	computer := e.contextID(t, repo, u.ID, "computer")
+	otherUnder := e.contextID(t, otherRepo, other.ID, "under_10_min")
+	doneAt := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+	t.Run("feliz: dos de menos de 10 min", func(t *testing.T) {
+		x := newAction(t, e, u.ID, "Rápida 1", under, segs[0].ID, nil)
+		y := newAction(t, e, u.ID, "Rápida 2", under, segs[0].ID, nil)
+		if err := repo.BatchDone(ctx, u.ID, []string{x, y}, doneAt); err != nil {
+			t.Fatalf("BatchDone: %v", err)
+		}
+		for _, id := range []string{x, y} {
+			if done, at, _ := readAction(t, e, id); !done || !at.Equal(doneAt) {
+				t.Fatalf("acción %s: hecha = %v, done_at = %v; want hecha en %v", id, done, at, doneAt)
+			}
+		}
+	})
+	t.Run("una no es de menos de 10 min: 422 y nada cambia", func(t *testing.T) {
+		x := newAction(t, e, u.ID, "Rápida", under, segs[0].ID, nil)
+		y := newAction(t, e, u.ID, "Compu", computer, segs[0].ID, nil)
+		if err := repo.BatchDone(ctx, u.ID, []string{x, y}, doneAt); !errors.Is(err, kanban.ErrBatchNotEligible) {
+			t.Fatalf("err = %v, want ErrBatchNotEligible", err)
+		}
+		requireNotDone(t, e, x, y)
+	})
+	t.Run("una ya hecha: 422 y nada cambia", func(t *testing.T) {
+		x := newAction(t, e, u.ID, "Rápida", under, segs[0].ID, nil)
+		y := newAction(t, e, u.ID, "Ya hecha", under, segs[0].ID, nil)
+		setDone(t, e, y)
+		if err := repo.BatchDone(ctx, u.ID, []string{x, y}, doneAt); !errors.Is(err, kanban.ErrBatchNotEligible) {
+			t.Fatalf("err = %v, want ErrBatchNotEligible", err)
+		}
+		requireNotDone(t, e, x)
+	})
+	t.Run("una ajena: 404 aunque la otra no cumple", func(t *testing.T) {
+		x := newAction(t, e, u.ID, "Compu", computer, segs[0].ID, nil)
+		y := newAction(t, e, other.ID, "Ajena", otherUnder, otherSegs[0].ID, nil)
+		if err := repo.BatchDone(ctx, u.ID, []string{x, y}, doneAt); !errors.Is(err, kanban.ErrNotFound) {
+			t.Fatalf("err = %v, want ErrNotFound", err)
+		}
+		requireNotDone(t, e, x, y)
+	})
+	t.Run("una inexistente: 404 y nada cambia", func(t *testing.T) {
+		x := newAction(t, e, u.ID, "Rápida", under, segs[0].ID, nil)
+		if err := repo.BatchDone(ctx, u.ID, []string{x, e.newID()}, doneAt); !errors.Is(err, kanban.ErrNotFound) {
+			t.Fatalf("err = %v, want ErrNotFound", err)
+		}
+		requireNotDone(t, e, x)
+	})
+}
+
+// InsertContext pone el contexto propio al final: su sort_order supera al de los predefinidos y la lista lo muestra después de ellos.
+func TestKanbanInsertContext(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo, _ := seededKanban(t, e, u.ID)
+
+	var maxDefault int
+	if err := e.pool.QueryRow(ctx, `SELECT max(sort_order) FROM contexts WHERE user_id = $1`, u.ID).Scan(&maxDefault); err != nil {
+		t.Fatalf("max(sort_order): %v", err)
+	}
+	insert := func(name string) string {
+		t.Helper()
+		id := e.newID()
+		if err := repo.InsertContext(ctx, u.ID, inbox.Context{ID: id, Code: kanban.CustomContextCode(id), Name: name}); err != nil {
+			t.Fatalf("InsertContext: %v", err)
+		}
+		return id
+	}
+	first := insert("Mi contexto")
+	second := insert("Otro contexto")
+
+	var s1, s2 int
+	if err := e.pool.QueryRow(ctx, `SELECT sort_order FROM contexts WHERE id = $1`, first).Scan(&s1); err != nil {
+		t.Fatalf("leer sort_order: %v", err)
+	}
+	if err := e.pool.QueryRow(ctx, `SELECT sort_order FROM contexts WHERE id = $1`, second).Scan(&s2); err != nil {
+		t.Fatalf("leer sort_order: %v", err)
+	}
+	if s1 <= maxDefault || s2 <= s1 {
+		t.Fatalf("sort_order = %d, %d; want mayores que %d y creciente", s1, s2, maxDefault)
+	}
+
+	cs, err := repo.ListContexts(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("ListContexts: %v", err)
+	}
+	n := len(cs)
+	if n != 9 || cs[n-2].ID != first || cs[n-1].ID != second || cs[n-2].IsSystem || cs[n-1].IsSystem {
+		t.Fatalf("contextos = %+v; want 7 predefinidos y al final los dos propios, sin is_system", cs)
+	}
+}
+
+// CheckFilter pasa sin filtro y con lo propio; un segmento o proyecto inexistente o ajeno es kanban.ErrNotFound (RN-19).
+func TestKanbanCheckFilter(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	_, otherSegs := seededKanban(t, e, other.ID)
+	work := segs[0].ID
+	proj := newProject(t, e, u.ID, work)
+	otherProj := newProject(t, e, other.ID, otherSegs[0].ID)
+	missing := e.newID()
+
+	cases := []struct {
+		name    string
+		filter  kanban.Filter
+		wantErr error
+	}{
+		{"sin filtro", kanban.Filter{}, nil},
+		{"segmento propio", kanban.Filter{SegmentID: &work}, nil},
+		{"proyecto propio", kanban.Filter{ProjectID: &proj}, nil},
+		{"segmento ajeno", kanban.Filter{SegmentID: &otherSegs[0].ID}, kanban.ErrNotFound},
+		{"segmento inexistente", kanban.Filter{SegmentID: &missing}, kanban.ErrNotFound},
+		{"proyecto ajeno", kanban.Filter{ProjectID: &otherProj}, kanban.ErrNotFound},
+		{"segmento propio y proyecto ajeno", kanban.Filter{SegmentID: &work, ProjectID: &otherProj}, kanban.ErrNotFound},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := repo.CheckFilter(ctx, u.ID, tt.filter); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// Los filtros del tablero se guardan por usuario en user_settings. Un segmento o proyecto ajeno es kanban.ErrNotFound (RN-19); borrar el segmento deja el filtro sin segmento.
+func TestKanbanFilters(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	_, otherSegs := seededKanban(t, e, other.ID)
+	work, personal := segs[0].ID, segs[1].ID
+
+	t.Run("sin fila: filtro vacío", func(t *testing.T) {
+		f, err := repo.Filters(ctx, u.ID)
+		if err != nil || f.SegmentID != nil || f.ProjectID != nil {
+			t.Fatalf("Filters = %+v, %v; want vacío y nil", f, err)
+		}
+	})
+	t.Run("guardar, leer y quitar", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, work)
+		if err := repo.SaveFilters(ctx, u.ID, kanban.Filter{SegmentID: &work, ProjectID: &proj}); err != nil {
+			t.Fatalf("SaveFilters: %v", err)
+		}
+		f, err := repo.Filters(ctx, u.ID)
+		if err != nil || f.SegmentID == nil || *f.SegmentID != work || f.ProjectID == nil || *f.ProjectID != proj {
+			t.Fatalf("Filters = %+v, %v; want %s y %s", f, err, work, proj)
+		}
+		if err := repo.SaveFilters(ctx, u.ID, kanban.Filter{}); err != nil {
+			t.Fatalf("SaveFilters vacío: %v", err)
+		}
+		f, err = repo.Filters(ctx, u.ID)
+		if err != nil || f.SegmentID != nil || f.ProjectID != nil {
+			t.Fatalf("Filters tras quitar = %+v, %v; want vacío", f, err)
+		}
+	})
+	t.Run("segmento o proyecto ajenos: 404 y el filtro no cambia", func(t *testing.T) {
+		if err := repo.SaveFilters(ctx, u.ID, kanban.Filter{SegmentID: &otherSegs[0].ID}); !errors.Is(err, kanban.ErrNotFound) {
+			t.Fatalf("segmento ajeno: err = %v, want ErrNotFound", err)
+		}
+		otherProj := newProject(t, e, other.ID, otherSegs[0].ID)
+		if err := repo.SaveFilters(ctx, u.ID, kanban.Filter{ProjectID: &otherProj}); !errors.Is(err, kanban.ErrNotFound) {
+			t.Fatalf("proyecto ajeno: err = %v, want ErrNotFound", err)
+		}
+		f, err := repo.Filters(ctx, u.ID)
+		if err != nil || f.SegmentID != nil || f.ProjectID != nil {
+			t.Fatalf("Filters tras intentos ajenos = %+v, %v; want vacío", f, err)
+		}
+	})
+	t.Run("borrar el segmento deja el filtro sin segmento", func(t *testing.T) {
+		if err := repo.SaveFilters(ctx, u.ID, kanban.Filter{SegmentID: &personal}); err != nil {
+			t.Fatalf("SaveFilters: %v", err)
+		}
+		if _, err := e.pool.Exec(ctx, `DELETE FROM segments WHERE id = $1`, personal); err != nil {
+			t.Fatalf("borrar segmento: %v", err)
+		}
+		f, err := repo.Filters(ctx, u.ID)
+		if err != nil || f.SegmentID != nil {
+			t.Fatalf("SegmentID = %v, err = %v; want nil", f.SegmentID, err)
+		}
+	})
+}
