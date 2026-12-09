@@ -1,19 +1,37 @@
-import { NavLink, Outlet } from "react-router";
+import { useRef, useState, type MouseEvent } from "react";
+import { NavLink, Outlet, useLocation } from "react-router";
 import logoUrl from "../../../assets/brand/kaizen-gaucho-logo.webp";
 import { Greeting } from "../features/auth/Greeting";
 import { LogoutButton } from "../features/auth/LogoutButton";
+import { CaptureDialog } from "../features/inbox/CaptureDialog";
 import { CAPTURE_INPUT_ID } from "../features/inbox/CaptureForm";
 import { useInboxItems } from "../features/inbox/queries";
 import { strings } from "../shared/lib/i18n";
 import "./AppShell.css";
 
-function focusCapture() {
-  document.getElementById(CAPTURE_INPUT_ID)?.focus();
-}
-
 /** Marco de la app privada: barra lateral en escritorio, barra inferior y botón "+" en móvil. */
 export function AppShell() {
   const inbox = useInboxItems();
+  const { pathname } = useLocation();
+  // El diálogo queda atado a la ruta donde se abrió: al navegar (p. ej. Atrás) se cierra solo.
+  const [captureFrom, setCaptureFrom] = useState<string | null>(null);
+  const captureOpen = captureFrom === pathname;
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  // En el Inbox se enfoca el campo y se lo pulsa; en el resto de las pantallas se abre el diálogo.
+  function openCapture(event: MouseEvent<HTMLElement>) {
+    if (pathname === "/") {
+      const input = document.getElementById(CAPTURE_INPUT_ID);
+      if (!input) return;
+      input.focus();
+      input.classList.remove("is-pulsing");
+      input.getBoundingClientRect(); // fuerza el reflow para que la animación se repita en cada click
+      input.classList.add("is-pulsing");
+      return;
+    }
+    openerRef.current = event.currentTarget;
+    setCaptureFrom(pathname);
+  }
 
   return (
     <div className="app-shell">
@@ -22,7 +40,7 @@ export function AppShell() {
           <img src={logoUrl} alt="" width={32} height={32} />
           <span>{strings.appName}</span>
         </div>
-        <button type="button" className="app-capture" onClick={focusCapture}>
+        <button type="button" className="app-capture" onClick={openCapture}>
           {strings.shell.capture}
         </button>
         <nav aria-label={strings.shell.nav} className="app-nav">
@@ -61,10 +79,18 @@ export function AppShell() {
         type="button"
         className="app-fab"
         aria-label={strings.shell.captureFab}
-        onClick={focusCapture}
+        onClick={openCapture}
       >
         +
       </button>
+      {captureOpen && (
+        <CaptureDialog
+          returnFocusTo={openerRef}
+          onClose={() => {
+            setCaptureFrom(null);
+          }}
+        />
+      )}
     </div>
   );
 }

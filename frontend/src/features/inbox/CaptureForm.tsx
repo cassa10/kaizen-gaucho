@@ -49,6 +49,9 @@ export function CaptureForm() {
           onChange={(event) => {
             setTitle(event.target.value);
           }}
+          onAnimationEnd={(event) => {
+            event.currentTarget.classList.remove("is-pulsing");
+          }}
         />
         <button
           type="submit"
