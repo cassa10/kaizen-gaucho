@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
 	// La imagen distroless no trae zoneinfo; el binario lo embebe (ADR-0011).
 	_ "time/tzdata"
 
