@@ -117,7 +117,7 @@ func TestKanbanOpenActions(t *testing.T) {
 	b := newAction(t, e, u.ID, "b", computer, personal, proj)
 	f := newAction(t, e, u.ID, "f", rock, work, proj)
 	setDone(t, e, newAction(t, e, u.ID, "hecha", computer, work, nil))
-	newAction(t, e, other.ID, "ajena", e.contextID(t, otherRepo, other.ID, "computer"), otherSegs[0].ID, nil)
+	ajena := newAction(t, e, other.ID, "ajena", e.contextID(t, otherRepo, other.ID, "computer"), otherSegs[0].ID, nil)
 
 	cases := []struct {
 		name   string
@@ -141,14 +141,47 @@ func TestKanbanOpenActions(t *testing.T) {
 		})
 	}
 
-	t.Run("devuelve id, usuario, título, contexto y segmento", func(t *testing.T) {
+	t.Run("devuelve id, usuario, título, contexto, segmento y proyecto", func(t *testing.T) {
 		got, err := repo.OpenActions(ctx, u.ID, kanban.Filter{SegmentID: &work, ProjectID: &proj})
 		if err != nil {
 			t.Fatalf("OpenActions: %v", err)
 		}
-		want := inbox.NextAction{ID: f, UserID: u.ID, Title: "f", ContextID: rock, SegmentID: work}
-		if len(got) != 1 || got[0] != want {
-			t.Fatalf("acciones = %+v, want [%+v]", got, want)
+		if len(got) != 1 || got[0].ID != f || got[0].UserID != u.ID || got[0].Title != "f" || got[0].ContextID != rock || got[0].SegmentID != work {
+			t.Fatalf("acciones = %+v, want la acción f", got)
+		}
+		if got[0].SegmentName != "Trabajo" || got[0].ProjectID == nil || *got[0].ProjectID != proj {
+			t.Fatalf("segment_name = %q, project_id = %v; want Trabajo y %s", got[0].SegmentName, got[0].ProjectID, proj)
+		}
+	})
+
+	// project_id es nil sin proyecto y el uuid con proyecto; segment_name es el del segmento de cada acción.
+	t.Run("project_id nil sin proyecto y segment_name del segmento de cada acción", func(t *testing.T) {
+		got, err := repo.OpenActions(ctx, u.ID, kanban.Filter{})
+		if err != nil {
+			t.Fatalf("OpenActions: %v", err)
+		}
+		byID := map[string]inbox.NextAction{}
+		for _, na := range got {
+			byID[na.ID] = na
+		}
+		if na := byID[a]; na.ProjectID != nil || na.SegmentName != "Trabajo" {
+			t.Fatalf("a = project_id %v, segment_name %q; want nil y Trabajo", na.ProjectID, na.SegmentName)
+		}
+		if na := byID[b]; na.ProjectID == nil || *na.ProjectID != proj || na.SegmentName != "Personal" {
+			t.Fatalf("b = project_id %v, segment_name %q; want %s y Personal", na.ProjectID, na.SegmentName, proj)
+		}
+		if na := byID[f]; na.ProjectID == nil || *na.ProjectID != proj || na.SegmentName != "Trabajo" {
+			t.Fatalf("f = project_id %v, segment_name %q; want %s y Trabajo", na.ProjectID, na.SegmentName, proj)
+		}
+	})
+
+	t.Run("no mezcla usuarios", func(t *testing.T) {
+		got, err := repo.OpenActions(ctx, other.ID, kanban.Filter{})
+		if err != nil {
+			t.Fatalf("OpenActions ajeno: %v", err)
+		}
+		if !slices.Equal(actionIDs(got), []string{ajena}) || got[0].UserID != other.ID {
+			t.Fatalf("ids = %v, want solo la ajena %s", actionIDs(got), ajena)
 		}
 	})
 }
@@ -344,6 +377,51 @@ func TestKanbanInsertContext(t *testing.T) {
 	n := len(cs)
 	if n != 9 || cs[n-2].ID != first || cs[n-1].ID != second || cs[n-2].IsSystem || cs[n-1].IsSystem {
 		t.Fatalf("contextos = %+v; want 7 predefinidos y al final los dos propios, sin is_system", cs)
+	}
+}
+
+// ListProjects devuelve solo los proyectos del usuario, ordenados por título, con su segmento (RN-19).
+func TestKanbanListProjects(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	_, otherSegs := seededKanban(t, e, other.ID)
+	insert := func(userID, segmentID, title string) string {
+		t.Helper()
+		id := e.newID()
+		if _, err := e.pool.Exec(ctx, `INSERT INTO projects (id, user_id, segment_id, title) VALUES ($1, $2, $3, $4)`, id, userID, segmentID, title); err != nil {
+			t.Fatalf("insertar proyecto: %v", err)
+		}
+		return id
+	}
+	beta := insert(u.ID, segs[1].ID, "beta")
+	alpha := insert(u.ID, segs[0].ID, "Alfa")
+	gamma := insert(u.ID, segs[0].ID, "gamma")
+	foreign := insert(other.ID, otherSegs[0].ID, "Del otro")
+
+	got, err := repo.ListProjects(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("ListProjects: %v", err)
+	}
+	want := []inbox.Project{
+		{ID: alpha, SegmentID: segs[0].ID, Title: "Alfa"},
+		{ID: beta, SegmentID: segs[1].ID, Title: "beta"},
+		{ID: gamma, SegmentID: segs[0].ID, Title: "gamma"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("proyectos = %+v, want %+v", got, want)
+	}
+
+	otherProjs, err := repo.ListProjects(ctx, other.ID)
+	if err != nil || len(otherProjs) != 1 || otherProjs[0].ID != foreign {
+		t.Fatalf("proyectos del otro = %+v, %v; want solo %s", otherProjs, err, foreign)
+	}
+
+	none, err := repo.ListProjects(ctx, e.newUser(identidad.RoleMember).ID)
+	if err != nil || len(none) != 0 {
+		t.Fatalf("proyectos de un usuario sin proyectos = %+v, %v; want vacío", none, err)
 	}
 }
 

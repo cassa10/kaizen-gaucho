@@ -99,14 +99,17 @@ func (d Decision) CreatesProject() bool {
 }
 
 // NextAction es la Acción Siguiente que crea un procesamiento. Los campos opcionales son punteros, como en identidad.
+// ProjectID y SegmentName los llena solo la lectura del Kanban; el procesamiento no los escribe.
 type NextAction struct {
-	ID         string
-	UserID     string
-	Title      string
-	ContextID  string
-	SegmentID  string
-	IsReminder bool
-	ReminderAt *time.Time
+	ID          string
+	UserID      string
+	Title       string
+	ContextID   string
+	SegmentID   string
+	SegmentName string
+	ProjectID   *string
+	IsReminder  bool
+	ReminderAt  *time.Time
 }
 
 // NextAction arma la Acción Siguiente con el título del ítem, el contexto y el segmento. Solo vale si CreatesNextAction.

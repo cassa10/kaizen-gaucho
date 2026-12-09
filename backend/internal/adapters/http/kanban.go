@@ -24,10 +24,31 @@ type kanbanGroupBody struct {
 }
 
 type nextActionBody struct {
+	ID          string  `json:"id"`
+	Title       string  `json:"title"`
+	ContextID   string  `json:"context_id"`
+	SegmentID   string  `json:"segment_id"`
+	ProjectID   *string `json:"project_id"`
+	SegmentName string  `json:"segment_name"`
+}
+
+type segmentBody struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type segmentListBody struct {
+	Segments []segmentBody `json:"segments"`
+}
+
+type projectBody struct {
 	ID        string `json:"id"`
-	Title     string `json:"title"`
-	ContextID string `json:"context_id"`
 	SegmentID string `json:"segment_id"`
+	Title     string `json:"title"`
+}
+
+type projectListBody struct {
+	Projects []projectBody `json:"projects"`
 }
 
 type kanbanFiltersBody struct {
@@ -76,9 +97,35 @@ func (h *inboxHandler) board(w http.ResponseWriter, r *http.Request) {
 	for _, g := range groups {
 		actions := make([]nextActionBody, 0, len(g.Actions))
 		for _, a := range g.Actions {
-			actions = append(actions, nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID})
+			actions = append(actions, nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName})
 		}
 		body.Groups = append(body.Groups, kanbanGroupBody{Context: toContextBody(g.Context), Actions: actions})
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+func (h *inboxHandler) segments(w http.ResponseWriter, r *http.Request) {
+	segs, err := h.kanban.Segments(r.Context(), userIDFrom(r.Context()))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	body := segmentListBody{Segments: make([]segmentBody, 0, len(segs))}
+	for _, s := range segs {
+		body.Segments = append(body.Segments, segmentBody{ID: s.ID, Name: s.Name})
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+func (h *inboxHandler) projects(w http.ResponseWriter, r *http.Request) {
+	projs, err := h.kanban.Projects(r.Context(), userIDFrom(r.Context()))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	body := projectListBody{Projects: make([]projectBody, 0, len(projs))}
+	for _, p := range projs {
+		body.Projects = append(body.Projects, projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title})
 	}
 	writeJSON(w, http.StatusOK, body)
 }

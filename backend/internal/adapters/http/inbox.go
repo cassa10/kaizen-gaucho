@@ -29,6 +29,8 @@ func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc i
 	mux.Handle("POST /api/v1/inbox-items/{id}/process", secured(h.process))
 	mux.Handle("GET /api/v1/contexts", secured(h.contexts))
 	mux.Handle("POST /api/v1/contexts", secured(h.createContext))
+	mux.Handle("GET /api/v1/segments", secured(h.segments))
+	mux.Handle("GET /api/v1/projects", secured(h.projects))
 	mux.Handle("GET /api/v1/kanban", secured(h.board))
 	mux.Handle("GET /api/v1/kanban/filters", secured(h.filters))
 	mux.Handle("PUT /api/v1/kanban/filters", secured(h.saveFilters))

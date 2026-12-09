@@ -44,6 +44,26 @@ func (s *Service) Board(ctx context.Context, userID string, f kanban.Filter) ([]
 	return kanban.GroupByContext(contexts, actions), nil
 }
 
+// Segments lista los segmentos del usuario en su orden. Siembra antes: un usuario nuevo tiene que ver los dos por defecto.
+func (s *Service) Segments(ctx context.Context, userID string) ([]inbox.Segment, error) {
+	if err := s.seed(ctx, userID); err != nil {
+		return nil, err
+	}
+	segs, err := s.repo.ListSegments(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("listar segmentos: %w", err)
+	}
+	return segs, nil
+}
+
+func (s *Service) Projects(ctx context.Context, userID string) ([]inbox.Project, error) {
+	projs, err := s.repo.ListProjects(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("listar proyectos: %w", err)
+	}
+	return projs, nil
+}
+
 func (s *Service) Filters(ctx context.Context, userID string) (kanban.Filter, error) {
 	f, err := s.repo.Filters(ctx, userID)
 	if err != nil {

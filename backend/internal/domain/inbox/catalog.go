@@ -32,7 +32,7 @@ func ParseProjectStatus(raw string) (ProjectStatus, error) {
 	return "", ErrInvalidProjectStatus
 }
 
-// Project es un proyecto creado desde el Inbox (RN-01, CA-16). En E3 no hay lectura de proyectos: su gestión llega en E6.
+// Project es un proyecto creado desde el Inbox (RN-01, CA-16). El Kanban lee proyectos desde E4; la gestión llega en E6.
 type Project struct {
 	ID        string
 	UserID    string

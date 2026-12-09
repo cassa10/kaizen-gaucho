@@ -311,3 +311,79 @@ func TestCreateContextErrors(t *testing.T) {
 		})
 	}
 }
+
+// Un usuario sin segmentos ve los dos por defecto: Segments siembra antes de listar.
+func TestSegmentsSeedsDefaultsBeforeListing(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	segs, err := svc.Segments(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Segments: %v", err)
+	}
+	if f.seeded != 1 {
+		t.Fatalf("seeded = %d, want 1", f.seeded)
+	}
+	if len(segs) != 2 || segs[0].Name != "Trabajo" || segs[1].Name != "Personal" {
+		t.Fatalf("segmentos = %+v, want Trabajo y Personal en orden", segs)
+	}
+}
+
+// Los segmentos son del usuario: los de otro no aparecen (RN-19).
+func TestSegmentsListsOnlyOwnSegments(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	own, err := svc.Segments(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Segments A: %v", err)
+	}
+	for _, s := range own {
+		if s.ID == "seg-ajeno" {
+			t.Fatalf("segmentos de A = %+v, no deben incluir el ajeno", own)
+		}
+	}
+	other, err := svc.Segments(context.Background(), userB)
+	if err != nil || len(other) != 1 || other[0].ID != "seg-ajeno" {
+		t.Fatalf("segmentos de B = %+v, %v; want solo seg-ajeno", other, err)
+	}
+}
+
+func TestSegmentsErrors(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"EnsureDefaults", "ListSegments"} {
+		t.Run(op, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			f.fail[op] = errBoom
+			svc, _ := newService(f)
+			if _, err := svc.Segments(context.Background(), userA); !errors.Is(err, errBoom) {
+				t.Fatalf("err = %v, want errBoom", err)
+			}
+		})
+	}
+}
+
+// Los proyectos son del usuario: el de otro no aparece (RN-19).
+func TestProjectsListsOnlyOwnProjects(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	projs, err := svc.Projects(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Projects: %v", err)
+	}
+	if len(projs) != 1 || projs[0].ID != "proj-1" || projs[0].SegmentID != "seg-trabajo" || projs[0].Title != "Renovar licencia" {
+		t.Fatalf("proyectos = %+v, want solo proj-1", projs)
+	}
+}
+
+func TestProjectsError(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["ListProjects"] = errBoom
+	svc, _ := newService(f)
+	if _, err := svc.Projects(context.Background(), userA); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
+	}
+}
