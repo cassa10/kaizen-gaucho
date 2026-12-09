@@ -7,11 +7,22 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 )
 
+// CreateProjectCommand es el pedido de crear un proyecto tal como llega del cliente. Un campo vacío es un campo ausente.
+type CreateProjectCommand struct {
+	Title       string
+	SegmentID   string
+	Status      string // vacío: active
+	Description string
+	TargetDate  string // AAAA-MM-DD
+}
+
 // Kanban son los casos de uso del tablero por contexto (E4). Todos reciben el user_id del token.
 type Kanban interface {
 	Board(ctx context.Context, userID string, f kanban.Filter) ([]kanban.Group, error)
 	Segments(ctx context.Context, userID string) ([]inbox.Segment, error)
-	Projects(ctx context.Context, userID string) ([]inbox.Project, error)
+	// Projects lista los proyectos del usuario; un status nil no filtra.
+	Projects(ctx context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error)
+	CreateProject(ctx context.Context, userID string, cmd CreateProjectCommand) (inbox.Project, error)
 	Filters(ctx context.Context, userID string) (kanban.Filter, error)
 	SaveFilters(ctx context.Context, userID string, f kanban.Filter) error
 	MoveAction(ctx context.Context, userID, actionID, contextID string) error

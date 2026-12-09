@@ -10,21 +10,32 @@ import { KanbanFilterBar } from "./KanbanFilterBar";
 vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PUT: vi.fn() } }));
 
 type Filters = components["schemas"]["KanbanFilters"];
+type Project = components["schemas"]["Project"];
 
 const get = vi.mocked(api.GET);
 const put = vi.mocked(api.PUT);
 
 const LABORAL = { id: "5a000000-0000-4000-8000-000000000001", name: "Laboral" };
 const PERSONAL = { id: "5a000000-0000-4000-8000-000000000002", name: "Personal" };
-const CONTRATO = {
+const CONTRATO: Project = {
   id: "9a000000-0000-4000-8000-000000000001",
   segment_id: LABORAL.id,
   title: "Contrato nuevo",
+  status: "active",
+  description: null,
+  target_date: null,
+  actions_total: 0,
+  actions_done: 0,
 };
-const MUDANZA = {
+const MUDANZA: Project = {
   id: "9a000000-0000-4000-8000-000000000002",
   segment_id: PERSONAL.id,
   title: "Mudanza",
+  status: "active",
+  description: null,
+  target_date: null,
+  actions_total: 0,
+  actions_done: 0,
 };
 const NONE: Filters = { segment_id: null, project_id: null };
 

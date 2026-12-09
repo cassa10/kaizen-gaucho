@@ -286,9 +286,16 @@ paths:
   /projects:
     get:
       operationId: listProjects
-      summary: Proyectos del usuario, ordenados por título. Sin filtro por estado.
+      summary: Proyectos del usuario, ordenados por título, con el conteo de sus acciones. Sin status devuelve todos los estados.
       security:
         - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Filtra los proyectos por estado.
+          schema:
+            $ref: "#/components/schemas/ProjectStatus"
       responses:
         "200":
           description: Proyectos del usuario.
@@ -296,6 +303,46 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProjectList"
+        "422":
+          description: "status no es active, future, completed ni archived."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: createProject
+      summary: Crea un proyecto del usuario en un segmento propio. Exige Content-Type application/json.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProjectRequest"
+      responses:
+        "201":
+          description: Proyecto creado, sin acciones todavía.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          description: "Segmento inexistente o ajeno (RN-19): code segment-not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: "El título queda vacío o supera 120 caracteres tras recortar. El estado no es active ni future. La descripción tiene caracteres NUL. target_date no es una fecha AAAA-MM-DD. segment_id no es uuid."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
   /kanban:
@@ -690,9 +737,12 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Segment"
+    ProjectStatus:
+      type: string
+      enum: [active, future, completed, archived]
     Project:
       type: object
-      required: [id, segment_id, title]
+      required: [id, segment_id, title, status, description, target_date, actions_total, actions_done]
       properties:
         id:
           type: string
@@ -702,6 +752,46 @@ components:
           format: uuid
         title:
           type: string
+        status:
+          $ref: "#/components/schemas/ProjectStatus"
+        description:
+          type: [string, "null"]
+          description: "Null: el proyecto no tiene descripción."
+        target_date:
+          type: [string, "null"]
+          format: date
+          description: "Fecha objetivo, sin hora. Null: sin fecha."
+        actions_total:
+          type: integer
+          minimum: 0
+          description: "Acciones del proyecto, hechas o no."
+        actions_done:
+          type: integer
+          minimum: 0
+          description: "Acciones del proyecto ya hechas. El progreso es actions_done / actions_total; con 0 acciones es 0 % (RN-32)."
+    CreateProjectRequest:
+      type: object
+      required: [title, segment_id]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          description: "Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 120 caracteres; si no, 422. Un NUL (\\u0000) se rechaza con 422."
+        segment_id:
+          type: string
+          format: uuid
+          description: "Segmento del proyecto. Uno ajeno o inexistente responde 404 (RN-19)."
+        status:
+          type: string
+          enum: [active, future]
+          description: "Estado inicial. Sin status, active. completed y archived no se crean (RN-30)."
+        description:
+          type: [string, "null"]
+          description: "Se recortan los espacios de los extremos. Vacía o null: el proyecto queda sin descripción. Sin tope de largo. Un NUL (\\u0000) se rechaza con 422."
+        target_date:
+          type: [string, "null"]
+          format: date
+          description: "Fecha objetivo AAAA-MM-DD. Ausente o null: sin fecha."
     ProjectList:
       type: object
       required: [projects]

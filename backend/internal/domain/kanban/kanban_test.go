@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 )
@@ -42,6 +43,145 @@ func TestValidateContextName(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidateProjectTitle(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		in      string
+		want    string
+		wantErr error
+	}{
+		{name: "recorta espacios", in: "  Renovar licencia  ", want: "Renovar licencia"},
+		{name: "vacío", in: "", wantErr: ErrInvalidProjectTitle},
+		{name: "solo espacios", in: " \t ", wantErr: ErrInvalidProjectTitle},
+		{name: "NUL al final", in: "Casa\x00", wantErr: ErrInvalidProjectTitle},
+		{name: "120 puntos de código se aceptan", in: strings.Repeat("ñ", 120), want: strings.Repeat("ñ", 120)},
+		{name: "121 puntos de código se rechazan", in: strings.Repeat("ñ", 121), wantErr: ErrInvalidProjectTitle},
+		{name: "los espacios de los extremos no cuentan", in: " " + strings.Repeat("a", 120) + " ", want: strings.Repeat("a", 120)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := ValidateProjectTitle(tt.in)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// Al crear, vacío es active y solo se admiten active y future: completed y archived se cierran desde la gestión (RN-30).
+func TestParseNewProjectStatus(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in      string
+		want    inbox.ProjectStatus
+		wantErr error
+	}{
+		{in: "", want: inbox.ProjectActive},
+		{in: "active", want: inbox.ProjectActive},
+		{in: "future", want: inbox.ProjectFuture},
+		{in: "completed", wantErr: ErrInvalidProjectStatus},
+		{in: "archived", wantErr: ErrInvalidProjectStatus},
+		{in: "otro", wantErr: ErrInvalidProjectStatus},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			t.Parallel()
+			got, err := ParseNewProjectStatus(tt.in)
+			if !errors.Is(err, tt.wantErr) || got != tt.want {
+				t.Fatalf("got %q, %v; want %q, %v", got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestParseProjectStatusFilter(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in      string
+		want    inbox.ProjectStatus
+		wantErr error
+	}{
+		{in: "active", want: inbox.ProjectActive},
+		{in: "future", want: inbox.ProjectFuture},
+		{in: "completed", want: inbox.ProjectCompleted},
+		{in: "archived", want: inbox.ProjectArchived},
+		{in: "", wantErr: ErrInvalidProjectStatus},
+		{in: "Active", wantErr: ErrInvalidProjectStatus},
+		{in: "otro", wantErr: ErrInvalidProjectStatus},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			t.Parallel()
+			got, err := ParseProjectStatusFilter(tt.in)
+			if !errors.Is(err, tt.wantErr) || got != tt.want {
+				t.Fatalf("got %q, %v; want %q, %v", got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestNormalizeProjectDescription(t *testing.T) {
+	t.Parallel()
+	text := "Cambiar el plan"
+	tests := []struct {
+		name    string
+		in      string
+		want    *string
+		wantErr error
+	}{
+		{name: "recorta espacios", in: "  Cambiar el plan \n", want: &text},
+		{name: "vacío es nil", in: ""},
+		{name: "solo espacios es nil", in: " \t\n "},
+		{name: "sin tope de largo", in: strings.Repeat("a", 5000), want: func() *string { s := strings.Repeat("a", 5000); return &s }()},
+		{name: "NUL", in: "Plan\x00", wantErr: ErrInvalidProjectDescription},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := NormalizeProjectDescription(tt.in)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if (got == nil) != (tt.want == nil) || (got != nil && *got != *tt.want) {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseTargetDate(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		in      string
+		want    *time.Time
+		wantErr error
+	}{
+		{name: "fecha válida", in: "2026-12-15", want: func() *time.Time { d := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC); return &d }()},
+		{name: "vacía es nil", in: ""},
+		{name: "día que no existe", in: "2026-02-30", wantErr: ErrInvalidTargetDate},
+		{name: "con hora", in: "2026-12-15T10:30:00Z", wantErr: ErrInvalidTargetDate},
+		{name: "otro formato", in: "15/12/2026", wantErr: ErrInvalidTargetDate},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := ParseTargetDate(tt.in)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if (got == nil) != (tt.want == nil) || (got != nil && !got.Equal(*tt.want)) {
+				t.Fatalf("got %v, want %v", got, tt.want)
 			}
 		})
 	}

@@ -57,7 +57,7 @@ describe("AppShell", () => {
     const inbox = await screen.findByRole("link", { name: "Inbox 1" });
     expect(inbox.getAttribute("href")).toBe("/");
     expect(screen.queryByRole("link", { name: strings.shell.today })).toBeNull();
-    for (const label of [strings.shell.today, strings.shell.projects, strings.shell.guide]) {
+    for (const label of [strings.shell.today, strings.shell.guide]) {
       expect(screen.getByRole("button", { name: label })).toHaveProperty("disabled", true);
     }
   });
@@ -68,6 +68,43 @@ describe("AppShell", () => {
 
     const kanban = screen.getByRole("link", { name: strings.shell.kanban });
     expect(kanban.getAttribute("href")).toBe("/kanban");
+  });
+
+  it("el link Proyectos está habilitado y lleva a /proyectos", async () => {
+    renderShell();
+    await screen.findByRole("link", { name: "Inbox 1" });
+
+    const projects = screen.getByRole("link", { name: strings.shell.projects });
+    expect(projects.getAttribute("href")).toBe("/proyectos");
+    expect(screen.queryByRole("button", { name: strings.shell.projects })).toBeNull();
+  });
+
+  it("/proyectos, con sesión, monta el listado bajo el shell", async () => {
+    setSession({ status: "authenticated", accessToken: "t", expiresAt: Date.now() + 900_000 });
+    get.mockImplementation((path) => {
+      if (path === "/projects") {
+        return Promise.resolve({ data: { projects: [] }, response: new Response() });
+      }
+      if (path === "/segments") {
+        return Promise.resolve({ data: { segments: [] }, response: new Response() });
+      }
+      return Promise.resolve({ data: { items: [] }, response: new Response() });
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/proyectos"]}>
+          <AppRoutes />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: strings.shell.projects }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: strings.shell.projects }).getAttribute("aria-current"),
+    ).toBe("page");
   });
 
   it("/kanban, con sesión, monta el tablero bajo el shell", async () => {

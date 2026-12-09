@@ -1,0 +1,74 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../api/client";
+import { PROJECTS_KEY } from "../kanban/queries";
+import { useCreateProject, type CreateProjectBody } from "./queries";
+
+vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
+
+const post = vi.mocked(api.POST);
+
+const BODY: CreateProjectBody = {
+  title: "Armar el huerto",
+  segment_id: "50000000-0000-4000-8000-000000000001",
+  status: "future",
+};
+
+function setup(onCreated: (body: CreateProjectBody) => void) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+  return { invalidate, ...renderHook(() => useCreateProject(onCreated), { wrapper }) };
+}
+
+describe("useCreateProject", () => {
+  beforeEach(() => {
+    post.mockReset();
+  });
+
+  it("refresca todas las vistas de proyectos, también las inactivas, antes de avisar", async () => {
+    post.mockResolvedValueOnce({
+      data: {} as never,
+      response: new Response(null, { status: 201 }),
+    });
+    const onCreated = vi.fn();
+    const { result, invalidate } = setup(onCreated);
+
+    act(() => {
+      result.current.mutate(BODY);
+    });
+
+    await waitFor(() => {
+      expect(onCreated).toHaveBeenCalledWith(BODY);
+    });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: PROJECTS_KEY, refetchType: "all" });
+    expect(invalidate.mock.invocationCallOrder[0]).toBeLessThan(
+      onCreated.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("avisa aunque el diálogo ya se haya desmontado", async () => {
+    let finish!: (value: unknown) => void;
+    post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const onCreated = vi.fn();
+    const { result, unmount } = setup(onCreated);
+    act(() => {
+      result.current.mutate(BODY);
+    });
+
+    unmount();
+    finish({ data: {}, response: new Response(null, { status: 201 }) });
+
+    await waitFor(() => {
+      expect(onCreated).toHaveBeenCalledWith(BODY);
+    });
+  });
+});

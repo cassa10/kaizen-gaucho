@@ -60,9 +60,9 @@ export function AppShell() {
           <NavLink to="/kanban" className="app-nav-item">
             {strings.shell.kanban}
           </NavLink>
-          <button type="button" disabled className="app-nav-item is-disabled">
+          <NavLink to="/proyectos" className="app-nav-item">
             {strings.shell.projects}
-          </button>
+          </NavLink>
           <button type="button" disabled className="app-nav-item is-disabled app-nav-guide">
             {strings.shell.guide}
           </button>

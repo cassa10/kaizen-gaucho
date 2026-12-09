@@ -5,11 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
 // Los handlers del Kanban (E4) son métodos del inboxHandler: comparten el JWT, la caché y el mapeo de errores de fail.
@@ -42,9 +44,14 @@ type segmentListBody struct {
 }
 
 type projectBody struct {
-	ID        string `json:"id"`
-	SegmentID string `json:"segment_id"`
-	Title     string `json:"title"`
+	ID           string  `json:"id"`
+	SegmentID    string  `json:"segment_id"`
+	Title        string  `json:"title"`
+	Status       string  `json:"status"`
+	Description  *string `json:"description"`
+	TargetDate   *string `json:"target_date"`
+	ActionsTotal int     `json:"actions_total"`
+	ActionsDone  int     `json:"actions_done"`
 }
 
 type projectListBody struct {
@@ -76,6 +83,15 @@ type batchDoneBody struct {
 
 type createContextRequest struct {
 	Name string `json:"name"`
+}
+
+// createProjectRequest: status, description y target_date son opcionales. Ausente y null (que encoding/json deja en el cero del string) llegan vacíos al caso de uso.
+type createProjectRequest struct {
+	Title       string `json:"title"`
+	SegmentID   string `json:"segment_id"`
+	Status      string `json:"status"`
+	Description string `json:"description"`
+	TargetDate  string `json:"target_date"`
 }
 
 func (h *inboxHandler) board(w http.ResponseWriter, r *http.Request) {
@@ -118,16 +134,44 @@ func (h *inboxHandler) segments(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *inboxHandler) projects(w http.ResponseWriter, r *http.Request) {
-	projs, err := h.kanban.Projects(r.Context(), userIDFrom(r.Context()))
+	var status *inbox.ProjectStatus
+	if q := r.URL.Query(); q.Has("status") {
+		s, err := kanban.ParseProjectStatusFilter(q.Get("status"))
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		status = &s
+	}
+	projs, err := h.kanban.Projects(r.Context(), userIDFrom(r.Context()), status)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
 	body := projectListBody{Projects: make([]projectBody, 0, len(projs))}
 	for _, p := range projs {
-		body.Projects = append(body.Projects, projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title})
+		body.Projects = append(body.Projects, toProjectBody(p))
 	}
 	writeJSON(w, http.StatusOK, body)
+}
+
+func (h *inboxHandler) createProject(w http.ResponseWriter, r *http.Request) {
+	var body createProjectRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	segmentID, ok := canonicalUUID(body.SegmentID)
+	if !ok {
+		writeValidation(w, r, []fieldError{uuidFieldError("segment_id")})
+		return
+	}
+	cmd := inbound.CreateProjectCommand{Title: body.Title, SegmentID: segmentID, Status: body.Status, Description: body.Description, TargetDate: body.TargetDate}
+	p, err := h.kanban.CreateProject(r.Context(), userIDFrom(r.Context()), cmd)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, toProjectBody(p))
 }
 
 func (h *inboxHandler) filters(w http.ResponseWriter, r *http.Request) {
@@ -261,6 +305,15 @@ func toContextBody(c inbox.Context) contextBody {
 	return contextBody{ID: c.ID, Code: c.Code, Name: c.Name, IsSystem: c.IsSystem}
 }
 
+func toProjectBody(p inbox.Project) projectBody {
+	b := projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone}
+	if p.TargetDate != nil {
+		d := p.TargetDate.Format(time.DateOnly)
+		b.TargetDate = &d
+	}
+	return b
+}
+
 // kanbanFieldError dice qué campo causó un error de validación del Kanban (422). Devuelve false si el error no es de validación.
 func kanbanFieldError(err error) (fieldError, bool) {
 	switch {
@@ -270,6 +323,14 @@ func kanbanFieldError(err error) (fieldError, bool) {
 		return fieldError{Field: "ids", Message: "Elegí de 2 a 10 acciones, sin repetir."}, true
 	case errors.Is(err, kanban.ErrBatchNotEligible):
 		return fieldError{Field: "ids", Message: "Solo podés marcar como hechas acciones pendientes del contexto Menos de 10 min."}, true
+	case errors.Is(err, kanban.ErrInvalidProjectTitle):
+		return fieldError{Field: "title", Message: "Escribí entre 1 y 120 caracteres."}, true
+	case errors.Is(err, kanban.ErrInvalidProjectStatus):
+		return fieldError{Field: "status", Message: "El estado del proyecto no es válido."}, true
+	case errors.Is(err, kanban.ErrInvalidProjectDescription):
+		return fieldError{Field: "description", Message: "La descripción tiene caracteres que no se admiten."}, true
+	case errors.Is(err, kanban.ErrInvalidTargetDate):
+		return fieldError{Field: "target_date", Message: "La fecha tiene que ser AAAA-MM-DD, por ejemplo 2026-12-15."}, true
 	}
 	return fieldError{}, false
 }

@@ -1,5 +1,7 @@
 package inbox
 
+import "time"
+
 // Context es un contexto de Acción Siguiente: código estable y nombre visible.
 type Context struct {
 	ID       string
@@ -17,10 +19,12 @@ type Segment struct {
 
 type ProjectStatus string
 
-// Con el Inbox un proyecto nace activo o en futuro (RN-01, CA-16).
+// Con el Inbox un proyecto nace activo o en futuro (RN-01, CA-16). completed y archived son los estados de cierre (RN-30): solo se leen, no se crean.
 const (
-	ProjectActive ProjectStatus = "active"
-	ProjectFuture ProjectStatus = "future"
+	ProjectActive    ProjectStatus = "active"
+	ProjectFuture    ProjectStatus = "future"
+	ProjectCompleted ProjectStatus = "completed"
+	ProjectArchived  ProjectStatus = "archived"
 )
 
 // ParseProjectStatus acepta solo active y future. Cualquier otro valor responde ErrInvalidProjectStatus.
@@ -32,13 +36,18 @@ func ParseProjectStatus(raw string) (ProjectStatus, error) {
 	return "", ErrInvalidProjectStatus
 }
 
-// Project es un proyecto creado desde el Inbox (RN-01, CA-16). El Kanban lee proyectos desde E4; la gestión llega en E6.
+// Project es un proyecto creado desde el Inbox (RN-01, CA-16) o desde el alta de proyectos. El Kanban lee proyectos desde E4.
+// ActionsTotal y ActionsDone los llena solo el listado (RN-32); el procesamiento y el alta los dejan en cero.
 type Project struct {
-	ID        string
-	UserID    string
-	SegmentID string
-	Title     string
-	Status    ProjectStatus
+	ID           string
+	UserID       string
+	SegmentID    string
+	Title        string
+	Status       ProjectStatus
+	Description  *string    // nil: sin descripción
+	TargetDate   *time.Time // solo fecha, sin hora; nil: sin fecha objetivo
+	ActionsTotal int
+	ActionsDone  int
 }
 
 // SegmentSeed y ContextSeed son lo que se siembra por usuario la primera vez que se usa el Inbox, los contextos o los segmentos.

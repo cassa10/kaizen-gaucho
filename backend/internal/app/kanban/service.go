@@ -56,12 +56,52 @@ func (s *Service) Segments(ctx context.Context, userID string) ([]inbox.Segment,
 	return segs, nil
 }
 
-func (s *Service) Projects(ctx context.Context, userID string) ([]inbox.Project, error) {
-	projs, err := s.repo.ListProjects(ctx, userID)
+func (s *Service) Projects(ctx context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error) {
+	projs, err := s.repo.ListProjects(ctx, userID, status)
 	if err != nil {
 		return nil, fmt.Errorf("listar proyectos: %w", err)
 	}
 	return projs, nil
+}
+
+// CreateProject valida el pedido, comprueba que el segmento sea del usuario (RN-19) y guarda el proyecto. El estado por defecto es active (RN-30).
+func (s *Service) CreateProject(ctx context.Context, userID string, cmd inbound.CreateProjectCommand) (inbox.Project, error) {
+	title, err := kanban.ValidateProjectTitle(cmd.Title)
+	if err != nil {
+		return inbox.Project{}, err
+	}
+	status, err := kanban.ParseNewProjectStatus(cmd.Status)
+	if err != nil {
+		return inbox.Project{}, err
+	}
+	desc, err := kanban.NormalizeProjectDescription(cmd.Description)
+	if err != nil {
+		return inbox.Project{}, err
+	}
+	targetDate, err := kanban.ParseTargetDate(cmd.TargetDate)
+	if err != nil {
+		return inbox.Project{}, err
+	}
+	seg, err := s.repo.FindSegment(ctx, userID, cmd.SegmentID)
+	if errors.Is(err, inbox.ErrNotFound) {
+		return inbox.Project{}, inbox.ErrSegmentNotFound
+	}
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("buscar segmento: %w", err)
+	}
+	id, err := s.ids.New()
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("generar id: %w", err)
+	}
+	p := inbox.Project{ID: id, UserID: userID, SegmentID: seg.ID, Title: title, Status: status, Description: desc, TargetDate: targetDate}
+	if err := s.repo.InsertProject(ctx, p); err != nil {
+		// El segmento se borró entre FindSegment y el insert: la FK compuesta responde kanban.ErrNotFound.
+		if errors.Is(err, kanban.ErrNotFound) {
+			return inbox.Project{}, inbox.ErrSegmentNotFound
+		}
+		return inbox.Project{}, fmt.Errorf("guardar proyecto: %w", err)
+	}
+	return p, nil
 }
 
 func (s *Service) Filters(ctx context.Context, userID string) (kanban.Filter, error) {

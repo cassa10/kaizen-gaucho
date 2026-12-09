@@ -1,0 +1,211 @@
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
+import { strings } from "../../shared/lib/i18n";
+import { useSegments } from "../kanban/queries";
+import { isSegmentGone, projectFailure, useCreateProject } from "./queries";
+
+type NewStatus = "active" | "future";
+const STATUSES: NewStatus[] = ["active", "future"];
+// Mismo criterio que el servidor: tras recortar, de 1 a 120 caracteres.
+const TITLE_MAX = 120;
+
+interface NewProjectDialogProps {
+  returnFocusTo: RefObject<HTMLElement | null>;
+  onCreated: (status: NewStatus) => void;
+  onClose: () => void;
+}
+
+/** Alta de un proyecto. Al cerrarse devuelve el foco al botón que la abrió. */
+export function NewProjectDialog({ returnFocusTo, onCreated, onClose }: NewProjectDialogProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [chosenSegmentId, setChosenSegmentId] = useState("");
+  const [targetDate, setTargetDate] = useState("");
+  const [status, setStatus] = useState<NewStatus>("active");
+  const segments = useSegments();
+  // El aviso y el cambio de pestaña van en el hook: corren aunque el diálogo ya no esté.
+  const create = useCreateProject((body) => {
+    announce(strings.projects.created(body.title));
+    onCreated(body.status ?? "active");
+  });
+  const trimmed = title.trim();
+  // El servidor cuenta runas: Array.from recorre code points, no unidades UTF-16 como .length.
+  const tooLong = Array.from(trimmed).length > TITLE_MAX;
+  // Sin elección, o si el segmento elegido ya no está, queda vacío: no se pasa a otro en silencio.
+  const segmentId = segments.data?.some((segment) => segment.id === chosenSegmentId)
+    ? chosenSegmentId
+    : "";
+  const blocked = trimmed === "" || tooLong || segmentId === "" || create.isPending;
+  const error = create.isError ? projectFailure(create.error) : null;
+  const titleHintId = `${id}-title-hint`;
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const opener = returnFocusTo.current;
+    dialog?.showModal();
+    return () => {
+      dialog?.close();
+      opener?.focus();
+    };
+  }, [returnFocusTo]);
+
+  // Tocar cualquier campo da por leído el error del intento anterior.
+  function edited() {
+    if (create.isError) create.reset();
+  }
+
+  function submit() {
+    if (blocked) return;
+    const trimmedDescription = description.trim();
+    create.mutate(
+      {
+        title: trimmed,
+        segment_id: segmentId,
+        status,
+        description: trimmedDescription === "" ? undefined : trimmedDescription,
+        target_date: targetDate === "" ? undefined : targetDate,
+      },
+      {
+        onSuccess: () => {
+          onClose();
+        },
+        onError: (failure) => {
+          // El segmento ya no existe: se borra la elección para que Crear exija otro.
+          if (isSegmentGone(failure)) setChosenSegmentId("");
+        },
+      },
+    );
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="project-dialog"
+      aria-labelledby={`${id}-heading`}
+      onCancel={(event) => {
+        // Esc llega como cancel: el padre desmonta el diálogo, que cierra y devuelve el foco.
+        // Con el alta en vuelo no se cierra: el pedido sigue y el resultado se perdería de vista.
+        event.preventDefault();
+        if (!create.isPending) onClose();
+      }}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        <h2 id={`${id}-heading`} className="project-dialog-title">
+          {strings.projects.dialogTitle}
+        </h2>
+        <div className="project-field">
+          <label htmlFor={`${id}-title`}>{strings.projects.titleLabel}</label>
+          <input
+            id={`${id}-title`}
+            type="text"
+            autoComplete="off"
+            required
+            aria-invalid={tooLong}
+            aria-describedby={tooLong ? titleHintId : undefined}
+            value={title}
+            onChange={(event) => {
+              setTitle(event.target.value);
+              edited();
+            }}
+          />
+          {tooLong && (
+            <p id={titleHintId} className="project-hint">
+              {strings.projects.titleTooLong}
+            </p>
+          )}
+        </div>
+        <div className="project-field">
+          <label htmlFor={`${id}-description`}>{strings.projects.descriptionLabel}</label>
+          <textarea
+            id={`${id}-description`}
+            rows={3}
+            value={description}
+            onChange={(event) => {
+              setDescription(event.target.value);
+              edited();
+            }}
+          />
+        </div>
+        <div className="project-field">
+          <label htmlFor={`${id}-segment`}>{strings.projects.segmentLabel}</label>
+          <select
+            id={`${id}-segment`}
+            required
+            value={segmentId}
+            onChange={(event) => {
+              setChosenSegmentId(event.target.value);
+              edited();
+            }}
+          >
+            <option value="" disabled>
+              {strings.projects.segmentPlaceholder}
+            </option>
+            {segments.data?.map((segment) => (
+              <option key={segment.id} value={segment.id}>
+                {segment.name}
+              </option>
+            ))}
+          </select>
+          {segments.isPending && <p role="status">{strings.projects.segmentsLoading}</p>}
+          {segments.isError && (
+            <p role="alert" className="projects-error">
+              {strings.inbox.errors.segments}
+            </p>
+          )}
+        </div>
+        <div className="project-field">
+          <label htmlFor={`${id}-date`}>{strings.projects.targetDateLabel}</label>
+          <input
+            id={`${id}-date`}
+            type="date"
+            value={targetDate}
+            onChange={(event) => {
+              setTargetDate(event.target.value);
+              edited();
+            }}
+          />
+        </div>
+        <fieldset className="project-field">
+          <legend>{strings.projects.statusLabel}</legend>
+          {STATUSES.map((value) => (
+            <label key={value} className="project-choice">
+              <input
+                type="radio"
+                name={`${id}-status`}
+                value={value}
+                checked={status === value}
+                onChange={() => {
+                  setStatus(value);
+                  edited();
+                }}
+              />
+              {strings.projects.status[value]}
+            </label>
+          ))}
+        </fieldset>
+        {/* Contenedor siempre montado: los lectores de pantalla anuncian el texto que se agrega. */}
+        <p role="alert">{error ?? ""}</p>
+        <div className="project-dialog-actions">
+          <button type="submit" className="project-save" disabled={blocked}>
+            {strings.projects.create}
+          </button>
+          <button
+            type="button"
+            className="project-cancel"
+            disabled={create.isPending}
+            onClick={onClose}
+          >
+            {strings.projects.cancel}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}

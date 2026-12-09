@@ -17,7 +17,7 @@ import (
 // pgForeignKeyViolation es SQLSTATE 23503 (foreign_key_violation): una FK compuesta rechaza un recurso de otro usuario.
 const pgForeignKeyViolation = "23503"
 
-// KanbanRepository implementa outbound.KanbanRepository sobre las tablas del Kanban (migración 00004). Embebe InboxRepository: contextos, siembra y segmentos vienen de ahí.
+// KanbanRepository implementa outbound.KanbanRepository sobre las tablas del Kanban (migraciones 00004 y 00005). Embebe InboxRepository: contextos, siembra y segmentos vienen de ahí.
 type KanbanRepository struct {
 	InboxRepository
 }
@@ -44,10 +44,12 @@ func (r KanbanRepository) OpenActions(ctx context.Context, userID string, f kanb
 	return actions, nil
 }
 
-// ListProjects devuelve los proyectos del usuario, por título. Solo lee id, segment_id y title; el estado no se pide (RN-19: filtra por user_id).
-func (r KanbanRepository) ListProjects(ctx context.Context, userID string) ([]inbox.Project, error) {
+// ListProjects devuelve los proyectos del usuario, por título, con el conteo de sus acciones: actions_total cuenta todas las acciones del proyecto (hechas o no) y actions_done las hechas (RN-32).
+// El agregado filtra por user_id igual que projects (RN-19). Un status nil no filtra.
+func (r KanbanRepository) ListProjects(ctx context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id::text, segment_id::text, title FROM projects WHERE user_id = $1 ORDER BY lower(title), id`, userID)
+		`SELECT p.id::text, p.segment_id::text, p.title, p.status, p.description, p.target_date, COALESCE(a.total, 0), COALESCE(a.done, 0) FROM projects p LEFT JOIN (SELECT project_id, count(*) AS total, count(*) FILTER (WHERE done) AS done FROM next_actions WHERE user_id = $1 AND project_id IS NOT NULL GROUP BY project_id) a ON a.project_id = p.id WHERE p.user_id = $1 AND ($2::text IS NULL OR p.status = $2) ORDER BY lower(p.title), p.id`,
+		userID, status)
 	if err != nil {
 		return nil, fmt.Errorf("listar proyectos: %w", err)
 	}
@@ -56,6 +58,20 @@ func (r KanbanRepository) ListProjects(ctx context.Context, userID string) ([]in
 		return nil, fmt.Errorf("leer proyectos: %w", err)
 	}
 	return projs, nil
+}
+
+// InsertProject guarda el proyecto con su user_id. Un segmento de otro usuario choca con la FK compuesta (23503): kanban.ErrNotFound (RN-19).
+func (r KanbanRepository) InsertProject(ctx context.Context, p inbox.Project) error {
+	_, err := r.pool.Exec(ctx,
+		`INSERT INTO projects (id, user_id, segment_id, title, status, description, target_date) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		p.ID, p.UserID, p.SegmentID, p.Title, string(p.Status), p.Description, p.TargetDate)
+	if isForeignKeyViolation(err) {
+		return kanban.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("insertar proyecto: %w", err)
+	}
+	return nil
 }
 
 // CheckFilter devuelve kanban.ErrNotFound si el segmento o el proyecto del filtro no existen para ese usuario (RN-19). Un campo nil no se revisa.
@@ -219,10 +235,15 @@ func scanNextAction(row pgx.CollectableRow) (inbox.NextAction, error) {
 	return a, err
 }
 
+// scanProject lee las columnas de ListProjects, en el mismo orden del SELECT. El estado llega como texto.
 func scanProject(row pgx.CollectableRow) (inbox.Project, error) {
 	var p inbox.Project
-	err := row.Scan(&p.ID, &p.SegmentID, &p.Title)
-	return p, err
+	var status string
+	if err := row.Scan(&p.ID, &p.SegmentID, &p.Title, &status, &p.Description, &p.TargetDate, &p.ActionsTotal, &p.ActionsDone); err != nil {
+		return inbox.Project{}, err
+	}
+	p.Status = inbox.ProjectStatus(status)
+	return p, nil
 }
 
 func scanActionSnapshot(row pgx.CollectableRow) (kanban.ActionSnapshot, error) {

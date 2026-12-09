@@ -15,8 +15,10 @@ type KanbanRepository interface {
 	CheckFilter(ctx context.Context, userID string, f kanban.Filter) error
 	// OpenActions devuelve las Acciones Siguientes abiertas del usuario que cumplen el filtro.
 	OpenActions(ctx context.Context, userID string, f kanban.Filter) ([]inbox.NextAction, error)
-	// ListProjects devuelve los proyectos del usuario, ordenados por título. Solo trae id, segment_id y title.
-	ListProjects(ctx context.Context, userID string) ([]inbox.Project, error)
+	// ListProjects devuelve los proyectos del usuario, ordenados por título, con el conteo de sus acciones (RN-32). Un status nil no filtra.
+	ListProjects(ctx context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error)
+	// InsertProject guarda un proyecto del usuario p.UserID. Devuelve kanban.ErrNotFound si el segmento no es suyo (RN-19).
+	InsertProject(ctx context.Context, p inbox.Project) error
 	// FindAction devuelve kanban.ErrNotFound si la acción no existe o es de otro usuario.
 	FindAction(ctx context.Context, userID, id string) (kanban.ActionSnapshot, error)
 	// MoveAction cambia el contexto de la acción. Devuelve kanban.ErrAlreadyDone si la acción ya estaba hecha al escribir.
