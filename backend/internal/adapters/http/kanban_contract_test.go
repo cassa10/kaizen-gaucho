@@ -26,6 +26,8 @@ const (
 type fakeKanban struct {
 	err     error
 	groups  []kanban.Group
+	segs    []inbox.Segment
+	projs   []inbox.Project
 	filter  kanban.Filter
 	created inbox.Context
 
@@ -42,6 +44,18 @@ func (f *fakeKanban) Board(_ context.Context, userID string, flt kanban.Filter) 
 	f.calls++
 	f.gotUser, f.gotFilter = userID, flt
 	return f.groups, f.err
+}
+
+func (f *fakeKanban) Segments(_ context.Context, userID string) ([]inbox.Segment, error) {
+	f.calls++
+	f.gotUser = userID
+	return f.segs, f.err
+}
+
+func (f *fakeKanban) Projects(_ context.Context, userID string) ([]inbox.Project, error) {
+	f.calls++
+	f.gotUser = userID
+	return f.projs, f.err
 }
 
 func (f *fakeKanban) Filters(_ context.Context, userID string) (kanban.Filter, error) {
@@ -85,6 +99,39 @@ type kanbanContract struct {
 	invalidReq bool
 	wantStatus int
 	wantProb   string
+	check      func(*testing.T, *fakeKanban, string)
+}
+
+// checkSegmentsBody compara los segmentos de la respuesta con los del fake: un campo mal mapeado falla.
+func checkSegmentsBody(t *testing.T, f *fakeKanban, body string) {
+	t.Helper()
+	var got segmentListBody
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	want := make([]segmentBody, 0, len(f.segs))
+	for _, s := range f.segs {
+		want = append(want, segmentBody{ID: s.ID, Name: s.Name})
+	}
+	if !reflect.DeepEqual(got.Segments, want) {
+		t.Fatalf("segmentos = %+v, want %+v", got.Segments, want)
+	}
+}
+
+// checkProjectsBody compara los proyectos de la respuesta con los del fake: un intercambio de id y segment_id falla.
+func checkProjectsBody(t *testing.T, f *fakeKanban, body string) {
+	t.Helper()
+	var got projectListBody
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	want := make([]projectBody, 0, len(f.projs))
+	for _, p := range f.projs {
+		want = append(want, projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title})
+	}
+	if !reflect.DeepEqual(got.Projects, want) {
+		t.Fatalf("proyectos = %+v, want %+v", got.Projects, want)
+	}
 }
 
 func TestContractKanban(t *testing.T) {
@@ -94,9 +141,13 @@ func TestContractKanban(t *testing.T) {
 
 	group := kanban.Group{
 		Context: inbox.Context{ID: contextID, Code: "rock", Name: "Roca", IsSystem: true},
-		Actions: []inbox.NextAction{{ID: nextActionID, Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID}},
+		Actions: []inbox.NextAction{{ID: nextActionID, Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo"}},
 	}
 	seg, proj := kanbanSegmentID, kanbanProjectID
+	withProject := kanban.Group{
+		Context: group.Context,
+		Actions: []inbox.NextAction{{ID: nextActionID, Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj}},
+	}
 	const (
 		actionPath = "/api/v1/next-actions/" + nextActionID
 		batchBody  = `{"ids":["` + nextActionID + `","` + otherActionID + `"]}`
@@ -109,6 +160,7 @@ func TestContractKanban(t *testing.T) {
 		{name: "tablero 200 con filtros", method: http.MethodGet, path: "/api/v1/kanban?segment_id=" + kanbanSegmentID + "&project_id=" + kanbanProjectID, fake: &fakeKanban{groups: []kanban.Group{group}}, wantStatus: 200},
 		// Una columna sin acciones sigue en el tablero, con actions en []: el spec exige array.
 		{name: "tablero 200 columna vacía", method: http.MethodGet, path: "/api/v1/kanban", fake: &fakeKanban{groups: []kanban.Group{{Context: group.Context}}}, wantStatus: 200},
+		{name: "tablero 200 acción con proyecto", method: http.MethodGet, path: "/api/v1/kanban", fake: &fakeKanban{groups: []kanban.Group{withProject}}, wantStatus: 200},
 		{name: "tablero 404 segmento ajeno", method: http.MethodGet, path: "/api/v1/kanban?segment_id=" + kanbanSegmentID, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
 		// kin-openapi no valida format uuid en la petición: estos casos pasan el spec y el servidor responde 422.
 		{name: "tablero 422 segment_id no es uuid", method: http.MethodGet, path: "/api/v1/kanban?segment_id=abc", fake: &fakeKanban{}, wantStatus: 422},
@@ -138,6 +190,11 @@ func TestContractKanban(t *testing.T) {
 		{name: "crear contexto 422 nombre vacío", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: `{"name":""}`, fake: &fakeKanban{err: kanban.ErrInvalidContextName}, invalidReq: true, wantStatus: 422},
 		{name: "crear contexto 422 nombre de 61 caracteres", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: longName, fake: &fakeKanban{err: kanban.ErrInvalidContextName}, wantStatus: 422},
 		{name: "crear contexto 400 JSON malformado", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: `{"name":`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
+		{name: "segmentos 200", method: http.MethodGet, path: "/api/v1/segments", fake: &fakeKanban{segs: []inbox.Segment{{ID: kanbanSegmentID, Name: "Trabajo", SortOrder: 1}}}, wantStatus: 200, check: checkSegmentsBody},
+		// Sin segmentos, el array va en []: el spec no admite null.
+		{name: "segmentos 200 vacío", method: http.MethodGet, path: "/api/v1/segments", fake: &fakeKanban{}, wantStatus: 200, check: checkSegmentsBody},
+		{name: "proyectos 200", method: http.MethodGet, path: "/api/v1/projects", fake: &fakeKanban{projs: []inbox.Project{{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Renovar licencia"}}}, wantStatus: 200, check: checkProjectsBody},
+		{name: "proyectos 200 vacío", method: http.MethodGet, path: "/api/v1/projects", fake: &fakeKanban{}, wantStatus: 200, check: checkProjectsBody},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -154,6 +211,9 @@ func TestContractKanban(t *testing.T) {
 				if got := problemCode(t, rec); got != tt.wantProb {
 					t.Fatalf("code = %q, want %q", got, tt.wantProb)
 				}
+			}
+			if tt.check != nil {
+				tt.check(t, tt.fake, rec.Body.String())
 			}
 
 			// La misma petición, armada de nuevo: el body del request se consume al validar.
@@ -267,6 +327,8 @@ func TestKanbanRequiresAuth(t *testing.T) {
 	t.Parallel()
 	routes := []struct{ method, path, body string }{
 		{http.MethodGet, "/api/v1/kanban", ""},
+		{http.MethodGet, "/api/v1/segments", ""},
+		{http.MethodGet, "/api/v1/projects", ""},
 		{http.MethodGet, "/api/v1/kanban/filters", ""},
 		{http.MethodPut, "/api/v1/kanban/filters", `{"segment_id":null,"project_id":null}`},
 		{http.MethodPatch, "/api/v1/next-actions/" + nextActionID, `{"context_id":"` + contextID + `"}`},
@@ -288,6 +350,34 @@ func TestKanbanRequiresAuth(t *testing.T) {
 				t.Fatalf("%s %s llegó al caso de uso sin auth", rt.method, rt.path)
 			}
 		}
+	}
+}
+
+// project_id va siempre en cada acción: null si no tiene proyecto, uuid si tiene. segment_name va siempre.
+func TestKanbanActionFields(t *testing.T) {
+	t.Parallel()
+	proj := kanbanProjectID
+	tests := []struct {
+		name   string
+		action inbox.NextAction
+		want   string
+	}{
+		{name: "sin proyecto", action: inbox.NextAction{ID: nextActionID, Title: "Llamar", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo"}, want: `"project_id":null,"segment_name":"Trabajo"`},
+		{name: "con proyecto", action: inbox.NextAction{ID: nextActionID, Title: "Llamar", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj}, want: `"project_id":"` + kanbanProjectID + `","segment_name":"Trabajo"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeKanban{groups: []kanban.Group{{Context: inbox.Context{ID: contextID, Code: "rock", Name: "Roca", IsSystem: true}, Actions: []inbox.NextAction{tt.action}}}}
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake)
+			rec := do(h, http.MethodGet, "/api/v1/kanban", "", "", nil, map[string]string{"Authorization": bearerGood})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), tt.want) {
+				t.Fatalf("body = %s, want %s", rec.Body.String(), tt.want)
+			}
+		})
 	}
 }
 

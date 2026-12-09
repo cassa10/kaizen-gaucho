@@ -43,26 +43,29 @@ type fakeRepo struct {
 
 	fail map[string]error
 
-	seeded    int
-	ctxByUser map[string][]inbox.Context
-	actions   []fakeAction
-	filters   map[string]kanban.Filter
-	checked   kanban.Filter
-	gotFilter kanban.Filter
-	opened    int
-	moves     []move
-	batches   []batchCall
+	seeded     int
+	ctxByUser  map[string][]inbox.Context
+	segsByUser map[string][]inbox.Segment
+	projects   []inbox.Project
+	actions    []fakeAction
+	filters    map[string]kanban.Filter
+	checked    kanban.Filter
+	gotFilter  kanban.Filter
+	opened     int
+	moves      []move
+	batches    []batchCall
 }
 
 func newFakeRepo() *fakeRepo {
 	return &fakeRepo{
-		fail:      map[string]error{},
-		ctxByUser: map[string][]inbox.Context{},
-		filters:   map[string]kanban.Filter{},
+		fail:       map[string]error{},
+		ctxByUser:  map[string][]inbox.Context{},
+		segsByUser: map[string][]inbox.Segment{},
+		filters:    map[string]kanban.Filter{},
 	}
 }
 
-// fixture arma un usuario con dos contextos y tres acciones (una hecha), y un usuario ajeno con su propio contexto y acción.
+// fixture arma un usuario con dos contextos, tres acciones (una hecha) y un proyecto, y un usuario ajeno con su propio contexto, acción, segmento y proyecto. El usuario A no tiene segmentos: los siembra EnsureDefaults.
 func fixture() *fakeRepo {
 	f := newFakeRepo()
 	f.addContext(userA, inbox.Context{ID: "ctx-rock", Code: "rock", Name: "Roca", IsSystem: true})
@@ -71,6 +74,11 @@ func fixture() *fakeRepo {
 	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-1", UserID: userA, Title: "Revisar contrato", ContextID: "ctx-compu"}, code: "computer"})
 	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-2", UserID: userA, Title: "Ya hecha", ContextID: "ctx-rock"}, done: true, code: "rock"})
 	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-ajena", UserID: userB, Title: "Del otro", ContextID: "ctx-ajeno"}, code: "computer"})
+	f.segsByUser[userB] = []inbox.Segment{{ID: "seg-ajeno", Name: "Ajeno", SortOrder: 1}}
+	f.projects = []inbox.Project{
+		{ID: "proj-1", UserID: userA, SegmentID: "seg-trabajo", Title: "Renovar licencia"},
+		{ID: "proj-ajeno", UserID: userB, SegmentID: "seg-ajeno", Title: "Del otro"},
+	}
 	return f
 }
 
@@ -82,11 +90,15 @@ func (f *fakeRepo) addAction(a fakeAction) { f.actions = append(f.actions, a) }
 
 func (f *fakeRepo) err(op string) error { return f.fail[op] }
 
-func (f *fakeRepo) EnsureDefaults(context.Context, string) error {
+// EnsureDefaults siembra Trabajo y Personal si el usuario no tiene segmentos, como la base (ON CONFLICT DO NOTHING).
+func (f *fakeRepo) EnsureDefaults(_ context.Context, userID string) error {
 	if err := f.err("EnsureDefaults"); err != nil {
 		return err
 	}
 	f.seeded++
+	if len(f.segsByUser[userID]) == 0 {
+		f.segsByUser[userID] = []inbox.Segment{{ID: "seg-trabajo", Name: "Trabajo", SortOrder: 1}, {ID: "seg-personal", Name: "Personal", SortOrder: 2}}
+	}
 	return nil
 }
 
@@ -95,6 +107,26 @@ func (f *fakeRepo) ListContexts(_ context.Context, userID string) ([]inbox.Conte
 		return nil, err
 	}
 	return f.ctxByUser[userID], nil
+}
+
+func (f *fakeRepo) ListSegments(_ context.Context, userID string) ([]inbox.Segment, error) {
+	if err := f.err("ListSegments"); err != nil {
+		return nil, err
+	}
+	return f.segsByUser[userID], nil
+}
+
+func (f *fakeRepo) ListProjects(_ context.Context, userID string) ([]inbox.Project, error) {
+	if err := f.err("ListProjects"); err != nil {
+		return nil, err
+	}
+	var out []inbox.Project
+	for _, p := range f.projects {
+		if p.UserID == userID {
+			out = append(out, p)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeRepo) FindContext(_ context.Context, userID, id string) (inbox.Context, error) {

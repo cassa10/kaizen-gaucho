@@ -142,6 +142,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/segments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Segmentos del usuario, en su orden. Los dos predefinidos se siembran la primera vez. */
+        get: operations["listSegments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Proyectos del usuario, ordenados por título. Sin filtro por estado. */
+        get: operations["listProjects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/kanban": {
         parameters: {
             query?: never;
@@ -314,6 +348,24 @@ export interface components {
             /** @description Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 60 caracteres; si no, 422. */
             name: string;
         };
+        Segment: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        SegmentList: {
+            segments: components["schemas"]["Segment"][];
+        };
+        Project: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            segment_id: string;
+            title: string;
+        };
+        ProjectList: {
+            projects: components["schemas"]["Project"][];
+        };
         NextAction: {
             /** Format: uuid */
             id: string;
@@ -322,6 +374,13 @@ export interface components {
             context_id: string;
             /** Format: uuid */
             segment_id: string;
+            /**
+             * Format: uuid
+             * @description Proyecto de la acción. Null: la acción no tiene proyecto.
+             */
+            project_id?: string | null;
+            /** @description Nombre del segmento de la acción. */
+            segment_name?: string;
         };
         KanbanBoard: {
             /** @description Un grupo por contexto del usuario, incluidos los vacíos, en el orden de los contextos. */
@@ -697,6 +756,48 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listSegments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Segmentos del usuario. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Proyectos del usuario. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectList"];
                 };
             };
             default: components["responses"]["Problem"];

@@ -29,9 +29,10 @@ func NewKanbanRepository(pool *pgxpool.Pool, ids outbound.IDGenerator) KanbanRep
 }
 
 // OpenActions devuelve las acciones abiertas del usuario. Los filtros se combinan con AND; un campo nil no filtra. Orden: created_at, id.
+// El JOIN con segments trae el nombre del segmento y exige el mismo usuario (RN-19). segment_id es NOT NULL con FK compuesta: no pierde filas.
 func (r KanbanRepository) OpenActions(ctx context.Context, userID string, f kanban.Filter) ([]inbox.NextAction, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id::text, user_id::text, title, context_id::text, segment_id::text FROM next_actions WHERE user_id = $1 AND NOT done AND ($2::uuid IS NULL OR segment_id = $2) AND ($3::uuid IS NULL OR project_id = $3) ORDER BY created_at, id`,
+		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND ($2::uuid IS NULL OR na.segment_id = $2) AND ($3::uuid IS NULL OR na.project_id = $3) ORDER BY na.created_at, na.id`,
 		userID, f.SegmentID, f.ProjectID)
 	if err != nil {
 		return nil, fmt.Errorf("listar acciones: %w", err)
@@ -41,6 +42,20 @@ func (r KanbanRepository) OpenActions(ctx context.Context, userID string, f kanb
 		return nil, fmt.Errorf("leer acciones: %w", err)
 	}
 	return actions, nil
+}
+
+// ListProjects devuelve los proyectos del usuario, por título. Solo lee id, segment_id y title; el estado no se pide (RN-19: filtra por user_id).
+func (r KanbanRepository) ListProjects(ctx context.Context, userID string) ([]inbox.Project, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id::text, segment_id::text, title FROM projects WHERE user_id = $1 ORDER BY lower(title), id`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("listar proyectos: %w", err)
+	}
+	projs, err := pgx.CollectRows(rows, scanProject)
+	if err != nil {
+		return nil, fmt.Errorf("leer proyectos: %w", err)
+	}
+	return projs, nil
 }
 
 // CheckFilter devuelve kanban.ErrNotFound si el segmento o el proyecto del filtro no existen para ese usuario (RN-19). Un campo nil no se revisa.
@@ -197,10 +212,17 @@ func isForeignKeyViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation
 }
 
+// scanNextAction lee las columnas de OpenActions, en el mismo orden del SELECT.
 func scanNextAction(row pgx.CollectableRow) (inbox.NextAction, error) {
 	var a inbox.NextAction
-	err := row.Scan(&a.ID, &a.UserID, &a.Title, &a.ContextID, &a.SegmentID)
+	err := row.Scan(&a.ID, &a.UserID, &a.Title, &a.ContextID, &a.SegmentID, &a.SegmentName, &a.ProjectID)
 	return a, err
+}
+
+func scanProject(row pgx.CollectableRow) (inbox.Project, error) {
+	var p inbox.Project
+	err := row.Scan(&p.ID, &p.SegmentID, &p.Title)
+	return p, err
 }
 
 func scanActionSnapshot(row pgx.CollectableRow) (kanban.ActionSnapshot, error) {
