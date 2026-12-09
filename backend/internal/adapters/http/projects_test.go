@@ -62,6 +62,7 @@ func TestUpdateProjectPassesCommand(t *testing.T) {
 		wantCloseOpen bool
 	}{
 		{name: "cierre confirmado", body: `{"status":"completed","close_open_actions":true}`, wantTarget: inbox.ProjectCompleted, wantCloseOpen: true},
+		{name: "cierre sin confirmación", body: `{"status":"completed"}`, wantTarget: inbox.ProjectCompleted, wantCloseOpen: false},
 		{name: "destino que no cierra con confirmación", body: `{"status":"active","close_open_actions":true}`, wantTarget: inbox.ProjectActive, wantCloseOpen: true},
 	}
 	for _, tt := range tests {
