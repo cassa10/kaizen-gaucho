@@ -1,4 +1,4 @@
-# ADR-0011: Fecha local del usuario y vencimientos calculados al leer (Propuesto, 2026-12-09)
+# ADR-0011: Fecha local del usuario y vencimientos calculados al leer (Aceptado, 2026-12-09)
 
 ## Contexto
 
