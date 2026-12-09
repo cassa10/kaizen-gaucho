@@ -118,12 +118,11 @@ func TestProcessOutcomesThatCreateNothing(t *testing.T) {
 	}
 }
 
-func TestProcessCreatesNextActionWithDefaultSegment(t *testing.T) {
+func TestProcessCreatesNextActionWithChosenSegment(t *testing.T) {
 	t.Parallel()
 	f := fixture()
-	f.defaults[userA] = "seg-personal"
 	svc, _ := newService(f)
-	_, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-compu"})
+	_, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-personal", ContextID: "ctx-compu"})
 	if err != nil {
 		t.Fatalf("Process: %v", err)
 	}
@@ -142,24 +141,12 @@ func TestProcessCreatesNextActionWithDefaultSegment(t *testing.T) {
 	}
 }
 
-func TestProcessDefaultSegmentFallsBackToLowestSortOrder(t *testing.T) {
-	t.Parallel()
-	f := fixture() // sin default configurado: gana Trabajo (sort_order 1)
-	svc, _ := newService(f)
-	if _, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-compu"}); err != nil {
-		t.Fatalf("Process: %v", err)
-	}
-	if got := f.nexts[0].SegmentID; got != "seg-trabajo" {
-		t.Fatalf("SegmentID = %q, want seg-trabajo", got)
-	}
-}
-
 // RN-01.a: el recordatorio guarda el instante con su offset; 10:30 en -03:00 es 13:30 UTC.
 func TestProcessReminderKeepsInstant(t *testing.T) {
 	t.Parallel()
 	f := fixture()
 	svc, _ := newService(f)
-	_, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "reminder", ContextID: "ctx-compu", ReminderAt: "2026-12-15T10:30:00-03:00"})
+	_, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "reminder", SegmentID: "seg-trabajo", ContextID: "ctx-compu", ReminderAt: "2026-12-15T10:30:00-03:00"})
 	if err != nil {
 		t.Fatalf("Process: %v", err)
 	}
@@ -173,7 +160,7 @@ func TestProcessReminderKeepsInstant(t *testing.T) {
 	}
 }
 
-// RN-01 / CA-16: el outcome project crea un Proyecto con el título del ítem, el segmento por defecto y el estado elegido. No crea Acción Siguiente.
+// RN-01 / CA-16: el outcome project crea un Proyecto con el título del ítem, el segmento elegido y el estado elegido. No crea Acción Siguiente.
 func TestProcessProjectCreatesProject(t *testing.T) {
 	t.Parallel()
 	for _, status := range []string{"active", "future"} {
@@ -181,7 +168,7 @@ func TestProcessProjectCreatesProject(t *testing.T) {
 			t.Parallel()
 			f := fixture()
 			svc, _ := newService(f)
-			got, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "project", ProjectStatus: status})
+			got, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "project", SegmentID: "seg-personal", ProjectStatus: status})
 			if err != nil {
 				t.Fatalf("Process: %v", err)
 			}
@@ -193,7 +180,7 @@ func TestProcessProjectCreatesProject(t *testing.T) {
 				t.Fatal("falta el Proyecto")
 			}
 			wantStatus := inbox.ProjectStatus(status)
-			if p.ID != "new-1" || p.UserID != userA || p.Title != "Llamar al banco" || p.SegmentID != "seg-trabajo" || p.Status != wantStatus {
+			if p.ID != "new-1" || p.UserID != userA || p.Title != "Llamar al banco" || p.SegmentID != "seg-personal" || p.Status != wantStatus {
 				t.Fatalf("project = %+v", p)
 			}
 			if f.nexts[0] != nil {
@@ -215,20 +202,24 @@ func TestProcessRejectsWithoutWriting(t *testing.T) {
 		{name: "outcome desconocido", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "otro"}, wantErr: inbox.ErrInvalidOutcome},
 		{name: "resource es de V1 (RN-01.a)", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "resource"}, wantErr: inbox.ErrOutcomeNotInMVP},
 		{name: "note es de V1 (RN-01.a)", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "note"}, wantErr: inbox.ErrOutcomeNotInMVP},
-		{name: "next_action sin contexto", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action"}, wantErr: inbox.ErrContextRequired},
+		{name: "next_action sin segmento", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-compu"}, wantErr: inbox.ErrSegmentRequired},
+		{name: "done_now con segmento", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "done_now", SegmentID: "seg-trabajo"}, wantErr: inbox.ErrSegmentNotAllowed},
+		{name: "next_action sin contexto", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo"}, wantErr: inbox.ErrContextRequired},
 		{name: "done_now con contexto", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "done_now", ContextID: "ctx-compu"}, wantErr: inbox.ErrContextNotAllowed},
-		{name: "project sin estado", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "project"}, wantErr: inbox.ErrProjectStatusRequired},
-		{name: "project con estado completado", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "project", ProjectStatus: "completed"}, wantErr: inbox.ErrInvalidProjectStatus},
-		{name: "project con contexto", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "project", ProjectStatus: "active", ContextID: "ctx-compu"}, wantErr: inbox.ErrContextNotAllowed},
-		{name: "estado de proyecto en next_action", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-compu", ProjectStatus: "active"}, wantErr: inbox.ErrProjectStatusNotAllowed},
-		{name: "reminder sin fecha", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "reminder", ContextID: "ctx-compu"}, wantErr: inbox.ErrReminderRequired},
-		{name: "reminder con fecha sin offset", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "reminder", ContextID: "ctx-compu", ReminderAt: "2026-12-15T10:30:00"}, wantErr: inbox.ErrInvalidReminder},
+		{name: "project sin estado", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "project", SegmentID: "seg-trabajo"}, wantErr: inbox.ErrProjectStatusRequired},
+		{name: "project con estado completado", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "project", SegmentID: "seg-trabajo", ProjectStatus: "completed"}, wantErr: inbox.ErrInvalidProjectStatus},
+		{name: "project con contexto", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "project", SegmentID: "seg-trabajo", ProjectStatus: "active", ContextID: "ctx-compu"}, wantErr: inbox.ErrContextNotAllowed},
+		{name: "estado de proyecto en next_action", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-compu", ProjectStatus: "active"}, wantErr: inbox.ErrProjectStatusNotAllowed},
+		{name: "reminder sin fecha", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "reminder", SegmentID: "seg-trabajo", ContextID: "ctx-compu"}, wantErr: inbox.ErrReminderRequired},
+		{name: "reminder con fecha sin offset", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "reminder", SegmentID: "seg-trabajo", ContextID: "ctx-compu", ReminderAt: "2026-12-15T10:30:00"}, wantErr: inbox.ErrInvalidReminder},
 		{name: "fecha en un outcome que no la lleva", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "discarded", ReminderAt: "2026-12-15T10:30:00-03:00"}, wantErr: inbox.ErrReminderNotAllowed},
 		{name: "ítem de otro usuario responde no encontrado (RN-19)", itemID: "item-ajeno", cmd: inbound.ProcessCommand{Outcome: "done_now"}, wantErr: inbox.ErrNotFound},
 		{name: "ítem inexistente", itemID: "nope", cmd: inbound.ProcessCommand{Outcome: "done_now"}, wantErr: inbox.ErrNotFound},
 		{name: "ítem ya procesado (409)", itemID: "item-2", cmd: inbound.ProcessCommand{Outcome: "done_now"}, wantErr: inbox.ErrAlreadyProcessed},
-		{name: "contexto de otro usuario", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-ajeno"}, wantErr: inbox.ErrContextNotFound},
-		{name: "contexto inexistente", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", ContextID: "nope"}, wantErr: inbox.ErrContextNotFound},
+		{name: "contexto de otro usuario", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-ajeno"}, wantErr: inbox.ErrContextNotFound},
+		{name: "contexto inexistente", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "nope"}, wantErr: inbox.ErrContextNotFound},
+		{name: "segmento de otro usuario (RN-19)", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-ajeno", ContextID: "ctx-compu"}, wantErr: inbox.ErrSegmentNotFound},
+		{name: "segmento inexistente en project", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "project", SegmentID: "nope", ProjectStatus: "active"}, wantErr: inbox.ErrSegmentNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -259,22 +250,6 @@ func TestProcessRaceReturnsAlreadyProcessed(t *testing.T) {
 	}
 }
 
-func TestProcessNoSegmentsIsInternalError(t *testing.T) {
-	t.Parallel()
-	for _, cmd := range []inbound.ProcessCommand{
-		{Outcome: "next_action", ContextID: "ctx-compu"},
-		{Outcome: "project", ProjectStatus: "active"},
-	} {
-		f := fixture()
-		f.segsByUser = map[string][]inbox.Segment{}
-		svc, _ := newService(f)
-		_, err := svc.Process(context.Background(), userA, "item-1", cmd)
-		if err == nil || errors.Is(err, inbox.ErrNotFound) {
-			t.Fatalf("outcome %s: err = %v, want error de sin segmentos", cmd.Outcome, err)
-		}
-	}
-}
-
 func TestProcessDependencyErrors(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -285,12 +260,11 @@ func TestProcessDependencyErrors(t *testing.T) {
 	}{
 		{name: "sembrar falla", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "done_now"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["EnsureDefaults"] = errBoom }},
 		{name: "buscar ítem falla", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "done_now"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["FindItem"] = errBoom }},
-		{name: "buscar contexto falla", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-compu"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["FindContext"] = errBoom }},
-		{name: "listar segmentos falla en next_action", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-compu"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["ListSegments"] = errBoom }},
-		{name: "listar segmentos falla en project", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "project", ProjectStatus: "active"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["ListSegments"] = errBoom }},
-		{name: "leer default falla", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-compu"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["DefaultSegmentID"] = errBoom }},
-		{name: "generar id falla en next_action", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-compu"}, setup: func(_ *fakeRepo, ids *fakeIDs) { ids.err = errBoom }},
-		{name: "generar id falla en project", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "project", ProjectStatus: "active"}, setup: func(_ *fakeRepo, ids *fakeIDs) { ids.err = errBoom }},
+		{name: "buscar contexto falla", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-compu"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["FindContext"] = errBoom }},
+		{name: "buscar segmento falla en next_action", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-compu"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["FindSegment"] = errBoom }},
+		{name: "buscar segmento falla en project", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "project", SegmentID: "seg-trabajo", ProjectStatus: "active"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["FindSegment"] = errBoom }},
+		{name: "generar id falla en next_action", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-compu"}, setup: func(_ *fakeRepo, ids *fakeIDs) { ids.err = errBoom }},
+		{name: "generar id falla en project", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "project", SegmentID: "seg-trabajo", ProjectStatus: "active"}, setup: func(_ *fakeRepo, ids *fakeIDs) { ids.err = errBoom }},
 		{name: "guardar falla", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "done_now"}, setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["Process"] = errBoom }},
 	}
 	for _, tt := range tests {

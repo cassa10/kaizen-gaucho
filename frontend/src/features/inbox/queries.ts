@@ -9,18 +9,22 @@ const INBOX_KEY = ["inbox-items"];
 export const CONTEXTS_KEY = ["contexts"];
 // Type exacto del problem+json del backend (problemBase + code). El 404 de ítem inexistente es "not-found".
 const CONTEXT_NOT_FOUND_TYPE = "https://kaicho.jocasforge.com.ar/problems/context-not-found";
+const SEGMENT_NOT_FOUND_TYPE = "https://kaicho.jocasforge.com.ar/problems/segment-not-found";
 
 /** Respuesta no exitosa del servidor. Red caída o excepción: no es HttpError. */
 export class HttpError extends Error {
   readonly status: number;
   readonly type: string | undefined;
   readonly code: string | undefined;
+  /** Motivo en castellano que manda el servidor en un 422 (el primer campo inválido). */
+  readonly reason: string | undefined;
 
-  constructor(status: number, type?: string, code?: string) {
+  constructor(status: number, type?: string, code?: string, reason?: string) {
     super(`HTTP ${String(status)}`);
     this.status = status;
     this.type = type;
     this.code = code;
+    this.reason = reason;
   }
 }
 
@@ -43,9 +47,23 @@ export function isContextGone(error: unknown, body?: InboxBody): boolean {
   );
 }
 
-/** Aviso de un proceso fallido: si el contexto se borró, tiene su propio texto. */
+/** Con segment_id, un 404 de type segment-not-found significa que el segmento no existe o es de otro usuario (RN-19). */
+export function isSegmentGone(error: unknown, body?: InboxBody): boolean {
+  return (
+    error instanceof HttpError &&
+    error.status === 404 &&
+    error.type === SEGMENT_NOT_FOUND_TYPE &&
+    body?.segment_id !== undefined
+  );
+}
+
+/** Aviso de un proceso fallido: contexto o segmento borrados y 422 con motivo tienen su propio texto. */
 export function processFailure(error: unknown, body?: InboxBody): string {
-  return isContextGone(error, body) ? strings.inbox.errors.contextGone : saveFailure(error);
+  if (isContextGone(error, body)) return strings.inbox.errors.contextGone;
+  if (isSegmentGone(error, body)) return strings.inbox.errors.segmentGone;
+  if (error instanceof HttpError && error.status === 422 && error.reason !== undefined)
+    return strings.inbox.errors.unprocessable(error.reason);
+  return saveFailure(error);
 }
 
 export function useInboxItems() {
@@ -90,7 +108,8 @@ export function useProcessInboxItem() {
         params: { path: { id } },
         body,
       });
-      if (!data) throw new HttpError(response.status, error.type);
+      if (!data)
+        throw new HttpError(response.status, error.type, error.code, error.errors?.[0]?.message);
       return data;
     },
     // También tras un error: un 409 significa que la lista que se ve está vieja.

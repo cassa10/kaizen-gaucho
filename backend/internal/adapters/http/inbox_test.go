@@ -161,11 +161,11 @@ func TestInboxSuccessBodies(t *testing.T) {
 		t.Parallel()
 		fake := &fakeInbox{item: processed}
 		rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}), http.MethodPost, "/api/v1/inbox-items/"+itemID+"/process", validJSON,
-			`{"outcome":"reminder","context_id":"`+contextID+`","project_status":"active","reminder_at":"2026-12-15T10:30:00-03:00"}`, nil, map[string]string{"Authorization": bearerGood})
+			`{"outcome":"reminder","segment_id":"`+kanbanSegmentID+`","context_id":"`+contextID+`","project_status":"active","reminder_at":"2026-12-15T10:30:00-03:00"}`, nil, map[string]string{"Authorization": bearerGood})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
 		}
-		want := inbound.ProcessCommand{Outcome: "reminder", ContextID: contextID, ProjectStatus: "active", ReminderAt: "2026-12-15T10:30:00-03:00"}
+		want := inbound.ProcessCommand{Outcome: "reminder", SegmentID: kanbanSegmentID, ContextID: contextID, ProjectStatus: "active", ReminderAt: "2026-12-15T10:30:00-03:00"}
 		if fake.gotID != itemID || fake.gotCmd != want {
 			t.Fatalf("id = %q, cmd = %+v; want %q y %+v", fake.gotID, fake.gotCmd, itemID, want)
 		}
@@ -204,6 +204,9 @@ func TestInboxErrorMapping(t *testing.T) {
 		{name: "título inválido", err: inbox.ErrInvalidTitle, wantCode: 422, wantProb: "validation-error", wantField: "title"},
 		{name: "outcome inválido", err: inbox.ErrInvalidOutcome, wantCode: 422, wantProb: "validation-error", wantField: "outcome"},
 		{name: "outcome de V1 (RN-01.a)", err: inbox.ErrOutcomeNotInMVP, wantCode: 422, wantProb: "validation-error", wantField: "outcome"},
+		{name: "falta segmento", err: inbox.ErrSegmentRequired, wantCode: 422, wantProb: "validation-error", wantField: "segment_id"},
+		{name: "segmento no admitido", err: inbox.ErrSegmentNotAllowed, wantCode: 422, wantProb: "validation-error", wantField: "segment_id"},
+		{name: "segmento inexistente o ajeno", err: inbox.ErrSegmentNotFound, wantCode: http.StatusNotFound, wantProb: "segment-not-found", wantType: "https://kaicho.jocasforge.com.ar/problems/segment-not-found"},
 		{name: "falta contexto", err: inbox.ErrContextRequired, wantCode: 422, wantProb: "validation-error", wantField: "context_id"},
 		{name: "contexto no admitido", err: inbox.ErrContextNotAllowed, wantCode: 422, wantProb: "validation-error", wantField: "context_id"},
 		{name: "contexto inexistente o ajeno", err: inbox.ErrContextNotFound, wantCode: http.StatusNotFound, wantProb: "context-not-found", wantType: "https://kaicho.jocasforge.com.ar/problems/context-not-found"},

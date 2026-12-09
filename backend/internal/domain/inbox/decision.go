@@ -25,31 +25,35 @@ func ParseOutcome(raw string) (Outcome, error) {
 }
 
 // outcomeFields dice qué campos admite cada outcome. Un campo admitido es obligatorio; uno no admitido no puede venir.
-type outcomeFields struct{ context, projectStatus, reminder bool }
+type outcomeFields struct{ segment, context, projectStatus, reminder bool }
 
 var outcomeFieldRules = map[Outcome]outcomeFields{
 	OutcomeDoneNow:    {},
-	OutcomeNextAction: {context: true},
-	OutcomeProject:    {projectStatus: true},
-	OutcomeReminder:   {context: true, reminder: true},
+	OutcomeNextAction: {segment: true, context: true},
+	OutcomeProject:    {segment: true, projectStatus: true},
+	OutcomeReminder:   {segment: true, context: true, reminder: true},
 	OutcomeDiscarded:  {},
 }
 
 // Decision es el procesamiento ya validado: el outcome y solo los campos que admite. Un campo vacío es un campo ausente.
 type Decision struct {
 	Outcome       Outcome
+	SegmentID     string
 	ContextID     string
 	ProjectStatus ProjectStatus // solo en project
 	ReminderAt    time.Time     // solo en reminder; cero en los demás
 }
 
 // NewDecision valida el outcome y los campos según lo que admite cada outcome (RN-01). reminderAt va en RFC 3339 con offset.
-func NewDecision(outcome, contextID, projectStatus, reminderAt string) (Decision, error) {
+func NewDecision(outcome, segmentID, contextID, projectStatus, reminderAt string) (Decision, error) {
 	o, err := ParseOutcome(outcome)
 	if err != nil {
 		return Decision{}, err
 	}
 	rules := outcomeFieldRules[o]
+	if err := checkField(segmentID != "", rules.segment, ErrSegmentRequired, ErrSegmentNotAllowed); err != nil {
+		return Decision{}, err
+	}
 	if err := checkField(contextID != "", rules.context, ErrContextRequired, ErrContextNotAllowed); err != nil {
 		return Decision{}, err
 	}
@@ -59,7 +63,7 @@ func NewDecision(outcome, contextID, projectStatus, reminderAt string) (Decision
 	if err := checkField(reminderAt != "", rules.reminder, ErrReminderRequired, ErrReminderNotAllowed); err != nil {
 		return Decision{}, err
 	}
-	d := Decision{Outcome: o, ContextID: contextID}
+	d := Decision{Outcome: o, SegmentID: segmentID, ContextID: contextID}
 	if projectStatus != "" {
 		ps, err := ParseProjectStatus(projectStatus)
 		if err != nil {

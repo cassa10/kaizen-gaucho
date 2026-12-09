@@ -1,10 +1,13 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { useMe } from "../auth/queries";
+import { SEGMENTS_KEY, useSegments } from "../kanban/queries";
 import { strings } from "../../shared/lib/i18n";
 import { LIST_TITLE_ID, type InboxItem } from "./InboxList";
 import {
   isContextGone,
+  isSegmentGone,
   processFailure,
   useContexts,
   useProcessInboxItem,
@@ -21,13 +24,14 @@ const DESKTOP_QUERY = "(min-width: 48rem)";
 const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disabled)";
 
 interface Fields {
+  segmentId: string;
   contextId: string;
   projectStatus?: ProjectStatus;
   date: string;
   time: string;
 }
 
-const EMPTY_FIELDS: Fields = { contextId: "", date: "", time: "" };
+const EMPTY_FIELDS: Fields = { segmentId: "", contextId: "", date: "", time: "" };
 
 function subscribeDesktop(onChange: () => void): () => void {
   const media = window.matchMedia(DESKTOP_QUERY);
@@ -49,11 +53,16 @@ function isComplete(outcome: Outcome | null, fields: Fields): boolean {
     case "discarded":
       return true;
     case "next_action":
-      return fields.contextId !== "";
+      return fields.segmentId !== "" && fields.contextId !== "";
     case "project":
-      return fields.projectStatus !== undefined;
+      return fields.segmentId !== "" && fields.projectStatus !== undefined;
     case "reminder":
-      return fields.contextId !== "" && fields.date !== "" && fields.time !== "";
+      return (
+        fields.segmentId !== "" &&
+        fields.contextId !== "" &&
+        fields.date !== "" &&
+        fields.time !== ""
+      );
   }
 }
 
@@ -69,13 +78,14 @@ function buildBody(
     case "discarded":
       return { outcome };
     case "next_action":
-      return { outcome, context_id: fields.contextId };
+      return { outcome, segment_id: fields.segmentId, context_id: fields.contextId };
     case "project":
-      return { outcome, project_status: fields.projectStatus };
+      return { outcome, segment_id: fields.segmentId, project_status: fields.projectStatus };
     case "reminder":
       if (timeZone === undefined) return null;
       return {
         outcome,
+        segment_id: fields.segmentId,
         context_id: fields.contextId,
         reminder_at: toRfc3339(fields.date, fields.time, timeZone),
       };
@@ -108,6 +118,8 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
   const desktop = useIsDesktop();
   const me = useMe();
   const contexts = useContexts();
+  const segments = useSegments();
+  const queryClient = useQueryClient();
   const decision = useProcessInboxItem();
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [fields, setFields] = useState<Fields>(EMPTY_FIELDS);
@@ -119,9 +131,12 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
   const pending = decision.isPending;
   const timeZone = me.data?.timezone;
   const needsContext = outcome === "next_action" || outcome === "reminder";
-  // Sin contextos, o sin zona de la cuenta para el recordatorio, Guardar no tiene cómo mandar el destino.
+  const needsSegment = needsContext || outcome === "project";
+  // Sin segmentos o contextos, o sin zona de la cuenta para el recordatorio, Guardar no tiene cómo mandar el destino.
   const blocked =
-    (needsContext && contexts.isError) || (outcome === "reminder" && timeZone === undefined);
+    (needsSegment && segments.isError) ||
+    (needsContext && contexts.isError) ||
+    (outcome === "reminder" && timeZone === undefined);
   const failure = decision.isError ? processFailure(decision.error, decision.variables.body) : null;
 
   // En móvil, showModal deja inerte el resto de la app y Esc va al navegador. Al cerrar, el foco vuelve a la fila que abrió la hoja, o al título de la lista si el ítem se procesó.
@@ -165,8 +180,12 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
           closeItem();
         },
         onError: (error) => {
-          // El contexto ya no existe: se borra la elección para que Guardar exija otro.
+          // El contexto o el segmento ya no existe: se borra la elección para que Guardar exija otro.
           if (isContextGone(error, body)) setFields((prev) => ({ ...prev, contextId: "" }));
+          if (isSegmentGone(error, body)) {
+            setFields((prev) => ({ ...prev, segmentId: "" }));
+            void queryClient.invalidateQueries({ queryKey: SEGMENTS_KEY });
+          }
         },
       },
     );
@@ -211,6 +230,33 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
               </button>
             ))}
           </div>
+          {needsSegment && (
+            <div className="field">
+              <label htmlFor="inbox-segment">{strings.inbox.segmentLabel}</label>
+              <select
+                id="inbox-segment"
+                value={fields.segmentId}
+                onChange={(event) => {
+                  const segmentId = event.target.value;
+                  setFields((prev) => ({ ...prev, segmentId }));
+                }}
+              >
+                <option value="" disabled>
+                  {strings.inbox.segmentPlaceholder}
+                </option>
+                {segments.data?.map((segment) => (
+                  <option key={segment.id} value={segment.id}>
+                    {segment.name}
+                  </option>
+                ))}
+              </select>
+              {segments.isError && (
+                <p role="alert" className="inbox-error">
+                  {strings.inbox.errors.segments}
+                </p>
+              )}
+            </div>
+          )}
           {needsContext && (
             <div className="field">
               <label htmlFor="inbox-context">{strings.inbox.contextLabel}</label>

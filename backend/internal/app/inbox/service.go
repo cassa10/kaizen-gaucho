@@ -56,7 +56,7 @@ func (s *Service) Capture(ctx context.Context, userID, rawTitle string) (inbox.I
 
 // Process aplica RN-01: valida la decisión, busca el ítem del usuario, lo pasa a procesado y crea lo que el outcome pide (Acción Siguiente o Proyecto).
 func (s *Service) Process(ctx context.Context, userID, itemID string, cmd inbound.ProcessCommand) (inbox.Item, error) {
-	d, err := inbox.NewDecision(cmd.Outcome, cmd.ContextID, cmd.ProjectStatus, cmd.ReminderAt)
+	d, err := inbox.NewDecision(cmd.Outcome, cmd.SegmentID, cmd.ContextID, cmd.ProjectStatus, cmd.ReminderAt)
 	if err != nil {
 		return inbox.Item{}, err
 	}
@@ -116,9 +116,12 @@ func (s *Service) creations(ctx context.Context, userID string, item inbox.Item,
 		}
 		c = found
 	}
-	seg, err := s.defaultSegment(ctx, userID)
+	seg, err := s.repo.FindSegment(ctx, userID, d.SegmentID)
+	if errors.Is(err, inbox.ErrNotFound) {
+		return nil, nil, inbox.ErrSegmentNotFound
+	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("buscar segmento: %w", err)
 	}
 	id, err := s.ids.New()
 	if err != nil {
@@ -130,21 +133,4 @@ func (s *Service) creations(ctx context.Context, userID string, item inbox.Item,
 	}
 	na := d.NextAction(id, item, seg, c)
 	return &na, nil, nil
-}
-
-// defaultSegment elige el segmento de user_settings.default_segment_id o, si no hay, el de menor sort_order.
-func (s *Service) defaultSegment(ctx context.Context, userID string) (inbox.Segment, error) {
-	segs, err := s.repo.ListSegments(ctx, userID)
-	if err != nil {
-		return inbox.Segment{}, fmt.Errorf("listar segmentos: %w", err)
-	}
-	defaultID, err := s.repo.DefaultSegmentID(ctx, userID)
-	if err != nil {
-		return inbox.Segment{}, fmt.Errorf("leer segmento por defecto: %w", err)
-	}
-	seg, ok := inbox.PickDefaultSegment(segs, defaultID)
-	if !ok {
-		return inbox.Segment{}, errors.New("el usuario no tiene segmentos")
-	}
-	return seg, nil
 }

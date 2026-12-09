@@ -29,6 +29,9 @@ function mockGet(items: (typeof callAccountant)[]) {
     if (path === "/inbox-items") {
       return Promise.resolve({ data: { items, count: items.length }, response: new Response() });
     }
+    if (path === "/segments") {
+      return Promise.resolve({ data: { segments: [] }, response: new Response() });
+    }
     return Promise.resolve({ data: { items: [] }, response: new Response() });
   });
 }

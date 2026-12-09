@@ -72,6 +72,7 @@ type captureRequest struct {
 
 type processRequest struct {
 	Outcome       string `json:"outcome"`
+	SegmentID     string `json:"segment_id"`
 	ContextID     string `json:"context_id"`
 	ProjectStatus string `json:"project_status"`
 	ReminderAt    string `json:"reminder_at"`
@@ -110,6 +111,7 @@ func (h *inboxHandler) process(w http.ResponseWriter, r *http.Request) {
 	}
 	cmd := inbound.ProcessCommand{
 		Outcome:       body.Outcome,
+		SegmentID:     body.SegmentID,
 		ContextID:     body.ContextID,
 		ProjectStatus: body.ProjectStatus,
 		ReminderAt:    body.ReminderAt,
@@ -152,6 +154,9 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, inbox.ErrContextNotFound):
 		// RN-19: un contexto ajeno responde igual que uno inexistente. Tipo propio: el cliente lo distingue del ítem ausente.
 		writeProblem(w, r, http.StatusNotFound, "context-not-found", "El contexto no existe.")
+	case errors.Is(err, inbox.ErrSegmentNotFound):
+		// RN-19: un segmento ajeno responde igual que uno inexistente.
+		writeProblem(w, r, http.StatusNotFound, "segment-not-found", "El segmento no existe.")
 	case errors.Is(err, inbox.ErrAlreadyProcessed):
 		writeProblem(w, r, http.StatusConflict, "already-processed", "El ítem ya fue procesado.")
 	case errors.Is(err, kanban.ErrNotFound):
@@ -173,6 +178,10 @@ func inboxFieldError(err error) (fieldError, bool) {
 		return fieldError{Field: "outcome", Message: "Elegí un destino válido."}, true
 	case errors.Is(err, inbox.ErrOutcomeNotInMVP):
 		return fieldError{Field: "outcome", Message: "Ese destino todavía no está disponible."}, true
+	case errors.Is(err, inbox.ErrSegmentRequired):
+		return fieldError{Field: "segment_id", Message: "Elegí un segmento."}, true
+	case errors.Is(err, inbox.ErrSegmentNotAllowed):
+		return fieldError{Field: "segment_id", Message: "Este destino no lleva segmento."}, true
 	case errors.Is(err, inbox.ErrContextRequired):
 		return fieldError{Field: "context_id", Message: "Elegí un contexto."}, true
 	case errors.Is(err, inbox.ErrContextNotAllowed):

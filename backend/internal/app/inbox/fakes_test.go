@@ -34,7 +34,6 @@ type fakeRepo struct {
 	ctxOwner   map[string]string
 	ctxByUser  map[string][]inbox.Context
 	segsByUser map[string][]inbox.Segment
-	defaults   map[string]string
 }
 
 func newFakeRepo() *fakeRepo {
@@ -45,7 +44,6 @@ func newFakeRepo() *fakeRepo {
 		ctxOwner:   map[string]string{},
 		ctxByUser:  map[string][]inbox.Context{},
 		segsByUser: map[string][]inbox.Segment{},
-		defaults:   map[string]string{},
 	}
 }
 
@@ -60,6 +58,7 @@ func fixture() *fakeRepo {
 		{ID: "seg-personal", Name: "Personal", SortOrder: 2},
 		{ID: "seg-trabajo", Name: "Trabajo", SortOrder: 1},
 	}
+	f.segsByUser[userB] = []inbox.Segment{{ID: "seg-ajeno", Name: "Trabajo", SortOrder: 1}}
 	f.addContext(userA, inbox.Context{ID: "ctx-compu", Code: "computer", Name: "Compu", IsSystem: true})
 	f.addContext(userB, inbox.Context{ID: "ctx-ajeno", Code: "computer", Name: "Compu", IsSystem: true})
 	return f
@@ -156,11 +155,16 @@ func (f *fakeRepo) ListSegments(_ context.Context, userID string) ([]inbox.Segme
 	return f.segsByUser[userID], nil
 }
 
-func (f *fakeRepo) DefaultSegmentID(_ context.Context, userID string) (string, error) {
-	if err := f.err("DefaultSegmentID"); err != nil {
-		return "", err
+func (f *fakeRepo) FindSegment(_ context.Context, userID, id string) (inbox.Segment, error) {
+	if err := f.err("FindSegment"); err != nil {
+		return inbox.Segment{}, err
 	}
-	return f.defaults[userID], nil
+	for _, s := range f.segsByUser[userID] {
+		if s.ID == id {
+			return s, nil
+		}
+	}
+	return inbox.Segment{}, inbox.ErrNotFound
 }
 
 // fakeIDs genera ids predecibles: new-1, new-2...

@@ -105,10 +105,11 @@ func TestParseProjectStatus(t *testing.T) {
 
 func TestNewDecisionFieldsByOutcome(t *testing.T) {
 	t.Parallel()
-	const ctxID, status, reminder = "ctx-1", "active", "2026-12-15T10:00:00-03:00"
+	const segID, ctxID, status, reminder = "seg-1", "ctx-1", "active", "2026-12-15T10:00:00-03:00"
 	tests := []struct {
 		name          string
 		outcome       string
+		segmentID     string
 		contextID     string
 		projectStatus string
 		reminderAt    string
@@ -116,38 +117,43 @@ func TestNewDecisionFieldsByOutcome(t *testing.T) {
 	}{
 		// done_now y discarded no admiten campos.
 		{name: "done_now sin campos", outcome: "done_now"},
+		{name: "done_now con segmento", outcome: "done_now", segmentID: segID, wantErr: ErrSegmentNotAllowed},
 		{name: "done_now con contexto", outcome: "done_now", contextID: ctxID, wantErr: ErrContextNotAllowed},
 		{name: "done_now con estado de proyecto", outcome: "done_now", projectStatus: status, wantErr: ErrProjectStatusNotAllowed},
 		{name: "done_now con recordatorio", outcome: "done_now", reminderAt: reminder, wantErr: ErrReminderNotAllowed},
 		{name: "discarded sin campos", outcome: "discarded"},
+		{name: "discarded con segmento", outcome: "discarded", segmentID: segID, wantErr: ErrSegmentNotAllowed},
 		{name: "discarded con contexto", outcome: "discarded", contextID: ctxID, wantErr: ErrContextNotAllowed},
-		// next_action exige contexto y no admite estado de proyecto ni recordatorio.
-		{name: "next_action con contexto", outcome: "next_action", contextID: ctxID},
-		{name: "next_action sin contexto", outcome: "next_action", wantErr: ErrContextRequired},
-		{name: "next_action con estado de proyecto", outcome: "next_action", contextID: ctxID, projectStatus: status, wantErr: ErrProjectStatusNotAllowed},
-		{name: "next_action con recordatorio", outcome: "next_action", contextID: ctxID, reminderAt: reminder, wantErr: ErrReminderNotAllowed},
-		// project exige estado de proyecto; no admite contexto ni recordatorio.
-		{name: "project con estado activo", outcome: "project", projectStatus: status},
-		{name: "project con estado futuro", outcome: "project", projectStatus: "future"},
-		{name: "project sin estado", outcome: "project", wantErr: ErrProjectStatusRequired},
-		{name: "project con estado inválido", outcome: "project", projectStatus: "completed", wantErr: ErrInvalidProjectStatus},
-		{name: "project con contexto", outcome: "project", contextID: ctxID, projectStatus: status, wantErr: ErrContextNotAllowed},
-		{name: "project con recordatorio", outcome: "project", projectStatus: status, reminderAt: reminder, wantErr: ErrReminderNotAllowed},
-		// reminder exige contexto y fecha y hora; no admite estado de proyecto.
-		{name: "reminder completo", outcome: "reminder", contextID: ctxID, reminderAt: reminder},
-		{name: "reminder sin fecha", outcome: "reminder", contextID: ctxID, wantErr: ErrReminderRequired},
-		{name: "reminder sin contexto", outcome: "reminder", reminderAt: reminder, wantErr: ErrContextRequired},
-		{name: "reminder con estado de proyecto", outcome: "reminder", contextID: ctxID, projectStatus: status, reminderAt: reminder, wantErr: ErrProjectStatusNotAllowed},
-		{name: "reminder solo con fecha (sin offset)", outcome: "reminder", contextID: ctxID, reminderAt: "2026-12-15T10:00:00", wantErr: ErrInvalidReminder},
-		{name: "reminder con fecha sin hora", outcome: "reminder", contextID: ctxID, reminderAt: "2026-12-15", wantErr: ErrInvalidReminder},
-		{name: "reminder con formato argentino", outcome: "reminder", contextID: ctxID, reminderAt: "15/12/2026 10:00", wantErr: ErrInvalidReminder},
+		// next_action exige segmento y contexto y no admite estado de proyecto ni recordatorio.
+		{name: "next_action completo", outcome: "next_action", segmentID: segID, contextID: ctxID},
+		{name: "next_action sin segmento", outcome: "next_action", contextID: ctxID, wantErr: ErrSegmentRequired},
+		{name: "next_action sin contexto", outcome: "next_action", segmentID: segID, wantErr: ErrContextRequired},
+		{name: "next_action con estado de proyecto", outcome: "next_action", segmentID: segID, contextID: ctxID, projectStatus: status, wantErr: ErrProjectStatusNotAllowed},
+		{name: "next_action con recordatorio", outcome: "next_action", segmentID: segID, contextID: ctxID, reminderAt: reminder, wantErr: ErrReminderNotAllowed},
+		// project exige segmento y estado de proyecto; no admite contexto ni recordatorio.
+		{name: "project con estado activo", outcome: "project", segmentID: segID, projectStatus: status},
+		{name: "project con estado futuro", outcome: "project", segmentID: segID, projectStatus: "future"},
+		{name: "project sin segmento", outcome: "project", projectStatus: status, wantErr: ErrSegmentRequired},
+		{name: "project sin estado", outcome: "project", segmentID: segID, wantErr: ErrProjectStatusRequired},
+		{name: "project con estado inválido", outcome: "project", segmentID: segID, projectStatus: "completed", wantErr: ErrInvalidProjectStatus},
+		{name: "project con contexto", outcome: "project", segmentID: segID, contextID: ctxID, projectStatus: status, wantErr: ErrContextNotAllowed},
+		{name: "project con recordatorio", outcome: "project", segmentID: segID, projectStatus: status, reminderAt: reminder, wantErr: ErrReminderNotAllowed},
+		// reminder exige segmento, contexto y fecha y hora; no admite estado de proyecto.
+		{name: "reminder completo", outcome: "reminder", segmentID: segID, contextID: ctxID, reminderAt: reminder},
+		{name: "reminder sin segmento", outcome: "reminder", contextID: ctxID, reminderAt: reminder, wantErr: ErrSegmentRequired},
+		{name: "reminder sin fecha", outcome: "reminder", segmentID: segID, contextID: ctxID, wantErr: ErrReminderRequired},
+		{name: "reminder sin contexto", outcome: "reminder", segmentID: segID, reminderAt: reminder, wantErr: ErrContextRequired},
+		{name: "reminder con estado de proyecto", outcome: "reminder", segmentID: segID, contextID: ctxID, projectStatus: status, reminderAt: reminder, wantErr: ErrProjectStatusNotAllowed},
+		{name: "reminder solo con fecha (sin offset)", outcome: "reminder", segmentID: segID, contextID: ctxID, reminderAt: "2026-12-15T10:00:00", wantErr: ErrInvalidReminder},
+		{name: "reminder con fecha sin hora", outcome: "reminder", segmentID: segID, contextID: ctxID, reminderAt: "2026-12-15", wantErr: ErrInvalidReminder},
+		{name: "reminder con formato argentino", outcome: "reminder", segmentID: segID, contextID: ctxID, reminderAt: "15/12/2026 10:00", wantErr: ErrInvalidReminder},
 		{name: "outcome de V1", outcome: "resource", wantErr: ErrOutcomeNotInMVP},
 		{name: "outcome inválido", outcome: "otro", wantErr: ErrInvalidOutcome},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			d, err := NewDecision(tt.outcome, tt.contextID, tt.projectStatus, tt.reminderAt)
+			d, err := NewDecision(tt.outcome, tt.segmentID, tt.contextID, tt.projectStatus, tt.reminderAt)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
@@ -160,16 +166,19 @@ func TestNewDecisionFieldsByOutcome(t *testing.T) {
 
 func TestNewDecisionValues(t *testing.T) {
 	t.Parallel()
-	d, err := NewDecision("reminder", "ctx-1", "", "2026-12-15T10:30:00-03:00")
+	d, err := NewDecision("reminder", "seg-1", "ctx-1", "", "2026-12-15T10:30:00-03:00")
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
+	}
+	if d.SegmentID != "seg-1" || d.ContextID != "ctx-1" {
+		t.Fatalf("reminder = %+v", d)
 	}
 	want := time.Date(2026, 12, 15, 13, 30, 0, 0, time.UTC)
 	if !d.ReminderAt.Equal(want) {
 		t.Fatalf("ReminderAt = %v, want %v (mismo instante en UTC)", d.ReminderAt, want)
 	}
 
-	p, err := NewDecision("project", "", "future", "")
+	p, err := NewDecision("project", "seg-1", "", "future", "")
 	if err != nil {
 		t.Fatalf("NewDecision project: %v", err)
 	}
@@ -182,7 +191,7 @@ func TestItemProcess(t *testing.T) {
 	t.Parallel()
 	pending := Item{ID: "item-1", UserID: "user-1", Title: "Llamar al banco", Status: StatusPending}
 
-	d, err := NewDecision("done_now", "", "", "")
+	d, err := NewDecision("done_now", "", "", "", "")
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
@@ -272,35 +281,6 @@ func TestDecisionProject(t *testing.T) {
 	want := Project{ID: "proj-1", UserID: "user-1", SegmentID: "seg-trabajo", Title: "Migrar la base", Status: ProjectFuture}
 	if got != want {
 		t.Fatalf("Project = %+v, want %+v", got, want)
-	}
-}
-
-func TestPickDefaultSegment(t *testing.T) {
-	t.Parallel()
-	work := Segment{ID: "seg-trabajo", Name: "Trabajo", SortOrder: 1}
-	personal := Segment{ID: "seg-personal", Name: "Personal", SortOrder: 2}
-	tests := []struct {
-		name      string
-		segs      []Segment
-		defaultID string
-		wantID    string
-		wantOK    bool
-	}{
-		{name: "sin segmentos", defaultID: "seg-personal"},
-		{name: "el configurado gana", segs: []Segment{work, personal}, defaultID: "seg-personal", wantID: "seg-personal", wantOK: true},
-		{name: "sin configurado: menor sort_order", segs: []Segment{work, personal}, wantID: "seg-trabajo", wantOK: true},
-		// El orden de la lista no importa: gana el menor sort_order.
-		{name: "menor sort_order aunque venga último", segs: []Segment{personal, work}, wantID: "seg-trabajo", wantOK: true},
-		{name: "configurado que no es del usuario: menor sort_order", segs: []Segment{work, personal}, defaultID: "seg-ajeno", wantID: "seg-trabajo", wantOK: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			got, ok := PickDefaultSegment(tt.segs, tt.defaultID)
-			if ok != tt.wantOK || got.ID != tt.wantID {
-				t.Fatalf("PickDefaultSegment = (%q, %v), want (%q, %v)", got.ID, ok, tt.wantID, tt.wantOK)
-			}
-		})
 	}
 }
 

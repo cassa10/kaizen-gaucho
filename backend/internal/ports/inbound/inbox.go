@@ -9,6 +9,7 @@ import (
 // ProcessCommand es el pedido de procesar un ítem tal como llega del cliente. Un campo vacío es un campo ausente.
 type ProcessCommand struct {
 	Outcome       string
+	SegmentID     string
 	ContextID     string
 	ProjectStatus string
 	ReminderAt    string
