@@ -45,7 +45,7 @@ export function TodayPage() {
       )}
       {today.data && (
         <p className="today-date">
-          <time dateTime={today.data.date}>{today.data.date}</time>
+          <time dateTime={today.data.date}>{formatDay(today.data.date)}</time>
         </p>
       )}
       {today.data && <PlanSection today={today.data.date} />}
@@ -55,7 +55,7 @@ export function TodayPage() {
       {overdue.length > 0 && (
         <TodaySection
           id={OVERDUE_ID}
-          title={strings.today.overdue}
+          title={strings.today.earlier}
           actions={overdue}
           removingId={removingId}
           onRemove={(id) => {
@@ -105,9 +105,6 @@ function TodaySection({ id, title, actions, removingId, onRemove }: TodaySection
               <p className="today-row-title">{action.title}</p>
               {action.segment_name && <span className="today-row-meta">{action.segment_name}</span>}
             </div>
-            {action.due_status === "overdue" && (
-              <span className="today-badge">{strings.today.overdue}</span>
-            )}
             <button
               type="button"
               className="today-remove"
@@ -251,9 +248,6 @@ function WaitingRow({
         <p className="today-row-title">{item.title}</p>
         <span className="today-row-meta">{meta}</span>
       </div>
-      {item.due_status === "overdue" && (
-        <span className="today-badge">{strings.today.overdue}</span>
-      )}
       <button
         type="button"
         className="today-button"

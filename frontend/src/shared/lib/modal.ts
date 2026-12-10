@@ -1,0 +1,52 @@
+import { useEffect, useRef, type KeyboardEvent, type RefObject, type SyntheticEvent } from "react";
+
+const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disabled)";
+
+/** showModal deja inerte el resto de la app, pero Tab sale del diálogo después del último control: se da la vuelta acá. */
+export function keepTabInside(event: KeyboardEvent<HTMLElement>) {
+  if (event.key !== "Tab") return;
+  const controls = event.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE);
+  if (controls.length === 0) return;
+  const first = controls[0];
+  const last = controls[controls.length - 1];
+  const active = document.activeElement;
+  if (event.shiftKey && active === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+interface ModalDialogOptions {
+  returnFocusTo: RefObject<HTMLElement | null>;
+  onClose: () => void;
+  /** Con un pedido en vuelo Esc no cierra: el resultado se perdería de vista. */
+  pending: boolean;
+}
+
+/** Diálogo modal que el padre monta y desmonta: lo abre, atrapa Tab, trata Esc como cancelar y al cerrarse devuelve el foco al botón que lo abrió. */
+export function useModalDialog({ returnFocusTo, onClose, pending }: ModalDialogOptions) {
+  const ref = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = ref.current;
+    const opener = returnFocusTo.current;
+    dialog?.showModal();
+    return () => {
+      dialog?.close();
+      opener?.focus();
+    };
+  }, [returnFocusTo]);
+
+  return {
+    ref,
+    onKeyDown: keepTabInside,
+    // Esc llega como cancel: el padre desmonta el diálogo, que cierra y devuelve el foco.
+    onCancel: (event: SyntheticEvent) => {
+      event.preventDefault();
+      if (!pending) onClose();
+    },
+  };
+}

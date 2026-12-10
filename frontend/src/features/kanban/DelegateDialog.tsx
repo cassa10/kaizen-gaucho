@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { strings } from "../../shared/lib/i18n";
+import { keepTabInside } from "../../shared/lib/modal";
 import {
   DelegationFields,
   isDelegationComplete,
@@ -85,21 +86,4 @@ export function DelegateDialog({ request, onMoved, onCancel }: DelegateDialogPro
       </form>
     </dialog>
   );
-}
-
-/** showModal no encierra el Tab: al pasar del último control vuelve al primero, y al revés. */
-function keepTabInside(event: KeyboardEvent<HTMLDialogElement>) {
-  if (event.key !== "Tab") return;
-  const controls = event.currentTarget.querySelectorAll<HTMLElement>(
-    "button:not(:disabled), input:not(:disabled)",
-  );
-  const first = controls[0];
-  const last = controls[controls.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
-  }
 }
