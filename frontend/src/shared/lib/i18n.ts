@@ -162,6 +162,7 @@ export const strings = {
     segmentsLoading: "Cargando tus segmentos…",
     targetDateLabel: "Fecha objetivo (opcional)",
     statusLabel: "Estado",
+    segmentUnknown: "—",
     status: { active: "Activo", future: "Bolsa", completed: "Completado", archived: "Archivado" },
     create: "Crear proyecto",
     cancel: "Cancelar",

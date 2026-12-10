@@ -91,7 +91,8 @@ export function ProjectsPage() {
                 {project.title}
               </Link>
               <span className="projects-row-meta">
-                {segments.data?.find((segment) => segment.id === project.segment_id)?.name}
+                {segments.data?.find((segment) => segment.id === project.segment_id)?.name ??
+                  strings.projects.segmentUnknown}
               </span>
               <span className="projects-row-meta">{progress(project)}</span>
             </li>
