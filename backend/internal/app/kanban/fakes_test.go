@@ -31,7 +31,11 @@ type fakeAction struct {
 
 func datePtr(s string) *string { return &s }
 
-type move struct{ userID, actionID, contextID string }
+// move es lo que el servicio le pide al repo para mover una acción; delegation es nil si no hay delegación (RN-37).
+type move struct {
+	userID, actionID, contextID string
+	delegation                  *inbox.Delegation
+}
 
 type batchCall struct {
 	userID string
@@ -301,17 +305,17 @@ func (f *fakeRepo) FindAction(_ context.Context, userID, id string) (kanban.Acti
 	}
 	for _, a := range f.actions {
 		if a.na.ID == id && a.na.UserID == userID {
-			return kanban.ActionSnapshot{ID: id, Done: a.done, ContextCode: a.code}, nil
+			return kanban.ActionSnapshot{ID: id, Done: a.done, ContextCode: a.code, IsReminder: a.na.IsReminder}, nil
 		}
 	}
 	return kanban.ActionSnapshot{}, kanban.ErrNotFound
 }
 
-func (f *fakeRepo) MoveAction(_ context.Context, userID, actionID, contextID string) error {
+func (f *fakeRepo) MoveAction(_ context.Context, userID, actionID, contextID string, d *inbox.Delegation) error {
 	if err := f.err("MoveAction"); err != nil {
 		return err
 	}
-	f.moves = append(f.moves, move{userID: userID, actionID: actionID, contextID: contextID})
+	f.moves = append(f.moves, move{userID: userID, actionID: actionID, contextID: contextID, delegation: d})
 	return nil
 }
 

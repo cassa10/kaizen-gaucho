@@ -127,6 +127,8 @@ export const strings = {
     moveFor: (title: string) => `Mover a columna… "${title}"`,
     moveDialogTitle: "Mover a columna",
     moved: (column: string) => `Acción movida a ${column}`,
+    delegateDialogTitle: "Delegar acción",
+    delegateConfirm: "Delegar",
     errors: {
       batch: "No pudimos marcar las acciones. Probá de nuevo.",
       batchInvalid:
@@ -204,6 +206,10 @@ export const strings = {
       invalidAction: "Revisá los datos y probá de nuevo.",
       unprocessable: (reason: string) => `No se pudo agregar la acción: ${reason}`,
     },
+  },
+  delegation: {
+    delegatedToLabel: "Persona a quien delegás",
+    followUpLabel: "Fecha de seguimiento",
   },
   reminders: {
     title: "Recordatorios",

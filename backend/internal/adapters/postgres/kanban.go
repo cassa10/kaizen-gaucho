@@ -159,7 +159,7 @@ func (r KanbanRepository) InsertProject(ctx context.Context, p inbox.Project) er
 // nextActionSelect es la proyección de una Acción Siguiente con el nombre de su segmento, sin WHERE: cada consulta agrega el suyo.
 const nextActionSelect = `SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, to_char(na.action_date, 'YYYY-MM-DD') FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id`
 
-// InsertNextAction guarda la acción en una transacción. El FOR UPDATE bloquea el proyecto y su segmento es el que hereda la acción. El chequeo explícito del contexto da inbox.ErrContextNotFound: sin él, la violación de FK sería un 500. La fila que se devuelve se lee dentro de la transacción.
+// InsertNextAction guarda la acción en una transacción. El FOR UPDATE bloquea el proyecto y su segmento es el que hereda la acción. El chequeo explícito del contexto da inbox.ErrContextNotFound: sin él, la violación de FK sería un 500. La fila que se devuelve se lee dentro de la transacción. Guarda también la delegación (RN-37): sin ella, los dos campos quedan NULL.
 func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextAction) (inbox.NextAction, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -183,9 +183,15 @@ func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextActi
 	if err != nil {
 		return inbox.NextAction{}, fmt.Errorf("buscar contexto: %w", err)
 	}
+	// Delegar (RN-37): sin delegación, los dos campos quedan NULL; la CHECK de la base exige que vayan juntos.
+	var delegatedTo *string
+	var followUp *time.Time
+	if a.Delegation != nil {
+		delegatedTo, followUp = &a.Delegation.To, &a.Delegation.FollowUp
+	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, project_id, done) VALUES ($1, $2, $3, $4, $5, $6, false)`,
-		a.ID, a.UserID, a.Title, a.ContextID, segmentID, *a.ProjectID); err != nil {
+		`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, project_id, done, delegated_to, follow_up_date) VALUES ($1, $2, $3, $4, $5, $6, false, $7, $8)`,
+		a.ID, a.UserID, a.Title, a.ContextID, segmentID, *a.ProjectID, delegatedTo, followUp); err != nil {
 		return inbox.NextAction{}, fmt.Errorf("insertar acción: %w", err)
 	}
 	rows, err := tx.Query(ctx, nextActionSelect+` WHERE na.user_id = $1 AND na.id = $2`, a.UserID, a.ID)
@@ -253,8 +259,8 @@ func (r KanbanRepository) CheckFilter(ctx context.Context, userID string, f kanb
 func (r KanbanRepository) FindAction(ctx context.Context, userID, id string) (kanban.ActionSnapshot, error) {
 	var s kanban.ActionSnapshot
 	err := r.pool.QueryRow(ctx,
-		`SELECT na.id::text, na.done, c.code FROM next_actions na JOIN contexts c ON c.id = na.context_id AND c.user_id = na.user_id WHERE na.id = $2 AND na.user_id = $1`,
-		userID, id).Scan(&s.ID, &s.Done, &s.ContextCode)
+		`SELECT na.id::text, na.done, c.code, na.is_reminder FROM next_actions na JOIN contexts c ON c.id = na.context_id AND c.user_id = na.user_id WHERE na.id = $2 AND na.user_id = $1`,
+		userID, id).Scan(&s.ID, &s.Done, &s.ContextCode, &s.IsReminder)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return kanban.ActionSnapshot{}, kanban.ErrNotFound
 	}
@@ -264,8 +270,8 @@ func (r KanbanRepository) FindAction(ctx context.Context, userID, id string) (ka
 	return s, nil
 }
 
-// MoveAction cambia el contexto de la acción en una transacción. La acción queda bloqueada (FOR UPDATE): un BatchDone concurrente espera al commit y no la marca entre la lectura y el UPDATE.
-func (r KanbanRepository) MoveAction(ctx context.Context, userID, actionID, contextID string) error {
+// MoveAction cambia el contexto y la delegación de la acción en una transacción. La acción queda bloqueada (FOR UPDATE): un BatchDone concurrente espera al commit y no la marca entre la lectura y el UPDATE. Con d nil, delegated_to y follow_up_date quedan NULL (RN-37).
+func (r KanbanRepository) MoveAction(ctx context.Context, userID, actionID, contextID string, d *inbox.Delegation) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("abrir transacción: %w", err)
@@ -292,9 +298,14 @@ func (r KanbanRepository) MoveAction(ctx context.Context, userID, actionID, cont
 	if done {
 		return kanban.ErrAlreadyDone
 	}
+	var delegatedTo *string
+	var followUp *time.Time
+	if d != nil {
+		delegatedTo, followUp = &d.To, &d.FollowUp
+	}
 	tag, err := tx.Exec(ctx,
-		`UPDATE next_actions SET context_id = $3, updated_at = now() WHERE user_id = $1 AND id = $2 AND done = false`,
-		userID, actionID, contextID)
+		`UPDATE next_actions SET context_id = $3, delegated_to = $4, follow_up_date = $5, updated_at = now() WHERE user_id = $1 AND id = $2 AND done = false`,
+		userID, actionID, contextID, delegatedTo, followUp)
 	if isForeignKeyViolation(err) {
 		return kanban.ErrNotFound
 	}

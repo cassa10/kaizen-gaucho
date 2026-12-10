@@ -7,8 +7,10 @@ import { PROJECTS_KEY, TODAY_KEY } from "../kanban/queries";
 import { REMINDERS_KEY } from "../reminders/queries";
 import {
   useCompleteNextAction,
+  useCreateNextAction,
   useCreateProject,
   useUpdateProjectStatus,
+  type CreateNextActionBody,
   type CreateProjectBody,
 } from "./queries";
 
@@ -138,6 +140,35 @@ describe("Para hoy se refresca al cambiar acciones y proyectos", () => {
 
     await waitFor(() => {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: TODAY_KEY });
+    });
+  });
+});
+
+describe("useCreateNextAction", () => {
+  it("manda delegated_to y follow_up_date en el body del POST cuando se pasan", async () => {
+    post.mockResolvedValueOnce({
+      data: {} as never,
+      response: new Response(null, { status: 201 }),
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useCreateNextAction(), { wrapper });
+    const body: CreateNextActionBody = {
+      title: "Pedir el presupuesto",
+      context_id: "50000000-0000-4000-8000-000000000004",
+      project_id: "50000000-0000-4000-8000-000000000003",
+      delegated_to: "Ana",
+      follow_up_date: "2026-12-20",
+    };
+
+    act(() => {
+      result.current.mutate(body);
+    });
+
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith("/next-actions", { body });
     });
   });
 });

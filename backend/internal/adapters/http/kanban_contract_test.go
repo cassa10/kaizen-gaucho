@@ -283,6 +283,28 @@ func checkTodayBody(t *testing.T, f *fakeKanban, body string) {
 	}
 }
 
+// wantsDelegationInput exige que el adaptador pase persona y fecha de Delegar al caso de uso tal como llegaron (RN-37).
+func wantsDelegationInput(to, followUp string) func(*testing.T, *fakeKanban, string) {
+	return func(t *testing.T, f *fakeKanban, _ string) {
+		t.Helper()
+		in := f.gotInput
+		if in.DelegatedTo == nil || *in.DelegatedTo != to || in.FollowUpDate == nil || *in.FollowUpDate != followUp {
+			t.Fatalf("entrada = %+v, want persona %q y fecha %q", in, to, followUp)
+		}
+	}
+}
+
+// wantsCreateDelegation exige que el alta pase la persona y la fecha de Delegar tal cual llegaron (RN-37): decidir si valen es del caso de uso.
+func wantsCreateDelegation(to, followUp string) func(*testing.T, *fakeKanban, string) {
+	return func(t *testing.T, f *fakeKanban, _ string) {
+		t.Helper()
+		cmd := f.gotCreate
+		if cmd.DelegatedTo == nil || *cmd.DelegatedTo != to || cmd.FollowUpDate == nil || *cmd.FollowUpDate != followUp {
+			t.Fatalf("comando = %+v, want persona %q y fecha %q", cmd, to, followUp)
+		}
+	}
+}
+
 // wantsTodayInput exige que el caso de uso reciba solo today, con ese valor y sin contexto.
 func wantsTodayInput(value bool) func(*testing.T, *fakeKanban, string) {
 	return func(t *testing.T, f *fakeKanban, _ string) {
@@ -304,6 +326,20 @@ func checkTodayFieldError(t *testing.T, _ *fakeKanban, body string) {
 	}
 	if len(got.Errors) != 1 || got.Errors[0].Field != "today" {
 		t.Fatalf("errors = %+v, want un error en today", got.Errors)
+	}
+}
+
+// checkDelegationUpdateMessage exige que el 422 de un PATCH con solo campos de Delegar nombre context_id y diga que esos campos no cuentan como campo principal (RN-37).
+func checkDelegationUpdateMessage(t *testing.T, _ *fakeKanban, body string) {
+	t.Helper()
+	var got struct {
+		Errors []fieldError `json:"errors"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	if len(got.Errors) != 1 || got.Errors[0].Field != "context_id" || !strings.Contains(got.Errors[0].Message, "Delegar") || !strings.Contains(got.Errors[0].Message, "no cuentan") {
+		t.Fatalf("errors = %+v, want un error en context_id que diga que los campos de Delegar no cuentan", got.Errors)
 	}
 }
 
@@ -443,6 +479,15 @@ func TestContractKanban(t *testing.T) {
 		{name: "mover 422 id no es uuid", method: http.MethodPatch, path: "/api/v1/next-actions/abc", ctype: validJSON, body: `{"context_id":"` + contextID + `"}`, fake: &fakeKanban{}, wantStatus: 422},
 		{name: "mover 204 id en mayúsculas", method: http.MethodPatch, path: "/api/v1/next-actions/" + strings.ToUpper(nextActionID), ctype: validJSON, body: `{"context_id":"` + contextID + `"}`, fake: &fakeKanban{}, wantStatus: 204},
 		{name: "mover 204 id como urn:uuid", method: http.MethodPatch, path: "/api/v1/next-actions/urn:uuid:" + nextActionID, ctype: validJSON, body: `{"context_id":"` + contextID + `"}`, fake: &fakeKanban{}, wantStatus: 204},
+		// Delegar (RN-37): persona y fecha van al caso de uso junto con context_id. Una fecha con otro formato o una persona de 201 caracteres no cumplen el spec.
+		{name: "mover 204 a Delegar pasa persona y fecha", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"context_id":"` + contextID + `","delegated_to":"Ana","follow_up_date":"2026-12-20"}`, fake: &fakeKanban{}, wantStatus: 204, check: wantsDelegationInput("Ana", "2026-12-20")},
+		{name: "mover 422 a Delegar sin persona ni fecha", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"context_id":"` + contextID + `"}`, fake: &fakeKanban{err: inbox.ErrDelegatedToRequired}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("delegated_to", 1)},
+		{name: "mover 422 a Delegar sin fecha", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"context_id":"` + contextID + `","delegated_to":"Ana"}`, fake: &fakeKanban{err: inbox.ErrFollowUpDateRequired}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("follow_up_date", 1)},
+		{name: "mover 422 fecha de seguimiento con otro formato", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"context_id":"` + contextID + `","delegated_to":"Ana","follow_up_date":"20/12/2026"}`, fake: &fakeKanban{err: inbox.ErrInvalidFollowUpDate}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("follow_up_date", 1)},
+		{name: "mover 422 persona de 201 caracteres", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"context_id":"` + contextID + `","delegated_to":"` + strings.Repeat("a", 201) + `","follow_up_date":"2026-12-20"}`, fake: &fakeKanban{err: inbox.ErrInvalidDelegatedTo}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("delegated_to", 1)},
+		// Sin context_id la delegación no cuenta como campo principal: el caso de uso responde ErrInvalidUpdate y el adaptador tiene que pasar los campos igual.
+		{name: "actualizar 422 campos de Delegar sin context_id", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"delegated_to":"Ana","follow_up_date":"2026-12-20"}`, fake: &fakeKanban{err: kanban.ErrInvalidUpdate}, wantProb: "validation-error", wantStatus: 422, check: wantsDelegationInput("Ana", "2026-12-20")},
+		{name: "actualizar 422 campos de Delegar sin context_id dice que no cuentan", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"delegated_to":"Ana","follow_up_date":"2026-12-20"}`, fake: &fakeKanban{err: kanban.ErrInvalidUpdate}, wantProb: "validation-error", wantStatus: 422, check: checkDelegationUpdateMessage},
 		{name: "fijar hoy 204", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true}`, fake: &fakeKanban{}, wantStatus: 204, check: wantsTodayInput(true)},
 		{name: "quitar de hoy 204", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":false}`, fake: &fakeKanban{}, wantStatus: 204, check: wantsTodayInput(false)},
 		{name: "fijar hoy 422 recordatorio no va a hoy", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true}`, fake: &fakeKanban{err: kanban.ErrReminderNotTodayable}, wantProb: "reminder-not-todayable", wantStatus: 422, check: checkTodayFieldError},
@@ -529,6 +574,11 @@ func TestContractKanban(t *testing.T) {
 		{name: "crear acción 422 título vacío", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `"}`, fake: &fakeKanban{err: inbox.ErrInvalidTitle}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
 		{name: "crear acción 422 context_id no es uuid", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"Llamar al banco","context_id":"abc","project_id":"` + kanbanProjectID + `"}`, fake: &fakeKanban{}, wantProb: "validation-error", wantStatus: 422},
 		{name: "crear acción 422 falta project_id", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"Llamar al banco","context_id":"` + contextID + `"}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
+		{name: "crear acción 201 en Delegar lleva persona y fecha", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"Pedir el informe","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `","delegated_to":"Ana","follow_up_date":"2026-12-20"}`, fake: &fakeKanban{action: inbox.NextAction{ID: nextActionID, Title: "Pedir el informe", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj}}, wantStatus: 201, check: wantsCreateDelegation("Ana", "2026-12-20")},
+		{name: "crear acción 422 en Delegar sin persona ni fecha", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"Pedir el informe","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `"}`, fake: &fakeKanban{err: inbox.ErrDelegatedToRequired}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("delegated_to", 1)},
+		{name: "crear acción 422 en Delegar sin fecha", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"Pedir el informe","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `","delegated_to":"Ana"}`, fake: &fakeKanban{err: inbox.ErrFollowUpDateRequired}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("follow_up_date", 1)},
+		{name: "crear acción 422 campos de Delegar fuera de Delegar", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"Pedir el informe","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `","delegated_to":"Ana","follow_up_date":"2026-12-20"}`, fake: &fakeKanban{err: inbox.ErrDelegationNotAllowed}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("delegated_to", 1)},
+		{name: "crear acción 422 fecha de seguimiento con otro formato", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":"Pedir el informe","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `","delegated_to":"Ana","follow_up_date":"20/12/2026"}`, fake: &fakeKanban{err: inbox.ErrInvalidFollowUpDate}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("follow_up_date", 1)},
 		{name: "crear acción 400 JSON malformado", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
 		{name: "hecha 200", method: http.MethodPost, path: actionPath + "/done", fake: &fakeKanban{action: inbox.NextAction{ID: nextActionID, Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", Done: true}}, wantStatus: 200},
 		{name: "hecha 404 acción ajena o inexistente", method: http.MethodPost, path: actionPath + "/done", fake: &fakeKanban{err: inbox.ErrNextActionNotFound}, wantProb: "next-action-not-found", wantStatus: 404},

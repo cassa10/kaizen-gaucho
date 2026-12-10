@@ -82,12 +82,14 @@ type captureRequest struct {
 }
 
 type processRequest struct {
-	Outcome         string `json:"outcome"`
-	SegmentID       string `json:"segment_id"`
-	ContextID       string `json:"context_id"`
-	ProjectStatus   string `json:"project_status"`
-	ReminderAt      string `json:"reminder_at"`
-	WarnBeforeHours *int   `json:"warn_before_hours"` // opcional: ausente llega nil y el dominio decide (reminder: 24; otro destino: 422)
+	Outcome         string  `json:"outcome"`
+	SegmentID       string  `json:"segment_id"`
+	ContextID       string  `json:"context_id"`
+	ProjectStatus   string  `json:"project_status"`
+	ReminderAt      string  `json:"reminder_at"`
+	WarnBeforeHours *int    `json:"warn_before_hours"` // opcional: ausente llega nil y el dominio decide (reminder: 24; otro destino: 422)
+	DelegatedTo     *string `json:"delegated_to"`      // opcional: solo Delegar (RN-37); ausente llega nil
+	FollowUpDate    *string `json:"follow_up_date"`    // opcional: AAAA-MM-DD, solo Delegar (RN-37); ausente llega nil
 }
 
 func (h *inboxHandler) list(w http.ResponseWriter, r *http.Request) {
@@ -128,6 +130,8 @@ func (h *inboxHandler) process(w http.ResponseWriter, r *http.Request) {
 		ProjectStatus:   body.ProjectStatus,
 		ReminderAt:      body.ReminderAt,
 		WarnBeforeHours: body.WarnBeforeHours,
+		DelegatedTo:     body.DelegatedTo,
+		FollowUpDate:    body.FollowUpDate,
 	}
 	item, err := h.svc.Process(r.Context(), userIDFrom(r.Context()), r.PathValue("id"), cmd)
 	if err != nil {
@@ -240,6 +244,18 @@ func inboxFieldError(err error) (fieldError, bool) {
 		return fieldError{Field: "warn_before_hours", Message: "Este destino no lleva horas de aviso."}, true
 	case errors.Is(err, inbox.ErrInvalidWarnBeforeHours):
 		return fieldError{Field: "warn_before_hours", Message: warnBeforeHoursMessage}, true
+	case errors.Is(err, inbox.ErrDelegatedToRequired):
+		return fieldError{Field: "delegated_to", Message: "Delegar pide la persona."}, true
+	case errors.Is(err, inbox.ErrFollowUpDateRequired):
+		return fieldError{Field: "follow_up_date", Message: "Delegar pide la fecha de seguimiento."}, true
+	case errors.Is(err, inbox.ErrDelegationNotAllowed):
+		return fieldError{Field: "delegated_to", Message: "Solo Delegar lleva persona y fecha de seguimiento."}, true
+	case errors.Is(err, inbox.ErrReminderNotDelegable):
+		return fieldError{Field: "delegated_to", Message: "Un recordatorio no se delega."}, true
+	case errors.Is(err, inbox.ErrInvalidDelegatedTo):
+		return fieldError{Field: "delegated_to", Message: "Escribí entre 1 y 200 caracteres."}, true
+	case errors.Is(err, inbox.ErrInvalidFollowUpDate):
+		return fieldError{Field: "follow_up_date", Message: "La fecha de seguimiento tiene que ser AAAA-MM-DD."}, true
 	}
 	return fieldError{}, false
 }

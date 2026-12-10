@@ -29,6 +29,12 @@ const CONTEXT = {
   name: "Compu",
   is_system: false,
 };
+const DELEGAR = {
+  id: "60000000-0000-4000-8000-000000000002",
+  code: "delegate",
+  name: "Delegar",
+  is_system: true,
+};
 
 function action(n: number, overrides: Partial<NextAction> = {}): NextAction {
   return {
@@ -89,7 +95,7 @@ function failure(status: number) {
 
 const okSegments = () => Promise.resolve(ok({ segments: [LABORAL] }));
 
-/** Responde las lecturas: el proyecto (lo que devuelva project) y los segmentos. Contextos: siempre CONTEXT. */
+/** Responde las lecturas: el proyecto (lo que devuelva project) y los segmentos. Contextos: siempre CONTEXT y DELEGAR. */
 function serveReads(
   project: () => Promise<unknown>,
   segments: () => Promise<unknown> = okSegments,
@@ -97,7 +103,7 @@ function serveReads(
   get.mockImplementation((path: string) => {
     if (path === "/projects/{id}") return project();
     if (path === "/segments") return segments();
-    if (path === "/contexts") return Promise.resolve(ok({ items: [CONTEXT] }));
+    if (path === "/contexts") return Promise.resolve(ok({ items: [CONTEXT, DELEGAR] }));
     throw new Error(`GET sin mock: ${path}`);
   });
 }
@@ -550,6 +556,76 @@ describe("ProjectDetailPage: detalle y acciones", () => {
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: strings.projectDetail.addAction }),
     );
+  });
+
+  describe("alta con Delegar (RN-37)", () => {
+    const delegatedTo = () =>
+      screen.getByLabelText<HTMLInputElement>(strings.delegation.delegatedToLabel);
+    const followUp = () =>
+      screen.getByLabelText<HTMLInputElement>(strings.delegation.followUpLabel);
+
+    async function fillAction(contextId: string) {
+      await openActionForm();
+      fireEvent.change(actionTitleInput(), { target: { value: "Pedir presupuesto" } });
+      fireEvent.change(actionContextSelect(), { target: { value: contextId } });
+    }
+
+    it("con Delegar pide persona y fecha, y Agregar exige las dos", async () => {
+      serve(detail());
+      await loadDetail();
+      await fillAction(DELEGAR.id);
+      expect(delegatedTo()).toHaveProperty("required", true);
+      expect(followUp()).toHaveProperty("required", true);
+      expect(actionSubmit()).toHaveProperty("disabled", true);
+
+      fireEvent.change(delegatedTo(), { target: { value: "Ana" } });
+      expect(actionSubmit()).toHaveProperty("disabled", true);
+
+      fireEvent.change(followUp(), { target: { value: "2026-12-20" } });
+      expect(actionSubmit()).toHaveProperty("disabled", false);
+    });
+
+    it("con Delegar manda delegated_to recortada y follow_up_date en el alta", async () => {
+      serve(detail());
+      post.mockResolvedValueOnce(ok(action(3, { title: "Pedir presupuesto" })));
+      await loadDetail();
+      await fillAction(DELEGAR.id);
+      fireEvent.change(delegatedTo(), { target: { value: " Ana " } });
+      fireEvent.change(followUp(), { target: { value: "2026-12-20" } });
+      fireEvent.click(actionSubmit());
+
+      await waitFor(() => {
+        expect(post).toHaveBeenCalledWith("/next-actions", {
+          body: {
+            title: "Pedir presupuesto",
+            context_id: DELEGAR.id,
+            project_id: PROJECT_ID,
+            delegated_to: "Ana",
+            follow_up_date: "2026-12-20",
+          },
+        });
+      });
+    });
+
+    it("con otro contexto no muestra los campos de Delegar ni los manda", async () => {
+      serve(detail());
+      post.mockResolvedValueOnce(ok(action(3, { title: "Pedir presupuesto" })));
+      await loadDetail();
+      await fillAction(DELEGAR.id);
+      fireEvent.change(actionContextSelect(), { target: { value: CONTEXT.id } });
+      expect(screen.queryByLabelText(strings.delegation.delegatedToLabel)).toBeNull();
+      expect(screen.queryByLabelText(strings.delegation.followUpLabel)).toBeNull();
+      fireEvent.click(actionSubmit());
+
+      await waitFor(() => {
+        expect(post).toHaveBeenCalledWith("/next-actions", {
+          body: { title: "Pedir presupuesto", context_id: CONTEXT.id, project_id: PROJECT_ID },
+        });
+      });
+      const [, init] = post.mock.calls[0] as unknown as [string, { body: object }];
+      expect(init.body).not.toHaveProperty("delegated_to");
+      expect(init.body).not.toHaveProperty("follow_up_date");
+    });
   });
 
   it("un proyecto inexistente muestra el aviso y un link de vuelta a proyectos", async () => {

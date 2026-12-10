@@ -132,9 +132,25 @@ func (s *Service) CreateProject(ctx context.Context, userID string, cmd inbound.
 	return p, nil
 }
 
-// CreateNextAction normaliza el título (inbox.NormalizeTitle) y guarda la acción en su proyecto con el id generado. El segmento lo hereda el repo, del proyecto.
+// CreateNextAction normaliza el título (inbox.NormalizeTitle), resuelve el contexto y el proyecto del usuario (RN-19) y valida la delegación según ese contexto (RN-37). Guarda la acción en su proyecto con el id generado. El segmento lo hereda el repo, del proyecto.
 func (s *Service) CreateNextAction(ctx context.Context, userID string, cmd inbound.CreateNextActionCommand) (inbox.NextAction, error) {
 	title, err := inbox.NormalizeTitle(cmd.Title)
+	if err != nil {
+		return inbox.NextAction{}, err
+	}
+	c, err := s.repo.FindContext(ctx, userID, cmd.ContextID)
+	if errors.Is(err, inbox.ErrNotFound) {
+		return inbox.NextAction{}, inbox.ErrContextNotFound
+	}
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("buscar contexto: %w", err)
+	}
+	// El proyecto va antes que la delegación: uno ajeno o inexistente responde 404 aunque los campos de Delegar estén mal (RN-19).
+	if _, err := s.ProjectDetail(ctx, userID, cmd.ProjectID); err != nil {
+		return inbox.NextAction{}, err
+	}
+	// Una acción nueva nunca es recordatorio: los campos de Delegar valen solo en el contexto Delegar (RN-37).
+	d, err := inbox.NewDelegation(c.Code, false, cmd.DelegatedTo, cmd.FollowUpDate)
 	if err != nil {
 		return inbox.NextAction{}, err
 	}
@@ -142,7 +158,7 @@ func (s *Service) CreateNextAction(ctx context.Context, userID string, cmd inbou
 	if err != nil {
 		return inbox.NextAction{}, fmt.Errorf("generar id: %w", err)
 	}
-	a, err := s.repo.InsertNextAction(ctx, inbox.NextAction{ID: id, UserID: userID, Title: title, ContextID: cmd.ContextID, ProjectID: &cmd.ProjectID})
+	a, err := s.repo.InsertNextAction(ctx, inbox.NextAction{ID: id, UserID: userID, Title: title, ContextID: cmd.ContextID, ProjectID: &cmd.ProjectID, Delegation: d})
 	if err != nil {
 		return inbox.NextAction{}, fmt.Errorf("guardar acción: %w", err)
 	}
@@ -176,28 +192,34 @@ func (s *Service) SaveFilters(ctx context.Context, userID string, f kanban.Filte
 	return nil
 }
 
-// moveAction pasa la acción a otro contexto del usuario. Lo usa UpdateNextAction; no está en el puerto. Se verifican la acción y el contexto (404) antes de mirar si la acción está hecha (409).
-func (s *Service) moveAction(ctx context.Context, userID, actionID, contextID string) error {
+// moveAction pasa la acción a otro contexto del usuario y fija su delegación según el contexto de destino (RN-37). Lo usa UpdateNextAction; no está en el puerto. Se verifican la acción y el contexto (404), después la delegación (422) y por último si la acción está hecha (409).
+func (s *Service) moveAction(ctx context.Context, userID, actionID, contextID string, delegatedTo, followUpDate *string) error {
 	action, err := s.repo.FindAction(ctx, userID, actionID)
 	if err != nil {
 		return fmt.Errorf("buscar acción: %w", err)
 	}
-	if _, err := s.repo.FindContext(ctx, userID, contextID); err != nil {
+	c, err := s.repo.FindContext(ctx, userID, contextID)
+	if err != nil {
 		if errors.Is(err, inbox.ErrNotFound) {
 			return kanban.ErrNotFound
 		}
 		return fmt.Errorf("buscar contexto: %w", err)
 	}
+	// Un d nil hace que el repo guarde NULL en los dos campos: así salir de Delegar los borra (RN-37).
+	d, err := inbox.NewDelegation(c.Code, action.IsReminder, delegatedTo, followUpDate)
+	if err != nil {
+		return err
+	}
 	if action.Done {
 		return kanban.ErrAlreadyDone
 	}
-	if err := s.repo.MoveAction(ctx, userID, actionID, contextID); err != nil {
+	if err := s.repo.MoveAction(ctx, userID, actionID, contextID, d); err != nil {
 		return fmt.Errorf("mover acción: %w", err)
 	}
 	return nil
 }
 
-// UpdateNextAction cambia el contexto, fija/quita la acción de "Para hoy" o reprograma un recordatorio. Exige exactamente un campo: ninguno o más de uno responde kanban.ErrInvalidUpdate antes de tocar el repo. Fijar para hoy usa la fecha local del usuario.
+// UpdateNextAction cambia el contexto, fija/quita la acción de "Para hoy" o reprograma un recordatorio. Exige exactamente un campo: ninguno o más de uno responde kanban.ErrInvalidUpdate antes de tocar el repo. La persona y la fecha de Delegar no cuentan como campo: van solo con context_id. Fijar para hoy usa la fecha local del usuario.
 func (s *Service) UpdateNextAction(ctx context.Context, userID, actionID string, in inbound.UpdateInput) error {
 	set := 0
 	for _, present := range []bool{in.ContextID != nil, in.Today != nil, in.Reminder != nil} {
@@ -209,7 +231,10 @@ func (s *Service) UpdateNextAction(ctx context.Context, userID, actionID string,
 		return kanban.ErrInvalidUpdate
 	}
 	if in.ContextID != nil {
-		return s.moveAction(ctx, userID, actionID, *in.ContextID)
+		return s.moveAction(ctx, userID, actionID, *in.ContextID, in.DelegatedTo, in.FollowUpDate)
+	}
+	if in.DelegatedTo != nil || in.FollowUpDate != nil {
+		return kanban.ErrInvalidUpdate
 	}
 	if r := in.Reminder; r != nil {
 		if err := kanban.ValidateWarnBeforeHours(r.WarnBeforeHours); err != nil {

@@ -310,6 +310,104 @@ func TestProcessDependencyErrors(t *testing.T) {
 	}
 }
 
+// fixtureDelegar suma el contexto Delegar del usuario y el de un usuario ajeno (RN-19).
+func fixtureDelegar() *fakeRepo {
+	f := fixture()
+	f.addContext(userA, inbox.Context{ID: "ctx-delegar", Code: inbox.DelegateContextCode, Name: "Delegar", IsSystem: true})
+	f.addContext(userB, inbox.Context{ID: "ctx-delegar-ajeno", Code: inbox.DelegateContextCode, Name: "Delegar", IsSystem: true})
+	return f
+}
+
+// RN-37: la Acción Siguiente en Delegar guarda la persona recortada y la fecha de seguimiento.
+func TestProcessDelegatesNextAction(t *testing.T) {
+	t.Parallel()
+	f := fixtureDelegar()
+	svc, _ := newService(f)
+	to, fu := "  Ana Pérez  ", "2026-12-20"
+	if _, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-delegar", DelegatedTo: &to, FollowUpDate: &fu}); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	d := f.nexts[0].Delegation
+	if d == nil || d.To != "Ana Pérez" || !d.FollowUp.Equal(time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("delegación = %+v", d)
+	}
+}
+
+// RN-37: Delegar exige persona y fecha; fuera de Delegar la acción no lleva campos y un recordatorio no se delega. Un contexto ajeno responde 404 antes que la validación (RN-19).
+func TestProcessDelegationRejections(t *testing.T) {
+	t.Parallel()
+	to, fu, bad := "Ana", "2026-12-20", "20/12/2026"
+	long := strings.Repeat("a", 201)
+	tests := []struct {
+		name    string
+		cmd     inbound.ProcessCommand
+		wantErr error
+	}{
+		{name: "Delegar sin campos", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-delegar"}, wantErr: inbox.ErrDelegatedToRequired},
+		{name: "Delegar sin fecha", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-delegar", DelegatedTo: &to}, wantErr: inbox.ErrFollowUpDateRequired},
+		{name: "Delegar con persona de 201 caracteres", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-delegar", DelegatedTo: &long, FollowUpDate: &fu}, wantErr: inbox.ErrInvalidDelegatedTo},
+		{name: "Delegar con fecha en otro formato", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-delegar", DelegatedTo: &to, FollowUpDate: &bad}, wantErr: inbox.ErrInvalidFollowUpDate},
+		{name: "contexto Compu con persona y fecha", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-compu", DelegatedTo: &to, FollowUpDate: &fu}, wantErr: inbox.ErrDelegationNotAllowed},
+		{name: "recordatorio en Delegar con persona y fecha", cmd: inbound.ProcessCommand{Outcome: "reminder", SegmentID: "seg-trabajo", ContextID: "ctx-delegar", ReminderAt: "2026-12-15T10:30:00-03:00", DelegatedTo: &to, FollowUpDate: &fu}, wantErr: inbox.ErrReminderNotDelegable},
+		{name: "recordatorio en Delegar sin campos", cmd: inbound.ProcessCommand{Outcome: "reminder", SegmentID: "seg-trabajo", ContextID: "ctx-delegar", ReminderAt: "2026-12-15T10:30:00-03:00"}, wantErr: inbox.ErrReminderNotDelegable},
+		{name: "done_now con persona", cmd: inbound.ProcessCommand{Outcome: "done_now", DelegatedTo: &to, FollowUpDate: &fu}, wantErr: inbox.ErrDelegationNotAllowed},
+		{name: "project con fecha", cmd: inbound.ProcessCommand{Outcome: "project", SegmentID: "seg-trabajo", ProjectStatus: "active", FollowUpDate: &fu}, wantErr: inbox.ErrDelegationNotAllowed},
+		{name: "contexto Delegar ajeno responde no encontrado antes que la validación (RN-19)", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-delegar-ajeno"}, wantErr: inbox.ErrContextNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixtureDelegar()
+			svc, _ := newService(f)
+			_, err := svc.Process(context.Background(), userA, "item-1", tt.cmd)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.processed) != 0 || len(f.inserted) != 0 || len(f.nexts) != 0 {
+				t.Fatalf("escribió aunque falló: processed=%d nexts=%d", len(f.processed), len(f.nexts))
+			}
+		})
+	}
+}
+
+// RN-19 y RN-37: lo ajeno o inexistente responde 404 antes que la validación de Delegar; la validación responde 422 antes que el 409 de ya procesado; los campos de Delegar con otro outcome responden 422 después de buscar el ítem.
+func TestProcessChecksDelegationAfterFindingItem(t *testing.T) {
+	t.Parallel()
+	to, fu := "Ana", "2026-12-20"
+	long := strings.Repeat("a", 201)
+	tests := []struct {
+		name    string
+		itemID  string
+		cmd     inbound.ProcessCommand
+		wantErr error
+	}{
+		{name: "done_now con persona y fecha en ítem ajeno responde no encontrado (RN-19)", itemID: "item-ajeno", cmd: inbound.ProcessCommand{Outcome: "done_now", DelegatedTo: &to, FollowUpDate: &fu}, wantErr: inbox.ErrNotFound},
+		{name: "Delegar con persona de 201 caracteres en ítem ajeno responde no encontrado (RN-19)", itemID: "item-ajeno", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-delegar", DelegatedTo: &long, FollowUpDate: &fu}, wantErr: inbox.ErrNotFound},
+		{name: "segmento ajeno en Delegar sin persona responde no encontrado (RN-19)", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-ajeno", ContextID: "ctx-delegar", FollowUpDate: &fu}, wantErr: inbox.ErrSegmentNotFound},
+		{name: "segmento ajeno en Delegar con persona de 201 caracteres responde no encontrado (RN-19)", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-ajeno", ContextID: "ctx-delegar", DelegatedTo: &long, FollowUpDate: &fu}, wantErr: inbox.ErrSegmentNotFound},
+		{name: "contexto Delegar ajeno con persona de 201 caracteres responde no encontrado (RN-19)", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-delegar-ajeno", DelegatedTo: &long, FollowUpDate: &fu}, wantErr: inbox.ErrContextNotFound},
+		{name: "contexto Delegar ajeno sin persona responde no encontrado (RN-19)", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-delegar-ajeno", FollowUpDate: &fu}, wantErr: inbox.ErrContextNotFound},
+		{name: "done_now con persona y fecha en ítem procesado responde 422 antes que 409", itemID: "item-2", cmd: inbound.ProcessCommand{Outcome: "done_now", DelegatedTo: &to, FollowUpDate: &fu}, wantErr: inbox.ErrDelegationNotAllowed},
+		{name: "project con fecha en ítem procesado responde 422 antes que 409", itemID: "item-2", cmd: inbound.ProcessCommand{Outcome: "project", SegmentID: "seg-trabajo", ProjectStatus: "active", FollowUpDate: &fu}, wantErr: inbox.ErrDelegationNotAllowed},
+		{name: "Delegar sin fecha en ítem procesado responde 422 antes que 409", itemID: "item-2", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-delegar", DelegatedTo: &to}, wantErr: inbox.ErrFollowUpDateRequired},
+		{name: "Delegar sin persona en ítem procesado responde 422 antes que 409", itemID: "item-2", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-delegar", FollowUpDate: &fu}, wantErr: inbox.ErrDelegatedToRequired},
+		{name: "Delegar válido en ítem procesado responde 409", itemID: "item-2", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-delegar", DelegatedTo: &to, FollowUpDate: &fu}, wantErr: inbox.ErrAlreadyProcessed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixtureDelegar()
+			svc, _ := newService(f)
+			if _, err := svc.Process(context.Background(), userA, tt.itemID, tt.cmd); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.processed) != 0 || len(f.inserted) != 0 || len(f.nexts) != 0 {
+				t.Fatalf("escribió aunque falló: processed=%d nexts=%d", len(f.processed), len(f.nexts))
+			}
+		})
+	}
+}
+
 func TestContexts(t *testing.T) {
 	t.Parallel()
 	f := fixture()

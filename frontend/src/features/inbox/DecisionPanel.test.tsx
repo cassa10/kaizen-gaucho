@@ -19,6 +19,7 @@ const post = vi.mocked(api.POST);
 
 const ITEM_ID = "11111111-1111-4111-8111-111111111111";
 const CONTEXT_ID = "33333333-3333-4333-8333-333333333333";
+const DELEGATE_CONTEXT_ID = "66666666-6666-4666-8666-666666666666";
 const SEGMENT_ID = "55555555-5555-4555-8555-555555555555";
 const ZONE = "America/Argentina/Buenos_Aires";
 const item: InboxItem = {
@@ -80,7 +81,12 @@ function mockAccount({
     if (path === "/contexts") {
       return contexts
         ? Promise.resolve({
-            data: { items: [{ id: CONTEXT_ID, code: "casa", name: "Casa", is_system: true }] },
+            data: {
+              items: [
+                { id: CONTEXT_ID, code: "casa", name: "Casa", is_system: true },
+                { id: DELEGATE_CONTEXT_ID, code: "delegate", name: "Delegar", is_system: true },
+              ],
+            },
             response: new Response(),
           })
         : failed();
@@ -311,6 +317,121 @@ describe("DecisionPanel", () => {
           warn_before_hours: 24,
         },
       });
+    });
+  });
+
+  describe("Delegar (RN-37)", () => {
+    const delegatedTo = () =>
+      screen.getByLabelText<HTMLInputElement>(strings.delegation.delegatedToLabel);
+    const followUp = () =>
+      screen.getByLabelText<HTMLInputElement>(strings.delegation.followUpLabel);
+    const saveButton = () => screen.getByRole("button", { name: strings.inbox.save });
+
+    // Próxima acción con segmento elegido y el contexto que se pasa (Casa o Delegar).
+    async function chooseNextAction(contextId: string) {
+      choose(strings.inbox.outcomes.next_action);
+      await chooseSegment();
+      await screen.findByRole("option", { name: "Delegar" });
+      fireEvent.change(screen.getByLabelText(strings.inbox.contextLabel), {
+        target: { value: contextId },
+      });
+    }
+
+    it("con Delegar pide persona y fecha, y Guardar exige las dos", async () => {
+      renderPanel();
+      await chooseNextAction(DELEGATE_CONTEXT_ID);
+      expect(delegatedTo()).toHaveProperty("required", true);
+      expect(followUp()).toHaveProperty("required", true);
+      expect(saveButton()).toHaveProperty("disabled", true);
+
+      fireEvent.change(delegatedTo(), { target: { value: "Ana" } });
+      expect(saveButton()).toHaveProperty("disabled", true);
+
+      fireEvent.change(followUp(), { target: { value: "2026-12-20" } });
+      expect(saveButton()).toHaveProperty("disabled", false);
+
+      // Solo espacios no cuentan como persona.
+      fireEvent.change(delegatedTo(), { target: { value: "   " } });
+      expect(saveButton()).toHaveProperty("disabled", true);
+    });
+
+    it("envía delegated_to recortada y follow_up_date solo con Delegar", async () => {
+      post.mockResolvedValueOnce({
+        data: { ...processed, outcome: "next_action" },
+        response: new Response(null, { status: 200 }),
+      });
+      renderPanel();
+      await chooseNextAction(DELEGATE_CONTEXT_ID);
+      fireEvent.change(delegatedTo(), { target: { value: "  Ana  " } });
+      fireEvent.change(followUp(), { target: { value: "2026-12-20" } });
+      save();
+
+      await waitFor(() => {
+        expect(post).toHaveBeenCalledWith("/inbox-items/{id}/process", {
+          ...processPath(ITEM_ID),
+          body: {
+            outcome: "next_action",
+            segment_id: SEGMENT_ID,
+            context_id: DELEGATE_CONTEXT_ID,
+            delegated_to: "Ana",
+            follow_up_date: "2026-12-20",
+          },
+        });
+      });
+    });
+
+    it("con otro contexto no muestra los campos de Delegar ni los envía", async () => {
+      post.mockResolvedValueOnce({
+        data: { ...processed, outcome: "next_action" },
+        response: new Response(null, { status: 200 }),
+      });
+      renderPanel();
+      await chooseNextAction(DELEGATE_CONTEXT_ID);
+      expect(delegatedTo()).toBeTruthy();
+
+      fireEvent.change(screen.getByLabelText(strings.inbox.contextLabel), {
+        target: { value: CONTEXT_ID },
+      });
+      expect(screen.queryByLabelText(strings.delegation.delegatedToLabel)).toBeNull();
+      expect(screen.queryByLabelText(strings.delegation.followUpLabel)).toBeNull();
+      save();
+
+      await waitFor(() => {
+        expect(post).toHaveBeenCalledWith("/inbox-items/{id}/process", {
+          ...processPath(ITEM_ID),
+          body: { outcome: "next_action", segment_id: SEGMENT_ID, context_id: CONTEXT_ID },
+        });
+      });
+      const [, init] = post.mock.calls[0] as unknown as [string, { body: object }];
+      expect(init.body).not.toHaveProperty("delegated_to");
+      expect(init.body).not.toHaveProperty("follow_up_date");
+    });
+
+    it("con recordatorio, la opción Delegar queda deshabilitada y Casa no", async () => {
+      renderPanel();
+      choose(strings.inbox.outcomes.reminder);
+      await chooseSegment();
+
+      expect(await screen.findByRole("option", { name: "Delegar" })).toHaveProperty(
+        "disabled",
+        true,
+      );
+      expect(screen.getByRole("option", { name: "Casa" })).toHaveProperty("disabled", false);
+    });
+
+    it("al pasar a recordatorio con Delegar elegido, el contexto se limpia y Guardar no habilita", async () => {
+      renderPanel();
+      await chooseNextAction(DELEGATE_CONTEXT_ID);
+      choose(strings.inbox.outcomes.reminder);
+      fireEvent.change(screen.getByLabelText(strings.inbox.dateLabel), {
+        target: { value: "2026-12-15" },
+      });
+      fireEvent.change(screen.getByLabelText(strings.inbox.timeLabel), {
+        target: { value: "10:30" },
+      });
+
+      expect(screen.getByLabelText<HTMLSelectElement>(strings.inbox.contextLabel).value).toBe("");
+      expect(saveButton()).toHaveProperty("disabled", true);
     });
   });
 

@@ -249,7 +249,7 @@ func TestKanbanMoveAction(t *testing.T) {
 
 	t.Run("feliz", func(t *testing.T) {
 		a := newAction(t, e, u.ID, "Mover", computer, segs[0].ID, nil)
-		if err := repo.MoveAction(ctx, u.ID, a, rock); err != nil {
+		if err := repo.MoveAction(ctx, u.ID, a, rock, nil); err != nil {
 			t.Fatalf("MoveAction: %v", err)
 		}
 		if _, _, got := readAction(t, e, a); got != rock {
@@ -258,7 +258,7 @@ func TestKanbanMoveAction(t *testing.T) {
 	})
 	t.Run("acción ajena", func(t *testing.T) {
 		ajena := newAction(t, e, other.ID, "Ajena", otherComputer, otherSegs[0].ID, nil)
-		if err := repo.MoveAction(ctx, u.ID, ajena, rock); !errors.Is(err, kanban.ErrNotFound) {
+		if err := repo.MoveAction(ctx, u.ID, ajena, rock, nil); !errors.Is(err, kanban.ErrNotFound) {
 			t.Fatalf("err = %v, want ErrNotFound", err)
 		}
 		if _, _, got := readAction(t, e, ajena); got != otherComputer {
@@ -266,13 +266,13 @@ func TestKanbanMoveAction(t *testing.T) {
 		}
 	})
 	t.Run("acción inexistente", func(t *testing.T) {
-		if err := repo.MoveAction(ctx, u.ID, e.newID(), rock); !errors.Is(err, kanban.ErrNotFound) {
+		if err := repo.MoveAction(ctx, u.ID, e.newID(), rock, nil); !errors.Is(err, kanban.ErrNotFound) {
 			t.Fatalf("err = %v, want ErrNotFound", err)
 		}
 	})
 	t.Run("contexto ajeno", func(t *testing.T) {
 		a := newAction(t, e, u.ID, "Contexto ajeno", computer, segs[0].ID, nil)
-		if err := repo.MoveAction(ctx, u.ID, a, otherRock); !errors.Is(err, kanban.ErrNotFound) {
+		if err := repo.MoveAction(ctx, u.ID, a, otherRock, nil); !errors.Is(err, kanban.ErrNotFound) {
 			t.Fatalf("err = %v, want ErrNotFound", err)
 		}
 		if _, _, got := readAction(t, e, a); got != computer {
@@ -281,19 +281,113 @@ func TestKanbanMoveAction(t *testing.T) {
 	})
 	t.Run("contexto inexistente", func(t *testing.T) {
 		a := newAction(t, e, u.ID, "Contexto inexistente", computer, segs[0].ID, nil)
-		if err := repo.MoveAction(ctx, u.ID, a, e.newID()); !errors.Is(err, kanban.ErrNotFound) {
+		if err := repo.MoveAction(ctx, u.ID, a, e.newID(), nil); !errors.Is(err, kanban.ErrNotFound) {
 			t.Fatalf("err = %v, want ErrNotFound", err)
 		}
 	})
 	t.Run("acción hecha", func(t *testing.T) {
 		a := newAction(t, e, u.ID, "Hecha", computer, segs[0].ID, nil)
 		setDone(t, e, a)
-		if err := repo.MoveAction(ctx, u.ID, a, rock); !errors.Is(err, kanban.ErrAlreadyDone) {
+		if err := repo.MoveAction(ctx, u.ID, a, rock, nil); !errors.Is(err, kanban.ErrAlreadyDone) {
 			t.Fatalf("err = %v, want ErrAlreadyDone", err)
 		}
 		if done, _, got := readAction(t, e, a); !done || got != computer {
 			t.Fatalf("hecha = %v, contexto = %s; want hecha y en %s", done, got, computer)
 		}
+	})
+}
+
+// setDelegation fija persona y fecha de Delegar directo en SQL, para armar el caso sin pasar por el repo que se prueba.
+func setDelegation(t *testing.T, e *testEnv, actionID string, d inbox.Delegation) {
+	t.Helper()
+	if _, err := e.pool.Exec(context.Background(),
+		`UPDATE next_actions SET delegated_to = $2, follow_up_date = $3 WHERE id = $1`, actionID, d.To, d.FollowUp); err != nil {
+		t.Fatalf("fijar delegación: %v", err)
+	}
+}
+
+// requireDelegation afirma la delegación de la acción en la base. want nil exige NULL en los dos campos (RN-37).
+func requireDelegation(t *testing.T, e *testEnv, actionID string, want *inbox.Delegation) {
+	t.Helper()
+	var to *string
+	var followUp *time.Time
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT delegated_to, follow_up_date FROM next_actions WHERE id = $1`, actionID).Scan(&to, &followUp); err != nil {
+		t.Fatalf("leer delegación: %v", err)
+	}
+	got := "NULL, NULL"
+	if to != nil && followUp != nil {
+		got = *to + ", " + followUp.Format(time.DateOnly)
+	}
+	if want == nil {
+		if got != "NULL, NULL" {
+			t.Fatalf("delegación = %s; want NULL en los dos campos", got)
+		}
+		return
+	}
+	if to == nil || followUp == nil || *to != want.To || !followUp.Equal(want.FollowUp) {
+		t.Fatalf("delegación = %s; want %s, %s", got, want.To, want.FollowUp.Format(time.DateOnly))
+	}
+}
+
+// Mover a Delegar guarda persona y fecha; salir las borra y Delegar a Delegar las reemplaza (RN-37). Lo ajeno responde 404 sin escribir (RN-19). Un recordatorio no se delega (RN-37), y se prueba por el servicio: es el que lee is_reminder.
+func TestKanbanMoveActionDelegation(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	otherRepo, otherSegs := seededKanban(t, e, other.ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	delegate := e.contextID(t, repo, u.ID, inbox.DelegateContextCode)
+	otherDelegate := e.contextID(t, otherRepo, other.ID, inbox.DelegateContextCode)
+	ana := &inbox.Delegation{To: "Ana", FollowUp: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)}
+	luis := &inbox.Delegation{To: "Luis", FollowUp: time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC)}
+
+	t.Run("a Delegar guarda persona y fecha", func(t *testing.T) {
+		a := newAction(t, e, u.ID, "Pedir", computer, segs[0].ID, nil)
+		if err := repo.MoveAction(ctx, u.ID, a, delegate, ana); err != nil {
+			t.Fatalf("MoveAction: %v", err)
+		}
+		requireDelegation(t, e, a, ana)
+	})
+	t.Run("de Delegar a Delegar reemplaza las dos", func(t *testing.T) {
+		a := newAction(t, e, u.ID, "Reemplazar", delegate, segs[0].ID, nil)
+		setDelegation(t, e, a, *ana)
+		if err := repo.MoveAction(ctx, u.ID, a, delegate, luis); err != nil {
+			t.Fatalf("MoveAction: %v", err)
+		}
+		requireDelegation(t, e, a, luis)
+	})
+	t.Run("salir de Delegar borra las dos", func(t *testing.T) {
+		a := newAction(t, e, u.ID, "Salir", delegate, segs[0].ID, nil)
+		setDelegation(t, e, a, *ana)
+		if err := repo.MoveAction(ctx, u.ID, a, computer, nil); err != nil {
+			t.Fatalf("MoveAction: %v", err)
+		}
+		requireDelegation(t, e, a, nil)
+	})
+	t.Run("acción ajena responde no encontrado y no escribe (RN-19)", func(t *testing.T) {
+		ajena := newAction(t, e, other.ID, "Ajena", otherDelegate, otherSegs[0].ID, nil)
+		if err := repo.MoveAction(ctx, u.ID, ajena, delegate, ana); !errors.Is(err, kanban.ErrNotFound) {
+			t.Fatalf("err = %v, want ErrNotFound", err)
+		}
+		requireDelegation(t, e, ajena, nil)
+	})
+	t.Run("recordatorio: en Delegar responde ErrReminderNotDelegable con o sin campos (RN-37)", func(t *testing.T) {
+		at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+		svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: at})
+		rem := newReminder(t, e, u.ID, "Recordar", computer, segs[0].ID, nil, at.Add(48*time.Hour), 24)
+		to, followUp := "Ana", "2026-12-20"
+		in := inbound.UpdateInput{ContextID: &delegate, DelegatedTo: &to, FollowUpDate: &followUp}
+		if err := svc.UpdateNextAction(ctx, u.ID, rem, in); !errors.Is(err, inbox.ErrReminderNotDelegable) {
+			t.Fatalf("err = %v, want ErrReminderNotDelegable", err)
+		}
+		requireDelegation(t, e, rem, nil)
+		if err := svc.UpdateNextAction(ctx, u.ID, rem, inbound.UpdateInput{ContextID: &delegate}); !errors.Is(err, inbox.ErrReminderNotDelegable) {
+			t.Fatalf("UpdateNextAction sin campos err = %v, want ErrReminderNotDelegable", err)
+		}
+		requireDelegation(t, e, rem, nil)
 	})
 }
 
@@ -994,6 +1088,66 @@ func TestKanbanCreateNextAction(t *testing.T) {
 			}
 		})
 	}
+}
+
+// El alta con Delegar guarda persona y fecha; fuera de Delegar la base guarda NULL en los dos campos (RN-37). Un contexto Delegar ajeno responde 404 sin guardar nada (RN-19).
+func TestKanbanCreateNextActionDelegation(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	_, otherSegs := seededKanban(t, e, other.ID)
+	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: at})
+	proj := newProject(t, e, u.ID, segs[0].ID)
+	delegate := e.contextID(t, repo, u.ID, inbox.DelegateContextCode)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	otherDelegate := e.contextID(t, repo, other.ID, inbox.DelegateContextCode)
+	to, follow := "  Ana  ", "2026-12-20"
+
+	t.Run("en Delegar guarda persona y fecha", func(t *testing.T) {
+		got, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "Pedir el informe", ContextID: delegate, ProjectID: proj, DelegatedTo: &to, FollowUpDate: &follow})
+		if err != nil {
+			t.Fatalf("CreateNextAction: %v", err)
+		}
+		requireDelegation(t, e, got.ID, &inbox.Delegation{To: "Ana", FollowUp: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)})
+	})
+	t.Run("fuera de Delegar deja NULL en los dos campos", func(t *testing.T) {
+		got, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "Llamar al banco", ContextID: computer, ProjectID: proj})
+		if err != nil {
+			t.Fatalf("CreateNextAction: %v", err)
+		}
+		requireDelegation(t, e, got.ID, nil)
+	})
+	t.Run("en Delegar sin persona ni fecha: 422 y no guarda nada", func(t *testing.T) {
+		before := countNextActions(t, e, u.ID)
+		if _, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "No entra", ContextID: delegate, ProjectID: proj}); !errors.Is(err, inbox.ErrDelegatedToRequired) {
+			t.Fatalf("err = %v, want inbox.ErrDelegatedToRequired", err)
+		}
+		if n := countNextActions(t, e, u.ID); n != before {
+			t.Fatalf("acciones = %d, want %d sin cambios", n, before)
+		}
+	})
+	t.Run("proyecto ajeno con campos de Delegar inválidos: 404 antes que la validación y no guarda nada (RN-19)", func(t *testing.T) {
+		before := countNextActions(t, e, u.ID)
+		ajeno := newProject(t, e, other.ID, otherSegs[0].ID)
+		if _, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "No entra", ContextID: delegate, ProjectID: ajeno, DelegatedTo: &to}); !errors.Is(err, inbox.ErrProjectNotFound) {
+			t.Fatalf("err = %v, want inbox.ErrProjectNotFound", err)
+		}
+		if n := countNextActions(t, e, u.ID); n != before {
+			t.Fatalf("acciones = %d, want %d sin cambios", n, before)
+		}
+	})
+	t.Run("contexto Delegar ajeno con campos: 404 y no guarda nada", func(t *testing.T) {
+		before := countNextActions(t, e, u.ID)
+		if _, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "No entra", ContextID: otherDelegate, ProjectID: proj, DelegatedTo: &to, FollowUpDate: &follow}); !errors.Is(err, inbox.ErrContextNotFound) {
+			t.Fatalf("err = %v, want inbox.ErrContextNotFound", err)
+		}
+		if n := countNextActions(t, e, u.ID); n != before {
+			t.Fatalf("acciones = %d, want %d sin cambios", n, before)
+		}
+	})
 }
 
 // readUpdatedAt lee updated_at de la acción: las pruebas afirman que una segunda marca no lo reescribe.

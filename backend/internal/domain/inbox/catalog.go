@@ -78,7 +78,7 @@ var DefaultContexts = []ContextSeed{
 	{Code: "rock", Name: "Roca", SortOrder: 1},
 	{Code: "under_10_min", Name: "Menos de 10 min", SortOrder: 2},
 	{Code: "out_of_home", Name: "Fuera de Casa", SortOrder: 3},
-	{Code: "delegate", Name: "Delegar", SortOrder: 4},
+	{Code: DelegateContextCode, Name: "Delegar", SortOrder: 4},
 	{Code: "computer", Name: "Compu", SortOrder: 5},
 	{Code: "read_review", Name: "Leer/Revisar", SortOrder: 6},
 	{Code: "someday_maybe", Name: "Algún día/Tal vez", SortOrder: 7},

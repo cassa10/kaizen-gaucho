@@ -665,6 +665,199 @@ describe("KanbanPage: mover a columna", () => {
   });
 });
 
+describe("KanbanPage: delegar (RN-37)", () => {
+  const DELEGAR: Context = {
+    id: "c0000000-0000-4000-8000-000000000004",
+    code: "delegate",
+    name: "Delegar",
+    is_system: true,
+  };
+  const DELEGATED = action(3, "Pedir presupuesto", DELEGAR);
+
+  beforeEach(() => {
+    get.mockReset();
+    patch.mockReset();
+    vi.mocked(announce).mockClear();
+  });
+
+  function delegateDialog() {
+    return screen.getByRole("dialog", { name: strings.kanban.delegateDialogTitle });
+  }
+
+  function chooseFromMenu(title: string, column: string) {
+    fireEvent.click(within(openMoveMenu(title)).getByRole("button", { name: column }));
+  }
+
+  it("elegir Delegar en el menú abre el diálogo con foco en la persona y no mueve", async () => {
+    mockBoard([group(BATCH, [CALL]), group(DELEGAR)]);
+    renderKanban();
+    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+
+    chooseFromMenu(CALL.title, DELEGAR.name);
+
+    await screen.findByRole("dialog", { name: strings.kanban.delegateDialogTitle });
+    expect(document.activeElement).toBe(
+      within(delegateDialog()).getByLabelText(strings.delegation.delegatedToLabel),
+    );
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("soltar una tarjeta en Delegar también abre el diálogo y no mueve", async () => {
+    mockBoard([group(BATCH, [CALL]), group(DELEGAR)]);
+    renderKanban();
+    await screen.findByRole("region", { name: DELEGAR.name });
+
+    dropCard(CALL.title, DELEGAR.name, DELEGAR.id);
+
+    await screen.findByRole("dialog", { name: strings.kanban.delegateDialogTitle });
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("Delegar queda deshabilitado hasta tener persona y fecha", async () => {
+    mockBoard([group(BATCH, [CALL]), group(DELEGAR)]);
+    renderKanban();
+    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    chooseFromMenu(CALL.title, DELEGAR.name);
+    const dialog = await screen.findByRole("dialog", { name: strings.kanban.delegateDialogTitle });
+    const person = within(dialog).getByLabelText(strings.delegation.delegatedToLabel);
+    const date = within(dialog).getByLabelText(strings.delegation.followUpLabel);
+    const confirm = within(dialog).getByRole("button", { name: strings.kanban.delegateConfirm });
+
+    expect(confirm).toHaveProperty("disabled", true);
+    fireEvent.change(person, { target: { value: "Ana" } });
+    expect(confirm).toHaveProperty("disabled", true);
+    fireEvent.change(person, { target: { value: "   " } });
+    fireEvent.change(date, { target: { value: "2026-12-20" } });
+    expect(confirm).toHaveProperty("disabled", true);
+    fireEvent.change(person, { target: { value: "Ana" } });
+    expect(confirm).toHaveProperty("disabled", false);
+  });
+
+  it("confirmar llama PATCH con Delegar, la persona sin espacios y la fecha; la tarjeta queda ahí", async () => {
+    mockRefetch([group(BATCH, [CALL]), group(DELEGAR)], [group(BATCH), group(DELEGAR, [CALL])]);
+    patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    renderKanban();
+    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    chooseFromMenu(CALL.title, DELEGAR.name);
+    const dialog = await screen.findByRole("dialog", { name: strings.kanban.delegateDialogTitle });
+    fireEvent.change(within(dialog).getByLabelText(strings.delegation.delegatedToLabel), {
+      target: { value: " Ana " },
+    });
+    fireEvent.change(within(dialog).getByLabelText(strings.delegation.followUpLabel), {
+      target: { value: "2026-12-20" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.kanban.delegateConfirm }));
+
+    await waitFor(() => {
+      expect(patch).toHaveBeenCalledTimes(1);
+    });
+    expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+      params: { path: { id: CALL.id } },
+      body: { context_id: DELEGAR.id, delegated_to: "Ana", follow_up_date: "2026-12-20" },
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(announce).toHaveBeenCalledWith("Acción movida a Delegar");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByText(CALL.title).closest("li"));
+    });
+  });
+
+  it("un 422 del servidor muestra el aviso dentro del diálogo y no lo cierra", async () => {
+    mockBoard([group(BATCH, [CALL]), group(DELEGAR)]);
+    patch.mockResolvedValueOnce({
+      error: problem("validation-error", 422),
+      response: new Response(null, { status: 422 }),
+    });
+    renderKanban();
+    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    chooseFromMenu(CALL.title, DELEGAR.name);
+    const dialog = await screen.findByRole("dialog", { name: strings.kanban.delegateDialogTitle });
+    fireEvent.change(within(dialog).getByLabelText(strings.delegation.delegatedToLabel), {
+      target: { value: "Ana" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(strings.delegation.followUpLabel), {
+      target: { value: "2026-12-20" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.kanban.delegateConfirm }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.kanban.errors.move,
+    );
+    expect(delegateDialog()).toBe(dialog);
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it("Cancelar cierra sin llamar a la red, la tarjeta sigue en su columna y el foco vuelve a ella", async () => {
+    mockBoard([group(BATCH, [CALL]), group(DELEGAR)]);
+    renderKanban();
+    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    chooseFromMenu(CALL.title, DELEGAR.name);
+    const dialog = await screen.findByRole("dialog", { name: strings.kanban.delegateDialogTitle });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.kanban.cancel }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(patch).not.toHaveBeenCalled();
+    expect(
+      within(screen.getByRole("region", { name: BATCH.name })).getByText(CALL.title),
+    ).toBeTruthy();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByText(CALL.title).closest("li"));
+    });
+  });
+
+  it("Esc cierra el diálogo como Cancelar y no mueve", async () => {
+    mockBoard([group(BATCH, [CALL]), group(DELEGAR)]);
+    renderKanban();
+    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    chooseFromMenu(CALL.title, DELEGAR.name);
+    await screen.findByRole("dialog", { name: strings.kanban.delegateDialogTitle });
+
+    fireEvent(delegateDialog(), new Event("cancel", { cancelable: true }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("Tab no sale del diálogo: del último control vuelve a la persona, y Shift+Tab al revés", async () => {
+    mockBoard([group(BATCH, [CALL]), group(DELEGAR)]);
+    renderKanban();
+    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    chooseFromMenu(CALL.title, DELEGAR.name);
+    const dialog = await screen.findByRole("dialog", { name: strings.kanban.delegateDialogTitle });
+    const person = within(dialog).getByLabelText(strings.delegation.delegatedToLabel);
+    const cancel = within(dialog).getByRole("button", { name: strings.kanban.cancel });
+
+    cancel.focus();
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(document.activeElement).toBe(person);
+
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(cancel);
+  });
+
+  it("mover desde Delegar a otra columna no pide persona ni fecha: PATCH solo con el contexto", async () => {
+    mockBoard([group(BATCH), group(CASA), group(DELEGAR, [DELEGATED])]);
+    patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    renderKanban();
+    await screen.findByRole("button", { name: strings.kanban.moveFor(DELEGATED.title) });
+
+    chooseFromMenu(DELEGATED.title, CASA.name);
+
+    await waitFor(() => {
+      expect(patch).toHaveBeenCalledTimes(1);
+    });
+    expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+      params: { path: { id: DELEGATED.id } },
+      body: { context_id: CASA.id },
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
 describe("KanbanPage: Para hoy", () => {
   const TODAY_DATE = "2026-12-09";
 

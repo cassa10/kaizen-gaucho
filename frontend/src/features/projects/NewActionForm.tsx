@@ -1,5 +1,11 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { strings } from "../../shared/lib/i18n";
+import {
+  DELEGATE_CONTEXT_CODE,
+  DelegationFields,
+  isDelegationComplete,
+  type Delegation,
+} from "../delegation/DelegationFields";
 import { useContexts } from "../inbox/queries";
 import { actionFailure, useCreateNextAction } from "./queries";
 
@@ -9,16 +15,26 @@ interface NewActionFormProps {
   onClose: () => void;
 }
 
+const NO_DELEGATION: Delegation = { delegatedTo: "", followUpDate: "" };
+
 /** Alta de una acción en el proyecto. Al cerrarse devuelve el foco al botón que lo abrió. */
 export function NewActionForm({ projectId, returnFocusTo, onClose }: NewActionFormProps) {
   const id = useId();
   const [title, setTitle] = useState("");
   const [contextId, setContextId] = useState("");
+  const [delegation, setDelegation] = useState<Delegation>(NO_DELEGATION);
   const titleRef = useRef<HTMLInputElement>(null);
   const contexts = useContexts();
   const create = useCreateNextAction();
   const trimmed = title.trim();
-  const blocked = trimmed === "" || contextId === "" || create.isPending;
+  // Delegar (RN-37) se reconoce por el código del contexto elegido: pide persona y fecha.
+  const delegate =
+    contexts.data?.find((context) => context.id === contextId)?.code === DELEGATE_CONTEXT_CODE;
+  const blocked =
+    trimmed === "" ||
+    contextId === "" ||
+    (delegate && !isDelegationComplete(delegation)) ||
+    create.isPending;
   const error = create.isError ? actionFailure(create.error) : null;
 
   useEffect(() => {
@@ -36,12 +52,20 @@ export function NewActionForm({ projectId, returnFocusTo, onClose }: NewActionFo
   function submit() {
     if (blocked) return;
     create.mutate(
-      { title: trimmed, context_id: contextId, project_id: projectId },
+      {
+        title: trimmed,
+        context_id: contextId,
+        project_id: projectId,
+        ...(delegate
+          ? { delegated_to: delegation.delegatedTo.trim(), follow_up_date: delegation.followUpDate }
+          : {}),
+      },
       {
         // Queda listo para la acción siguiente: el foco vuelve al título, que es lo que se escribe.
         onSuccess: () => {
           setTitle("");
           setContextId("");
+          setDelegation(NO_DELEGATION);
           titleRef.current?.focus();
         },
       },
@@ -102,6 +126,15 @@ export function NewActionForm({ projectId, returnFocusTo, onClose }: NewActionFo
           </p>
         )}
       </div>
+      {delegate && (
+        <DelegationFields
+          value={delegation}
+          onChange={(next) => {
+            setDelegation(next);
+            edited();
+          }}
+        />
+      )}
       <div className="project-dialog-actions">
         <button type="submit" className="project-save" disabled={blocked}>
           {strings.projectDetail.actionSave}

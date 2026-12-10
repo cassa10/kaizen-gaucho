@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
@@ -120,9 +121,15 @@ func (r InboxRepository) Process(ctx context.Context, it inbox.Item, next *inbox
 		return inbox.ErrAlreadyProcessed
 	}
 	if next != nil {
+		// Delegar (RN-37): sin delegación, los dos campos quedan NULL; la CHECK de la base exige que vayan juntos.
+		var delegatedTo *string
+		var followUp *time.Time
+		if next.Delegation != nil {
+			delegatedTo, followUp = &next.Delegation.To, &next.Delegation.FollowUp
+		}
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, is_reminder, reminder_at, warn_before_hours) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			next.ID, next.UserID, next.Title, next.ContextID, next.SegmentID, next.IsReminder, next.ReminderAt, next.WarnBeforeHours); err != nil {
+			`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, is_reminder, reminder_at, warn_before_hours, delegated_to, follow_up_date) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			next.ID, next.UserID, next.Title, next.ContextID, next.SegmentID, next.IsReminder, next.ReminderAt, next.WarnBeforeHours, delegatedTo, followUp); err != nil {
 			return fmt.Errorf("insertar acción siguiente: %w", err)
 		}
 	}

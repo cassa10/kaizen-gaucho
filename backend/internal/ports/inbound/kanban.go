@@ -22,6 +22,9 @@ type CreateNextActionCommand struct {
 	Title     string
 	ContextID string
 	ProjectID string
+	// DelegatedTo y FollowUpDate son la persona y la fecha de Delegar (RN-37). Nil es ausente.
+	DelegatedTo  *string
+	FollowUpDate *string
 }
 
 // UpdateInput es el pedido de actualizar una Acción Siguiente tal como llega del cliente. Exactamente uno de los tres campos viene; nil es ausente. Today true la pone para hoy y false la quita. Reminder reprograma un recordatorio.
@@ -29,6 +32,9 @@ type UpdateInput struct {
 	ContextID *string
 	Today     *bool
 	Reminder  *ReminderInput
+	// DelegatedTo y FollowUpDate son la persona y la fecha de Delegar (RN-37). Solo viajan con ContextID; no cuentan como el campo principal.
+	DelegatedTo  *string
+	FollowUpDate *string
 }
 
 // ReminderInput es la nueva fecha y hora de un recordatorio y sus horas de aviso.
@@ -48,7 +54,7 @@ type Kanban interface {
 	ProjectDetail(ctx context.Context, userID string, projectID string) (inbox.ProjectDetail, error)
 	// UpdateProjectStatus cambia el estado de un proyecto. Cerrar con acciones abiertas exige closeOpen (RN-31); lo ajeno o inexistente responde inbox.ErrProjectNotFound.
 	UpdateProjectStatus(ctx context.Context, userID string, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error)
-	// CreateNextAction crea una Acción Siguiente abierta en un proyecto del usuario y hereda su segmento. Lo ajeno o inexistente, proyecto o contexto, responde inbox.ErrProjectNotFound o inbox.ErrContextNotFound (RN-19).
+	// CreateNextAction crea una Acción Siguiente abierta en un proyecto del usuario y hereda su segmento. Lo ajeno o inexistente, proyecto o contexto, responde inbox.ErrProjectNotFound o inbox.ErrContextNotFound (RN-19). Con el contexto Delegar exige persona y fecha; fuera de Delegar no las admite (RN-37).
 	CreateNextAction(ctx context.Context, userID string, cmd CreateNextActionCommand) (inbox.NextAction, error)
 	// CompleteNextAction marca hecha una Acción Siguiente del usuario; si ya estaba hecha, la devuelve sin cambios. Lo ajeno o inexistente responde inbox.ErrNextActionNotFound (RN-19).
 	CompleteNextAction(ctx context.Context, userID string, actionID string) (inbox.NextAction, error)

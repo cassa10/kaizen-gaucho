@@ -178,6 +178,21 @@ func TestInboxSuccessBodies(t *testing.T) {
 		}
 	})
 
+	// RN-37: los campos de Delegar llegan como punteros al caso de uso, sin recortar: el dominio recorta la persona.
+	t.Run("procesar pasa los campos de Delegar como punteros", func(t *testing.T) {
+		t.Parallel()
+		fake := &fakeInbox{item: processed}
+		rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}), http.MethodPost, "/api/v1/inbox-items/"+itemID+"/process", validJSON,
+			`{"outcome":"next_action","segment_id":"`+kanbanSegmentID+`","context_id":"`+contextID+`","delegated_to":"  Ana  ","follow_up_date":"2026-12-20"}`, nil, map[string]string{"Authorization": bearerGood})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
+		}
+		to, fu := "  Ana  ", "2026-12-20"
+		if fake.gotCmd.DelegatedTo == nil || *fake.gotCmd.DelegatedTo != to || fake.gotCmd.FollowUpDate == nil || *fake.gotCmd.FollowUpDate != fu {
+			t.Fatalf("cmd = %+v; want delegated_to %q y follow_up_date %q", fake.gotCmd, to, fu)
+		}
+	})
+
 	// warn_before_hours llega como puntero: ausente es nil y 0 es un 0 explícito, que el dominio distingue del defecto.
 	t.Run("procesar pasa las horas de aviso como puntero", func(t *testing.T) {
 		t.Parallel()
@@ -240,6 +255,12 @@ func TestInboxErrorMapping(t *testing.T) {
 		{name: "recordatorio inválido", err: inbox.ErrInvalidReminder, wantCode: 422, wantProb: "validation-error", wantField: "reminder_at"},
 		{name: "horas de aviso no admitidas", err: inbox.ErrWarnBeforeHoursNotAllowed, wantCode: 422, wantProb: "validation-error", wantField: "warn_before_hours"},
 		{name: "horas de aviso inválidas", err: inbox.ErrInvalidWarnBeforeHours, wantCode: 422, wantProb: "validation-error", wantField: "warn_before_hours"},
+		{name: "falta persona de Delegar", err: inbox.ErrDelegatedToRequired, wantCode: 422, wantProb: "validation-error", wantField: "delegated_to"},
+		{name: "falta fecha de seguimiento de Delegar", err: inbox.ErrFollowUpDateRequired, wantCode: 422, wantProb: "validation-error", wantField: "follow_up_date"},
+		{name: "persona o fecha fuera de Delegar", err: inbox.ErrDelegationNotAllowed, wantCode: 422, wantProb: "validation-error", wantField: "delegated_to"},
+		{name: "recordatorio en Delegar", err: inbox.ErrReminderNotDelegable, wantCode: 422, wantProb: "validation-error", wantField: "delegated_to"},
+		{name: "persona delegada inválida", err: inbox.ErrInvalidDelegatedTo, wantCode: 422, wantProb: "validation-error", wantField: "delegated_to"},
+		{name: "fecha de seguimiento inválida", err: inbox.ErrInvalidFollowUpDate, wantCode: 422, wantProb: "validation-error", wantField: "follow_up_date"},
 		{name: "error interno", err: errBoom, wantCode: http.StatusInternalServerError, wantProb: "internal-error"},
 	}
 	for _, tt := range tests {
