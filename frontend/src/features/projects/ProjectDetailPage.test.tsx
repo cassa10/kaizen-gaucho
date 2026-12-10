@@ -243,6 +243,45 @@ describe("ProjectDetailPage: detalle y acciones", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: KANBAN_KEY });
   });
 
+  describe("foco al completar", () => {
+    const SECOND = action(3, { title: "Regar" });
+
+    // El servidor pasa a hecha la acción que se marca: la fila cambia de sección como en producción.
+    function serveCompleting(pending: NextAction[]) {
+      let actions = [...pending, DONE];
+      serveReads(() => Promise.resolve(ok(detail({ actions }))));
+      post.mockImplementation((_path: string, init: unknown) => {
+        const { id } = (init as { params: { path: { id: string } } }).params.path;
+        actions = actions.map((a) => (a.id === id ? { ...a, done: true } : a));
+        return Promise.resolve(ok(action(1, { done: true })));
+      });
+    }
+
+    it("pasa a la siguiente pendiente", async () => {
+      serveCompleting([PENDING, SECOND]);
+      await loadDetail();
+
+      fireEvent.click(screen.getByRole("checkbox", { name: PENDING.title }));
+
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByRole("checkbox", { name: SECOND.title }));
+      });
+    });
+
+    it("sin más pendientes, va al título de la sección", async () => {
+      serveCompleting([PENDING]);
+      await loadDetail();
+
+      fireEvent.click(screen.getByRole("checkbox", { name: PENDING.title }));
+
+      await waitFor(() => {
+        expect(document.activeElement).toBe(
+          screen.getByRole("heading", { name: strings.projectDetail.pending }),
+        );
+      });
+    });
+  });
+
   it("un doble clic en una pendiente manda un solo POST", async () => {
     serve(detail());
     post.mockReturnValueOnce(new Promise(() => undefined));

@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
@@ -72,6 +72,23 @@ export function ProjectDetailPage() {
     );
   }
 
+  // La fila se desmonta al pasar a Hechas: el foco va a la siguiente pendiente, o al título de la sección.
+  const focusRef = useRef<{ from: string; next: string | undefined } | null>(null);
+  const pendingTitleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const target = focusRef.current;
+    if (!target || pendingActions.some((action) => action.id === target.from)) return;
+    focusRef.current = null;
+    const next = target.next && document.getElementById(`action-${target.next}`);
+    (next || pendingTitleRef.current)?.focus();
+  });
+
+  function complete(id: string) {
+    const at = pendingActions.findIndex((action) => action.id === id);
+    focusRef.current = { from: id, next: pendingActions.at(at + 1)?.id };
+    completeAction.mutate(id);
+  }
+
   // El aviso de TanStack llega en un turno posterior: la casilla se guarda también en el handler.
   function isCompleting(id: string) {
     return completeAction.isPending && completeAction.variables === id;
@@ -88,11 +105,12 @@ export function ProjectDetailPage() {
         ) : (
           <label className="project-action">
             <input
+              id={`action-${action.id}`}
               type="checkbox"
               checked={false}
               disabled={isCompleting(action.id)}
               onChange={() => {
-                if (!isCompleting(action.id)) completeAction.mutate(action.id);
+                if (!isCompleting(action.id)) complete(action.id);
               }}
             />
             {action.title}
@@ -146,7 +164,9 @@ export function ProjectDetailPage() {
             )}
           </div>
           <section className="project-section">
-            <h2 className="project-section-title">{strings.projectDetail.pending}</h2>
+            <h2 ref={pendingTitleRef} tabIndex={-1} className="project-section-title">
+              {strings.projectDetail.pending}
+            </h2>
             {pendingActions.length === 0 ? (
               <p className="projects-empty">{strings.projectDetail.noPending}</p>
             ) : (
