@@ -411,6 +411,7 @@ export interface components {
         };
         InboxItemList: {
             items: components["schemas"]["InboxItem"][];
+            count: number;
         };
         CaptureInboxItemRequest: {
             /** @description Se recortan los espacios de los extremos. El límite de 200 caracteres se aplica al texto enviado, antes de recortar. Tras recortar no puede quedar vacío ni tener caracteres NUL. */

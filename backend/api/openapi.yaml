@@ -920,6 +920,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/InboxItem"
+        count:
+          type: integer
     CaptureInboxItemRequest:
       type: object
       additionalProperties: false
