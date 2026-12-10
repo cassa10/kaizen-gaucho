@@ -378,22 +378,22 @@ describe("ProjectsPage: nuevo proyecto", () => {
     expect(createButton()).toHaveProperty("disabled", true);
   });
 
-  it("un título de 121 caracteres avisa y deshabilita Crear; uno de 120 runas, no", async () => {
+  it("un título de 201 caracteres avisa y deshabilita Crear; uno de 200 runas, no", async () => {
     mockGets({});
     renderProjects();
     await openDialog();
     chooseSegment(LABORAL);
 
-    typeTitle("a".repeat(121));
+    typeTitle("a".repeat(201));
     expect(screen.getByText(strings.projects.titleTooLong)).toBeTruthy();
     expect(createButton()).toHaveProperty("disabled", true);
 
-    typeTitle("a".repeat(120));
+    typeTitle("a".repeat(200));
     expect(screen.queryByText(strings.projects.titleTooLong)).toBeNull();
     expect(createButton()).toHaveProperty("disabled", false);
 
-    // 120 emojis son 240 unidades UTF-16 pero 120 runas: el servidor los acepta.
-    typeTitle("😀".repeat(120));
+    // 200 emojis son 400 unidades UTF-16 pero 200 runas: el servidor los acepta.
+    typeTitle("😀".repeat(200));
     expect(screen.queryByText(strings.projects.titleTooLong)).toBeNull();
     expect(createButton()).toHaveProperty("disabled", false);
   });
@@ -559,7 +559,7 @@ describe("ProjectsPage: nuevo proyecto", () => {
     mockGets({});
     post.mockResolvedValueOnce(
       fail(422, "validation-error", [
-        { field: "title", message: "El título tiene que tener entre 1 y 120 caracteres." },
+        { field: "title", message: "El título tiene que tener entre 1 y 200 caracteres." },
       ]),
     );
     renderProjects();
@@ -572,7 +572,7 @@ describe("ProjectsPage: nuevo proyecto", () => {
     await waitFor(() => {
       expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toBe(
         strings.projects.errors.unprocessable(
-          "El título tiene que tener entre 1 y 120 caracteres.",
+          "El título tiene que tener entre 1 y 200 caracteres.",
         ),
       );
     });
