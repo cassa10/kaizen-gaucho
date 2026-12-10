@@ -6,36 +6,13 @@ import (
 	"time"
 )
 
-// Vencida solo si el seguimiento es anterior a hoy. Igual a hoy es none, sin badge.
-func TestFollowUpDueStatus(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name     string
-		followUp string
-		want     string
-	}{
-		{name: "ayer: vencida", followUp: "2026-12-09", want: DueOverdue},
-		{name: "mes anterior: vencida", followUp: "2026-11-30", want: DueOverdue},
-		{name: "igual a hoy: none, sin badge", followUp: "2026-12-10", want: DueNone},
-		{name: "mañana: none", followUp: "2026-12-11", want: DueNone},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := FollowUpDueStatus("2026-12-10", tt.followUp); got != tt.want {
-				t.Fatalf("FollowUpDueStatus(hoy, %q) = %q, want %q", tt.followUp, got, tt.want)
-			}
-		})
-	}
-}
-
 // Vencidos primero; después el resto (próximos y seguimientos de hoy), por fecha clave y, si empatan, por id.
 func TestSortWaiting(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) // 09:00 del 10 en UTC-3
 	when := func(hours int) time.Time { return now.Add(time.Duration(hours) * time.Hour) }
 	delegada := func(id, followUp string) WaitingItem {
-		return WaitingItem{ID: id, DateKey: followUp, DueStatus: FollowUpDueStatus("2026-12-10", followUp)}
+		return WaitingItem{ID: id, DateKey: followUp, DueStatus: DueStatus(&followUp, "2026-12-10")}
 	}
 	recordatorio := func(id string, at time.Time, warnHours int) WaitingItem {
 		return WaitingItem{ID: id, DateKey: LocalDate(at, ba), At: at, DueStatus: ReminderDueStatus(now, at, warnHours)}

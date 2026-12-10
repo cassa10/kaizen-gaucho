@@ -82,8 +82,8 @@ func (h *authHandler) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body loginRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&body); err != nil {
-		writeProblem(w, r, http.StatusBadRequest, "bad-request", "El cuerpo no es JSON válido.")
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeBodyError(w, r, err)
 		return
 	}
 	var errs []fieldError

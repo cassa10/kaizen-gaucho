@@ -92,22 +92,20 @@ func (s *Service) UpdateProjectStatus(ctx context.Context, userID string, projec
 	return p, nil
 }
 
-// CreateProject valida el pedido, comprueba que el segmento sea del usuario (RN-19) y guarda el proyecto. El estado por defecto es active (RN-30).
+// CreateProject valida el pedido, comprueba que el segmento sea del usuario (RN-19) y guarda el proyecto. El estado por defecto es active (RN-30). Cada campo inválido suma su error (errors.Join) y, con alguno, no se mira el segmento.
 func (s *Service) CreateProject(ctx context.Context, userID string, cmd inbound.CreateProjectCommand) (inbox.Project, error) {
-	title, err := kanban.ValidateProjectTitle(cmd.Title)
-	if err != nil {
-		return inbox.Project{}, err
+	title, titleErr := kanban.ValidateProjectTitle(cmd.Title)
+	status, statusErr := inbox.ProjectActive, error(nil)
+	if cmd.Status != nil {
+		status, statusErr = kanban.ParseNewProjectStatus(*cmd.Status)
 	}
-	status, err := kanban.ParseNewProjectStatus(cmd.Status)
-	if err != nil {
-		return inbox.Project{}, err
+	desc, descErr := kanban.NormalizeProjectDescription(cmd.Description)
+	var targetDate *time.Time
+	var dateErr error
+	if cmd.TargetDate != nil {
+		targetDate, dateErr = kanban.ParseTargetDate(*cmd.TargetDate)
 	}
-	desc, err := kanban.NormalizeProjectDescription(cmd.Description)
-	if err != nil {
-		return inbox.Project{}, err
-	}
-	targetDate, err := kanban.ParseTargetDate(cmd.TargetDate)
-	if err != nil {
+	if err := errors.Join(titleErr, statusErr, descErr, dateErr); err != nil {
 		return inbox.Project{}, err
 	}
 	seg, err := s.repo.FindSegment(ctx, userID, cmd.SegmentID)
@@ -132,12 +130,8 @@ func (s *Service) CreateProject(ctx context.Context, userID string, cmd inbound.
 	return p, nil
 }
 
-// CreateNextAction normaliza el título (inbox.NormalizeTitle), resuelve el contexto y el proyecto del usuario (RN-19) y valida la delegación según ese contexto (RN-37). Guarda la acción en su proyecto con el id generado. El segmento lo hereda el repo, del proyecto.
+// CreateNextAction resuelve el contexto y el proyecto del usuario (RN-19), normaliza el título (inbox.NormalizeTitle) y valida la delegación según ese contexto (RN-37). Guarda la acción en su proyecto con el id generado. El segmento lo hereda el repo, del proyecto.
 func (s *Service) CreateNextAction(ctx context.Context, userID string, cmd inbound.CreateNextActionCommand) (inbox.NextAction, error) {
-	title, err := inbox.NormalizeTitle(cmd.Title)
-	if err != nil {
-		return inbox.NextAction{}, err
-	}
 	c, err := s.repo.FindContext(ctx, userID, cmd.ContextID)
 	if errors.Is(err, inbox.ErrNotFound) {
 		return inbox.NextAction{}, inbox.ErrContextNotFound
@@ -145,8 +139,12 @@ func (s *Service) CreateNextAction(ctx context.Context, userID string, cmd inbou
 	if err != nil {
 		return inbox.NextAction{}, fmt.Errorf("buscar contexto: %w", err)
 	}
-	// El proyecto va antes que la delegación: uno ajeno o inexistente responde 404 aunque los campos de Delegar estén mal (RN-19).
+	// El contexto y el proyecto van antes que el título y la delegación: uno ajeno o inexistente responde 404 aunque el título o los campos de Delegar estén mal (RN-19).
 	if _, err := s.ProjectDetail(ctx, userID, cmd.ProjectID); err != nil {
+		return inbox.NextAction{}, err
+	}
+	title, err := inbox.NormalizeTitle(cmd.Title)
+	if err != nil {
 		return inbox.NextAction{}, err
 	}
 	// Una acción nueva nunca es recordatorio: los campos de Delegar valen solo en el contexto Delegar (RN-37).
@@ -274,7 +272,7 @@ func (s *Service) Today(ctx context.Context, userID string) (kanban.TodayView, e
 	for i := range actions {
 		actions[i].DueStatus = kanban.DueStatus(actions[i].ActionDate, today)
 	}
-	waiting, err := s.waiting(ctx, userID, today, now, loc)
+	waiting, err := s.waiting(ctx, userID, now, loc)
 	if err != nil {
 		return kanban.TodayView{}, err
 	}
@@ -282,7 +280,8 @@ func (s *Service) Today(ctx context.Context, userID string) (kanban.TodayView, e
 }
 
 // waiting arma En Espera (RN-38): las delegadas con seguimiento hasta hoy y los recordatorios próximos o vencidos (RN-36). La fecha clave es follow_up_date o la fecha local de reminder_at; SortWaiting ordena.
-func (s *Service) waiting(ctx context.Context, userID, today string, now time.Time, loc *time.Location) ([]kanban.WaitingItem, error) {
+func (s *Service) waiting(ctx context.Context, userID string, now time.Time, loc *time.Location) ([]kanban.WaitingItem, error) {
+	today := kanban.LocalDate(now, loc)
 	delegated, err := s.repo.DelegatedDue(ctx, userID, today)
 	if err != nil {
 		return nil, fmt.Errorf("listar delegadas: %w", err)
@@ -299,7 +298,7 @@ func (s *Service) waiting(ctx context.Context, userID, today string, now time.Ti
 		}
 		key := a.Delegation.FollowUp.Format(time.DateOnly)
 		to := a.Delegation.To
-		ws = append(ws, kanban.WaitingItem{ID: a.ID, Title: a.Title, ContextID: a.ContextID, Kind: kanban.WaitingDelegated, DelegatedTo: &to, FollowUpDate: &key, DateKey: key, DueStatus: kanban.FollowUpDueStatus(today, key)})
+		ws = append(ws, kanban.WaitingItem{ID: a.ID, Title: a.Title, ContextID: a.ContextID, Kind: kanban.WaitingDelegated, DelegatedTo: &to, FollowUpDate: &key, DateKey: key, DueStatus: kanban.DueStatus(&key, today)})
 	}
 	for _, r := range reminders {
 		due := kanban.ReminderDueStatus(now, r.ReminderAt, r.WarnBeforeHours)

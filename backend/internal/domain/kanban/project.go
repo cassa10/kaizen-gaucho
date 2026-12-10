@@ -9,9 +9,12 @@ import (
 )
 
 // maxProjectTitleRunes es el largo máximo del título de un proyecto, en puntos de código.
-const maxProjectTitleRunes = 120
+const maxProjectTitleRunes = 200
 
-// ValidateProjectTitle quita los espacios de los extremos y exige entre 1 y 120 puntos de código. Rechaza el NUL: PostgreSQL no lo admite en text.
+// maxProjectDescriptionRunes es el largo máximo de la descripción de un proyecto, en puntos de código.
+const maxProjectDescriptionRunes = 5000
+
+// ValidateProjectTitle quita los espacios de los extremos y exige entre 1 y 200 puntos de código. Rechaza el NUL: PostgreSQL no lo admite en text.
 func ValidateProjectTitle(raw string) (string, error) {
 	title := strings.TrimSpace(raw)
 	if n := utf8.RuneCountInString(title); n < 1 || n > maxProjectTitleRunes || strings.ContainsRune(title, 0) {
@@ -20,11 +23,8 @@ func ValidateProjectTitle(raw string) (string, error) {
 	return title, nil
 }
 
-// ParseNewProjectStatus es el estado con el que se crea un proyecto: vacío es active; solo se admiten active y future (RN-30).
+// ParseNewProjectStatus es el estado con el que se crea un proyecto: solo se admiten active y future (RN-30). El vacío es inválido; el estado ausente lo resuelve el caso de uso.
 func ParseNewProjectStatus(raw string) (inbox.ProjectStatus, error) {
-	if raw == "" {
-		return inbox.ProjectActive, nil
-	}
 	s, err := inbox.ParseProjectStatus(raw)
 	if err != nil {
 		return "", ErrInvalidProjectStatus
@@ -54,10 +54,10 @@ func CheckClosure(target inbox.ProjectStatus, openActions int, closeOpen bool) e
 	return nil
 }
 
-// NormalizeProjectDescription quita los espacios de los extremos; la descripción vacía es nil (NULL). Sin tope de largo. Rechaza el NUL: PostgreSQL no lo admite en text.
+// NormalizeProjectDescription quita los espacios de los extremos; la descripción vacía es nil (NULL). Admite hasta 5000 puntos de código. Rechaza el NUL: PostgreSQL no lo admite en text.
 func NormalizeProjectDescription(raw string) (*string, error) {
 	desc := strings.TrimSpace(raw)
-	if strings.ContainsRune(desc, 0) {
+	if utf8.RuneCountInString(desc) > maxProjectDescriptionRunes || strings.ContainsRune(desc, 0) {
 		return nil, ErrInvalidProjectDescription
 	}
 	if desc == "" {
@@ -66,11 +66,8 @@ func NormalizeProjectDescription(raw string) (*string, error) {
 	return &desc, nil
 }
 
-// ParseTargetDate lee una fecha de calendario AAAA-MM-DD; vacía es nil (sin fecha objetivo).
+// ParseTargetDate lee una fecha de calendario AAAA-MM-DD. La fecha ausente (sin fecha objetivo) la resuelve el caso de uso: la vacía es inválida.
 func ParseTargetDate(raw string) (*time.Time, error) {
-	if raw == "" {
-		return nil, nil
-	}
 	t, err := time.Parse(time.DateOnly, raw)
 	if err != nil {
 		return nil, ErrInvalidTargetDate

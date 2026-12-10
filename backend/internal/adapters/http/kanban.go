@@ -158,13 +158,13 @@ type createNextActionRequest struct {
 	FollowUpDate *string `json:"follow_up_date"`
 }
 
-// createProjectRequest: status, description y target_date son opcionales. Ausente y null (que encoding/json deja en el cero del string) llegan vacíos al caso de uso.
+// createProjectRequest: status, description y target_date son opcionales. En status y target_date, ausente y null llegan nil al caso de uso y "" llega explícito (es inválido); description ausente o null llega vacía.
 type createProjectRequest struct {
-	Title       string `json:"title"`
-	SegmentID   string `json:"segment_id"`
-	Status      string `json:"status"`
-	Description string `json:"description"`
-	TargetDate  string `json:"target_date"`
+	Title       string  `json:"title"`
+	SegmentID   string  `json:"segment_id"`
+	Status      *string `json:"status"`
+	Description string  `json:"description"`
+	TargetDate  *string `json:"target_date"`
 }
 
 func (h *inboxHandler) board(w http.ResponseWriter, r *http.Request) {
@@ -208,8 +208,11 @@ func (h *inboxHandler) segments(w http.ResponseWriter, r *http.Request) {
 
 func (h *inboxHandler) projects(w http.ResponseWriter, r *http.Request) {
 	var status *inbox.ProjectStatus
-	if q := r.URL.Query(); q.Has("status") {
-		s, err := kanban.ParseProjectStatusFilter(q.Get("status"))
+	if vals := r.URL.Query()["status"]; len(vals) > 0 {
+		s, err := kanban.ParseProjectStatusFilter(vals[0])
+		if len(vals) > 1 { // repetido: inválido, no se queda con el primero
+			err = kanban.ErrInvalidProjectStatus
+		}
 		if err != nil {
 			h.fail(w, r, err)
 			return
@@ -265,10 +268,10 @@ func (h *inboxHandler) createProject(w http.ResponseWriter, r *http.Request) {
 	if !readJSONBody(w, r, &body) {
 		return
 	}
+	// Un segment_id ausente o malformado pasa tal cual: el repo lo trata como inexistente y responde 404, como /process.
 	segmentID, ok := canonicalUUID(body.SegmentID)
 	if !ok {
-		writeValidation(w, r, []fieldError{uuidFieldError("segment_id")})
-		return
+		segmentID = body.SegmentID
 	}
 	cmd := inbound.CreateProjectCommand{Title: body.Title, SegmentID: segmentID, Status: body.Status, Description: body.Description, TargetDate: body.TargetDate}
 	p, err := h.kanban.CreateProject(r.Context(), userIDFrom(r.Context()), cmd)
@@ -474,13 +477,13 @@ func (h *inboxHandler) createContext(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toContextBody(c))
 }
 
-// optionalUUIDQuery: un filtro ausente no filtra; si viene, tiene que ser uuid.
+// optionalUUIDQuery: un filtro ausente no filtra; si viene, tiene que ser uuid y una sola vez.
 func optionalUUIDQuery(errs []fieldError, q url.Values, field string) (*string, []fieldError) {
 	if !q.Has(field) {
 		return nil, errs
 	}
 	id, ok := canonicalUUID(q.Get(field))
-	if !ok {
+	if !ok || len(q[field]) > 1 {
 		return nil, append(errs, uuidFieldError(field))
 	}
 	return &id, errs
@@ -540,11 +543,11 @@ func kanbanFieldError(err error) (fieldError, bool) {
 	case errors.Is(err, kanban.ErrBatchNotEligible):
 		return fieldError{Field: "ids", Message: "Solo podés marcar como hechas acciones pendientes del contexto Menos de 10 min."}, true
 	case errors.Is(err, kanban.ErrInvalidProjectTitle):
-		return fieldError{Field: "title", Message: "Escribí entre 1 y 120 caracteres."}, true
+		return fieldError{Field: "title", Message: "Escribí entre 1 y 200 caracteres."}, true
 	case errors.Is(err, kanban.ErrInvalidProjectStatus):
 		return fieldError{Field: "status", Message: "El estado del proyecto no es válido."}, true
 	case errors.Is(err, kanban.ErrInvalidProjectDescription):
-		return fieldError{Field: "description", Message: "La descripción tiene caracteres que no se admiten."}, true
+		return fieldError{Field: "description", Message: "La descripción admite hasta 5000 caracteres, sin caracteres NUL."}, true
 	case errors.Is(err, kanban.ErrInvalidTargetDate):
 		return fieldError{Field: "target_date", Message: "La fecha tiene que ser AAAA-MM-DD, por ejemplo 2026-12-15."}, true
 	case errors.Is(err, kanban.ErrInvalidUpdate):

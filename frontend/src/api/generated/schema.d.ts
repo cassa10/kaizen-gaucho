@@ -502,23 +502,23 @@ export interface components {
             actions_done: number;
         };
         CreateProjectRequest: {
-            /** @description Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 120 caracteres; si no, 422. Un NUL (\u0000) se rechaza con 422. */
+            /** @description Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 200 caracteres; si no, 422. Un NUL (\u0000) se rechaza con 422. */
             title: string;
             /**
              * Format: uuid
-             * @description Segmento del proyecto. Uno ajeno o inexistente responde 404 (RN-19).
+             * @description Segmento del proyecto. Uno ajeno, inexistente o malformado responde 404 (RN-19).
              */
             segment_id: string;
             /**
-             * @description Estado inicial. Sin status, active. completed y archived no se crean (RN-30).
-             * @enum {string}
+             * @description Estado inicial. Ausente o null: active. Un string vacío responde 422. completed y archived no se crean (RN-30).
+             * @enum {string|null}
              */
-            status?: "active" | "future";
-            /** @description Se recortan los espacios de los extremos. Vacía o null: el proyecto queda sin descripción. Sin tope de largo. Un NUL (\u0000) se rechaza con 422. */
+            status?: "active" | "future" | null;
+            /** @description Se recortan los espacios de los extremos. Vacía o null: el proyecto queda sin descripción. Tras recortar admite hasta 5000 caracteres; si no, 422. Un NUL (\u0000) se rechaza con 422. */
             description?: string | null;
             /**
              * Format: date
-             * @description Fecha objetivo AAAA-MM-DD. Ausente o null: sin fecha.
+             * @description Fecha objetivo AAAA-MM-DD. Ausente o null: sin fecha. Un string vacío responde 422.
              */
             target_date?: string | null;
         };
@@ -850,6 +850,7 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
+            413: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             /** @description Demasiados intentos. Incluye Retry-After. */
             429: {
@@ -1002,6 +1003,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            413: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
@@ -1050,6 +1052,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            413: components["responses"]["Problem"];
             /** @description Campos inválidos para el destino (RN-01 y RN-01.a), incluido el segmento faltante o no admitido (segment_id), warn_before_hours con un destino que no es reminder o fuera de 0..720, y los campos de Delegar (delegated_to, follow_up_date) según RN-37. */
             422: {
                 headers: {
@@ -1106,6 +1109,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            413: components["responses"]["Problem"];
             /** @description El nombre queda vacío o supera 60 caracteres tras recortar. */
             422: {
                 headers: {
@@ -1160,7 +1164,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectList"];
                 };
             };
-            /** @description status no es active, future, completed ni archived. */
+            /** @description status no es active, future, completed ni archived, viene vacío o está repetido. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1195,7 +1199,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
-            /** @description Segmento inexistente o ajeno (RN-19): code segment-not-found. */
+            /** @description Segmento inexistente, ajeno o malformado (RN-19): code segment-not-found. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1204,7 +1208,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description El título queda vacío o supera 120 caracteres tras recortar. El estado no es active ni future. La descripción tiene caracteres NUL. target_date no es una fecha AAAA-MM-DD. segment_id no es uuid. */
+            413: components["responses"]["Problem"];
+            /** @description code validation-error con errors[]: un elemento por campo inválido. El título queda vacío o supera 200 caracteres tras recortar. El estado no es active ni future, o viene vacío. La descripción supera 5000 caracteres tras recortar o tiene caracteres NUL. target_date no es una fecha AAAA-MM-DD, o viene vacía. Con algún campo inválido no se revisa el segmento. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1293,6 +1298,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["OpenActionsProblem"];
                 };
             };
+            413: components["responses"]["Problem"];
             /** @description status no es active, future, completed ni archived. */
             422: {
                 headers: {
@@ -1337,7 +1343,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description segment_id o project_id no son uuid. */
+            /** @description segment_id o project_id no son uuid o están repetidos. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1401,6 +1407,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            413: components["responses"]["Problem"];
             /** @description segment_id o project_id no son uuid. */
             422: {
                 headers: {
@@ -1542,6 +1549,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            413: components["responses"]["Problem"];
             /** @description code validation-error con errors[]: la fecha no es AAAA-MM-DD válida; falta rock_id, secondary_ids o ritual; algún id no es uuid; hay más de dos secundarias, repetidas o la Roca entre ellas; free_time sin calendar. code plan-date-not-editable: la fecha no es hoy ni mañana. code action-not-plannable: una acción nueva está hecha, es un recordatorio o es una delegada; una hecha que ya estaba en el plan se acepta aunque esté hecha. */
             422: {
                 headers: {
@@ -1586,6 +1594,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            413: components["responses"]["Problem"];
             /** @description El título queda vacío tras recortar o supera 200 caracteres. context_id o project_id no son uuid o faltan. Los campos de Delegar (RN-37) también responden 422 con code validation-error: sin persona en el contexto Delegar, en delegated_to; sin fecha de seguimiento, en follow_up_date; con otro contexto, en delegated_to. Una persona inválida va en delegated_to; una fecha de seguimiento mal formada, en follow_up_date. */
             422: {
                 headers: {
@@ -1629,6 +1638,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            413: components["responses"]["Problem"];
             /** @description Alguna acción no está en el contexto under_10_min o ya está hecha. La lista no tiene de 2 a 10 ids, tiene duplicados o algún id no es uuid. */
             422: {
                 headers: {
@@ -1682,6 +1692,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            413: components["responses"]["Problem"];
             /** @description El id de la ruta o context_id no son uuid; o no viene exactamente uno de context_id, today y reminder (ninguno o más de uno), o viene delegated_to o follow_up_date sin context_id: code validation-error con errors[]. En reminder, reminder_at ausente o sin RFC 3339 con offset, o warn_before_hours ausente o fuera de 0..720: code validation-error, campos reminder.reminder_at y reminder.warn_before_hours en errors[]. Un recordatorio con today true: code reminder-not-todayable, campo today en errors[]. Reprogramar una acción que no es recordatorio: code not-a-reminder. Mover a Delegar (RN-37) sin persona: code validation-error, campo delegated_to en errors[]; sin fecha de seguimiento: campo follow_up_date. Con los campos fuera de Delegar, o un recordatorio a Delegar: code validation-error, campo delegated_to en errors[]. Una persona inválida también va en delegated_to; una fecha de seguimiento mal formada, en follow_up_date. */
             422: {
                 headers: {

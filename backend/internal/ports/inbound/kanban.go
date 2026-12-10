@@ -8,13 +8,13 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 )
 
-// CreateProjectCommand es el pedido de crear un proyecto tal como llega del cliente. Un campo vacío es un campo ausente.
+// CreateProjectCommand es el pedido de crear un proyecto tal como llega del cliente. Description vacía es ausente; en Status y TargetDate nil es ausente y "" es inválido.
 type CreateProjectCommand struct {
 	Title       string
 	SegmentID   string
-	Status      string // vacío: active
+	Status      *string // nil: active
 	Description string
-	TargetDate  string // AAAA-MM-DD
+	TargetDate  *string // AAAA-MM-DD; nil: sin fecha
 }
 
 // CreateNextActionCommand es el pedido de crear una Acción Siguiente en un proyecto tal como llega del cliente. Los ids ya vienen canonizados.
