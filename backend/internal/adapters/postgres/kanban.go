@@ -370,6 +370,21 @@ func (r KanbanRepository) OpenReminders(ctx context.Context, userID string) ([]k
 	return reminders, nil
 }
 
+// DelegatedDue devuelve las delegadas abiertas del usuario con follow_up_date hasta today (AAAA-MM-DD), por fecha e id: vencidas y de hoy (RN-37). Filtra por el contexto Delegar y excluye los recordatorios. Trae solo id, título, contexto y delegación, lo que En Espera necesita.
+func (r KanbanRepository) DelegatedDue(ctx context.Context, userID, today string) ([]inbox.NextAction, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT na.id::text, na.title, na.context_id::text, na.delegated_to, na.follow_up_date FROM next_actions na JOIN contexts c ON c.id = na.context_id AND c.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND c.code = $3 AND na.follow_up_date <= $2::date ORDER BY na.follow_up_date, na.id`,
+		userID, today, inbox.DelegateContextCode)
+	if err != nil {
+		return nil, fmt.Errorf("listar delegadas: %w", err)
+	}
+	actions, err := pgx.CollectRows(rows, scanDelegated)
+	if err != nil {
+		return nil, fmt.Errorf("leer delegadas: %w", err)
+	}
+	return actions, nil
+}
+
 // RescheduleReminder cambia reminder_at y warn_before_hours en una transacción. El FOR UPDATE bloquea la acción: lo ajeno, inexistente o con id mal formado es kanban.ErrNotFound (RN-19), la hecha kanban.ErrAlreadyDone y la que no es recordatorio kanban.ErrNotAReminder, en ese orden. Ningún error escribe.
 func (r KanbanRepository) RescheduleReminder(ctx context.Context, userID, actionID string, reminderAt time.Time, warnBeforeHours int) error {
 	cid, ok := canonicalID(actionID)
@@ -421,11 +436,11 @@ func (r KanbanRepository) UserTimezone(ctx context.Context, userID string) (stri
 	return tz, nil
 }
 
-// TodayActions devuelve las abiertas del usuario que no son recordatorios y tienen action_date hasta today (AAAA-MM-DD), por fecha, creación e id. Las del día y las vencidas entran por igual; el app les pone el vencimiento.
+// TodayActions devuelve las abiertas del usuario que no son recordatorios y tienen action_date hasta today (AAAA-MM-DD), por fecha, creación e id. Las del día y las vencidas entran por igual; el app les pone el vencimiento. Las del contexto Delegar no entran: aparecen en En Espera.
 func (r KanbanRepository) TodayActions(ctx context.Context, userID, today string) ([]kanban.TodayAction, error) {
 	rows, err := r.pool.Query(ctx,
-		nextActionSelect+` WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND na.action_date IS NOT NULL AND na.action_date <= $2::date ORDER BY na.action_date, na.created_at, na.id`,
-		userID, today)
+		nextActionSelect+` WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND na.action_date IS NOT NULL AND na.action_date <= $2::date AND NOT EXISTS (SELECT 1 FROM contexts c WHERE c.id = na.context_id AND c.user_id = na.user_id AND c.code = $3) ORDER BY na.action_date, na.created_at, na.id`,
+		userID, today, inbox.DelegateContextCode)
 	if err != nil {
 		return nil, fmt.Errorf("listar acciones de hoy: %w", err)
 	}
@@ -526,6 +541,15 @@ func scanNextAction(row pgx.CollectableRow) (inbox.NextAction, error) {
 func scanTodayAction(row pgx.CollectableRow) (kanban.TodayAction, error) {
 	a, err := scanNextAction(row)
 	return kanban.TodayAction{NextAction: a}, err
+}
+
+// scanDelegated lee las columnas de DelegatedDue, en el mismo orden del SELECT. Con follow_up_date no nulo, la CHECK de la base garantiza delegated_to no nulo.
+func scanDelegated(row pgx.CollectableRow) (inbox.NextAction, error) {
+	var a inbox.NextAction
+	var d inbox.Delegation
+	err := row.Scan(&a.ID, &a.Title, &a.ContextID, &d.To, &d.FollowUp)
+	a.Delegation = &d
+	return a, err
 }
 
 // scanReminder lee las columnas de OpenReminders, en el mismo orden del SELECT. El vencimiento lo pone el app.

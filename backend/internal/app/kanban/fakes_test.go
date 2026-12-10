@@ -331,14 +331,14 @@ func (f *fakeRepo) UserTimezone(_ context.Context, userID string) (string, error
 	return tz, nil
 }
 
-// TodayActions devuelve las abiertas del usuario que no son recordatorios y tienen fecha hasta today. Ordenar es cosa de la base.
+// TodayActions devuelve las abiertas del usuario que no son recordatorios ni del contexto Delegar, y tienen fecha hasta today (RN-37). Ordenar es cosa de la base.
 func (f *fakeRepo) TodayActions(_ context.Context, userID, today string) ([]kanban.TodayAction, error) {
 	if err := f.err("TodayActions"); err != nil {
 		return nil, err
 	}
 	var out []kanban.TodayAction
 	for _, a := range f.actions {
-		if a.na.UserID == userID && !a.done && !a.na.IsReminder && a.na.ActionDate != nil && *a.na.ActionDate <= today {
+		if a.na.UserID == userID && !a.done && !a.na.IsReminder && a.code != inbox.DelegateContextCode && a.na.ActionDate != nil && *a.na.ActionDate <= today {
 			out = append(out, kanban.TodayAction{NextAction: a.na})
 		}
 	}
@@ -375,6 +375,20 @@ func (f *fakeRepo) OpenReminders(_ context.Context, userID string) ([]kanban.Rem
 	for _, a := range f.actions {
 		if a.na.UserID == userID && !a.done && a.na.IsReminder {
 			out = append(out, kanban.ReminderView{ID: a.na.ID, Title: a.na.Title, ContextID: a.na.ContextID, SegmentID: a.na.SegmentID, ProjectID: a.na.ProjectID, ReminderAt: *a.na.ReminderAt, WarnBeforeHours: a.na.WarnBeforeHours})
+		}
+	}
+	return out, nil
+}
+
+// DelegatedDue devuelve las delegadas abiertas del usuario con follow_up_date hasta today, sin recordatorios. Ordenar es cosa de la base.
+func (f *fakeRepo) DelegatedDue(_ context.Context, userID, today string) ([]inbox.NextAction, error) {
+	if err := f.err("DelegatedDue"); err != nil {
+		return nil, err
+	}
+	var out []inbox.NextAction
+	for _, a := range f.actions {
+		if a.na.UserID == userID && !a.done && !a.na.IsReminder && a.code == inbox.DelegateContextCode && a.na.Delegation != nil && a.na.Delegation.FollowUp.Format(time.DateOnly) <= today {
+			out = append(out, a.na)
 		}
 	}
 	return out, nil

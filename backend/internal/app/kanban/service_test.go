@@ -855,7 +855,7 @@ func dueFixture() *fakeRepo {
 	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-vencida", UserID: userA, Title: "Vencida", ContextID: "ctx-compu", ActionDate: datePtr("2026-12-05")}, code: "computer"})
 	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-hoy", UserID: userA, Title: "De hoy", ContextID: "ctx-compu", ActionDate: datePtr("2026-12-08")}, code: "computer"})
 	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-futura", UserID: userA, Title: "Futura", ContextID: "ctx-compu", ActionDate: datePtr("2026-12-09")}, code: "computer"})
-	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-recordatorio", UserID: userA, Title: "Recordatorio", ContextID: "ctx-compu", IsReminder: true, ActionDate: datePtr("2026-12-05")}, code: "computer"})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-recordatorio", UserID: userA, Title: "Recordatorio", ContextID: "ctx-compu", IsReminder: true, ReminderAt: &now, WarnBeforeHours: 24, ActionDate: datePtr("2026-12-05")}, code: "computer"})
 	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-hecha-con-fecha", UserID: userA, Title: "Hecha", ContextID: "ctx-rock", ActionDate: datePtr("2026-12-05")}, done: true, code: "rock"})
 	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-ajena-con-fecha", UserID: userB, Title: "Ajena", ContextID: "ctx-ajeno", ActionDate: datePtr("2026-12-05")}, code: "computer"})
 	return f
@@ -915,6 +915,8 @@ func TestTodayErrors(t *testing.T) {
 		{name: "leer zona falla", setup: func(f *fakeRepo) { f.fail["UserTimezone"] = errBoom }, wantErr: errBoom},
 		{name: "usuario sin zona: ErrNotFound se propaga", setup: func(f *fakeRepo) { delete(f.timezones, userA) }, wantErr: kanban.ErrNotFound},
 		{name: "listar falla", setup: func(f *fakeRepo) { f.fail["TodayActions"] = errBoom }, wantErr: errBoom},
+		{name: "listar delegadas de En Espera falla", setup: func(f *fakeRepo) { f.fail["DelegatedDue"] = errBoom }, wantErr: errBoom},
+		{name: "listar recordatorios de En Espera falla", setup: func(f *fakeRepo) { f.fail["OpenReminders"] = errBoom }, wantErr: errBoom},
 		{name: "zona inválida", setup: func(f *fakeRepo) { f.timezones[userA] = "Mars/Olympus" }},
 		{name: "zona vacía no es UTC", setup: func(f *fakeRepo) { f.timezones[userA] = "" }},
 		{name: "zona Local no es el reloj del servidor", setup: func(f *fakeRepo) { f.timezones[userA] = "Local" }},
@@ -930,6 +932,132 @@ func TestTodayErrors(t *testing.T) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// addDelegada suma a f una delegada abierta de userA en el contexto Delegar, con seguimiento followUp (RN-37).
+func addDelegada(f *fakeRepo, id string, followUp time.Time) {
+	f.addAction(fakeAction{na: inbox.NextAction{ID: id, UserID: userA, Title: id, ContextID: "ctx-delegar", Delegation: &inbox.Delegation{To: "Ana", FollowUp: followUp}}, code: inbox.DelegateContextCode})
+}
+
+// addRecordatorio suma a f un recordatorio abierto de userA, con aviso de 24 horas (RN-36).
+func addRecordatorio(f *fakeRepo, id string, at time.Time) {
+	f.addAction(fakeAction{na: inbox.NextAction{ID: id, UserID: userA, Title: id, ContextID: "ctx-compu", IsReminder: true, ReminderAt: &at, WarnBeforeHours: 24}, code: "computer"})
+}
+
+// waitingFixture suma a remindersFixture el contexto Delegar y tres delegadas: una vencida (5 de diciembre), una de hoy (8) y una futura (20).
+func waitingFixture() *fakeRepo {
+	f := remindersFixture()
+	f.addContext(userA, inbox.Context{ID: "ctx-delegar", Code: inbox.DelegateContextCode, Name: "Delegar", IsSystem: true})
+	addDelegada(f, "del-vencida", time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC))
+	addDelegada(f, "del-hoy", time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
+	addDelegada(f, "del-futura", time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC))
+	return f
+}
+
+// En Espera trae las delegadas con seguimiento hasta hoy (la vencida con badge overdue, la de hoy sin badge) y los recordatorios próximos o vencidos. La futura, el recordatorio con none, el hecho y el ajeno no entran (RN-36, RN-37).
+func TestTodayWaitingListsDueDelegationsAndReminders(t *testing.T) {
+	t.Parallel()
+	svc, _ := newService(waitingFixture())
+	view, err := svc.Today(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Today: %v", err)
+	}
+	var got []string
+	for _, w := range view.Waiting {
+		got = append(got, w.ID+":"+w.DateKey+":"+w.DueStatus)
+	}
+	if want := "del-vencida:2026-12-05:overdue,rec-vencido:2026-12-08:overdue,del-hoy:2026-12-08:none,rec-proximo:2026-12-08:upcoming"; strings.Join(got, ",") != want {
+		t.Fatalf("en espera = %v, want %s", got, want)
+	}
+}
+
+// Orden de En Espera (RN-38): vencidos primero; dentro de cada grupo, por fecha clave; el mismo día, por hora completa y no por id; y la delegada (sin hora) antes que los recordatorios. Los ids van en orden inverso al de la hora para que el id no alcance. rec-a-noche cae el 8 a las 23:00 de Buenos Aires: su fecha clave es el 8, no el 9 de UTC.
+func TestTodayWaitingOrdersOverdueFirstThenDateThenInstant(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.addContext(userA, inbox.Context{ID: "ctx-delegar", Code: inbox.DelegateContextCode, Name: "Delegar", IsSystem: true})
+	addDelegada(f, "zdel-vencida", time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC))
+	addDelegada(f, "zdel-hoy", time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
+	addRecordatorio(f, "rec-vencido", now.Add(-time.Hour))
+	addRecordatorio(f, "rec-c-temprano", time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC))
+	addRecordatorio(f, "rec-b-tarde", time.Date(2026, 12, 8, 17, 0, 0, 0, time.UTC))
+	addRecordatorio(f, "rec-a-noche", time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC))
+	svc, _ := newService(f)
+	view, err := svc.Today(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Today: %v", err)
+	}
+	var got []string
+	for _, w := range view.Waiting {
+		got = append(got, w.ID+":"+w.DateKey+":"+w.DueStatus)
+	}
+	want := "zdel-vencida:2026-12-05:overdue,rec-vencido:2026-12-08:overdue,zdel-hoy:2026-12-08:none,rec-c-temprano:2026-12-08:upcoming,rec-b-tarde:2026-12-08:upcoming,rec-a-noche:2026-12-08:upcoming"
+	if strings.Join(got, ",") != want {
+		t.Fatalf("en espera = %v, want %s", got, want)
+	}
+}
+
+// Una delegada con fecha para hoy no va a Para hoy: cada ítem aparece en un solo lugar (RN-38).
+func TestTodayExcludesDelegatedActionsFromToday(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.addContext(userA, inbox.Context{ID: "ctx-delegar", Code: inbox.DelegateContextCode, Name: "Delegar", IsSystem: true})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "del-con-fecha", UserID: userA, Title: "Pedir el informe", ContextID: "ctx-delegar", ActionDate: datePtr("2026-12-05"), Delegation: &inbox.Delegation{To: "Ana", FollowUp: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)}}, code: inbox.DelegateContextCode})
+	svc, _ := newService(f)
+	view, err := svc.Today(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Today: %v", err)
+	}
+	if len(view.Actions) != 0 {
+		t.Fatalf("Para hoy = %+v, want sin acciones: las del contexto Delegar van a En Espera (RN-38)", view.Actions)
+	}
+}
+
+// En Espera lleva los campos de la API: la delegada, con persona y fecha de seguimiento y sin hora; el recordatorio, con su hora y sus horas de aviso y sin persona.
+func TestTodayWaitingCarriesAPIFields(t *testing.T) {
+	t.Parallel()
+	svc, _ := newService(waitingFixture())
+	view, err := svc.Today(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Today: %v", err)
+	}
+	byID := map[string]kanban.WaitingItem{}
+	for _, w := range view.Waiting {
+		byID[w.ID] = w
+	}
+	d := byID["del-vencida"]
+	if d.Title != "del-vencida" || d.ContextID != "ctx-delegar" || d.Kind != kanban.WaitingDelegated || d.DelegatedTo == nil || *d.DelegatedTo != "Ana" || d.FollowUpDate == nil || *d.FollowUpDate != "2026-12-05" || !d.At.IsZero() || d.DueStatus != kanban.DueOverdue {
+		t.Fatalf("delegada = %+v", d)
+	}
+	r := byID["rec-vencido"]
+	if r.Title != "rec-vencido" || r.ContextID != "ctx-compu" || r.Kind != kanban.WaitingReminder || r.DelegatedTo != nil || r.FollowUpDate != nil || !r.At.Equal(now.Add(-time.Hour)) || r.WarnBeforeHours != 24 {
+		t.Fatalf("recordatorio = %+v", r)
+	}
+}
+
+// sinDelegacionRepo suma a DelegatedDue una fila sin Delegation. La base no la devuelve (migración 00009): es el caso que cubre el guard de waiting.
+type sinDelegacionRepo struct{ *fakeRepo }
+
+func (r sinDelegacionRepo) DelegatedDue(ctx context.Context, userID, today string) ([]inbox.NextAction, error) {
+	rows, err := r.fakeRepo.DelegatedDue(ctx, userID, today)
+	return append([]inbox.NextAction{{ID: "del-rota", UserID: userID, Title: "Rota", ContextID: "ctx-delegar"}}, rows...), err
+}
+
+// Una delegada sin Delegation no entra a En Espera y no tumba Para hoy: sin persona ni fecha no hay ítem que mostrar.
+func TestTodayWaitingSkipsDelegationWithoutFields(t *testing.T) {
+	t.Parallel()
+	svc := NewService(sinDelegacionRepo{waitingFixture()}, &fakeIDs{}, clock.Fake{T: now})
+	view, err := svc.Today(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Today: %v", err)
+	}
+	var got []string
+	for _, w := range view.Waiting {
+		got = append(got, w.ID)
+	}
+	if want := "del-vencida,rec-vencido,del-hoy,rec-proximo"; strings.Join(got, ",") != want {
+		t.Fatalf("en espera = %v, want %s", got, want)
 	}
 }
 

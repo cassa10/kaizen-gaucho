@@ -33,12 +33,14 @@ type KanbanRepository interface {
 	MoveAction(ctx context.Context, userID, actionID, contextID string, d *inbox.Delegation) error
 	// UserTimezone devuelve la zona horaria IANA del usuario (users.timezone). Lo ajeno o inexistente responde kanban.ErrNotFound.
 	UserTimezone(ctx context.Context, userID string) (string, error)
-	// TodayActions devuelve las Acciones Siguientes abiertas del usuario que no son recordatorios y tienen action_date <= today, en orden de action_date, created_at e id.
+	// TodayActions devuelve las Acciones Siguientes abiertas del usuario que no son recordatorios ni del contexto Delegar, y tienen action_date <= today, en orden de action_date, created_at e id.
 	TodayActions(ctx context.Context, userID, today string) ([]kanban.TodayAction, error)
 	// SetActionDate fija la fecha "para hoy" (action_date) de la acción del usuario, o la quita si date es nil. Devuelve kanban.ErrNotFound si no existe o es de otro usuario, kanban.ErrAlreadyDone si ya está hecha y kanban.ErrReminderNotTodayable si es un recordatorio.
 	SetActionDate(ctx context.Context, userID, actionID string, date *string) error
 	// OpenReminders devuelve los recordatorios abiertos (is_reminder y no hechos) del usuario. El vencimiento y el orden los pone el app.
 	OpenReminders(ctx context.Context, userID string) ([]kanban.ReminderView, error)
+	// DelegatedDue devuelve las delegadas abiertas del usuario (contexto Delegar, RN-37) que no son recordatorios y tienen follow_up_date <= today, en orden de follow_up_date e id. Trae id, título, contexto y delegación. El vencimiento lo pone el app.
+	DelegatedDue(ctx context.Context, userID, today string) ([]inbox.NextAction, error)
 	// RescheduleReminder cambia reminder_at y warn_before_hours del recordatorio del usuario. Devuelve kanban.ErrNotFound si no existe o es de otro usuario, kanban.ErrAlreadyDone si ya está hecho y kanban.ErrNotAReminder si no es un recordatorio.
 	RescheduleReminder(ctx context.Context, userID, actionID string, reminderAt time.Time, warnBeforeHours int) error
 	// BatchDone bloquea las acciones pedidas, llama a kanban.CheckBatch y, si pasa, las marca hechas con doneAt en una transacción.
