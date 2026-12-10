@@ -64,7 +64,7 @@ docker run --rm --network "$NET" -e DSN="$MIGRATE_URL" postgres:19.0-alpine \
 # 6. Secretos nuevos en cada corrida, solo en variables de entorno (nunca impresos ni en el repo).
 #    Misma longitud que openssl rand -base64 32 / 24 (busybox del contenedor golang, sin instalar nada).
 gen_secret() {
-  docker run --rm golang:1.27.4-alpine sh -c "head -c $1 /dev/urandom | base64 | tr -d '\n'"
+  docker run --rm golang:1.27.5-alpine sh -c "head -c $1 /dev/urandom | base64 | tr -d '\n'"
 }
 KAIZEN_JWT_SIGNING_KEY="$(gen_secret 32)"
 KAIZEN_TOKEN_HMAC_KEY="$(gen_secret 32)"

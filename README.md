@@ -13,7 +13,7 @@ App personal de productividad para un solo dueño (hasta 50 usuarios). Hoy el c�
 
 ## Stack
 
-- **Backend:** Go 1.27.4, arquitectura hexagonal, API REST bajo `/api/v1` con contrato OpenAPI, PostgreSQL 19 y migraciones con goose.
+- **Backend:** Go 1.27.5, arquitectura hexagonal, API REST bajo `/api/v1` con contrato OpenAPI, PostgreSQL 19 y migraciones con goose.
 - **Frontend:** Node 26.14.0, React 19.3.1, TypeScript 6.0.3, Vite 8.4.1, TanStack Query y React Router.
 - **Deploy:** imágenes Docker `api` y `web` (Caddy 2.11.9) en GHCR, GitHub Actions y deploy por SSH a un VPS compartido.
 
@@ -46,8 +46,8 @@ unset KAIZEN_ADMIN_PW
 
 ```bash
 # Backend: unitarios y gate de cobertura (100 % en domain y app)
-docker run --rm -v "$PWD:/repo" -w /repo/backend golang:1.27.4-alpine go test ./...
-docker run --rm -v "$PWD:/repo" -w /repo/backend golang:1.27.4-alpine sh scripts/check-coverage.sh
+docker run --rm -v "$PWD:/repo" -w /repo/backend golang:1.27.5-alpine go test ./...
+docker run --rm -v "$PWD:/repo" -w /repo/backend golang:1.27.5-alpine sh scripts/check-coverage.sh
 
 # Frontend: lint, tipos, tests y build
 docker run --rm -v "$PWD:/repo" -w /repo/frontend node:26.14.0-alpine sh -c "npm ci && npm run lint && npm run typecheck && npm run test && npm run build"
