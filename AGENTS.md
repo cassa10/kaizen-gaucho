@@ -4,7 +4,7 @@ Reglas para humanos y agentes que tocan este repo. Mínimas a propósito.
 
 ## Etapa actual: solo desarrollo
 
-- No se deploya. Todo se desarrolla y prueba en local (Docker) y se pushea a git. No activar `DEPLOY_ENABLED` ni tocar el VPS. `cd.yml` corre solo a mano: el push a `main` no publica imágenes ni releases (ADR-0008 y ADR-0009 en pausa).
+- No se deploya. Todo se desarrolla y prueba en local (Docker) y se pushea a git. No activar `DEPLOY_ENABLED` ni tocar el VPS. `cd.yml` corre solo a mano: el push a `main` no publica imágenes ni releases (ADR-0008 y ADR-0009 en pausa, ver [ADR-0013](docs/adr/0013-pausa-de-cd-y-deploy-en-desarrollo.md)).
 - Se revisa cuando haya varias versiones de la app funcionando de punta a punta.
 - Paso a paso: cambios chicos, cada uno con sus tests. La doc crece solo cuando el código lo pide.
 
