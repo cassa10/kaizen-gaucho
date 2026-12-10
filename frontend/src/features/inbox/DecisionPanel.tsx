@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
+import { keepTabInside } from "../../shared/lib/modal";
 import { useMe } from "../auth/queries";
 import {
   DELEGATE_CONTEXT_CODE,
@@ -29,7 +30,6 @@ type ProjectStatus = NonNullable<InboxBody["project_status"]>;
 const OUTCOMES: Outcome[] = ["done_now", "next_action", "project", "reminder", "discarded"];
 const PROJECT_STATUSES: ProjectStatus[] = ["active", "future"];
 const DESKTOP_QUERY = "(min-width: 48rem)";
-const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disabled)";
 
 interface Fields {
   segmentId: string;
@@ -122,22 +122,6 @@ function buildBody(
         warn_before_hours: warn,
       };
     }
-  }
-}
-
-/** showModal deja inerte el resto de la app, pero Tab sale de la hoja después del último control: se da la vuelta acá. */
-function keepTabInside(event: KeyboardEvent<HTMLElement>, sheet: HTMLElement) {
-  const controls = sheet.querySelectorAll<HTMLElement>(FOCUSABLE);
-  if (controls.length === 0) return;
-  const first = controls[0];
-  const last = controls[controls.length - 1];
-  const active = document.activeElement;
-  if (event.shiftKey && active === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && active === last) {
-    event.preventDefault();
-    first.focus();
   }
 }
 
@@ -475,9 +459,7 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
       ref={sheetRef}
       className="decision"
       aria-labelledby="decision-title"
-      onKeyDown={(event) => {
-        if (event.key === "Tab") keepTabInside(event, event.currentTarget);
-      }}
+      onKeyDown={keepTabInside}
       onCancel={(event) => {
         // Esc llega como cancel: la hoja la cierra el padre, que es quien tiene el ítem elegido.
         event.preventDefault();

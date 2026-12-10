@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useId, useState, type RefObject } from "react";
 import { strings } from "../../shared/lib/i18n";
+import { useModalDialog } from "../../shared/lib/modal";
 import { useRescheduleDelegation, type WaitingDelegation } from "./queries";
 
 interface RescheduleDelegationDialogProps {
@@ -14,21 +15,11 @@ export function RescheduleDelegationDialog({
   returnFocusTo,
   onClose,
 }: RescheduleDelegationDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const id = useId();
   const [followUpDate, setFollowUpDate] = useState(item.follow_up_date);
   const reschedule = useRescheduleDelegation();
+  const modal = useModalDialog({ returnFocusTo, onClose, pending: reschedule.isPending });
   const incomplete = followUpDate === "";
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    const opener = returnFocusTo.current;
-    dialog?.showModal();
-    return () => {
-      dialog?.close();
-      opener?.focus();
-    };
-  }, [returnFocusTo]);
 
   function submit() {
     if (incomplete || reschedule.isPending) return;
@@ -44,17 +35,7 @@ export function RescheduleDelegationDialog({
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="reminder-dialog"
-      aria-labelledby={`${id}-heading`}
-      onCancel={(event) => {
-        // Esc llega como cancel: el padre desmonta el diálogo, que cierra y devuelve el foco.
-        // Con el pedido en vuelo no se cierra: el resultado se perdería de vista.
-        event.preventDefault();
-        if (!reschedule.isPending) onClose();
-      }}
-    >
+    <dialog {...modal} className="reminder-dialog" aria-labelledby={`${id}-heading`}>
       <form
         onSubmit={(event) => {
           event.preventDefault();

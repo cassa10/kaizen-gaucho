@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useId, useState, type RefObject } from "react";
 import { strings } from "../../shared/lib/i18n";
+import { useModalDialog } from "../../shared/lib/modal";
 import { toRfc3339, wallClock, zoneOffset } from "../inbox/time";
 import { rescheduleFailure, useRescheduleReminder, type Reminder } from "./queries";
 import { parseWarnBeforeHours } from "./warn";
@@ -19,26 +20,16 @@ export function RescheduleDialog({
   returnFocusTo,
   onClose,
 }: RescheduleDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const id = useId();
   const initial = wallClock(reminder.reminder_at, timeZone);
   const [date, setDate] = useState(initial.date);
   const [time, setTime] = useState(initial.time);
   const [warn, setWarn] = useState(String(reminder.warn_before_hours));
   const reschedule = useRescheduleReminder();
+  const modal = useModalDialog({ returnFocusTo, onClose, pending: reschedule.isPending });
   const warnBeforeHours = parseWarnBeforeHours(warn);
   const incomplete = date === "" || time === "" || warnBeforeHours === null;
   const error = reschedule.isError ? rescheduleFailure(reschedule.error) : null;
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    const opener = returnFocusTo.current;
-    dialog?.showModal();
-    return () => {
-      dialog?.close();
-      opener?.focus();
-    };
-  }, [returnFocusTo]);
 
   function submit() {
     if (incomplete || reschedule.isPending) return;
@@ -58,17 +49,7 @@ export function RescheduleDialog({
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="reminder-dialog"
-      aria-labelledby={`${id}-heading`}
-      onCancel={(event) => {
-        // Esc llega como cancel: el padre desmonta el diálogo, que cierra y devuelve el foco.
-        // Con el pedido en vuelo no se cierra: el resultado se perdería de vista.
-        event.preventDefault();
-        if (!reschedule.isPending) onClose();
-      }}
-    >
+    <dialog {...modal} className="reminder-dialog" aria-labelledby={`${id}-heading`}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
