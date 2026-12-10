@@ -3,7 +3,7 @@ import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { HttpError } from "../inbox/queries";
-import { problemError } from "../kanban/queries";
+import { problemError, TODAY_KEY } from "../kanban/queries";
 
 export type Reminder = components["schemas"]["ReminderView"];
 type ReminderSchedule = components["schemas"]["ReminderSchedule"];
@@ -33,8 +33,12 @@ export function useRescheduleReminder() {
       });
       if (!response.ok) throw problemError(response.status, error);
     },
-    // También tras un error: un 404 o un 409 significan que la lista que se ve está vieja.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: REMINDERS_KEY }),
+    // También tras un error: un 404 o un 409 significan que la lista que se ve está vieja. Para hoy muestra los recordatorios de En Espera.
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: REMINDERS_KEY }),
+        queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
+      ]),
   });
 }
 

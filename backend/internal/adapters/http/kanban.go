@@ -105,16 +105,30 @@ type reminderBody struct {
 	DueStatus       string    `json:"due_status"`
 }
 
-// todayBody es la vista "Para hoy": la fecha local del usuario y sus acciones.
+// todayBody es la vista "Para hoy": la fecha local del usuario, sus acciones y En Espera.
 type todayBody struct {
 	Date    string            `json:"date"`
 	Actions []todayActionBody `json:"actions"`
+	Waiting []waitingBody     `json:"waiting"`
 }
 
 // todayActionBody suma el vencimiento a la acción (embebida: el mapeo JSON es el mismo).
 type todayActionBody struct {
 	nextActionBody
 	DueStatus string `json:"due_status"`
+}
+
+// waitingBody es un ítem de En Espera. Lo de la otra clase va en null: persona y fecha de seguimiento solo en delegadas; hora y horas de aviso solo en recordatorios.
+type waitingBody struct {
+	ID              string     `json:"id"`
+	Title           string     `json:"title"`
+	ContextID       string     `json:"context_id"`
+	Kind            string     `json:"kind"`
+	DelegatedTo     *string    `json:"delegated_to"`
+	FollowUpDate    *string    `json:"follow_up_date"`
+	ReminderAt      *time.Time `json:"reminder_at"`
+	WarnBeforeHours *int       `json:"warn_before_hours"`
+	DueStatus       string     `json:"due_status"`
 }
 
 type batchDoneRequest struct {
@@ -332,18 +346,31 @@ func (h *inboxHandler) saveFilters(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, kanbanFiltersBody{SegmentID: f.SegmentID, ProjectID: f.ProjectID})
 }
 
-// today devuelve "Para hoy" con la fecha del usuario. Sin acciones, actions va en [] (el spec no admite null).
+// today devuelve "Para hoy" con la fecha del usuario. Sin acciones, actions y waiting van en [] (el spec no admite null).
 func (h *inboxHandler) today(w http.ResponseWriter, r *http.Request) {
 	view, err := h.kanban.Today(r.Context(), userIDFrom(r.Context()))
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	body := todayBody{Date: view.Date, Actions: make([]todayActionBody, 0, len(view.Actions))}
+	body := todayBody{Date: view.Date, Actions: make([]todayActionBody, 0, len(view.Actions)), Waiting: make([]waitingBody, 0, len(view.Waiting))}
 	for _, a := range view.Actions {
 		body.Actions = append(body.Actions, todayActionBody{nextActionBody: toNextActionBody(a.NextAction), DueStatus: a.DueStatus})
 	}
+	for _, wi := range view.Waiting {
+		body.Waiting = append(body.Waiting, toWaitingBody(wi))
+	}
 	writeJSON(w, http.StatusOK, body)
+}
+
+// toWaitingBody mapea un ítem de En Espera. reminder_at y warn_before_hours van solo en recordatorios: en una delegada son null.
+func toWaitingBody(w kanban.WaitingItem) waitingBody {
+	b := waitingBody{ID: w.ID, Title: w.Title, ContextID: w.ContextID, Kind: w.Kind, DelegatedTo: w.DelegatedTo, FollowUpDate: w.FollowUpDate, DueStatus: w.DueStatus}
+	if w.Kind == kanban.WaitingReminder {
+		at, warn := w.At, w.WarnBeforeHours
+		b.ReminderAt, b.WarnBeforeHours = &at, &warn
+	}
+	return b
 }
 
 // reminders devuelve los recordatorios abiertos con su vencimiento, en el orden que dio el caso de uso. Sin recordatorios, items va en [] (el spec no admite null).

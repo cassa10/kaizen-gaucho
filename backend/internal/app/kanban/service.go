@@ -259,12 +259,14 @@ func (s *Service) UpdateNextAction(ctx context.Context, userID, actionID string,
 	return nil
 }
 
-// Today arma la vista "Para hoy": las acciones abiertas, propias y con fecha hasta hoy, cada una con su estado de vencimiento.
+// Today arma la vista "Para hoy": las acciones abiertas, propias y con fecha hasta hoy, cada una con su estado de vencimiento, y En Espera (RN-38).
 func (s *Service) Today(ctx context.Context, userID string) (kanban.TodayView, error) {
-	today, err := s.todayDate(ctx, userID)
+	loc, err := s.userLocation(ctx, userID)
 	if err != nil {
 		return kanban.TodayView{}, err
 	}
+	now := s.clock.Now()
+	today := kanban.LocalDate(now, loc)
 	actions, err := s.repo.TodayActions(ctx, userID, today)
 	if err != nil {
 		return kanban.TodayView{}, fmt.Errorf("listar acciones de hoy: %w", err)
@@ -272,7 +274,42 @@ func (s *Service) Today(ctx context.Context, userID string) (kanban.TodayView, e
 	for i := range actions {
 		actions[i].DueStatus = kanban.DueStatus(actions[i].ActionDate, today)
 	}
-	return kanban.TodayView{Date: today, Actions: actions}, nil
+	waiting, err := s.waiting(ctx, userID, today, now, loc)
+	if err != nil {
+		return kanban.TodayView{}, err
+	}
+	return kanban.TodayView{Date: today, Actions: actions, Waiting: waiting}, nil
+}
+
+// waiting arma En Espera (RN-38): las delegadas con seguimiento hasta hoy y los recordatorios próximos o vencidos (RN-36). La fecha clave es follow_up_date o la fecha local de reminder_at; SortWaiting ordena.
+func (s *Service) waiting(ctx context.Context, userID, today string, now time.Time, loc *time.Location) ([]kanban.WaitingItem, error) {
+	delegated, err := s.repo.DelegatedDue(ctx, userID, today)
+	if err != nil {
+		return nil, fmt.Errorf("listar delegadas: %w", err)
+	}
+	reminders, err := s.repo.OpenReminders(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("listar recordatorios: %w", err)
+	}
+	var ws []kanban.WaitingItem
+	for _, a := range delegated {
+		// La base no devuelve una delegada sin Delegation (el filtro exige follow_up_date y la CHECK de par, migración 00009, pone delegated_to con él). Si llega, no se muestra: sin persona ni fecha no hay ítem que mostrar.
+		if a.Delegation == nil {
+			continue
+		}
+		key := a.Delegation.FollowUp.Format(time.DateOnly)
+		to := a.Delegation.To
+		ws = append(ws, kanban.WaitingItem{ID: a.ID, Title: a.Title, ContextID: a.ContextID, Kind: kanban.WaitingDelegated, DelegatedTo: &to, FollowUpDate: &key, DateKey: key, DueStatus: kanban.FollowUpDueStatus(today, key)})
+	}
+	for _, r := range reminders {
+		due := kanban.ReminderDueStatus(now, r.ReminderAt, r.WarnBeforeHours)
+		if due == kanban.DueNone {
+			continue
+		}
+		ws = append(ws, kanban.WaitingItem{ID: r.ID, Title: r.Title, ContextID: r.ContextID, Kind: kanban.WaitingReminder, DateKey: kanban.LocalDate(r.ReminderAt, loc), At: r.ReminderAt, WarnBeforeHours: r.WarnBeforeHours, DueStatus: due})
+	}
+	kanban.SortWaiting(ws)
+	return ws, nil
 }
 
 // Reminders lista los recordatorios abiertos del usuario con su vencimiento respecto del reloj (ADR-0011) y en el orden de la lista: vencidos, próximos y el resto.
@@ -289,18 +326,27 @@ func (s *Service) Reminders(ctx context.Context, userID string) ([]kanban.Remind
 	return rs, nil
 }
 
-// todayDate es la fecha de hoy del usuario: el reloj en la zona de users.timezone. Una zona que no carga es error, no se pasa a UTC. "" y "Local" no son IANA: LoadLocation las da por UTC o por el reloj del servidor, así que se rechazan antes.
-func (s *Service) todayDate(ctx context.Context, userID string) (string, error) {
+// userLocation es la zona horaria de users.timezone (ADR-0011). Una zona que no carga es error, no se pasa a UTC. "" y "Local" no son IANA: LoadLocation las da por UTC o por el reloj del servidor, así que se rechazan antes.
+func (s *Service) userLocation(ctx context.Context, userID string) (*time.Location, error) {
 	tz, err := s.repo.UserTimezone(ctx, userID)
 	if err != nil {
-		return "", fmt.Errorf("leer zona horaria: %w", err)
+		return nil, fmt.Errorf("leer zona horaria: %w", err)
 	}
 	if tz == "" || tz == "Local" {
-		return "", fmt.Errorf("zona horaria %q no es IANA", tz)
+		return nil, fmt.Errorf("zona horaria %q no es IANA", tz)
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
-		return "", fmt.Errorf("cargar zona horaria %q: %w", tz, err)
+		return nil, fmt.Errorf("cargar zona horaria %q: %w", tz, err)
+	}
+	return loc, nil
+}
+
+// todayDate es la fecha de hoy del usuario: el reloj en su zona.
+func (s *Service) todayDate(ctx context.Context, userID string) (string, error) {
+	loc, err := s.userLocation(ctx, userID)
+	if err != nil {
+		return "", err
 	}
 	return kanban.LocalDate(s.clock.Now(), loc), nil
 }

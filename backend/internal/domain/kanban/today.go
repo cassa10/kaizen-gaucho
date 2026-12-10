@@ -18,10 +18,11 @@ type TodayAction struct {
 	DueStatus string
 }
 
-// TodayView es la vista "Para hoy": la fecha local del usuario y sus acciones.
+// TodayView es la vista "Para hoy": la fecha local del usuario, sus acciones y En Espera (RN-38), ya ordenada.
 type TodayView struct {
 	Date    string // AAAA-MM-DD
 	Actions []TodayAction
+	Waiting []WaitingItem
 }
 
 // LocalDate devuelve la fecha de calendario AAAA-MM-DD de now en la zona loc. Ese formato se compara en orden cronológico como string.

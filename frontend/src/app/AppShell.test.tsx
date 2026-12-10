@@ -177,7 +177,7 @@ describe("AppShell", () => {
     get.mockImplementation((path) => {
       if (path === "/today") {
         return Promise.resolve({
-          data: { date: "2026-12-09", actions: [] },
+          data: { date: "2026-12-09", actions: [], waiting: [] },
           response: new Response(),
         });
       }

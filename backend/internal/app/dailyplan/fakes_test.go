@@ -45,7 +45,7 @@ func newFakeRepo() *fakeRepo {
 	return &fakeRepo{fail: map[string]error{}, timezones: map[string]string{}, plans: map[string]dailyplan.Plan{}}
 }
 
-// fixture arma al usuario A en Buenos Aires con una acción abierta vencida, una de hoy, una hecha y un recordatorio; y una acción abierta del usuario B.
+// fixture arma al usuario A en Buenos Aires con una acción abierta vencida, una de hoy, una hecha, un recordatorio y una delegada; y una acción abierta del usuario B.
 func fixture() *fakeRepo {
 	f := newFakeRepo()
 	f.timezones[userA] = "America/Argentina/Buenos_Aires"
@@ -55,6 +55,7 @@ func fixture() *fakeRepo {
 		{ID: "act-libre", UserID: userA, Title: "Libre"},
 		{ID: "act-hecha", UserID: userA, Title: "Hecha", Done: true, ActionDate: ptr("2026-12-05")},
 		{ID: "act-recordatorio", UserID: userA, Title: "Recordatorio", IsReminder: true},
+		{ID: "act-delegada", UserID: userA, Title: "Delegada", Delegation: &inbox.Delegation{To: "Ana", FollowUp: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)}},
 		{ID: "act-ajena", UserID: userB, Title: "Del otro"},
 	}
 	return f

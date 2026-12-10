@@ -80,25 +80,47 @@ function failure(status: number, code = "internal-error", message?: string) {
 
 // Un recordatorio abierto del tablero: no es plan elegible (RN-35) y no está en CATALOG.
 const REMINDER = item(6, "Renovar el seguro");
+// Una delegada abierta del tablero: no es plan elegible (RN-35, RN-38) y no está en CATALOG.
+const DELEGATED = item(7, "Esperar el presupuesto");
+const NEXT_CONTEXT = {
+  id: "c0000000-0000-4000-8000-000000000001",
+  code: "next",
+  name: "Siguientes",
+  is_system: true,
+};
+const DELEGATE_CONTEXT = {
+  id: "c0000000-0000-4000-8000-000000000002",
+  code: "delegate",
+  name: "Delegar",
+  is_system: true,
+};
 
-function boardReply() {
-  const actions = [...CATALOG, REMINDER].map(({ id, title, done }) => ({
+function boardAction({ id, title, done }: PlanItem, contextId: string) {
+  return {
     id,
     title,
     done,
     is_reminder: id === REMINDER.id,
-    context_id: "c0000000-0000-4000-8000-000000000001",
+    context_id: contextId,
     segment_id: "50000000-0000-4000-8000-000000000001",
     project_id: null,
     segment_name: "Laboral",
-  }));
-  const context = {
-    id: "c0000000-0000-4000-8000-000000000001",
-    code: "next",
-    name: "Siguientes",
-    is_system: true,
   };
-  return ok({ groups: [{ context, actions }] });
+}
+
+function boardReply() {
+  return ok({
+    groups: [
+      {
+        context: NEXT_CONTEXT,
+        actions: [...CATALOG, REMINDER].map((entry) => boardAction(entry, NEXT_CONTEXT.id)),
+      },
+      {
+        context: DELEGATE_CONTEXT,
+        actions: [boardAction(DELEGATED, DELEGATE_CONTEXT.id)],
+      },
+    ],
+  });
 }
 
 function pathDate(options: unknown): string {
@@ -247,6 +269,28 @@ describe("PlanSection", () => {
 
     expect(await within(picker).findByRole("button", { name: CALL.title })).toBeTruthy();
     expect(within(picker).queryByRole("button", { name: REMINDER.title })).toBeNull();
+  });
+
+  it("el listado de la Roca no ofrece delegadas (RN-38)", async () => {
+    serve();
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
+    const picker = await screen.findByRole("group", { name: plan.pickRock });
+
+    expect(await within(picker).findByRole("button", { name: CALL.title })).toBeTruthy();
+    expect(within(picker).queryByRole("button", { name: DELEGATED.title })).toBeNull();
+  });
+
+  it("el listado de secundarias no ofrece delegadas (RN-38)", async () => {
+    serve([view(TODAY, { rock: CALL })]);
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
+    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+
+    expect(await within(picker).findByRole("button", { name: BILLS.title })).toBeTruthy();
+    expect(within(picker).queryByRole("button", { name: DELEGATED.title })).toBeNull();
   });
 
   it("el listado ofrece solo acciones abiertas que no están ya en el plan", async () => {

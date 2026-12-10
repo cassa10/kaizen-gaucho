@@ -1368,6 +1368,87 @@ func TestKanbanOpenReminders(t *testing.T) {
 	})
 }
 
+// DelegatedDue trae las delegadas abiertas del usuario con follow_up_date hasta hoy: vencidas y de hoy, por fecha, con su persona y su contexto (RN-37). Quedan fuera las de otra fecha, las hechas, los recordatorios, las de otro contexto y lo ajeno (RN-19).
+func TestKanbanDelegatedDue(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	const today = "2026-12-08"
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	otherRepo, otherSegs := seededKanban(t, e, other.ID)
+	delegate := e.contextID(t, repo, u.ID, inbox.DelegateContextCode)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
+
+	vencida := newAction(t, e, u.ID, "Vencida", delegate, segs[0].ID, nil)
+	setDelegation(t, e, vencida, inbox.Delegation{To: "Ana", FollowUp: day(5)})
+	hoy := newAction(t, e, u.ID, "De hoy", delegate, segs[0].ID, nil)
+	setDelegation(t, e, hoy, inbox.Delegation{To: "Luis", FollowUp: day(8)})
+	futura := newAction(t, e, u.ID, "Futura", delegate, segs[0].ID, nil)
+	setDelegation(t, e, futura, inbox.Delegation{To: "Eva", FollowUp: day(9)})
+	hecha := newAction(t, e, u.ID, "Hecha", delegate, segs[0].ID, nil)
+	setDelegation(t, e, hecha, inbox.Delegation{To: "Sol", FollowUp: day(5)})
+	setDone(t, e, hecha)
+	recordatorio := newReminder(t, e, u.ID, "Recordatorio", delegate, segs[0].ID, nil, time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC), 24)
+	setDelegation(t, e, recordatorio, inbox.Delegation{To: "Mia", FollowUp: day(5)})
+	otroContexto := newAction(t, e, u.ID, "Otro contexto", computer, segs[0].ID, nil)
+	setDelegation(t, e, otroContexto, inbox.Delegation{To: "Rod", FollowUp: day(5)})
+	ajena := newAction(t, e, other.ID, "Ajena", e.contextID(t, otherRepo, other.ID, inbox.DelegateContextCode), otherSegs[0].ID, nil)
+	setDelegation(t, e, ajena, inbox.Delegation{To: "Otra", FollowUp: day(5)})
+
+	type entry struct{ id, title, contextID, to, followUp string }
+	t.Run("solo las vencidas y de hoy, por fecha, con su persona y su contexto", func(t *testing.T) {
+		got, err := repo.DelegatedDue(ctx, u.ID, today)
+		if err != nil {
+			t.Fatalf("DelegatedDue: %v", err)
+		}
+		var entries []entry
+		for _, a := range got {
+			if a.Delegation == nil {
+				t.Fatalf("acción %s sin delegación", a.ID)
+			}
+			entries = append(entries, entry{a.ID, a.Title, a.ContextID, a.Delegation.To, a.Delegation.FollowUp.Format(time.DateOnly)})
+		}
+		want := []entry{
+			{vencida, "Vencida", delegate, "Ana", "2026-12-05"},
+			{hoy, "De hoy", delegate, "Luis", "2026-12-08"},
+		}
+		if !slices.Equal(entries, want) {
+			t.Fatalf("got %+v\nwant %+v", entries, want)
+		}
+	})
+}
+
+// TodayActions deja fuera las delegadas aunque tengan action_date hasta hoy: cada ítem aparece en un solo lugar, En Espera. Las demás acciones con fecha siguen entrando.
+func TestKanbanTodayExcludesDelegate(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	const today = "2026-12-08"
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	delegate := e.contextID(t, repo, u.ID, inbox.DelegateContextCode)
+
+	delegada := newAction(t, e, u.ID, "Delegada con fecha", delegate, segs[0].ID, nil)
+	setActionDate(t, e, delegada, "2026-12-05")
+	setDelegation(t, e, delegada, inbox.Delegation{To: "Ana", FollowUp: time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)})
+	propia := newAction(t, e, u.ID, "Propia con fecha", computer, segs[0].ID, nil)
+	setActionDate(t, e, propia, today)
+
+	got, err := repo.TodayActions(ctx, u.ID, today)
+	if err != nil {
+		t.Fatalf("TodayActions: %v", err)
+	}
+	var ids []string
+	for _, a := range got {
+		ids = append(ids, a.ID)
+	}
+	if want := []string{propia}; !slices.Equal(ids, want) {
+		t.Fatalf("acciones = %v, want %v", ids, want)
+	}
+}
+
 // RescheduleReminder cambia reminder_at y las horas de aviso de un recordatorio propio y abierto; una hora pasada se acepta (RN-36). Errores, por orden: lo ajeno, inexistente o con id mal formado es ErrNotFound (RN-19); lo hecho, ErrAlreadyDone; lo que no es recordatorio, ErrNotAReminder. Ningún error escribe.
 func TestKanbanRescheduleReminder(t *testing.T) {
 	e := newTestEnv(t)

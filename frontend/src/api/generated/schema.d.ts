@@ -570,6 +570,8 @@ export interface components {
             date: string;
             /** @description Acciones para hoy, por action_date, created_at e id. Sin acciones, []. */
             actions: components["schemas"]["TodayAction"][];
+            /** @description En Espera: delegadas con seguimiento hasta hoy y recordatorios próximos o vencidos, ya ordenada (vencidos primero). Sin ítems, []. */
+            waiting: components["schemas"]["WaitingItem"][];
         };
         TodayAction: components["schemas"]["NextAction"] & {
             /**
@@ -577,6 +579,37 @@ export interface components {
              * @enum {string}
              */
             due_status: "none" | "overdue";
+        };
+        WaitingItem: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** Format: uuid */
+            context_id: string;
+            /**
+             * @description delegated: Acción Siguiente en Delegar con seguimiento hasta hoy. reminder: recordatorio próximo o vencido.
+             * @enum {string}
+             */
+            kind: "delegated" | "reminder";
+            /** @description Persona a la que se delegó. Null en los recordatorios. */
+            delegated_to: string | null;
+            /**
+             * Format: date
+             * @description Fecha de seguimiento, AAAA-MM-DD. Solo en delegadas; null en los recordatorios.
+             */
+            follow_up_date: string | null;
+            /**
+             * Format: date-time
+             * @description Fecha y hora del recordatorio, en RFC 3339. Solo en recordatorios; null en las delegadas.
+             */
+            reminder_at: string | null;
+            /** @description Horas de aviso del recordatorio. Solo en recordatorios; null en las delegadas. */
+            warn_before_hours: number | null;
+            /**
+             * @description delegated: overdue si follow_up_date es anterior a hoy; none si es hoy. reminder: upcoming u overdue (RN-36).
+             * @enum {string}
+             */
+            due_status: "none" | "upcoming" | "overdue";
         };
         ReminderView: {
             /** Format: uuid */
@@ -626,7 +659,7 @@ export interface components {
         DailyPlanInput: {
             /**
              * Format: uuid
-             * @description Acción de la Roca. Null: sin Roca. Tiene que ser una acción propia, abierta y que no sea recordatorio; una ajena o inexistente responde 404 (RN-19).
+             * @description Acción de la Roca. Null: sin Roca. Tiene que ser una acción propia, abierta, que no sea recordatorio ni delegada; una ajena o inexistente responde 404 (RN-19).
              */
             rock_id: string | null;
             /** @description Acciones secundarias, hasta 2, sin repetir y sin la Roca; si no, 422. Mismas reglas de elegibilidad que la Roca. */
@@ -1389,7 +1422,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Vista Para hoy. actions va en [] si no hay acciones. */
+            /** @description Vista Para hoy. actions y waiting van en [] si no hay. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1509,7 +1542,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description code validation-error con errors[]: la fecha no es AAAA-MM-DD válida; falta rock_id, secondary_ids o ritual; algún id no es uuid; hay más de dos secundarias, repetidas o la Roca entre ellas; free_time sin calendar. code plan-date-not-editable: la fecha no es hoy ni mañana. code action-not-plannable: una acción nueva está hecha o es un recordatorio; una que ya estaba en el plan se acepta aunque esté hecha. */
+            /** @description code validation-error con errors[]: la fecha no es AAAA-MM-DD válida; falta rock_id, secondary_ids o ritual; algún id no es uuid; hay más de dos secundarias, repetidas o la Roca entre ellas; free_time sin calendar. code plan-date-not-editable: la fecha no es hoy ni mañana. code action-not-plannable: una acción nueva está hecha, es un recordatorio o es una delegada; una hecha que ya estaba en el plan se acepta aunque esté hecha. */
             422: {
                 headers: {
                     [name: string]: unknown;

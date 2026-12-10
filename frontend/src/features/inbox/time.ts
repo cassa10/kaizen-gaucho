@@ -63,3 +63,21 @@ export function wallClock(instant: string, timeZone: string): { date: string; ti
   const wall = new Date(ms + offsetMinutes(timeZone, ms) * 60_000).toISOString();
   return { date: wall.slice(0, 10), time: wall.slice(11, 16) };
 }
+
+// h23: la hora se ve en 24 h, igual que en los campos de hora.
+/** Fecha y hora absolutas de un recordatorio, en la zona de la cuenta. */
+export function formatWhen(reminderAt: string, timeZone: string): string {
+  return new Intl.DateTimeFormat("es-AR", {
+    timeZone,
+    dateStyle: "medium",
+    timeStyle: "short",
+    hourCycle: "h23",
+  }).format(Date.parse(reminderAt));
+}
+
+/** Día de calendario (AAAA-MM-DD) sin hora. Va en UTC: es un día, no un instante, y ninguna zona lo debe correr. */
+export function formatDay(day: string): string {
+  return new Intl.DateTimeFormat("es-AR", { timeZone: "UTC", dateStyle: "medium" }).format(
+    Date.parse(`${day}T00:00:00Z`),
+  );
+}

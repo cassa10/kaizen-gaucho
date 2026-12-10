@@ -1,25 +1,31 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { endSession, startSession } from "../../state/session";
 import { TodayPage } from "./TodayPage";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
-vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PATCH: vi.fn() } }));
+vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PATCH: vi.fn(), POST: vi.fn() } }));
 
 type TodayAction = components["schemas"]["TodayAction"];
+type WaitingItem = components["schemas"]["WaitingItem"];
 
 // openapi-fetch tipa GET genérico: la forma de la llamada se tipa a mano.
 const get = vi.mocked(api.GET) as unknown as Mock<
   (path: string, ...rest: unknown[]) => Promise<unknown>
 >;
 const patch = vi.mocked(api.PATCH);
+const post = vi.mocked(api.POST);
 
 const TODAY_DATE = "2026-12-09";
+const ZONE = "America/Argentina/Buenos_Aires";
 const SEGMENT_ID = "50000000-0000-4000-8000-000000000001";
 const CONTEXT_ID = "c0000000-0000-4000-8000-000000000001";
+const DELEGATE_ID = "c0000000-0000-4000-8000-0000000000d1";
+const PERSON = "Ana Pérez";
 
 function action(
   n: number,
@@ -40,8 +46,52 @@ function action(
   };
 }
 
+function waitingId(n: number): string {
+  return `b0000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+}
+
+function delegated(n: number, title: string, dueStatus: "none" | "overdue" = "none"): WaitingItem {
+  return {
+    id: waitingId(n),
+    title,
+    context_id: DELEGATE_ID,
+    kind: "delegated",
+    delegated_to: PERSON,
+    follow_up_date: dueStatus === "overdue" ? "2026-12-07" : TODAY_DATE,
+    reminder_at: null,
+    warn_before_hours: null,
+    due_status: dueStatus,
+  };
+}
+
+function reminder(
+  n: number,
+  title: string,
+  dueStatus: "upcoming" | "overdue" = "upcoming",
+  overrides: Partial<WaitingItem> = {},
+): WaitingItem {
+  return {
+    id: waitingId(n),
+    title,
+    context_id: CONTEXT_ID,
+    kind: "reminder",
+    delegated_to: null,
+    follow_up_date: null,
+    reminder_at: "2026-12-12T17:00:00-03:00",
+    warn_before_hours: 24,
+    due_status: dueStatus,
+    ...overrides,
+  };
+}
+
 const CALL = action(1, "Llamar al contador");
 const BILL = action(2, "Pagar expensas", "overdue");
+const REPORT = delegated(1, "Mandar el informe", "overdue");
+const QUOTE = delegated(2, "Esperar el presupuesto");
+const CALL_BACK = reminder(3, "Llamar al proveedor");
+const RENEW = reminder(4, "Renovar la póliza", "overdue", {
+  reminder_at: "2026-12-07T08:00:00-03:00",
+});
 
 function ok(data: unknown) {
   // El mock no tipa el cuerpo de cada ruta: el tipo real lo fija el cliente generado.
@@ -61,14 +111,15 @@ function failure(status: number) {
   return { error: problem(status), response: new Response(null, { status }) };
 }
 
-function todayReply(actions: TodayAction[]) {
-  return ok({ date: TODAY_DATE, actions });
+function todayReply(actions: TodayAction[], waiting: WaitingItem[] = []) {
+  return ok({ date: TODAY_DATE, actions, waiting });
 }
 
 /** Cada GET /today responde el siguiente turno; el último se repite. El plan del día llega vacío. */
 function mockToday(...replies: unknown[]) {
   let call = 0;
   get.mockImplementation((path) => {
+    if (path === "/me") return Promise.resolve(meReply());
     if (path !== "/today") return Promise.resolve(emptyPlanReply());
     const reply = replies[Math.min(call, replies.length - 1)];
     call += 1;
@@ -86,6 +137,17 @@ function emptyPlanReply() {
     next_actions: false,
   };
   return ok({ date: TODAY_DATE, rock: null, secondary: [], ritual });
+}
+
+/** La zona de la cuenta: el diálogo de recordatorios la necesita para mostrar y mandar la hora. */
+function meReply() {
+  return ok({
+    id: "44444444-4444-4444-8444-444444444444",
+    email: "ana@kaizen.test",
+    display_name: "Ana",
+    role: "member",
+    timezone: ZONE,
+  });
 }
 
 function todayReads() {
@@ -110,10 +172,39 @@ function rowOf(title: string): HTMLElement {
   return row;
 }
 
+function waitingSection(): HTMLElement {
+  return screen.getByRole("region", { name: strings.today.waiting.title });
+}
+
+async function openWaitingReschedule(target: WaitingItem): Promise<HTMLElement> {
+  const button = await screen.findByRole("button", {
+    name: strings.today.waiting.rescheduleFor(target.title),
+  });
+  // El recordatorio necesita la zona de la cuenta: su botón se habilita cuando llega /me.
+  await waitFor(() => {
+    expect(button).toHaveProperty("disabled", false);
+  });
+  fireEvent.click(button);
+  return screen.getByRole("dialog");
+}
+
+function fill(dialog: HTMLElement, label: string, value: string) {
+  fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
+}
+
+const saveIn = (dialog: HTMLElement) =>
+  within(dialog).getByRole("button", { name: strings.inbox.save });
+
 describe("TodayPage", () => {
   beforeEach(() => {
     get.mockReset();
     patch.mockReset();
+    post.mockReset();
+    startSession("test-token", 900);
+  });
+
+  afterEach(() => {
+    endSession();
   });
 
   it("mientras llega la lista muestra que está cargando", async () => {
@@ -209,5 +300,252 @@ describe("TodayPage", () => {
 
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", strings.today.loadError);
     expect(todayReads()).toHaveLength(1);
+  });
+
+  describe("En Espera", () => {
+    it("va después de Para hoy", async () => {
+      mockToday(todayReply([CALL], [QUOTE]));
+      renderToday();
+
+      const today = await screen.findByRole("region", { name: strings.today.label });
+      expect(
+        today.compareDocumentPosition(waitingSection()) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("con En Espera y sin Para hoy no dice que no hay nada para hoy", async () => {
+      mockToday(todayReply([], [QUOTE]));
+      renderToday();
+
+      await screen.findByRole("region", { name: strings.today.waiting.title });
+      expect(screen.queryByText(strings.today.empty)).toBeNull();
+    });
+
+    it("muestra los ítems en el orden que llega del servidor, sin reordenarlos", async () => {
+      mockToday(todayReply([], [QUOTE, CALL_BACK, REPORT]));
+      renderToday();
+
+      await screen.findByRole("region", { name: strings.today.waiting.title });
+      const rows = within(waitingSection()).getAllByRole("listitem");
+      expect(rows).toHaveLength(3);
+      [QUOTE, CALL_BACK, REPORT].forEach((item, index) => {
+        expect(rows[index].textContent).toContain(item.title);
+      });
+    });
+
+    it("una delegada con su contexto se muestra", async () => {
+      mockToday(todayReply([], [QUOTE]));
+      renderToday();
+
+      expect(await screen.findByText(QUOTE.title)).toBeTruthy();
+    });
+
+    it("un ítem sin los campos de su kind no se muestra, y los demás sí", async () => {
+      const broken = { ...QUOTE, delegated_to: null };
+      mockToday(todayReply([], [broken, CALL_BACK]));
+      renderToday();
+
+      await screen.findByRole("region", { name: strings.today.waiting.title });
+      const rows = within(waitingSection()).getAllByRole("listitem");
+      expect(rows).toHaveLength(1);
+      expect(rows[0].textContent).toContain(CALL_BACK.title);
+    });
+
+    it("un vencido, delegado o recordatorio, muestra el badge rojo Vencido; el próximo no", async () => {
+      mockToday(todayReply([], [REPORT, CALL_BACK, RENEW]));
+      renderToday();
+
+      await screen.findByRole("region", { name: strings.today.waiting.title });
+      expect(within(rowOf(REPORT.title)).getByText(strings.today.overdue).className).toContain(
+        "today-badge",
+      );
+      expect(within(rowOf(RENEW.title)).getByText(strings.today.overdue).className).toContain(
+        "today-badge",
+      );
+      expect(within(rowOf(CALL_BACK.title)).queryByText(strings.today.overdue)).toBeNull();
+    });
+
+    it("una delegada muestra la persona y la fecha de seguimiento", async () => {
+      mockToday(todayReply([], [REPORT]));
+      renderToday();
+
+      expect(await screen.findByText("Delegado a Ana Pérez · seguimiento 7 dic 2026")).toBeTruthy();
+    });
+
+    it("un recordatorio muestra su fecha en la zona de la cuenta", async () => {
+      mockToday(todayReply([], [CALL_BACK]));
+      renderToday();
+
+      await screen.findByRole("region", { name: strings.today.waiting.title });
+      expect(await within(rowOf(CALL_BACK.title)).findByText(/12.*dic.*2026, 17:00/)).toBeTruthy();
+    });
+
+    describe("Reprogramar delegada", () => {
+      it("abre un diálogo solo con la fecha de seguimiento actual", async () => {
+        mockToday(todayReply([], [QUOTE]));
+        renderToday();
+
+        const dialog = await openWaitingReschedule(QUOTE);
+
+        expect(within(dialog).getByLabelText(strings.delegation.followUpLabel)).toHaveProperty(
+          "value",
+          TODAY_DATE,
+        );
+        expect(within(dialog).queryByLabelText(strings.delegation.delegatedToLabel)).toBeNull();
+      });
+
+      it("manda PATCH con context_id, delegated_to y la fecha nueva", async () => {
+        mockToday(todayReply([], [QUOTE]), todayReply([], [QUOTE]));
+        patch.mockResolvedValueOnce({
+          data: undefined,
+          response: new Response(null, { status: 204 }),
+        });
+        renderToday();
+
+        const dialog = await openWaitingReschedule(QUOTE);
+        fill(dialog, strings.delegation.followUpLabel, "2026-12-16");
+        fireEvent.click(saveIn(dialog));
+
+        await waitFor(() => {
+          expect(screen.queryByRole("dialog")).toBeNull();
+        });
+        expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+          params: { path: { id: QUOTE.id } },
+          body: { context_id: DELEGATE_ID, delegated_to: PERSON, follow_up_date: "2026-12-16" },
+        });
+      });
+
+      it("al guardar vuelve a pedir Para hoy", async () => {
+        mockToday(todayReply([], [QUOTE]), todayReply([], [QUOTE]));
+        patch.mockResolvedValueOnce({
+          data: undefined,
+          response: new Response(null, { status: 204 }),
+        });
+        renderToday();
+
+        const dialog = await openWaitingReschedule(QUOTE);
+        fill(dialog, strings.delegation.followUpLabel, "2026-12-16");
+        fireEvent.click(saveIn(dialog));
+
+        await waitFor(() => {
+          expect(todayReads()).toHaveLength(2);
+        });
+      });
+
+      it("si falla el PATCH avisa dentro del diálogo y lo deja abierto", async () => {
+        mockToday(todayReply([], [QUOTE]));
+        patch.mockResolvedValueOnce({
+          error: problem(500),
+          response: new Response(null, { status: 500 }),
+        });
+        renderToday();
+
+        const dialog = await openWaitingReschedule(QUOTE);
+        fill(dialog, strings.delegation.followUpLabel, "2026-12-16");
+        fireEvent.click(saveIn(dialog));
+
+        await waitFor(() => {
+          expect(within(dialog).getByRole("alert")).toHaveProperty(
+            "textContent",
+            strings.today.waiting.errors.reschedule,
+          );
+        });
+        expect(screen.getByRole("dialog")).toBe(dialog);
+      });
+
+      it("con la fecha vacía Guardar queda deshabilitado", async () => {
+        mockToday(todayReply([], [QUOTE]));
+        renderToday();
+
+        const dialog = await openWaitingReschedule(QUOTE);
+        fill(dialog, strings.delegation.followUpLabel, "");
+
+        expect(saveIn(dialog)).toHaveProperty("disabled", true);
+      });
+    });
+
+    describe("Reprogramar recordatorio", () => {
+      it("abre el diálogo con la fecha y la hora actuales", async () => {
+        mockToday(todayReply([], [CALL_BACK]));
+        renderToday();
+
+        const dialog = await openWaitingReschedule(CALL_BACK);
+
+        expect(within(dialog).getByLabelText(strings.inbox.dateLabel)).toHaveProperty(
+          "value",
+          "2026-12-12",
+        );
+        expect(within(dialog).getByLabelText(strings.inbox.timeLabel)).toHaveProperty(
+          "value",
+          "17:00",
+        );
+      });
+
+      it("manda PATCH con reminder_at y warn_before_hours, y vuelve a pedir Para hoy", async () => {
+        mockToday(todayReply([], [CALL_BACK]), todayReply([], [CALL_BACK]));
+        patch.mockResolvedValueOnce({
+          data: undefined,
+          response: new Response(null, { status: 204 }),
+        });
+        renderToday();
+
+        const dialog = await openWaitingReschedule(CALL_BACK);
+        fill(dialog, strings.inbox.timeLabel, "18:45");
+        fireEvent.click(saveIn(dialog));
+
+        await waitFor(() => {
+          expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+            params: { path: { id: CALL_BACK.id } },
+            body: { reminder: { reminder_at: "2026-12-12T18:45:00-03:00", warn_before_hours: 24 } },
+          });
+        });
+        await waitFor(() => {
+          expect(todayReads()).toHaveLength(2);
+        });
+      });
+    });
+
+    describe("Completar", () => {
+      it.each([
+        ["una delegada", QUOTE, CALL_BACK],
+        ["un recordatorio", CALL_BACK, QUOTE],
+      ])("en %s manda POST /done y la saca de la lista", async (_kind, done, kept) => {
+        mockToday(todayReply([], [QUOTE, CALL_BACK]), todayReply([], [kept]));
+        post.mockResolvedValueOnce({ data: {} as never, response: new Response() });
+        renderToday();
+
+        fireEvent.click(
+          await screen.findByRole("button", {
+            name: strings.today.waiting.completeFor(done.title),
+          }),
+        );
+
+        await waitFor(() => {
+          expect(screen.queryByText(done.title)).toBeNull();
+        });
+        expect(post).toHaveBeenCalledWith("/next-actions/{id}/done", {
+          params: { path: { id: done.id } },
+        });
+        expect(screen.getByText(kept.title)).toBeTruthy();
+      });
+
+      it("si falla muestra el aviso y la acción sigue en la lista", async () => {
+        mockToday(todayReply([], [CALL_BACK]));
+        post.mockResolvedValueOnce(failure(500));
+        renderToday();
+
+        fireEvent.click(
+          await screen.findByRole("button", {
+            name: strings.today.waiting.completeFor(CALL_BACK.title),
+          }),
+        );
+
+        expect(await screen.findByRole("alert")).toHaveProperty(
+          "textContent",
+          strings.today.waiting.errors.complete,
+        );
+        expect(screen.getByText(CALL_BACK.title)).toBeTruthy();
+      });
+    });
   });
 });

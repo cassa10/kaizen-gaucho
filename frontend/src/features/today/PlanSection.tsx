@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { HttpError } from "../inbox/queries";
 import { useKanban } from "../kanban/queries";
 import { planFailure, useDailyPlan, usePutDailyPlan } from "./dailyPlanQueries";
@@ -354,7 +355,7 @@ interface ActionPickerProps {
   onCancel: () => void;
 }
 
-/** Acciones abiertas del tablero (la misma consulta de Kanban), sin recordatorios (RN-35), que todavía no están en el plan. */
+/** Acciones abiertas del tablero (la misma consulta de Kanban), sin recordatorios ni delegadas (RN-35, RN-38), que todavía no están en el plan. */
 function ActionPicker({
   title,
   excluded,
@@ -376,6 +377,7 @@ function ActionPicker({
   }, [returnFocusTo]);
 
   const actions = (board.data ?? [])
+    .filter((group) => group.context.code !== DELEGATE_CONTEXT_CODE)
     .flatMap((group) => group.actions)
     .filter((action) => !action.done && !action.is_reminder && !excluded.has(action.id));
 

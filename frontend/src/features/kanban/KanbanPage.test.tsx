@@ -856,6 +856,19 @@ describe("KanbanPage: delegar (RN-37)", () => {
     });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+
+  it("una tarjeta de Delegar no ofrece Para hoy, pero sí mover", async () => {
+    mockBoard([group(BATCH, [CALL]), group(DELEGAR, [DELEGATED])]);
+    renderKanban();
+    await screen.findByRole("button", { name: strings.today.toggleFor(CALL.title) });
+
+    expect(
+      screen.queryByRole("button", { name: strings.today.toggleFor(DELEGATED.title) }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: strings.kanban.moveFor(DELEGATED.title) }),
+    ).toBeTruthy();
+  });
 });
 
 describe("KanbanPage: Para hoy", () => {

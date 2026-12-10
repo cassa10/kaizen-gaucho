@@ -507,7 +507,7 @@ paths:
         - bearerAuth: []
       responses:
         "200":
-          description: Vista Para hoy. actions va en [] si no hay acciones.
+          description: Vista Para hoy. actions y waiting van en [] si no hay.
           content:
             application/json:
               schema:
@@ -595,7 +595,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "422":
-          description: "code validation-error con errors[]: la fecha no es AAAA-MM-DD válida; falta rock_id, secondary_ids o ritual; algún id no es uuid; hay más de dos secundarias, repetidas o la Roca entre ellas; free_time sin calendar. code plan-date-not-editable: la fecha no es hoy ni mañana. code action-not-plannable: una acción nueva está hecha o es un recordatorio; una que ya estaba en el plan se acepta aunque esté hecha."
+          description: "code validation-error con errors[]: la fecha no es AAAA-MM-DD válida; falta rock_id, secondary_ids o ritual; algún id no es uuid; hay más de dos secundarias, repetidas o la Roca entre ellas; free_time sin calendar. code plan-date-not-editable: la fecha no es hoy ni mañana. code action-not-plannable: una acción nueva está hecha, es un recordatorio o es una delegada; una hecha que ya estaba en el plan se acepta aunque esté hecha."
           content:
             application/problem+json:
               schema:
@@ -1122,7 +1122,7 @@ components:
           description: "Fecha para hoy, AAAA-MM-DD. Null: la acción no está en Para hoy."
     TodayView:
       type: object
-      required: [date, actions]
+      required: [date, actions, waiting]
       properties:
         date:
           type: string
@@ -1133,6 +1133,11 @@ components:
           description: "Acciones para hoy, por action_date, created_at e id. Sin acciones, []."
           items:
             $ref: "#/components/schemas/TodayAction"
+        waiting:
+          type: array
+          description: "En Espera: delegadas con seguimiento hasta hoy y recordatorios próximos o vencidos, ya ordenada (vencidos primero). Sin ítems, []."
+          items:
+            $ref: "#/components/schemas/WaitingItem"
     TodayAction:
       allOf:
         - $ref: "#/components/schemas/NextAction"
@@ -1143,6 +1148,42 @@ components:
               type: string
               enum: [none, overdue]
               description: "overdue: action_date es anterior a hoy. none: es hoy."
+    WaitingItem:
+      type: object
+      required: [id, title, context_id, kind, delegated_to, follow_up_date, reminder_at, warn_before_hours, due_status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        context_id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [delegated, reminder]
+          description: "delegated: Acción Siguiente en Delegar con seguimiento hasta hoy. reminder: recordatorio próximo o vencido."
+        delegated_to:
+          type: [string, "null"]
+          description: "Persona a la que se delegó. Null en los recordatorios."
+        follow_up_date:
+          type: [string, "null"]
+          format: date
+          description: "Fecha de seguimiento, AAAA-MM-DD. Solo en delegadas; null en los recordatorios."
+        reminder_at:
+          type: [string, "null"]
+          format: date-time
+          description: "Fecha y hora del recordatorio, en RFC 3339. Solo en recordatorios; null en las delegadas."
+        warn_before_hours:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 720
+          description: "Horas de aviso del recordatorio. Solo en recordatorios; null en las delegadas."
+        due_status:
+          type: string
+          enum: [none, upcoming, overdue]
+          description: "delegated: overdue si follow_up_date es anterior a hoy; none si es hoy. reminder: upcoming u overdue (RN-36)."
     ReminderView:
       type: object
       required: [id, title, context_id, segment_id, project_id, reminder_at, warn_before_hours, due_status]
@@ -1214,7 +1255,7 @@ components:
         rock_id:
           type: [string, "null"]
           format: uuid
-          description: "Acción de la Roca. Null: sin Roca. Tiene que ser una acción propia, abierta y que no sea recordatorio; una ajena o inexistente responde 404 (RN-19)."
+          description: "Acción de la Roca. Null: sin Roca. Tiene que ser una acción propia, abierta, que no sea recordatorio ni delegada; una ajena o inexistente responde 404 (RN-19)."
         secondary_ids:
           type: array
           maxItems: 2
