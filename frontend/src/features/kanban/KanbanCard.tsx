@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { useSetToday } from "../today/queries";
 import type { MoveRequest } from "./dnd";
 import { todayFailure } from "./queries";
@@ -46,6 +47,9 @@ export function KanbanCard({
   useDraggableCard(cardRef, handleRef, action.id, action.context_id, setDragging, moving);
   const setToday = useSetToday();
   const inToday = action.action_date != null;
+  // Una delegada vive en En Espera y no entra a Para hoy (RN-34, RN-38): en Delegar no hay toggle.
+  const inDelegate =
+    columns.find((context) => context.id === action.context_id)?.code === DELEGATE_CONTEXT_CODE;
 
   useEffect(() => {
     if (!focused) return;
@@ -88,18 +92,20 @@ export function KanbanCard({
               onMove({ actionId: action.id, fromContextId: action.context_id, toContextId });
             }}
           />
-          <button
-            type="button"
-            className="kanban-today"
-            aria-pressed={inToday}
-            aria-label={strings.today.toggleFor(action.title)}
-            disabled={moving || setToday.isPending}
-            onClick={() => {
-              setToday.mutate({ id: action.id, today: !inToday });
-            }}
-          >
-            {inToday ? strings.today.marked : strings.today.label}
-          </button>
+          {!inDelegate && (
+            <button
+              type="button"
+              className="kanban-today"
+              aria-pressed={inToday}
+              aria-label={strings.today.toggleFor(action.title)}
+              disabled={moving || setToday.isPending}
+              onClick={() => {
+                setToday.mutate({ id: action.id, today: !inToday });
+              }}
+            >
+              {inToday ? strings.today.marked : strings.today.label}
+            </button>
+          )}
         </div>
         {setToday.isError && (
           <p role="alert" className="kanban-error">
