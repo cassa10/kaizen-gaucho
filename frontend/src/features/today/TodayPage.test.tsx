@@ -129,8 +129,9 @@ describe("TodayPage", () => {
 
     expect(await screen.findByText(strings.today.empty)).toBeTruthy();
     expect(screen.getByText(TODAY_DATE)).toBeTruthy();
-    expect(screen.queryByRole("region", { name: strings.today.label })).toBeNull();
-    expect(screen.queryByRole("region", { name: strings.today.overdue })).toBeNull();
+    // Se cuentan las regiones que no son el Plan, tengan nombre o no: una región "Para hoy" vacía y sin nombre también falla.
+    const plan = screen.getByRole("region", { name: strings.today.plan.title });
+    expect(screen.getAllByRole("region").filter((region) => region !== plan)).toHaveLength(0);
   });
 
   it("monta el Plan con la fecha de hoy que manda el servidor", async () => {

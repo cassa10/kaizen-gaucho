@@ -125,13 +125,28 @@ function PlanEditor({ date, editable, plan }: PlanEditorProps) {
   const [candidate, setCandidate] = useState<PickedAction | null>(null);
   // El botón que abrió el listado o el modal: ahí vuelve el foco al cerrarse.
   const openerRef = useRef<HTMLElement | null>(null);
+  const secondaryTitleRef = useRef<HTMLHeadingElement>(null);
+  const lastFocusedRef = useRef<HTMLElement | null>(null);
+  const wasBusyRef = useRef(false);
   const secondaryIds = plan.secondary.map((item) => item.id);
+  // Con un guardado en vuelo el plan que se ve es el viejo: los controles esperan, así ningún cambio pisa a otro ni se descarta.
   const busy = put.isPending;
+
+  useEffect(() => {
+    if (busy) {
+      wasBusyRef.current = true;
+      return;
+    }
+    if (!wasBusyRef.current) return;
+    wasBusyRef.current = false;
+    // Un control deshabilitado pierde el foco (y uno que se quita, también). Vuelve al último que lo tenía; si ya no está (se quitó la acción o se llenó el cupo de secundarias), va al encabezado Secundarias.
+    if (document.activeElement !== document.body) return;
+    const last = lastFocusedRef.current;
+    (last?.isConnected ? last : secondaryTitleRef.current)?.focus();
+  }, [busy]);
 
   /** El PUT lleva siempre el plan completo: los valores actuales con el cambio encima. */
   function save(change: Partial<DailyPlanInput>) {
-    // Con un guardado en vuelo el plan que se ve es el viejo: otro encima lo pisaría.
-    if (busy) return;
     put.mutate({
       rock_id: plan.rock?.id ?? null,
       secondary_ids: secondaryIds,
@@ -162,13 +177,20 @@ function PlanEditor({ date, editable, plan }: PlanEditorProps) {
   }
 
   return (
-    <div className="plan-body" aria-busy={busy}>
+    <div
+      className="plan-body"
+      aria-busy={busy}
+      onFocus={(event) => {
+        lastFocusedRef.current = event.target;
+      }}
+    >
       {!editable && <p className="plan-hint">{copy.readOnly}</p>}
       <div className="plan-block">
         <h3 className="plan-subtitle">{copy.rock}</h3>
         {plan.rock ? (
           <PlanItemRow
             item={plan.rock}
+            disabled={busy}
             onRemove={
               editable
                 ? () => {
@@ -184,6 +206,7 @@ function PlanEditor({ date, editable, plan }: PlanEditorProps) {
           <button
             type="button"
             className="plan-button"
+            disabled={busy}
             onClick={(event) => {
               openPicker("rock", event.currentTarget);
             }}
@@ -193,7 +216,10 @@ function PlanEditor({ date, editable, plan }: PlanEditorProps) {
         )}
       </div>
       <div className="plan-block">
-        <h3 className="plan-subtitle">{copy.secondary}</h3>
+        {/* tabIndex -1: al terminar un guardado el foco cae acá si el control que lo pidió desapareció. */}
+        <h3 ref={secondaryTitleRef} tabIndex={-1} className="plan-subtitle">
+          {copy.secondary}
+        </h3>
         {plan.secondary.length === 0 ? (
           <p className="plan-hint">{copy.noSecondary}</p>
         ) : (
@@ -202,6 +228,7 @@ function PlanEditor({ date, editable, plan }: PlanEditorProps) {
               <li key={item.id}>
                 <PlanItemRow
                   item={item}
+                  disabled={busy}
                   onRemove={
                     editable
                       ? () => {
@@ -218,6 +245,7 @@ function PlanEditor({ date, editable, plan }: PlanEditorProps) {
           <button
             type="button"
             className="plan-button"
+            disabled={busy}
             onClick={(event) => {
               openPicker("secondary", event.currentTarget);
             }}
@@ -230,6 +258,7 @@ function PlanEditor({ date, editable, plan }: PlanEditorProps) {
         <ActionPicker
           title={picking === "rock" ? copy.pickRock : copy.pickSecondary}
           excluded={new Set([...(plan.rock ? [plan.rock.id] : []), ...secondaryIds])}
+          disabled={busy}
           returnFocusTo={openerRef}
           onPick={pick}
           onCancel={() => {
@@ -247,7 +276,7 @@ function PlanEditor({ date, editable, plan }: PlanEditorProps) {
             <input
               type="checkbox"
               checked={plan.ritual[step]}
-              disabled={!editable || (step === "free_time" && !plan.ritual.calendar)}
+              disabled={!editable || busy || (step === "free_time" && !plan.ritual.calendar)}
               onChange={(event) => {
                 toggleStep(step, event.target.checked);
               }}
@@ -256,6 +285,11 @@ function PlanEditor({ date, editable, plan }: PlanEditorProps) {
           </label>
         ))}
       </fieldset>
+      {busy && (
+        <p role="status" className="plan-hint">
+          {copy.saving}
+        </p>
+      )}
       {put.isError && (
         <p role="alert" className="plan-error">
           {planFailure(put.error)}
@@ -286,10 +320,11 @@ function PlanEditor({ date, editable, plan }: PlanEditorProps) {
 
 interface PlanItemRowProps {
   item: DailyPlanItem;
+  disabled: boolean;
   onRemove: (() => void) | undefined;
 }
 
-function PlanItemRow({ item, onRemove }: PlanItemRowProps) {
+function PlanItemRow({ item, disabled, onRemove }: PlanItemRowProps) {
   return (
     <div className="plan-item">
       <p className="plan-item-title">{item.title}</p>
@@ -298,6 +333,7 @@ function PlanItemRow({ item, onRemove }: PlanItemRowProps) {
         <button
           type="button"
           className="plan-button"
+          disabled={disabled}
           aria-label={copy.removeFor(item.title)}
           onClick={onRemove}
         >
@@ -311,13 +347,22 @@ function PlanItemRow({ item, onRemove }: PlanItemRowProps) {
 interface ActionPickerProps {
   title: string;
   excluded: ReadonlySet<string>;
+  /** Con un guardado en vuelo no se puede elegir: Cancelar sigue activo. */
+  disabled: boolean;
   returnFocusTo: RefObject<HTMLElement | null>;
   onPick: (action: PickedAction) => void;
   onCancel: () => void;
 }
 
 /** Acciones abiertas del tablero (la misma consulta de Kanban), sin recordatorios (RN-35), que todavía no están en el plan. */
-function ActionPicker({ title, excluded, returnFocusTo, onPick, onCancel }: ActionPickerProps) {
+function ActionPicker({
+  title,
+  excluded,
+  disabled,
+  returnFocusTo,
+  onPick,
+  onCancel,
+}: ActionPickerProps) {
   const board = useKanban(ALL_ACTIONS);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const id = useId();
@@ -353,6 +398,7 @@ function ActionPicker({ title, excluded, returnFocusTo, onPick, onCancel }: Acti
               <button
                 type="button"
                 className="plan-button plan-pick"
+                disabled={disabled}
                 onClick={() => {
                   onPick(action);
                 }}

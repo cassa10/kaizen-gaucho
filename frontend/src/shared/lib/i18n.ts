@@ -227,6 +227,7 @@ export const strings = {
       forDate: (date: string) => `Plan para el ${date}`,
       readOnly: "Solo se pueden editar el plan de hoy y el de mañana.",
       loading: "Cargando el plan…",
+      saving: "Guardando…",
       loadError: "No pudimos cargar el plan por ahora. Volvé a intentarlo en un momento.",
       rock: "Roca",
       noRock: "Todavía no elegiste la Roca.",

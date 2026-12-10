@@ -154,6 +154,24 @@ function expectPut(date: string, body: PlanInput) {
   expect(put).toHaveBeenCalledWith(PLAN_PATH, { params: { path: { date } }, body });
 }
 
+/** Deja el próximo PUT en vuelo (como con la red real) hasta llamar a lo que devuelve; después responde lo que respondería el servidor. Se llama después de serve(). */
+function holdNextPut() {
+  const real = put.getMockImplementation();
+  if (!real) throw new Error("serve() primero");
+  let release = () => {};
+  put.mockImplementationOnce(
+    (path, options) =>
+      new Promise((resolve) => {
+        release = () => {
+          resolve(real(path, options));
+        };
+      }),
+  );
+  return () => {
+    release();
+  };
+}
+
 describe("PlanSection", () => {
   beforeEach(() => {
     get.mockReset();
@@ -574,6 +592,169 @@ describe("PlanSection", () => {
       const alert = await toggleWaitingWith(failure(500));
 
       expect(alert.textContent).toBe(plan.errors.save);
+    });
+  });
+
+  describe("mientras se guarda", () => {
+    it("con un PUT en vuelo deshabilita los controles y avisa que está guardando", async () => {
+      serve([view(TODAY, { rock: CALL, secondary: [BILLS] })]);
+      const release = holdNextPut();
+      renderPlan();
+
+      fireEvent.click(await screen.findByRole("checkbox", { name: plan.ritual.waiting }));
+
+      expect(await screen.findByText(plan.saving)).toBeTruthy();
+      for (const box of screen.getAllByRole<HTMLInputElement>("checkbox")) {
+        expect(box.disabled).toBe(true);
+      }
+      for (const name of [
+        plan.removeFor(CALL.title),
+        plan.removeFor(BILLS.title),
+        plan.chooseAnotherRock,
+        plan.addSecondary,
+      ]) {
+        expect(screen.getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(true);
+      }
+
+      release();
+      await waitFor(() => {
+        expect(screen.queryByText(plan.saving)).toBeNull();
+      });
+      expect(checkbox(plan.ritual.waiting).disabled).toBe(false);
+      expect(button(plan.removeFor(CALL.title)).hasAttribute("disabled")).toBe(false);
+      expect(button(plan.addSecondary).hasAttribute("disabled")).toBe(false);
+    });
+
+    it("no se pierde ningún cambio: el siguiente parte del plan ya guardado", async () => {
+      serve([view(TODAY, { rock: CALL })]);
+      const release = holdNextPut();
+      renderPlan();
+
+      fireEvent.click(await screen.findByRole("checkbox", { name: plan.ritual.waiting }));
+      await screen.findByText(plan.saving);
+      // Con el PUT en vuelo no se puede tocar nada: el clic no arma otro PUT.
+      fireEvent.click(button(plan.removeFor(CALL.title)));
+      expect(put).toHaveBeenCalledTimes(1);
+
+      release();
+      await waitFor(() => {
+        expect(checkbox(plan.ritual.inbox).disabled).toBe(false);
+      });
+      fireEvent.click(checkbox(plan.ritual.inbox));
+
+      await waitFor(() => {
+        expect(put).toHaveBeenCalledTimes(2);
+      });
+      expect(put).toHaveBeenLastCalledWith(PLAN_PATH, {
+        params: { path: { date: TODAY } },
+        body: {
+          rock_id: CALL.id,
+          secondary_ids: [],
+          ritual: { ...NO_RITUAL, waiting: true, inbox: true },
+        },
+      });
+    });
+
+    it("con el listado abierto, las acciones a elegir esperan al PUT y Cancelar sigue activo", async () => {
+      serve([view(TODAY, { rock: CALL })]);
+      const release = holdNextPut();
+      renderPlan();
+
+      fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
+      const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+      await within(picker).findByRole("button", { name: SLIDES.title });
+      fireEvent.click(checkbox(plan.ritual.calendar));
+      await screen.findByText(plan.saving);
+
+      const slides = () =>
+        within(picker).getByRole<HTMLButtonElement>("button", { name: SLIDES.title });
+      expect(slides().disabled).toBe(true);
+      expect(
+        within(picker).getByRole<HTMLButtonElement>("button", { name: plan.cancel }).disabled,
+      ).toBe(false);
+
+      release();
+      await waitFor(() => {
+        expect(slides().disabled).toBe(false);
+      });
+      fireEvent.click(slides());
+
+      await waitFor(() => {
+        expect(put).toHaveBeenCalledTimes(2);
+      });
+      expect(put).toHaveBeenLastCalledWith(PLAN_PATH, {
+        params: { path: { date: TODAY } },
+        body: {
+          rock_id: CALL.id,
+          secondary_ids: [SLIDES.id],
+          ritual: { ...NO_RITUAL, calendar: true },
+        },
+      });
+    });
+  });
+
+  describe("foco al terminar de guardar", () => {
+    const secondaryHeading = () => screen.getByRole("heading", { name: plan.secondary });
+
+    it("si el control que pidió guardar desaparece (Quitar), el foco pasa al encabezado Secundarias", async () => {
+      serve([view(TODAY, { rock: CALL, secondary: [BILLS] })]);
+      const release = holdNextPut();
+      renderPlan();
+
+      const remove = await screen.findByRole("button", { name: plan.removeFor(BILLS.title) });
+      remove.focus();
+      fireEvent.click(remove);
+      await screen.findByText(plan.saving);
+      release();
+
+      await waitFor(() => {
+        expect(screen.queryByText(BILLS.title)).toBeNull();
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(secondaryHeading());
+      });
+      expect(secondaryHeading().getAttribute("tabindex")).toBe("-1");
+    });
+
+    it("al llegar a dos secundarias desaparece Agregar secundaria y el foco pasa al encabezado", async () => {
+      serve([view(TODAY, { rock: CALL, secondary: [BILLS] })]);
+      const release = holdNextPut();
+      renderPlan();
+
+      const add = await screen.findByRole("button", { name: plan.addSecondary });
+      add.focus();
+      fireEvent.click(add);
+      const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+      fireEvent.click(await within(picker).findByRole("button", { name: SLIDES.title }));
+      await screen.findByText(plan.saving);
+      release();
+
+      await waitFor(() => {
+        expect(screen.queryByRole("button", { name: plan.addSecondary })).toBeNull();
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(secondaryHeading());
+      });
+    });
+
+    it("si el control sigue ahí (un paso del ritual), el foco no se le saca", async () => {
+      serve([view(TODAY, { rock: CALL })]);
+      const release = holdNextPut();
+      renderPlan();
+
+      const waiting = await screen.findByRole<HTMLInputElement>("checkbox", {
+        name: plan.ritual.waiting,
+      });
+      waiting.focus();
+      fireEvent.click(waiting);
+      await screen.findByText(plan.saving);
+      release();
+
+      await waitFor(() => {
+        expect(checkbox(plan.ritual.waiting).checked).toBe(true);
+        expect(checkbox(plan.ritual.waiting).disabled).toBe(false);
+      });
+      expect(document.activeElement).toBe(waiting);
     });
   });
 });
