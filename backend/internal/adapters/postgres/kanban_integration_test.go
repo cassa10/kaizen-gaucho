@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -105,7 +106,7 @@ func actionIDs(actions []inbox.NextAction) []string {
 	return out
 }
 
-// Las Acciones Siguientes abiertas se filtran por segmento y proyecto (AND), salen en orden de creación y no traen las hechas ni las ajenas.
+// Las Acciones Siguientes abiertas se filtran por segmento y proyecto (AND), salen en orden de creación y no traen las hechas, las ajenas ni los recordatorios.
 func TestKanbanOpenActions(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -191,23 +192,15 @@ func TestKanbanOpenActions(t *testing.T) {
 	})
 
 	// Va al final: crea una acción que los casos anteriores no esperan.
-	t.Run("is_reminder true en el recordatorio y false en la acción normal", func(t *testing.T) {
+	t.Run("el tablero no trae recordatorios (R8)", func(t *testing.T) {
 		recordatorio := newAction(t, e, u.ID, "recordatorio", computer, work, nil)
 		setReminder(t, e, recordatorio)
 		got, err := repo.OpenActions(ctx, u.ID, kanban.Filter{})
 		if err != nil {
 			t.Fatalf("OpenActions: %v", err)
 		}
-		sawReminder, sawNormal := false, false
-		for _, na := range got {
-			if want := na.ID == recordatorio; na.IsReminder != want {
-				t.Fatalf("acción %s: IsReminder = %v, want %v", na.ID, na.IsReminder, want)
-			}
-			sawReminder = sawReminder || na.IsReminder
-			sawNormal = sawNormal || !na.IsReminder
-		}
-		if !sawReminder || !sawNormal {
-			t.Fatalf("recordatorio presente = %v, acción normal presente = %v; want ambas en OpenActions", sawReminder, sawNormal)
+		if want := []string{a, b, f}; !slices.Equal(actionIDs(got), want) {
+			t.Fatalf("ids = %v, want %v sin el recordatorio %s", actionIDs(got), want, recordatorio)
 		}
 	})
 }
@@ -1150,6 +1143,175 @@ func TestKanbanSetActionDate(t *testing.T) {
 			t.Fatalf("fecha = %s, want sin fecha", *d)
 		}
 	})
+}
+
+// newReminder inserta un recordatorio abierto, directo en SQL, con la hora y las horas de aviso dadas.
+func newReminder(t *testing.T, e *testEnv, userID, title, contextID, segmentID string, projectID any, at time.Time, warn int) string {
+	t.Helper()
+	id := e.newID()
+	if _, err := e.pool.Exec(context.Background(),
+		`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, project_id, is_reminder, reminder_at, warn_before_hours) VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8)`,
+		id, userID, title, contextID, segmentID, projectID, at, warn); err != nil {
+		t.Fatalf("insertar recordatorio: %v", err)
+	}
+	return id
+}
+
+// readReminder lee reminder_at (nil si la acción no es un recordatorio) y warn_before_hours.
+func readReminder(t *testing.T, e *testEnv, actionID string) (at *time.Time, warn int) {
+	t.Helper()
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT reminder_at, warn_before_hours FROM next_actions WHERE id = $1`, actionID).Scan(&at, &warn); err != nil {
+		t.Fatalf("leer recordatorio: %v", err)
+	}
+	return at, warn
+}
+
+// OpenReminders trae solo los recordatorios abiertos del usuario, por reminder_at e id, con su hora y sus horas de aviso. No trae los hechos, las acciones normales ni lo ajeno (RN-19). El vencimiento lo pone el app.
+func TestKanbanOpenReminders(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	otherRepo, otherSegs := seededKanban(t, e, other.ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	proj := newProject(t, e, u.ID, segs[0].ID)
+	past := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	early := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	late := time.Date(2026, 12, 20, 13, 30, 0, 0, time.UTC)
+
+	t.Run("sin recordatorios: lista vacía", func(t *testing.T) {
+		got, err := repo.OpenReminders(ctx, u.ID)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("got %+v, %v; want lista vacía", got, err)
+		}
+	})
+
+	rLate := newReminder(t, e, u.ID, "Tardío", computer, segs[0].ID, proj, late, 6)
+	rEarly := newReminder(t, e, u.ID, "Temprano", computer, segs[1].ID, nil, early, 0)
+	rPast := newReminder(t, e, u.ID, "Pasado", computer, segs[0].ID, nil, past, 720)
+	setDone(t, e, newReminder(t, e, u.ID, "Hecho", computer, segs[0].ID, nil, early, 24))
+	newAction(t, e, u.ID, "Acción normal", computer, segs[0].ID, nil)
+	newReminder(t, e, other.ID, "Ajeno", e.contextID(t, otherRepo, other.ID, "computer"), otherSegs[0].ID, nil, early, 24)
+
+	t.Run("solo los propios abiertos, en orden y con sus campos", func(t *testing.T) {
+		got, err := repo.OpenReminders(ctx, u.ID)
+		if err != nil {
+			t.Fatalf("OpenReminders: %v", err)
+		}
+		for i := range got {
+			got[i].ReminderAt = got[i].ReminderAt.UTC()
+		}
+		want := []kanban.ReminderView{
+			{ID: rPast, Title: "Pasado", ContextID: computer, SegmentID: segs[0].ID, ReminderAt: past, WarnBeforeHours: 720},
+			{ID: rEarly, Title: "Temprano", ContextID: computer, SegmentID: segs[1].ID, ReminderAt: early, WarnBeforeHours: 0},
+			{ID: rLate, Title: "Tardío", ContextID: computer, SegmentID: segs[0].ID, ProjectID: &proj, ReminderAt: late, WarnBeforeHours: 6},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %+v\nwant %+v", got, want)
+		}
+	})
+}
+
+// RescheduleReminder cambia reminder_at y las horas de aviso de un recordatorio propio y abierto; una hora pasada se acepta (R4). Errores, por orden: lo ajeno, inexistente o con id mal formado es ErrNotFound (RN-19); lo hecho, ErrAlreadyDone; lo que no es recordatorio, ErrNotAReminder. Ningún error escribe.
+func TestKanbanRescheduleReminder(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	otherRepo, otherSegs := seededKanban(t, e, other.ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	original := time.Date(2026, 12, 20, 13, 30, 0, 0, time.UTC)
+	past := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	future := time.Date(2027, 3, 4, 5, 6, 7, 0, time.UTC)
+
+	// requireUntouched afirma que el recordatorio sigue con la hora y el aviso originales.
+	requireUntouched := func(t *testing.T, id string) {
+		t.Helper()
+		if at, warn := readReminder(t, e, id); at == nil || !at.Equal(original) || warn != 24 {
+			t.Fatalf("recordatorio = %v, %d; want %v, 24 sin cambios", at, warn, original)
+		}
+	}
+
+	t.Run("propio: acepta una hora pasada y guarda hora y aviso", func(t *testing.T) {
+		r := newReminder(t, e, u.ID, "Propio", computer, segs[0].ID, nil, original, 24)
+		if err := repo.RescheduleReminder(ctx, u.ID, r, past, 6); err != nil {
+			t.Fatalf("RescheduleReminder: %v", err)
+		}
+		if at, warn := readReminder(t, e, r); at == nil || !at.Equal(past) || warn != 6 {
+			t.Fatalf("recordatorio = %v, %d; want %v, 6", at, warn, past)
+		}
+	})
+	t.Run("los extremos del aviso valen: 0 y 720", func(t *testing.T) {
+		r := newReminder(t, e, u.ID, "Extremos", computer, segs[0].ID, nil, original, 24)
+		for _, warn := range []int{0, 720} {
+			if err := repo.RescheduleReminder(ctx, u.ID, r, future, warn); err != nil {
+				t.Fatalf("aviso %d: %v", warn, err)
+			}
+			if at, got := readReminder(t, e, r); at == nil || !at.Equal(future) || got != warn {
+				t.Fatalf("recordatorio = %v, %d; want %v, %d", at, got, future, warn)
+			}
+		}
+	})
+	t.Run("ajena, inexistente o id mal formado: ErrNotFound y no escribe", func(t *testing.T) {
+		ajena := newReminder(t, e, other.ID, "Ajeno", e.contextID(t, otherRepo, other.ID, "computer"), otherSegs[0].ID, nil, original, 24)
+		for _, id := range []string{ajena, e.newID(), "no-es-un-uuid"} {
+			if err := repo.RescheduleReminder(ctx, u.ID, id, past, 6); !errors.Is(err, kanban.ErrNotFound) {
+				t.Fatalf("id %q: err = %v, want ErrNotFound", id, err)
+			}
+		}
+		requireUntouched(t, ajena)
+	})
+	t.Run("hecha: ErrAlreadyDone y no escribe", func(t *testing.T) {
+		r := newReminder(t, e, u.ID, "Hecho", computer, segs[0].ID, nil, original, 24)
+		setDone(t, e, r)
+		if err := repo.RescheduleReminder(ctx, u.ID, r, past, 6); !errors.Is(err, kanban.ErrAlreadyDone) {
+			t.Fatalf("err = %v, want ErrAlreadyDone", err)
+		}
+		requireUntouched(t, r)
+	})
+	t.Run("acción normal: ErrNotAReminder y no escribe", func(t *testing.T) {
+		a := newAction(t, e, u.ID, "Normal", computer, segs[0].ID, nil)
+		if err := repo.RescheduleReminder(ctx, u.ID, a, past, 6); !errors.Is(err, kanban.ErrNotAReminder) {
+			t.Fatalf("err = %v, want ErrNotAReminder", err)
+		}
+		if at, warn := readReminder(t, e, a); at != nil || warn != 24 {
+			t.Fatalf("acción = %v, %d; want sin reminder_at y aviso 24", at, warn)
+		}
+	})
+	t.Run("acción normal hecha: ErrAlreadyDone antes que ErrNotAReminder", func(t *testing.T) {
+		a := newAction(t, e, u.ID, "Normal hecha", computer, segs[0].ID, nil)
+		setDone(t, e, a)
+		if err := repo.RescheduleReminder(ctx, u.ID, a, past, 6); !errors.Is(err, kanban.ErrAlreadyDone) {
+			t.Fatalf("err = %v, want ErrAlreadyDone", err)
+		}
+	})
+}
+
+// Un recordatorio se completa como cualquier acción: por CompleteNextAction y en lote (R8).
+func TestKanbanCompletesReminders(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	r1 := newReminder(t, e, u.ID, "Uno", e.contextID(t, repo, u.ID, "computer"), segs[0].ID, nil, at, 24)
+	r2 := newReminder(t, e, u.ID, "Dos", e.contextID(t, repo, u.ID, "under_10_min"), segs[0].ID, nil, at, 24)
+
+	got, err := repo.CompleteNextAction(ctx, u.ID, r1, at)
+	if err != nil || !got.Done || !got.IsReminder {
+		t.Fatalf("CompleteNextAction = %+v, %v; want recordatorio hecho", got, err)
+	}
+	if err := repo.BatchDone(ctx, u.ID, []string{r2}, at); err != nil {
+		t.Fatalf("BatchDone: %v", err)
+	}
+	for _, id := range []string{r1, r2} {
+		if done, doneAt, _ := readAction(t, e, id); !done || !doneAt.Equal(at) {
+			t.Fatalf("recordatorio %s: hecho = %v, done_at = %v; want hecho en %v", id, done, doneAt, at)
+		}
+	}
 }
 
 // Para hoy trae las abiertas, propias y no recordatorios con fecha hasta hoy, en orden de fecha. La vencida sale overdue. El día lo fija la zona del usuario: a las 02:00 UTC del 9 es el 8 en Buenos Aires y el 9 en Kiritimati (UTC+14).

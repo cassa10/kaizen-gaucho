@@ -120,9 +120,10 @@ func (r InboxRepository) Process(ctx context.Context, it inbox.Item, next *inbox
 		return inbox.ErrAlreadyProcessed
 	}
 	if next != nil {
+		// Una acción que no es recordatorio guarda warn_before_hours = 0: el valor no se usa.
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, is_reminder, reminder_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			next.ID, next.UserID, next.Title, next.ContextID, next.SegmentID, next.IsReminder, next.ReminderAt); err != nil {
+			`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, is_reminder, reminder_at, warn_before_hours) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			next.ID, next.UserID, next.Title, next.ContextID, next.SegmentID, next.IsReminder, next.ReminderAt, next.WarnBeforeHours); err != nil {
 			return fmt.Errorf("insertar acción siguiente: %w", err)
 		}
 	}
