@@ -51,18 +51,23 @@ func TestGetEnrichesSavedPlan(t *testing.T) {
 	}
 }
 
-// El vencimiento se mide contra hoy del usuario, no contra la fecha del plan: a las 02:00 UTC del 9 todavía es el 8 en Buenos Aires.
+// El vencimiento se mide contra hoy del usuario, no contra la fecha del plan ni contra UTC: a las 02:00 UTC del 9 todavía es el 8 en Buenos Aires, así que act-hoy (del 8) no vence. Con el plan del 10 la fecha del plan y hoy difieren: medir contra el plan o contra UTC la daría vencida.
 func TestGetDueStatusUsesUserToday(t *testing.T) {
 	t.Parallel()
-	f := fixture()
-	f.putPlan(userA, dailyplan.Plan{Date: "2026-12-08", SecondaryIDs: []string{"act-hoy"}})
-	svc := NewService(f, &fakeIDs{}, clock.Fake{T: time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)})
-	view, err := svc.Get(context.Background(), userA, "2026-12-08")
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	if len(view.Secondary) != 1 || view.Secondary[0].DueStatus != kanban.DueNone {
-		t.Fatalf("secundarias = %+v, want act-hoy sin vencer", view.Secondary)
+	for _, planDate := range []string{"2026-12-08", "2026-12-10"} {
+		t.Run(planDate, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			f.putPlan(userA, dailyplan.Plan{Date: planDate, SecondaryIDs: []string{"act-hoy"}})
+			svc := NewService(f, &fakeIDs{}, clock.Fake{T: time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)})
+			view, err := svc.Get(context.Background(), userA, planDate)
+			if err != nil {
+				t.Fatalf("Get: %v", err)
+			}
+			if len(view.Secondary) != 1 || view.Secondary[0].DueStatus != kanban.DueNone {
+				t.Fatalf("secundarias = %+v, want act-hoy sin vencer", view.Secondary)
+			}
+		})
 	}
 }
 

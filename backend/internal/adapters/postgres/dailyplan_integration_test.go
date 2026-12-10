@@ -212,6 +212,26 @@ func TestDailyPlanForeignAction(t *testing.T) {
 	}
 }
 
+// La FK compuesta (action_id, user_id) de daily_plan_items rechaza en la base una acción de otro usuario (RN-19), sin pasar por el repositorio. Una propia entra: el rechazo es por el dueño, no por otra restricción.
+func TestDailyPlanItemsRejectForeignActionInSQL(t *testing.T) {
+	e := newTestEnv(t)
+	p := newPlanEnv(t, e)
+	ctx := context.Background()
+	planID := p.e.newID()
+	p.save(t, dailyplan.Plan{ID: planID, Date: planDate})
+	theirs := newPlanEnv(t, e).action(t, "ajena")
+	const insertItem = `INSERT INTO daily_plan_items (plan_id, user_id, action_id, role, position) VALUES ($1, $2, $3, 'secondary', 0)`
+
+	_, err := e.pool.Exec(ctx, insertItem, planID, p.user.ID, theirs)
+	requireSQLState(t, err, "23503")
+	if items := p.count(t, "daily_plan_items"); items != 0 {
+		t.Fatalf("ítems = %d, want 0 tras el rechazo", items)
+	}
+	if _, err := e.pool.Exec(ctx, insertItem, planID, p.user.ID, p.action(t, "propia")); err != nil {
+		t.Fatalf("insertar acción propia: %v", err)
+	}
+}
+
 // Un id que no es uuid no existe: ni PlanActions ni SavePlan llegan a la base con él (sin error 500). Uno en mayúsculas sí existe y se guarda canónico.
 func TestDailyPlanMalformedID(t *testing.T) {
 	p := newPlanEnv(t, newTestEnv(t))
