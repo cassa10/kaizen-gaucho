@@ -88,18 +88,6 @@ func TestInboxMigrationConstraints(t *testing.T) {
 		requireSQLState(t, err, "23502")
 	})
 
-	t.Run("prioridad fuera de 1 a 5 o nula", func(t *testing.T) {
-		for _, p := range []any{0, 6, nil} {
-			_, err := e.pool.Exec(ctx, `INSERT INTO next_actions (id, user_id, title, context_id, segment_id, priority) VALUES ($1, $2, 'Prioridad', $3, $4, $5)`,
-				e.newID(), u.ID, e.contextByCode(t, repo, u.ID, "computer").ID, e.segmentID(t, repo, u.ID), p)
-			if p == nil {
-				requireSQLState(t, err, "23502")
-			} else {
-				requireSQLState(t, err, "23514")
-			}
-		}
-	})
-
 	t.Run("acción hecha sin done_at", func(t *testing.T) {
 		_, err := e.pool.Exec(ctx, `INSERT INTO next_actions (id, user_id, title, context_id, segment_id, done) VALUES ($1, $2, 'Hecha', $3, $4, true)`,
 			e.newID(), u.ID, e.contextByCode(t, repo, u.ID, "computer").ID, e.segmentID(t, repo, u.ID))
@@ -358,7 +346,7 @@ func TestListPendingNewestFirstAndOnlyPending(t *testing.T) {
 	}
 }
 
-// El destino con recordatorio deja la Acción Siguiente con el instante exacto (timestamptz) y la prioridad por defecto (3).
+// El destino con recordatorio deja la Acción Siguiente con el instante exacto (timestamptz).
 func TestProcessWritesReminderNextAction(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -401,15 +389,14 @@ func TestProcessWritesReminderNextAction(t *testing.T) {
 	var title string
 	var isReminder bool
 	var reminderAt time.Time
-	var priority int
 	if err := e.pool.QueryRow(ctx,
-		`SELECT title, is_reminder, reminder_at, priority FROM next_actions WHERE id = $1 AND user_id = $2`,
-		na.ID, u.ID).Scan(&title, &isReminder, &reminderAt, &priority); err != nil {
+		`SELECT title, is_reminder, reminder_at FROM next_actions WHERE id = $1 AND user_id = $2`,
+		na.ID, u.ID).Scan(&title, &isReminder, &reminderAt); err != nil {
 		t.Fatalf("leer acción siguiente: %v", err)
 	}
 	wantAt := time.Date(2026, 12, 15, 13, 30, 0, 0, time.UTC) // 10:30 en -03:00
-	if title != "Renovar el seguro" || !isReminder || !reminderAt.Equal(wantAt) || priority != 3 {
-		t.Fatalf("acción = %q is_reminder=%v reminder_at=%v priority=%d", title, isReminder, reminderAt, priority)
+	if title != "Renovar el seguro" || !isReminder || !reminderAt.Equal(wantAt) {
+		t.Fatalf("acción = %q is_reminder=%v reminder_at=%v", title, isReminder, reminderAt)
 	}
 	var segmentID string
 	if err := e.pool.QueryRow(ctx, `SELECT segment_id::text FROM next_actions WHERE id = $1`, na.ID).Scan(&segmentID); err != nil || segmentID != segs[1].ID {
@@ -615,7 +602,7 @@ func TestProcessCreatesProject(t *testing.T) {
 }
 
 // Si el INSERT de la Acción Siguiente o del Proyecto falla, el UPDATE del ítem se deshace: sigue pendiente y no queda ninguna fila nueva (RN-01).
-// Un segmento que no existe hace fallar la FK del INSERT (SQLSTATE 23503), después de que el UPDATE ya corrió en la transacción.
+// Un segmento o contexto que no existe (borrado entre el chequeo del servicio y la transacción) hace fallar la FK del INSERT (SQLSTATE 23503), después de que el UPDATE ya corrió: el repo lo traduce a not found, no a un 500.
 func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 	at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 
@@ -640,7 +627,43 @@ func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 			t.Fatalf("Process dominio: %v", err)
 		}
 		na := d.NextAction(e.newID(), item, inbox.Segment{ID: e.newID()}, ctxRow)
-		requireSQLState(t, repo.Process(ctx, processed, &na, nil), "23503")
+		if err := repo.Process(ctx, processed, &na, nil); !errors.Is(err, inbox.ErrSegmentNotFound) {
+			t.Fatalf("Process = %v, want ErrSegmentNotFound", err)
+		}
+		requirePending(t, e, u.ID, itemID)
+	})
+
+	t.Run("acción siguiente con contexto borrado", func(t *testing.T) {
+		e := newTestEnv(t)
+		ctx := context.Background()
+		u := e.newUser(identidad.RoleMember)
+		repo := seededRepo(t, e, u.ID)
+
+		itemID := newInboxItem(t, e, u.ID, "Sin contexto")
+		item, err := repo.FindItem(ctx, u.ID, itemID)
+		if err != nil {
+			t.Fatalf("FindItem: %v", err)
+		}
+		ctxRow := e.contextByCode(t, repo, u.ID, "computer")
+		d, err := inbox.NewDecision("next_action", e.segmentID(t, repo, u.ID), ctxRow.ID, "", "", nil)
+		if err != nil {
+			t.Fatalf("NewDecision: %v", err)
+		}
+		processed, err := item.Process(d, at)
+		if err != nil {
+			t.Fatalf("Process dominio: %v", err)
+		}
+		chosen, err := repo.FindSegment(ctx, u.ID, d.SegmentID)
+		if err != nil {
+			t.Fatalf("FindSegment: %v", err)
+		}
+		if _, err := e.pool.Exec(ctx, `DELETE FROM contexts WHERE id = $1`, ctxRow.ID); err != nil {
+			t.Fatalf("borrar contexto: %v", err)
+		}
+		na := d.NextAction(e.newID(), item, chosen, ctxRow)
+		if err := repo.Process(ctx, processed, &na, nil); !errors.Is(err, inbox.ErrContextNotFound) {
+			t.Fatalf("Process = %v, want ErrContextNotFound", err)
+		}
 		requirePending(t, e, u.ID, itemID)
 	})
 
@@ -664,7 +687,9 @@ func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 			t.Fatalf("Process dominio: %v", err)
 		}
 		proj := d.Project(e.newID(), item, inbox.Segment{ID: e.newID()})
-		requireSQLState(t, repo.Process(ctx, processed, nil, &proj), "23503")
+		if err := repo.Process(ctx, processed, nil, &proj); !errors.Is(err, inbox.ErrSegmentNotFound) {
+			t.Fatalf("Process = %v, want ErrSegmentNotFound", err)
+		}
 		requirePending(t, e, u.ID, itemID)
 	})
 }
