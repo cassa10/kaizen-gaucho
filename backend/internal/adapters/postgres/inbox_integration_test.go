@@ -468,6 +468,44 @@ func TestProcessPersistsWarnBeforeHours(t *testing.T) {
 }
 
 // RN-01 / CA-16: el outcome project crea un Proyecto con el título del ítem, el segmento elegido y el estado elegido, sin Acción Siguiente.
+// Una acción siguiente que no es recordatorio guarda warn_before_hours = 24, el defecto de la columna (R12), no 0.
+func TestProcessNextActionStoresDefaultWarnBeforeHours(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo := seededRepo(t, e, u.ID)
+	ctxRow := e.contextByCode(t, repo, u.ID, "computer")
+	segs, _ := repo.ListSegments(ctx, u.ID)
+
+	item, err := repo.FindItem(ctx, u.ID, newInboxItem(t, e, u.ID, "Llamar al banco"))
+	if err != nil {
+		t.Fatalf("FindItem: %v", err)
+	}
+	d, err := inbox.NewDecision("next_action", segs[1].ID, ctxRow.ID, "", "", nil)
+	if err != nil {
+		t.Fatalf("NewDecision: %v", err)
+	}
+	processed, err := item.Process(d, time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("Process dominio: %v", err)
+	}
+	chosen, err := repo.FindSegment(ctx, u.ID, d.SegmentID)
+	if err != nil {
+		t.Fatalf("FindSegment: %v", err)
+	}
+	na := d.NextAction(e.newID(), item, chosen, ctxRow)
+	if err := repo.Process(ctx, processed, &na, nil); err != nil {
+		t.Fatalf("Process repo: %v", err)
+	}
+	var got int
+	if err := e.pool.QueryRow(ctx, `SELECT warn_before_hours FROM next_actions WHERE id = $1 AND user_id = $2`, na.ID, u.ID).Scan(&got); err != nil {
+		t.Fatalf("leer warn_before_hours: %v", err)
+	}
+	if got != 24 {
+		t.Fatalf("warn_before_hours = %d, want 24", got)
+	}
+}
+
 func TestProcessCreatesProject(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()

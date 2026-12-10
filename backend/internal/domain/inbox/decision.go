@@ -133,13 +133,14 @@ type NextAction struct {
 	Done            bool
 	IsReminder      bool
 	ReminderAt      *time.Time
-	WarnBeforeHours int     // horas de aviso antes de ReminderAt; solo en recordatorios
+	WarnBeforeHours int     // horas de aviso antes de ReminderAt; solo se usa en recordatorios (el resto guarda el defecto)
 	ActionDate      *string // AAAA-MM-DD: la fecha "para hoy". Nil sin fecha. La escribe el Kanban, no el procesamiento.
 }
 
 // NextAction arma la Acción Siguiente con el título del ítem, el contexto y el segmento. Solo vale si CreatesNextAction.
 func (d Decision) NextAction(id string, item Item, seg Segment, c Context) NextAction {
-	na := NextAction{ID: id, UserID: item.UserID, Title: item.Title, ContextID: c.ID, SegmentID: seg.ID}
+	// Una acción que no es recordatorio guarda el aviso por defecto, como el defecto de la columna (no se usa).
+	na := NextAction{ID: id, UserID: item.UserID, Title: item.Title, ContextID: c.ID, SegmentID: seg.ID, WarnBeforeHours: DefaultWarnBeforeHours}
 	if d.Outcome == OutcomeReminder {
 		na.IsReminder = true
 		na.ReminderAt = &d.ReminderAt

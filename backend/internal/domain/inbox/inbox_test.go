@@ -273,8 +273,8 @@ func TestDecisionNextAction(t *testing.T) {
 		if na.ID != "na-1" || na.UserID != "user-1" || na.Title != item.Title || na.ContextID != ctx.ID || na.SegmentID != seg.ID {
 			t.Fatalf("next action = %+v", na)
 		}
-		if na.IsReminder || na.ReminderAt != nil || na.WarnBeforeHours != 0 {
-			t.Fatalf("next_action no es recordatorio: %+v", na)
+		if na.IsReminder || na.ReminderAt != nil || na.WarnBeforeHours != DefaultWarnBeforeHours {
+			t.Fatalf("next_action no es recordatorio y lleva el aviso por defecto: %+v", na)
 		}
 	})
 
