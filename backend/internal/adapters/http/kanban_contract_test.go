@@ -607,7 +607,7 @@ func TestKanbanRequiresAuth(t *testing.T) {
 	}
 }
 
-// project_id va siempre en cada acción: null si no tiene proyecto, uuid si tiene. segment_name va siempre.
+// project_id va siempre en cada acción: null si no tiene proyecto, uuid si tiene. segment_name va siempre. is_reminder va siempre: true en un recordatorio.
 func TestKanbanActionFields(t *testing.T) {
 	t.Parallel()
 	proj := kanbanProjectID
@@ -618,6 +618,8 @@ func TestKanbanActionFields(t *testing.T) {
 	}{
 		{name: "sin proyecto", action: inbox.NextAction{ID: nextActionID, Title: "Llamar", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo"}, want: `"project_id":null,"segment_name":"Trabajo"`},
 		{name: "con proyecto", action: inbox.NextAction{ID: nextActionID, Title: "Llamar", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj}, want: `"project_id":"` + kanbanProjectID + `","segment_name":"Trabajo"`},
+		{name: "acción normal", action: inbox.NextAction{ID: nextActionID, Title: "Llamar", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo"}, want: `"done":false,"is_reminder":false`},
+		{name: "recordatorio", action: inbox.NextAction{ID: nextActionID, Title: "Renovar el seguro", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", IsReminder: true}, want: `"done":false,"is_reminder":true`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

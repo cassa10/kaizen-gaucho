@@ -528,6 +528,8 @@ export interface components {
             segment_name?: string;
             /** @description Acción ya hecha. El tablero solo lista las abiertas. */
             done: boolean;
+            /** @description Recordatorio (RN-35: no se puede elegir como Roca ni secundaria del plan del día). */
+            is_reminder: boolean;
             /**
              * Format: date
              * @description Fecha para hoy, AAAA-MM-DD. Null: la acción no está en Para hoy.

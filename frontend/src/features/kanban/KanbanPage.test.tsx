@@ -66,6 +66,7 @@ function action(n: number, title: string, context: Context = BATCH): Action {
     context_id: context.id,
     segment_id: SEGMENT_ID,
     done: false,
+    is_reminder: false,
   };
 }
 

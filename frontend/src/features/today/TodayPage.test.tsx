@@ -34,6 +34,7 @@ function action(
     project_id: null,
     segment_name: "Laboral",
     done: false,
+    is_reminder: false,
     action_date: dueStatus === "overdue" ? "2026-12-07" : TODAY_DATE,
     due_status: dueStatus,
   };

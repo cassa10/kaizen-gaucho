@@ -1059,7 +1059,7 @@ components:
                 $ref: "#/components/schemas/NextAction"
     NextAction:
       type: object
-      required: [id, title, context_id, segment_id, done]
+      required: [id, title, context_id, segment_id, done, is_reminder]
       properties:
         id:
           type: string
@@ -1082,6 +1082,9 @@ components:
         done:
           type: boolean
           description: "Acción ya hecha. El tablero solo lista las abiertas."
+        is_reminder:
+          type: boolean
+          description: "Recordatorio (RN-35: no se puede elegir como Roca ni secundaria del plan del día)."
         action_date:
           type: [string, "null"]
           format: date
