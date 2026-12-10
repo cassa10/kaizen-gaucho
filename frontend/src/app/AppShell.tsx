@@ -17,6 +17,8 @@ export function AppShell() {
   const [captureFrom, setCaptureFrom] = useState<string | null>(null);
   const captureOpen = captureFrom === pathname;
   const openerRef = useRef<HTMLElement | null>(null);
+  // La URL de la guía se fija en el build; sin ella, el acceso queda deshabilitado.
+  const guideUrl = (import.meta.env.VITE_GUIDE_URL ?? "").trim();
 
   // En el Inbox se enfoca el campo y se lo pulsa; en el resto de las pantallas se abre el diálogo.
   function openCapture(event: MouseEvent<HTMLElement>) {
@@ -66,9 +68,20 @@ export function AppShell() {
           <NavLink to="/recordatorios" className="app-nav-item">
             {strings.shell.reminders}
           </NavLink>
-          <button type="button" disabled className="app-nav-item is-disabled app-nav-guide">
-            {strings.shell.guide}
-          </button>
+          {guideUrl ? (
+            <a
+              href={guideUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="app-nav-item app-nav-guide"
+            >
+              {strings.shell.guide}
+            </a>
+          ) : (
+            <button type="button" disabled className="app-nav-item is-disabled app-nav-guide">
+              {strings.shell.guide}
+            </button>
+          )}
         </nav>
       </aside>
       <main className="app-main">

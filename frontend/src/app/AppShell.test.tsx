@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { api } from "../api/client";
 import { InboxPage } from "../features/inbox/InboxPage";
@@ -51,17 +51,47 @@ describe("AppShell", () => {
     post.mockReset();
   });
 
-  it("enlaza Inbox, con su contador, y Hoy; Guía queda como botón deshabilitado", async () => {
+  it("enlaza Inbox, con su contador, y Hoy", async () => {
     renderShell();
 
     const inbox = await screen.findByRole("link", { name: "Inbox 1" });
     expect(inbox.getAttribute("href")).toBe("/");
     const today = screen.getByRole("link", { name: strings.shell.today });
     expect(today.getAttribute("href")).toBe("/hoy");
-    expect(screen.getByRole("button", { name: strings.shell.guide })).toHaveProperty(
-      "disabled",
-      true,
-    );
+  });
+
+  describe("Guía Kaizen (VITE_GUIDE_URL)", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it.each([
+      ["ausente", undefined],
+      ["vacía", ""],
+      ["solo espacios", "   "],
+    ])("con la variable %s queda como botón deshabilitado", async (_caso, value) => {
+      vi.stubEnv("VITE_GUIDE_URL", value);
+      renderShell();
+      await screen.findByRole("link", { name: "Inbox 1" });
+
+      expect(screen.getByRole("button", { name: strings.shell.guide })).toHaveProperty(
+        "disabled",
+        true,
+      );
+      expect(screen.queryByRole("link", { name: strings.shell.guide })).toBeNull();
+    });
+
+    it("con la variable definida es un link que abre en pestaña nueva", async () => {
+      vi.stubEnv("VITE_GUIDE_URL", "https://example.test/guia");
+      renderShell();
+      await screen.findByRole("link", { name: "Inbox 1" });
+
+      const guide = screen.getByRole("link", { name: strings.shell.guide });
+      expect(guide.getAttribute("href")).toBe("https://example.test/guia");
+      expect(guide.getAttribute("target")).toBe("_blank");
+      expect(guide.getAttribute("rel")).toBe("noopener noreferrer");
+      expect(screen.queryByRole("button", { name: strings.shell.guide })).toBeNull();
+    });
   });
 
   it("el link Kanban lleva a /kanban", async () => {
