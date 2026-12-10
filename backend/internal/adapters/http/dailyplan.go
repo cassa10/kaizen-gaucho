@@ -37,11 +37,45 @@ type dailyPlanRitualBody struct {
 	NextActions      bool `json:"next_actions"`
 }
 
-// dailyPlanRequest: los tres campos son obligatorios (el PUT es el plan completo); RawMessage distingue rock_id ausente de null. shortcut: una casilla del ritual ausente queda en false sin error; pasar a *bool si el cliente llega a mandar el ritual parcial.
+// dailyPlanRequest: los tres campos son obligatorios (el PUT es el plan completo); RawMessage distingue rock_id ausente de null.
 type dailyPlanRequest struct {
-	RockID       json.RawMessage      `json:"rock_id"`
-	SecondaryIDs []string             `json:"secondary_ids"`
-	Ritual       *dailyPlanRitualBody `json:"ritual"`
+	RockID       json.RawMessage         `json:"rock_id"`
+	SecondaryIDs []string                `json:"secondary_ids"`
+	Ritual       *dailyPlanRitualRequest `json:"ritual"`
+}
+
+// dailyPlanRitualRequest: el spec exige las seis casillas; *bool distingue la ausente (o null) de false.
+type dailyPlanRitualRequest struct {
+	Calendar         *bool `json:"calendar"`
+	FreeTime         *bool `json:"free_time"`
+	Inbox            *bool `json:"inbox"`
+	Waiting          *bool `json:"waiting"`
+	WeeklyPriorities *bool `json:"weekly_priorities"`
+	NextActions      *bool `json:"next_actions"`
+}
+
+// toRitual copia las casillas y suma un error por cada una que falte.
+func (r dailyPlanRitualRequest) toRitual(errs []fieldError) (dailyplan.Ritual, []fieldError) {
+	var out dailyplan.Ritual
+	for _, c := range []struct {
+		name string
+		in   *bool
+		out  *bool
+	}{
+		{"calendar", r.Calendar, &out.Calendar},
+		{"free_time", r.FreeTime, &out.FreeTime},
+		{"inbox", r.Inbox, &out.Inbox},
+		{"waiting", r.Waiting, &out.Waiting},
+		{"weekly_priorities", r.WeeklyPriorities, &out.WeeklyPriorities},
+		{"next_actions", r.NextActions, &out.NextActions},
+	} {
+		if c.in == nil {
+			errs = append(errs, fieldError{Field: "ritual." + c.name, Message: "Mandá la casilla, true o false."})
+			continue
+		}
+		*c.out = *c.in
+	}
+	return out, errs
 }
 
 // getDailyPlan devuelve el plan de la fecha de la ruta. La fecha la valida el caso de uso (dailyplan.ErrInvalidDate).
@@ -78,7 +112,7 @@ func (h *inboxHandler) putDailyPlan(w http.ResponseWriter, r *http.Request) {
 	if body.Ritual == nil {
 		errs = append(errs, fieldError{Field: "ritual", Message: "Mandá el ritual con sus seis pasos."})
 	} else {
-		in.Ritual = dailyplan.Ritual(*body.Ritual)
+		in.Ritual, errs = body.Ritual.toRitual(errs)
 	}
 	if len(errs) > 0 {
 		writeValidation(w, r, errs)

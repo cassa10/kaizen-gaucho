@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -194,6 +195,11 @@ func TestContractDailyPlans(t *testing.T) {
 			checkPlanFieldError("ritual")(t, f, body)
 			wantsNoCall(t, f, body)
 		}},
+		// El spec exige las seis casillas del ritual: una ausente no se toma como false.
+		{name: "guardar 422 ritual parcial", method: http.MethodPut, path: planPath, body: `{"rock_id":null,"secondary_ids":[],"ritual":{"calendar":true,"free_time":false,"inbox":true,"weekly_priorities":true,"next_actions":false}}`, fake: &fakeDailyPlans{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: func(t *testing.T, f *fakeDailyPlans, body string) {
+			checkPlanFieldError("ritual.waiting")(t, f, body)
+			wantsNoCall(t, f, body)
+		}},
 		{name: "guardar 400 JSON malformado", method: http.MethodPut, path: planPath, body: `{"rock_id":`, fake: &fakeDailyPlans{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400, check: wantsNoCall},
 		{name: "guardar 500 error inesperado", method: http.MethodPut, path: planPath, body: putBody, fake: &fakeDailyPlans{err: errBoom}, wantProb: "internal-error", wantStatus: 500},
 	}
@@ -281,6 +287,61 @@ func TestDailyPlanFields(t *testing.T) {
 			if !strings.Contains(rec.Body.String(), tt.want) {
 				t.Fatalf("body = %s, want %s", rec.Body.String(), tt.want)
 			}
+		})
+	}
+}
+
+// Cada casilla del ritual es obligatoria: sin ella (o en null) el 422 nombra esa casilla y no llega al caso de uso. Sin ninguna, nombra las seis.
+func TestDailyPlanRitualIncomplete(t *testing.T) {
+	t.Parallel()
+	boxes := []string{"calendar", "free_time", "inbox", "waiting", "weekly_priorities", "next_actions"}
+	type ritualCase struct {
+		name    string
+		ritual  string
+		missing []string
+	}
+	cases := []ritualCase{{name: "ninguna", ritual: `{}`, missing: boxes}}
+	for _, missing := range boxes {
+		absent, nulled := []string{}, []string{}
+		for _, b := range boxes {
+			if b == missing {
+				nulled = append(nulled, `"`+b+`":null`)
+				continue
+			}
+			absent = append(absent, `"`+b+`":true`)
+			nulled = append(nulled, `"`+b+`":true`)
+		}
+		cases = append(cases,
+			ritualCase{name: "falta " + missing, ritual: "{" + strings.Join(absent, ",") + "}", missing: []string{missing}},
+			ritualCase{name: missing + " null", ritual: "{" + strings.Join(nulled, ",") + "}", missing: []string{missing}})
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeDailyPlans{}
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, fake)
+			body := `{"rock_id":null,"secondary_ids":[],"ritual":` + tt.ritual + `}`
+			rec := do(h, http.MethodPut, planPath, validJSON, body, nil, map[string]string{"Authorization": bearerGood})
+			if rec.Code != http.StatusUnprocessableEntity || problemCode(t, rec) != "validation-error" {
+				t.Fatalf("status = %d (%s), want 422 validation-error", rec.Code, rec.Body.String())
+			}
+			var got struct {
+				Errors []fieldError `json:"errors"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatalf("body no decodifica: %v", err)
+			}
+			fields, want := []string{}, []string{}
+			for _, e := range got.Errors {
+				fields = append(fields, e.Field)
+			}
+			for _, m := range tt.missing {
+				want = append(want, "ritual."+m)
+			}
+			if !slices.Equal(fields, want) {
+				t.Fatalf("errors = %v, want %v", fields, want)
+			}
+			wantsNoCall(t, fake, "")
 		})
 	}
 }
