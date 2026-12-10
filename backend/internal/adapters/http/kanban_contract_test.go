@@ -980,3 +980,17 @@ func TestKanbanPassesParsedInput(t *testing.T) {
 		})
 	}
 }
+
+// POST /projects exige Content-Type JSON: otro tipo es 400 y no llega al caso de uso.
+func TestKanbanCreateProjectRejectsNonJSON(t *testing.T) {
+	t.Parallel()
+	fake := &fakeKanban{}
+	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{})
+	rec := do(h, http.MethodPost, "/api/v1/projects", "text/plain", `{"title":"Armar el huerto","segment_id":"`+kanbanSegmentID+`"}`, nil, map[string]string{"Authorization": bearerGood})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (%s)", rec.Code, rec.Body.String())
+	}
+	if fake.calls != 0 {
+		t.Fatalf("la petición mala llegó al caso de uso")
+	}
+}

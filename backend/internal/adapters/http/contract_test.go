@@ -4,6 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -195,27 +198,33 @@ func TestContractSpecOperationsAreRouted(t *testing.T) {
 	}
 }
 
-// Toda ruta de la API registrada en el router está en el spec.
+// Toda ruta de la API registrada en el router está en el spec. Las rutas salen de los `mux.Handle("MÉTODO /api/v1/...")` del paquete: una ruta nueva sin spec falla.
 func TestContractRoutedOperationsAreInSpec(t *testing.T) {
 	t.Parallel()
 	doc, _ := loadSpec(t)
-	routed := []struct{ method, path string }{
-		{http.MethodGet, "/health"},
-		{http.MethodPost, "/auth/login"},
-		{http.MethodPost, "/auth/refresh"},
-		{http.MethodPost, "/auth/logout"},
-		{http.MethodGet, "/me"},
-		{http.MethodGet, "/inbox-items"},
-		{http.MethodPost, "/inbox-items"},
-		{http.MethodPost, "/inbox-items/{id}/process"},
-		{http.MethodGet, "/contexts"},
-		{http.MethodPost, "/next-actions"},
-		{http.MethodPost, "/next-actions/{id}/done"},
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatalf("listar fuentes: %v", err)
 	}
-	for _, r := range routed {
-		item := doc.Paths.Find(r.path)
-		if item == nil || item.GetOperation(r.method) == nil {
-			t.Errorf("%s %s se sirve pero no está en el spec", r.method, r.path)
+	re := regexp.MustCompile(`mux\.Handle(?:Func)?\("([A-Z]+) ` + specPrefix + `(/[^"]*)"`)
+	routed := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
 		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("leer %s: %v", f, err)
+		}
+		for _, m := range re.FindAllStringSubmatch(string(src), -1) {
+			routed++
+			item := doc.Paths.Find(m[2])
+			if item == nil || item.GetOperation(m[1]) == nil {
+				t.Errorf("%s %s se sirve pero no está en el spec", m[1], m[2])
+			}
+		}
+	}
+	if routed < 25 {
+		t.Fatalf("solo %d rutas encontradas: el patrón de búsqueda dejó de calzar", routed)
 	}
 }
