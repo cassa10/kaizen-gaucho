@@ -239,7 +239,7 @@ export const strings = {
   today: {
     title: "Hoy",
     label: "Para hoy",
-    overdue: "Vencido",
+    earlier: "De días anteriores",
     loading: "Cargando tu Para hoy…",
     loadError: "No pudimos cargar Para hoy por ahora. Volvé a intentarlo en un momento.",
     empty: "Nada para hoy por ahora.",

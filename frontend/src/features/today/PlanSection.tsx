@@ -3,6 +3,7 @@ import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { HttpError } from "../inbox/queries";
+import { formatDay } from "../inbox/time";
 import { useKanban } from "../kanban/queries";
 import { planFailure, useDailyPlan, usePutDailyPlan } from "./dailyPlanQueries";
 import { SecondRockDialog } from "./SecondRockDialog";
@@ -89,7 +90,7 @@ export function PlanSection({ today }: PlanSectionProps) {
           {copy.tomorrow}
         </button>
       </div>
-      <p className="plan-date">{copy.forDate(date)}</p>
+      <p className="plan-date">{copy.forDate(formatDay(date))}</p>
       {/* La clave reinicia el listado, el modal y el aviso al cambiar de día. */}
       <PlanBody key={date} date={date} editable={date === today || date === tomorrow} />
     </section>
