@@ -10,5 +10,5 @@ var (
 	ErrInvalidDate             = errors.New("dailyplan: fecha inválida")                              // 422 validation-error
 	ErrFreeTimeWithoutCalendar = errors.New("dailyplan: el tiempo libre se anota con el calendario")  // 422 validation-error
 	ErrDateNotEditable         = errors.New("dailyplan: solo se edita el plan de hoy y el de mañana") // 422 plan-date-not-editable
-	ErrActionNotPlannable      = errors.New("dailyplan: la acción no se puede planear")               // 422 action-not-plannable: cerrada o recordatorio
+	ErrActionNotPlannable      = errors.New("dailyplan: la acción no se puede planear")               // 422 action-not-plannable: cerrada, recordatorio o delegada
 )

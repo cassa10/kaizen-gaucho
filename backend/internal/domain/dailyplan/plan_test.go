@@ -124,13 +124,14 @@ func TestValidateDate(t *testing.T) {
 	}
 }
 
-// Para cada acción del plan: ajena o inexistente es ErrNotFound; cerrada o recordatorio, ErrActionNotPlannable; una que ya estaba en el plan guardado se acepta aunque esté hecha.
+// Para cada acción del plan: ajena o inexistente es ErrNotFound; cerrada, recordatorio o delegada, ErrActionNotPlannable; una que ya estaba en el plan guardado se acepta aunque esté hecha.
 func TestCheckPlannable(t *testing.T) {
 	t.Parallel()
 	found := map[string]inbox.NextAction{
 		"open":     {ID: "open"},
 		"done":     {ID: "done", Done: true},
 		"reminder": {ID: "reminder", IsReminder: true},
+		"delegada": {ID: "delegada", Delegation: &inbox.Delegation{To: "Ana", FollowUp: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)}},
 	}
 	tests := []struct {
 		name  string
@@ -144,6 +145,8 @@ func TestCheckPlannable(t *testing.T) {
 		{name: "secundaria ausente", plan: Plan{SecondaryIDs: []string{"open", "ajena"}}, want: kanban.ErrNotFound},
 		{name: "hecha", plan: Plan{RockID: ptr("done")}, want: ErrActionNotPlannable},
 		{name: "recordatorio", plan: Plan{SecondaryIDs: []string{"reminder"}}, want: ErrActionNotPlannable},
+		{name: "delegada", plan: Plan{SecondaryIDs: []string{"delegada"}}, want: ErrActionNotPlannable},
+		{name: "una delegada nunca se acepta, ni ya guardada", plan: Plan{RockID: ptr("delegada")}, saved: Plan{RockID: ptr("delegada")}, want: ErrActionNotPlannable},
 		{name: "ausente gana a hecha, aunque venga después", plan: Plan{RockID: ptr("done"), SecondaryIDs: []string{"ajena"}}, want: kanban.ErrNotFound},
 		{name: "hecha ya guardada como Roca", plan: Plan{RockID: ptr("done")}, saved: Plan{RockID: ptr("done")}},
 		{name: "hecha ya guardada como secundaria", plan: Plan{SecondaryIDs: []string{"done"}}, saved: Plan{SecondaryIDs: []string{"done"}}},

@@ -260,7 +260,7 @@ func TestPutRejectsInvalidPlanWithoutWriting(t *testing.T) {
 	}
 }
 
-// Las acciones nuevas tienen que ser propias (404, RN-19), abiertas y no recordatorio (422). Nada se guarda.
+// Las acciones nuevas tienen que ser propias (404, RN-19), abiertas, sin ser recordatorio ni delegada (422). Nada se guarda.
 func TestPutRejectsIneligibleActionsWithoutWriting(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -273,6 +273,7 @@ func TestPutRejectsIneligibleActionsWithoutWriting(t *testing.T) {
 		{name: "secundaria ajena", input: inbound.DailyPlanInput{RockID: ptr("act-hoy"), SecondaryIDs: []string{"act-ajena"}}, want: kanban.ErrNotFound},
 		{name: "Roca hecha", input: inbound.DailyPlanInput{RockID: ptr("act-hecha")}, want: dailyplan.ErrActionNotPlannable},
 		{name: "secundaria recordatorio", input: inbound.DailyPlanInput{SecondaryIDs: []string{"act-recordatorio"}}, want: dailyplan.ErrActionNotPlannable},
+		{name: "secundaria delegada", input: inbound.DailyPlanInput{SecondaryIDs: []string{"act-delegada"}}, want: dailyplan.ErrActionNotPlannable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

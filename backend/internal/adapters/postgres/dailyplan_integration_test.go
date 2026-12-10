@@ -14,6 +14,7 @@ import (
 	dailyplansvc "github.com/cassa10/kaizen-gaucho/backend/internal/app/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
@@ -310,11 +311,24 @@ func TestDailyPlanMalformedID(t *testing.T) {
 	}
 }
 
-// Una acción hecha o un recordatorio que no estaban en el plan guardado se rechazan con ErrActionNotPlannable, y el plan guardado queda como estaba.
+// delegated inserta una acción abierta del contexto Delegar, con persona y fecha de seguimiento (RN-37).
+func (p planEnv) delegated(t *testing.T) string {
+	t.Helper()
+	delegar := p.e.contextByCode(t, p.repo.InboxRepository, p.user.ID, inbox.DelegateContextCode).ID
+	id := p.e.newID()
+	if _, err := p.e.pool.Exec(context.Background(),
+		`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, delegated_to, follow_up_date) VALUES ($1, $2, 'delegada', $3, $4, 'Ana', '2026-12-20')`,
+		id, p.user.ID, delegar, p.segID); err != nil {
+		t.Fatalf("insertar delegada: %v", err)
+	}
+	return id
+}
+
+// Una acción hecha, un recordatorio o una delegada que no estaban en el plan guardado se rechazan con ErrActionNotPlannable, y el plan guardado queda como estaba.
 func TestDailyPlanNotPlannable(t *testing.T) {
 	p := newPlanEnv(t, newTestEnv(t))
 	ctx := context.Background()
-	open, done, reminder := p.action(t, "abierta"), p.action(t, "hecha"), p.reminder(t)
+	open, done, reminder, delegada := p.action(t, "abierta"), p.action(t, "hecha"), p.reminder(t), p.delegated(t)
 	setDone(t, p.e, done)
 	saved := dailyplan.Plan{ID: p.e.newID(), Date: planDate, RockID: &open, Ritual: dailyplan.Ritual{Calendar: true}}
 	p.save(t, saved)
@@ -324,6 +338,7 @@ func TestDailyPlanNotPlannable(t *testing.T) {
 		"secundaria hecha":        {ID: p.e.newID(), Date: planDate, RockID: &open, SecondaryIDs: []string{done}},
 		"secundaria recordatorio": {ID: p.e.newID(), Date: planDate, SecondaryIDs: []string{reminder}},
 		"Roca recordatorio":       {ID: p.e.newID(), Date: planDate, RockID: &reminder},
+		"secundaria delegada":     {ID: p.e.newID(), Date: planDate, SecondaryIDs: []string{delegada}},
 	} {
 		if err := p.repo.SavePlan(ctx, p.user.ID, plan); !errors.Is(err, dailyplan.ErrActionNotPlannable) {
 			t.Fatalf("%s: SavePlan = %v, want dailyplan.ErrActionNotPlannable", name, err)

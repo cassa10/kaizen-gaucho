@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
@@ -23,8 +24,8 @@ func NewDailyPlanRepository(pool *pgxpool.Pool, ids outbound.IDGenerator) DailyP
 	return DailyPlanRepository{KanbanRepository: NewKanbanRepository(pool, ids)}
 }
 
-// planActionSelect es la proyección de las acciones del plan: lo que necesitan la vista y las reglas de elegibilidad (hecha, recordatorio, fecha). Sin JOIN: el plan no muestra el segmento. Filtra por usuario ($1) y por ids ($2).
-const planActionSelect = `SELECT na.id::text, na.title, na.done, na.is_reminder, to_char(na.action_date, 'YYYY-MM-DD') FROM next_actions na WHERE na.user_id = $1 AND na.id = ANY($2::uuid[])`
+// planActionSelect es la proyección de las acciones del plan: lo que necesitan la vista y las reglas de elegibilidad (hecha, recordatorio, delegada, fecha). Sin JOIN: el plan no muestra el segmento. Filtra por usuario ($1) y por ids ($2).
+const planActionSelect = `SELECT na.id::text, na.title, na.done, na.is_reminder, to_char(na.action_date, 'YYYY-MM-DD'), na.delegated_to, na.follow_up_date FROM next_actions na WHERE na.user_id = $1 AND na.id = ANY($2::uuid[])`
 
 // querier es lo que comparten el pool y una transacción para leer.
 type querier interface {
@@ -65,7 +66,7 @@ func (r DailyPlanRepository) PlanActions(ctx context.Context, userID string, ids
 }
 
 // SavePlan crea o reemplaza el plan de p.Date en una transacción: upsert del plan (conserva el id que ya tenía; p.ID se usa solo al crear) y reemplazo de sus ítems.
-// Las acciones se revalidan adentro, con FOR UPDATE: una acción que se hace o se borra a la vez espera al commit, así que no hay ventana entre revisar y guardar. Una ajena o inexistente es kanban.ErrNotFound (RN-19); una hecha o recordatorio que no estaba ya en el plan guardado, dailyplan.ErrActionNotPlannable.
+// Las acciones se revalidan adentro, con FOR UPDATE: una acción que se hace o se borra a la vez espera al commit, así que no hay ventana entre revisar y guardar. Una ajena o inexistente es kanban.ErrNotFound (RN-19); un recordatorio o una delegada, siempre; una hecha, si no estaba ya en el plan guardado: dailyplan.ErrActionNotPlannable.
 func (r DailyPlanRepository) SavePlan(ctx context.Context, userID string, p dailyplan.Plan) error {
 	p, ok := canonicalActions(p)
 	if !ok {
@@ -185,9 +186,14 @@ func canonicalActions(p dailyplan.Plan) (dailyplan.Plan, bool) {
 	return p, true
 }
 
-// scanPlanAction lee las columnas de planActionSelect.
+// scanPlanAction lee las columnas de planActionSelect. Una delegada trae Delegation (persona y fecha, de a par por la CHECK de la base): así la regla del plan la ve sin saber el nombre del contexto.
 func scanPlanAction(row pgx.CollectableRow) (inbox.NextAction, error) {
 	var a inbox.NextAction
-	err := row.Scan(&a.ID, &a.Title, &a.Done, &a.IsReminder, &a.ActionDate)
+	var to *string
+	var followUp *time.Time
+	err := row.Scan(&a.ID, &a.Title, &a.Done, &a.IsReminder, &a.ActionDate, &to, &followUp)
+	if to != nil && followUp != nil {
+		a.Delegation = &inbox.Delegation{To: *to, FollowUp: *followUp}
+	}
 	return a, err
 }
