@@ -79,8 +79,8 @@ function mockGets(
   }) as never);
 }
 
-function renderProjects() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderProjects(staleTime = 0) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } });
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
@@ -176,6 +176,14 @@ describe("ProjectsPage: listado", () => {
 
     const link = await screen.findByRole("link", { name: "Armar el huerto" });
     expect(link.getAttribute("href")).toBe(`/proyectos/${huerto.id}`);
+  });
+
+  it("mientras llegan los segmentos, o si fallan, la fila muestra un texto neutro", async () => {
+    mockGets({ active: [project(1, { title: "Armar el huerto" })] }, () => new Promise(() => {}));
+    renderProjects();
+
+    const row = (await screen.findByText("Armar el huerto")).closest("li") as HTMLElement;
+    expect(within(row).getByText(strings.projects.segmentUnknown)).toBeTruthy();
   });
 
   it("un proyecto sin acciones muestra 0 %", async () => {
@@ -461,6 +469,31 @@ describe("ProjectsPage: nuevo proyecto", () => {
         .getAttribute("aria-pressed"),
     ).toBe("true");
     expect(get).toHaveBeenCalledWith("/projects", { params: { query: { status: "future" } } });
+    expect(await screen.findByText("Aprender carpintería")).toBeTruthy();
+  });
+
+  it("crear desde Activos refresca la Bolsa ya cacheada, aunque sus datos no estén viejos", async () => {
+    const byStatus: Record<string, Project[]> = { active: [], future: [] };
+    mockGets(byStatus);
+    const carpinteria = project(9, { title: "Aprender carpintería", status: "future" });
+    post.mockImplementationOnce(() => {
+      byStatus.future = [carpinteria];
+      return Promise.resolve({ data: carpinteria, response: new Response(null, { status: 201 }) });
+    });
+    // staleTime infinito: sin invalidar ["projects"] entero, la Bolsa cacheada no se vuelve a pedir.
+    renderProjects(Infinity);
+    await screen.findByText(strings.projects.empty.active);
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.tabs.future }));
+    await screen.findByText(strings.projects.empty.future);
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.tabs.active }));
+    await screen.findByText(strings.projects.empty.active);
+    const dialog = await openDialog();
+
+    typeTitle("Aprender carpintería");
+    chooseSegment(PERSONAL);
+    fireEvent.click(within(dialog).getByRole("radio", { name: strings.projects.status.future }));
+    fireEvent.click(createButton());
+
     expect(await screen.findByText("Aprender carpintería")).toBeTruthy();
   });
 
