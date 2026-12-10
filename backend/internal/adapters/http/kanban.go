@@ -33,6 +33,7 @@ type nextActionBody struct {
 	ProjectID   *string `json:"project_id"`
 	SegmentName string  `json:"segment_name"`
 	Done        bool    `json:"done"`
+	IsReminder  bool    `json:"is_reminder"`
 	ActionDate  *string `json:"action_date"`
 }
 
@@ -440,7 +441,7 @@ func toContextBody(c inbox.Context) contextBody {
 }
 
 func toNextActionBody(a inbox.NextAction) nextActionBody {
-	return nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done, ActionDate: a.ActionDate}
+	return nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done, IsReminder: a.IsReminder, ActionDate: a.ActionDate}
 }
 
 func toProjectBody(p inbox.Project) projectBody {

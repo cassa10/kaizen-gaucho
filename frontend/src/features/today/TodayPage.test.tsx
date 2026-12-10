@@ -34,6 +34,7 @@ function action(
     project_id: null,
     segment_name: "Laboral",
     done: false,
+    is_reminder: false,
     action_date: dueStatus === "overdue" ? "2026-12-07" : TODAY_DATE,
     due_status: dueStatus,
   };
@@ -64,14 +65,27 @@ function todayReply(actions: TodayAction[]) {
   return ok({ date: TODAY_DATE, actions });
 }
 
-/** Cada GET /today responde el siguiente turno; el último se repite. */
+/** Cada GET /today responde el siguiente turno; el último se repite. El plan del día llega vacío. */
 function mockToday(...replies: unknown[]) {
   let call = 0;
-  get.mockImplementation(() => {
+  get.mockImplementation((path) => {
+    if (path !== "/today") return Promise.resolve(emptyPlanReply());
     const reply = replies[Math.min(call, replies.length - 1)];
     call += 1;
     return Promise.resolve(reply);
   });
+}
+
+function emptyPlanReply() {
+  const ritual = {
+    calendar: false,
+    free_time: false,
+    inbox: false,
+    waiting: false,
+    weekly_priorities: false,
+    next_actions: false,
+  };
+  return ok({ date: TODAY_DATE, rock: null, secondary: [], ritual });
 }
 
 function todayReads() {
@@ -115,7 +129,20 @@ describe("TodayPage", () => {
 
     expect(await screen.findByText(strings.today.empty)).toBeTruthy();
     expect(screen.getByText(TODAY_DATE)).toBeTruthy();
-    expect(screen.queryByRole("region")).toBeNull();
+    // Se cuentan las regiones que no son el Plan, tengan nombre o no: una región "Para hoy" vacía y sin nombre también falla.
+    const plan = screen.getByRole("region", { name: strings.today.plan.title });
+    expect(screen.getAllByRole("region").filter((region) => region !== plan)).toHaveLength(0);
+  });
+
+  it("monta el Plan con la fecha de hoy que manda el servidor", async () => {
+    mockToday(todayReply([]));
+    renderToday();
+
+    expect(await screen.findByRole("region", { name: strings.today.plan.title })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: strings.today.plan.chooseRock })).toBeTruthy();
+    expect(get).toHaveBeenCalledWith("/daily-plans/{date}", {
+      params: { path: { date: TODAY_DATE } },
+    });
   });
 
   it("las vencidas van arriba, con badge rojo, y las de hoy abajo", async () => {

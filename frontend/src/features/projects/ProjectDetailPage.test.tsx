@@ -38,6 +38,7 @@ function action(n: number, overrides: Partial<NextAction> = {}): NextAction {
     segment_id: LABORAL.id,
     project_id: PROJECT_ID,
     done: false,
+    is_reminder: false,
     ...overrides,
   };
 }

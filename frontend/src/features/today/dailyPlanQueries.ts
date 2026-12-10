@@ -1,0 +1,65 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "../../api/client";
+import type { components } from "../../api/generated/schema";
+import { strings } from "../../shared/lib/i18n";
+import { HttpError } from "../inbox/queries";
+import { problemError } from "../kanban/queries";
+
+type DailyPlanInput = components["schemas"]["DailyPlanInput"];
+
+// El plan de cada fecha tiene su clave: nada del plan se mezcla con ["today"] ni ["kanban"].
+export const DAILY_PLAN_KEY = (date: string) => ["daily-plan", date];
+const VALIDATION_CODE = "validation-error";
+const DATE_NOT_EDITABLE_CODE = "plan-date-not-editable";
+const NOT_PLANNABLE_CODE = "action-not-plannable";
+
+/** Plan de esa fecha. Un plan sin guardar llega vacío (200); un 404 es un usuario sin fila. */
+export function useDailyPlan(date: string) {
+  return useQuery({
+    queryKey: DAILY_PLAN_KEY(date),
+    queryFn: async () => {
+      const { data, response } = await api.GET("/daily-plans/{date}", {
+        params: { path: { date } },
+      });
+      if (!data) throw new HttpError(response.status);
+      return data;
+    },
+    // Un 404 no se reintenta: el estado vacío tiene que llegar sin esperar (como en useToday).
+    retry: (failureCount, error) =>
+      !(error instanceof HttpError && error.status === 404) && failureCount < 3,
+  });
+}
+
+/** Guarda el plan completo de esa fecha: el cuerpo lleva siempre la Roca, las secundarias y el ritual. */
+export function usePutDailyPlan(date: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: DailyPlanInput) => {
+      const { data, error, response } = await api.PUT("/daily-plans/{date}", {
+        params: { path: { date } },
+        body,
+      });
+      if (!data) throw problemError(response.status, error);
+      return data;
+    },
+    // El plan guardado vuelve en la respuesta: la próxima edición parte de él sin esperar al GET.
+    onSuccess: (saved) => {
+      queryClient.setQueryData(DAILY_PLAN_KEY(date), saved);
+    },
+    // También tras un error: el plan se vuelve a pedir para ver lo que quedó guardado.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: DAILY_PLAN_KEY(date) }),
+  });
+}
+
+/** Aviso de un plan que no se pudo guardar. Decide por body.code: los 422 y el 404 tienen texto propio. */
+export function planFailure(error: unknown): string {
+  if (error instanceof HttpError) {
+    if (error.code === DATE_NOT_EDITABLE_CODE) return strings.today.plan.errors.notEditable;
+    if (error.code === NOT_PLANNABLE_CODE) return strings.today.plan.errors.notPlannable;
+    if (error.code === VALIDATION_CODE && error.reason !== undefined) {
+      return strings.today.plan.errors.invalid(error.reason);
+    }
+    if (error.status === 404) return strings.today.plan.errors.notFound;
+  }
+  return strings.today.plan.errors.save;
+}

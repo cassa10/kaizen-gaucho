@@ -1,0 +1,418 @@
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import type { components } from "../../api/generated/schema";
+import { strings } from "../../shared/lib/i18n";
+import { HttpError } from "../inbox/queries";
+import { useKanban } from "../kanban/queries";
+import { planFailure, useDailyPlan, usePutDailyPlan } from "./dailyPlanQueries";
+import { SecondRockDialog } from "./SecondRockDialog";
+import "./PlanSection.css";
+
+type DailyPlanView = components["schemas"]["DailyPlanView"];
+type DailyPlanInput = components["schemas"]["DailyPlanInput"];
+type DailyPlanItem = components["schemas"]["DailyPlanItem"];
+type Ritual = components["schemas"]["DailyPlanRitual"];
+type RitualStep = keyof Ritual;
+type KanbanFilters = components["schemas"]["KanbanFilters"];
+type PickedAction = Pick<components["schemas"]["NextAction"], "id" | "title">;
+
+const PLAN_TITLE_ID = "today-plan";
+const MAX_SECONDARY = 2;
+// El orden es el del ritual. free_time va indentada bajo calendar.
+const RITUAL_STEPS: RitualStep[] = [
+  "calendar",
+  "free_time",
+  "inbox",
+  "waiting",
+  "weekly_priorities",
+  "next_actions",
+];
+// Sin filtros: el listado ofrece todas las abiertas, no solo las del filtro guardado del tablero.
+const ALL_ACTIONS: KanbanFilters = { segment_id: null, project_id: null };
+
+const copy = strings.today.plan;
+
+/** Suma días a una fecha AAAA-MM-DD en UTC: sin zona local ni horario de verano de por medio. */
+function addDays(date: string, days: number): string {
+  const result = new Date(`${date}T00:00:00Z`);
+  result.setUTCDate(result.getUTCDate() + days);
+  return result.toISOString().slice(0, 10);
+}
+
+function emptyPlan(date: string): DailyPlanView {
+  const ritual = {
+    calendar: false,
+    free_time: false,
+    inbox: false,
+    waiting: false,
+    weekly_priorities: false,
+    next_actions: false,
+  };
+  return { date, rock: null, secondary: [], ritual };
+}
+
+interface PlanSectionProps {
+  /** Hoy del usuario, como lo manda el servidor en /today (ADR-0011): el cliente no calcula hoy. */
+  today: string;
+}
+
+/** Plan del día: una Roca, hasta dos secundarias y el ritual de la mañana. Se edita el de hoy y el de mañana. */
+export function PlanSection({ today }: PlanSectionProps) {
+  // La fecha que se mira se queda aunque "hoy" avance (pestaña abierta de un día a otro): pasa a solo lectura.
+  const [date, setDate] = useState(today);
+  const tomorrow = addDays(today, 1);
+
+  return (
+    <section aria-labelledby={PLAN_TITLE_ID} className="plan">
+      <h2 id={PLAN_TITLE_ID} className="plan-title">
+        {copy.title}
+      </h2>
+      <div role="group" aria-label={copy.day} className="plan-days">
+        <button
+          type="button"
+          className="plan-button plan-day"
+          aria-pressed={date === today}
+          onClick={() => {
+            setDate(today);
+          }}
+        >
+          {copy.today}
+        </button>
+        <button
+          type="button"
+          className="plan-button plan-day"
+          aria-pressed={date === tomorrow}
+          onClick={() => {
+            setDate(tomorrow);
+          }}
+        >
+          {copy.tomorrow}
+        </button>
+      </div>
+      <p className="plan-date">{copy.forDate(date)}</p>
+      {/* La clave reinicia el listado, el modal y el aviso al cambiar de día. */}
+      <PlanBody key={date} date={date} editable={date === today || date === tomorrow} />
+    </section>
+  );
+}
+
+interface PlanBodyProps {
+  date: string;
+  editable: boolean;
+}
+
+function PlanBody({ date, editable }: PlanBodyProps) {
+  const planQuery = useDailyPlan(date);
+  // Un 404 es un usuario sin fila: se ve como un plan vacío, no como un error.
+  const notFound = planQuery.error instanceof HttpError && planQuery.error.status === 404;
+  const plan = planQuery.data ?? (notFound ? emptyPlan(date) : undefined);
+  if (plan) return <PlanEditor date={date} editable={editable} plan={plan} />;
+  return planQuery.isError ? (
+    <p role="alert" className="plan-error">
+      {copy.loadError}
+    </p>
+  ) : (
+    <p role="status">{copy.loading}</p>
+  );
+}
+
+interface PlanEditorProps extends PlanBodyProps {
+  plan: DailyPlanView;
+}
+
+function PlanEditor({ date, editable, plan }: PlanEditorProps) {
+  const put = usePutDailyPlan(date);
+  const [picking, setPicking] = useState<"rock" | "secondary" | null>(null);
+  const [candidate, setCandidate] = useState<PickedAction | null>(null);
+  // El botón que abrió el listado o el modal: ahí vuelve el foco al cerrarse.
+  const openerRef = useRef<HTMLElement | null>(null);
+  const secondaryTitleRef = useRef<HTMLHeadingElement>(null);
+  const lastFocusedRef = useRef<HTMLElement | null>(null);
+  const wasBusyRef = useRef(false);
+  const secondaryIds = plan.secondary.map((item) => item.id);
+  // Con un guardado en vuelo el plan que se ve es el viejo: los controles esperan, así ningún cambio pisa a otro ni se descarta.
+  const busy = put.isPending;
+
+  useEffect(() => {
+    if (busy) {
+      wasBusyRef.current = true;
+      return;
+    }
+    if (!wasBusyRef.current) return;
+    wasBusyRef.current = false;
+    // Un control deshabilitado pierde el foco (y uno que se quita, también). Vuelve al último que lo tenía; si ya no está (se quitó la acción o se llenó el cupo de secundarias), va al encabezado Secundarias.
+    if (document.activeElement !== document.body) return;
+    const last = lastFocusedRef.current;
+    (last?.isConnected ? last : secondaryTitleRef.current)?.focus();
+  }, [busy]);
+
+  /** El PUT lleva siempre el plan completo: los valores actuales con el cambio encima. */
+  function save(change: Partial<DailyPlanInput>) {
+    put.mutate({
+      rock_id: plan.rock?.id ?? null,
+      secondary_ids: secondaryIds,
+      ritual: plan.ritual,
+      ...change,
+    });
+  }
+
+  function toggleStep(step: RitualStep, checked: boolean) {
+    const ritual = { ...plan.ritual, [step]: checked };
+    // Tiempo libre cuelga del calendario: sin calendario el servidor lo rechaza (422).
+    if (step === "calendar" && !checked) ritual.free_time = false;
+    save({ ritual });
+  }
+
+  function openPicker(target: "rock" | "secondary", opener: HTMLElement) {
+    openerRef.current = opener;
+    setPicking(target);
+  }
+
+  function pick(action: PickedAction) {
+    const target = picking;
+    setPicking(null);
+    if (target === "secondary") save({ secondary_ids: [...secondaryIds, action.id] });
+    // Con una Roca ya puesta, la segunda pide decidir qué pasa con la anterior.
+    else if (plan.rock) setCandidate(action);
+    else save({ rock_id: action.id });
+  }
+
+  return (
+    <div
+      className="plan-body"
+      aria-busy={busy}
+      onFocus={(event) => {
+        lastFocusedRef.current = event.target;
+      }}
+    >
+      {!editable && <p className="plan-hint">{copy.readOnly}</p>}
+      <div className="plan-block">
+        <h3 className="plan-subtitle">{copy.rock}</h3>
+        {plan.rock ? (
+          <PlanItemRow
+            item={plan.rock}
+            disabled={busy}
+            onRemove={
+              editable
+                ? () => {
+                    save({ rock_id: null });
+                  }
+                : undefined
+            }
+          />
+        ) : (
+          <p className="plan-hint">{copy.noRock}</p>
+        )}
+        {editable && (
+          <button
+            type="button"
+            className="plan-button"
+            disabled={busy}
+            onClick={(event) => {
+              openPicker("rock", event.currentTarget);
+            }}
+          >
+            {plan.rock ? copy.chooseAnotherRock : copy.chooseRock}
+          </button>
+        )}
+      </div>
+      <div className="plan-block">
+        {/* tabIndex -1: al terminar un guardado el foco cae acá si el control que lo pidió desapareció. */}
+        <h3 ref={secondaryTitleRef} tabIndex={-1} className="plan-subtitle">
+          {copy.secondary}
+        </h3>
+        {plan.secondary.length === 0 ? (
+          <p className="plan-hint">{copy.noSecondary}</p>
+        ) : (
+          <ul className="plan-list">
+            {plan.secondary.map((item) => (
+              <li key={item.id}>
+                <PlanItemRow
+                  item={item}
+                  disabled={busy}
+                  onRemove={
+                    editable
+                      ? () => {
+                          save({ secondary_ids: secondaryIds.filter((id) => id !== item.id) });
+                        }
+                      : undefined
+                  }
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+        {editable && plan.secondary.length < MAX_SECONDARY && (
+          <button
+            type="button"
+            className="plan-button"
+            disabled={busy}
+            onClick={(event) => {
+              openPicker("secondary", event.currentTarget);
+            }}
+          >
+            {copy.addSecondary}
+          </button>
+        )}
+      </div>
+      {picking && (
+        <ActionPicker
+          title={picking === "rock" ? copy.pickRock : copy.pickSecondary}
+          excluded={new Set([...(plan.rock ? [plan.rock.id] : []), ...secondaryIds])}
+          disabled={busy}
+          returnFocusTo={openerRef}
+          onPick={pick}
+          onCancel={() => {
+            setPicking(null);
+          }}
+        />
+      )}
+      <fieldset className="plan-ritual">
+        <legend className="plan-subtitle">{copy.ritual.legend}</legend>
+        {RITUAL_STEPS.map((step) => (
+          <label
+            key={step}
+            className={step === "free_time" ? "plan-step plan-step-sub" : "plan-step"}
+          >
+            <input
+              type="checkbox"
+              checked={plan.ritual[step]}
+              disabled={!editable || busy || (step === "free_time" && !plan.ritual.calendar)}
+              onChange={(event) => {
+                toggleStep(step, event.target.checked);
+              }}
+            />
+            {copy.ritual[step]}
+          </label>
+        ))}
+      </fieldset>
+      {busy && (
+        <p role="status" className="plan-hint">
+          {copy.saving}
+        </p>
+      )}
+      {put.isError && (
+        <p role="alert" className="plan-error">
+          {planFailure(put.error)}
+        </p>
+      )}
+      {candidate && plan.rock && (
+        <SecondRockDialog
+          currentTitle={plan.rock.title}
+          nextTitle={candidate.title}
+          secondaryFull={plan.secondary.length >= MAX_SECONDARY}
+          returnFocusTo={openerRef}
+          onReplace={() => {
+            setCandidate(null);
+            save({ rock_id: candidate.id });
+          }}
+          onUseSecondary={() => {
+            setCandidate(null);
+            save({ secondary_ids: [...secondaryIds, candidate.id] });
+          }}
+          onClose={() => {
+            setCandidate(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+interface PlanItemRowProps {
+  item: DailyPlanItem;
+  disabled: boolean;
+  onRemove: (() => void) | undefined;
+}
+
+function PlanItemRow({ item, disabled, onRemove }: PlanItemRowProps) {
+  return (
+    <div className="plan-item">
+      <p className="plan-item-title">{item.title}</p>
+      {item.done && <span className="plan-done">{copy.done}</span>}
+      {onRemove && (
+        <button
+          type="button"
+          className="plan-button"
+          disabled={disabled}
+          aria-label={copy.removeFor(item.title)}
+          onClick={onRemove}
+        >
+          {copy.remove}
+        </button>
+      )}
+    </div>
+  );
+}
+
+interface ActionPickerProps {
+  title: string;
+  excluded: ReadonlySet<string>;
+  /** Con un guardado en vuelo no se puede elegir: Cancelar sigue activo. */
+  disabled: boolean;
+  returnFocusTo: RefObject<HTMLElement | null>;
+  onPick: (action: PickedAction) => void;
+  onCancel: () => void;
+}
+
+/** Acciones abiertas del tablero (la misma consulta de Kanban), sin recordatorios (RN-35), que todavía no están en el plan. */
+function ActionPicker({
+  title,
+  excluded,
+  disabled,
+  returnFocusTo,
+  onPick,
+  onCancel,
+}: ActionPickerProps) {
+  const board = useKanban(ALL_ACTIONS);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const id = useId();
+
+  useEffect(() => {
+    const opener = returnFocusTo.current;
+    headingRef.current?.focus();
+    return () => {
+      opener?.focus();
+    };
+  }, [returnFocusTo]);
+
+  const actions = (board.data ?? [])
+    .flatMap((group) => group.actions)
+    .filter((action) => !action.done && !action.is_reminder && !excluded.has(action.id));
+
+  return (
+    <div role="group" aria-labelledby={`${id}-heading`} className="plan-picker">
+      <h3 ref={headingRef} tabIndex={-1} id={`${id}-heading`} className="plan-subtitle">
+        {title}
+      </h3>
+      {board.isPending && <p role="status">{copy.pickerLoading}</p>}
+      {board.isError && (
+        <p role="alert" className="plan-error">
+          {copy.pickerError}
+        </p>
+      )}
+      {board.data && actions.length === 0 && <p className="plan-hint">{copy.pickerEmpty}</p>}
+      {actions.length > 0 && (
+        <ul className="plan-list">
+          {actions.map((action) => (
+            <li key={action.id} className="plan-pick-row">
+              <button
+                type="button"
+                className="plan-button plan-pick"
+                disabled={disabled}
+                onClick={() => {
+                  onPick(action);
+                }}
+              >
+                {action.title}
+              </button>
+              {action.segment_name && <span className="plan-hint">{action.segment_name}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <button type="button" className="plan-button" onClick={onCancel}>
+        {copy.cancel}
+      </button>
+    </div>
+  );
+}

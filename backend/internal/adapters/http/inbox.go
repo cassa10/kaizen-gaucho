@@ -7,20 +7,22 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
 type inboxHandler struct {
-	logger *slog.Logger
-	svc    inbound.Inbox
-	kanban inbound.Kanban
+	logger     *slog.Logger
+	svc        inbound.Inbox
+	kanban     inbound.Kanban
+	dailyPlans inbound.DailyPlans
 }
 
-// registerInbox monta las rutas del Inbox y del Kanban (E4). Todas exigen JWT y no se guardan en caché: son datos del Usuario.
-func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc inbound.Inbox, kanbanSvc inbound.Kanban) {
-	h := &inboxHandler{logger: logger, svc: svc, kanban: kanbanSvc}
+// registerInbox monta las rutas del Inbox, del Kanban (E4) y del plan del día. Todas exigen JWT y no se guardan en caché: son datos del Usuario.
+func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans) {
+	h := &inboxHandler{logger: logger, svc: svc, kanban: kanbanSvc, dailyPlans: dailyPlanSvc}
 	secured := func(next http.HandlerFunc) http.Handler {
 		return noStore(requireAuth(auth.Tokens, auth.Clock, next))
 	}
@@ -42,6 +44,8 @@ func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc i
 	mux.Handle("PATCH /api/v1/next-actions/{id}", secured(h.updateNextAction))
 	mux.Handle("GET /api/v1/today", secured(h.today))
 	mux.Handle("POST /api/v1/next-actions/batch-done", secured(h.batchDone))
+	mux.Handle("GET /api/v1/daily-plans/{date}", secured(h.getDailyPlan))
+	mux.Handle("PUT /api/v1/daily-plans/{date}", secured(h.putDailyPlan))
 }
 
 type inboxItemBody struct {
@@ -144,13 +148,17 @@ func (h *inboxHandler) contexts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
-// fail traduce un error del Inbox o del Kanban a RFC 9457. Lo que no es de dominio se loguea con el error y el request_id, y la respuesta sale con mensaje fijo. El error no lleva el cuerpo del pedido: los wrappers del caso de uso usan textos fijos.
+// fail traduce un error del Inbox, del Kanban o del plan del día a RFC 9457. Lo que no es de dominio se loguea con el error y el request_id, y la respuesta sale con mensaje fijo. El error no lleva el cuerpo del pedido: los wrappers del caso de uso usan textos fijos.
 func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if field, ok := inboxFieldError(err); ok {
 		writeValidation(w, r, []fieldError{field})
 		return
 	}
 	if field, ok := kanbanFieldError(err); ok {
+		writeValidation(w, r, []fieldError{field})
+		return
+	}
+	if field, ok := dailyPlanFieldError(err); ok {
 		writeValidation(w, r, []fieldError{field})
 		return
 	}
@@ -184,6 +192,10 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeProblem(w, r, http.StatusNotFound, "not-found", "El recurso no existe.")
 	case errors.Is(err, kanban.ErrAlreadyDone):
 		writeProblem(w, r, http.StatusConflict, "already-done", "La acción ya está hecha.")
+	case errors.Is(err, dailyplan.ErrDateNotEditable):
+		writeProblem(w, r, http.StatusUnprocessableEntity, "plan-date-not-editable", "Solo se edita el plan de hoy y el de mañana.")
+	case errors.Is(err, dailyplan.ErrActionNotPlannable):
+		writeProblem(w, r, http.StatusUnprocessableEntity, "action-not-plannable", "Una acción hecha o un recordatorio no se pueden planear.")
 	default:
 		h.logger.Error("inbox request failed", "request_id", requestIDFrom(r.Context()), "err", err)
 		writeProblem(w, r, http.StatusInternalServerError, "internal-error", "Error interno.")

@@ -189,6 +189,27 @@ func TestKanbanOpenActions(t *testing.T) {
 			t.Fatalf("ids = %v, want solo la ajena %s", actionIDs(got), ajena)
 		}
 	})
+
+	// Va al final: crea una acción que los casos anteriores no esperan.
+	t.Run("is_reminder true en el recordatorio y false en la acción normal", func(t *testing.T) {
+		recordatorio := newAction(t, e, u.ID, "recordatorio", computer, work, nil)
+		setReminder(t, e, recordatorio)
+		got, err := repo.OpenActions(ctx, u.ID, kanban.Filter{})
+		if err != nil {
+			t.Fatalf("OpenActions: %v", err)
+		}
+		sawReminder, sawNormal := false, false
+		for _, na := range got {
+			if want := na.ID == recordatorio; na.IsReminder != want {
+				t.Fatalf("acción %s: IsReminder = %v, want %v", na.ID, na.IsReminder, want)
+			}
+			sawReminder = sawReminder || na.IsReminder
+			sawNormal = sawNormal || !na.IsReminder
+		}
+		if !sawReminder || !sawNormal {
+			t.Fatalf("recordatorio presente = %v, acción normal presente = %v; want ambas en OpenActions", sawReminder, sawNormal)
+		}
+	})
 }
 
 // FindAction resuelve la acción con el código de su contexto. Lo ajeno y lo inexistente son kanban.ErrNotFound (RN-19).

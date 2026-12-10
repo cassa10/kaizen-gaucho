@@ -1,5 +1,6 @@
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { PlanSection } from "./PlanSection";
 import { useSetToday, useToday } from "./queries";
 import "./TodayPage.css";
 
@@ -31,6 +32,7 @@ export function TodayPage() {
           <time dateTime={today.data.date}>{today.data.date}</time>
         </p>
       )}
+      {today.data && <PlanSection today={today.data.date} />}
       {today.data && actions.length === 0 && <p className="today-empty">{strings.today.empty}</p>}
       {overdue.length > 0 && (
         <TodaySection

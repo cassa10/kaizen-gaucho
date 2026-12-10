@@ -520,6 +520,71 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /daily-plans/{date}:
+    get:
+      operationId: getDailyPlan
+      summary: "Plan del día del usuario para una fecha local (RN-35): la Roca, las secundarias y el ritual. Acepta cualquier fecha válida. Sin plan guardado responde 200 con el plan vacío."
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/PlanDate"
+      responses:
+        "200":
+          description: "Plan de la fecha. Sin plan guardado: rock null, secondary [] y el ritual sin tildar."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DailyPlanView"
+        "404":
+          description: "Usuario sin fila en la base: code not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: "La fecha no es AAAA-MM-DD válida: code validation-error con errors[]."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      operationId: putDailyPlan
+      summary: "Guarda el plan del día completo (RN-35). Es idempotente: reemplaza el plan de la fecha. Solo se edita el de hoy y el de mañana en la zona horaria del usuario. Exige Content-Type application/json."
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/PlanDate"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DailyPlanInput"
+      responses:
+        "200":
+          description: Plan guardado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DailyPlanView"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          description: "Alguna acción nueva inexistente o ajena (RN-19), o usuario sin fila: code not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: "code validation-error con errors[]: la fecha no es AAAA-MM-DD válida; falta rock_id, secondary_ids o ritual; algún id no es uuid; hay más de dos secundarias, repetidas o la Roca entre ellas; free_time sin calendar. code plan-date-not-editable: la fecha no es hoy ni mañana. code action-not-plannable: una acción nueva está hecha o es un recordatorio; una que ya estaba en el plan se acepta aunque esté hecha."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /next-actions:
     post:
       operationId: createNextAction
@@ -686,6 +751,14 @@ components:
       schema:
         type: string
         format: uuid
+    PlanDate:
+      name: date
+      in: path
+      required: true
+      description: "Fecha local del plan, AAAA-MM-DD."
+      schema:
+        type: string
+        format: date
   responses:
     Problem:
       description: Error RFC 9457.
@@ -986,7 +1059,7 @@ components:
                 $ref: "#/components/schemas/NextAction"
     NextAction:
       type: object
-      required: [id, title, context_id, segment_id, done]
+      required: [id, title, context_id, segment_id, done, is_reminder]
       properties:
         id:
           type: string
@@ -1009,6 +1082,9 @@ components:
         done:
           type: boolean
           description: "Acción ya hecha. El tablero solo lista las abiertas."
+        is_reminder:
+          type: boolean
+          description: "Recordatorio (RN-35: no se puede elegir como Roca ni secundaria del plan del día)."
         action_date:
           type: [string, "null"]
           format: date
@@ -1036,6 +1112,82 @@ components:
               type: string
               enum: [none, overdue]
               description: "overdue: action_date es anterior a hoy. none: es hoy."
+    DailyPlanRitual:
+      type: object
+      required: [calendar, free_time, inbox, waiting, weekly_priorities, next_actions]
+      description: "Los seis pasos del ritual de la mañana. true: el paso está hecho."
+      properties:
+        calendar:
+          type: boolean
+          description: "Mirar el calendario de hoy y de mañana."
+        free_time:
+          type: boolean
+          description: "Anotar cuánto tiempo libre hay. Va bajo calendar: con true, calendar tiene que ser true; si no, 422."
+        inbox:
+          type: boolean
+          description: "Procesar el Inbox."
+        waiting:
+          type: boolean
+          description: "Mirar En Espera."
+        weekly_priorities:
+          type: boolean
+          description: "Mirar las prioridades semanales."
+        next_actions:
+          type: boolean
+          description: "Mirar Acciones Siguientes y elegir la Roca y las otras según el tiempo."
+    DailyPlanInput:
+      type: object
+      required: [rock_id, secondary_ids, ritual]
+      properties:
+        rock_id:
+          type: [string, "null"]
+          format: uuid
+          description: "Acción de la Roca. Null: sin Roca. Tiene que ser una acción propia, abierta y que no sea recordatorio; una ajena o inexistente responde 404 (RN-19)."
+        secondary_ids:
+          type: array
+          maxItems: 2
+          description: "Acciones secundarias, hasta 2, sin repetir y sin la Roca; si no, 422. Mismas reglas de elegibilidad que la Roca."
+          items:
+            type: string
+            format: uuid
+        ritual:
+          $ref: "#/components/schemas/DailyPlanRitual"
+    DailyPlanItem:
+      type: object
+      required: [id, title, done, due_status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        done:
+          type: boolean
+          description: "Acción ya hecha: el plan la sigue mostrando."
+        due_status:
+          type: string
+          enum: [none, overdue]
+          description: "overdue: la acción sigue abierta y su action_date es anterior a hoy (del usuario, no de la fecha del plan). none: el resto, incluidas las hechas."
+    DailyPlanView:
+      type: object
+      required: [date, rock, secondary, ritual]
+      properties:
+        date:
+          type: string
+          format: date
+          description: "Fecha local del plan (AAAA-MM-DD)."
+        rock:
+          oneOf:
+            - $ref: "#/components/schemas/DailyPlanItem"
+            - type: "null"
+          description: "La Roca del día. Null: sin Roca."
+        secondary:
+          type: array
+          description: "Acciones secundarias, en el orden en que se guardaron. Sin secundarias, []."
+          items:
+            $ref: "#/components/schemas/DailyPlanItem"
+        ritual:
+          $ref: "#/components/schemas/DailyPlanRitual"
     KanbanBoard:
       type: object
       required: [groups]

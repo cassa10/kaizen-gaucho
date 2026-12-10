@@ -24,7 +24,7 @@ type healthBody struct {
 	Version string `json:"version"`
 }
 
-func NewRouter(logger *slog.Logger, ready ReadyChecker, version string, auth AuthDeps, inboxSvc inbound.Inbox, kanbanSvc inbound.Kanban) http.Handler {
+func NewRouter(logger *slog.Logger, ready ReadyChecker, version string, auth AuthDeps, inboxSvc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -45,7 +45,7 @@ func NewRouter(logger *slog.Logger, ready ReadyChecker, version string, auth Aut
 		w.WriteHeader(http.StatusOK)
 	})
 	registerAuth(mux, logger, auth)
-	registerInbox(mux, logger, auth, inboxSvc, kanbanSvc)
+	registerInbox(mux, logger, auth, inboxSvc, kanbanSvc, dailyPlanSvc)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusNotFound, "not-found", "La ruta no existe.")
 	})
