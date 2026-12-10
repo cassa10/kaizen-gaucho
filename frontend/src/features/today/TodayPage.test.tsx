@@ -5,6 +5,7 @@ import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { endSession, startSession } from "../../state/session";
+import { formatDay } from "../inbox/time";
 import { TodayPage } from "./TodayPage";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
@@ -219,7 +220,7 @@ describe("TodayPage", () => {
     renderToday();
 
     expect(await screen.findByText(strings.today.empty)).toBeTruthy();
-    expect(screen.getByText(TODAY_DATE)).toBeTruthy();
+    expect(screen.getByText(formatDay(TODAY_DATE)).tagName).toBe("TIME");
     // Se cuentan las regiones que no son el Plan, tengan nombre o no: una región "Para hoy" vacía y sin nombre también falla.
     const plan = screen.getByRole("region", { name: strings.today.plan.title });
     expect(screen.getAllByRole("region").filter((region) => region !== plan)).toHaveLength(0);
@@ -236,17 +237,16 @@ describe("TodayPage", () => {
     });
   });
 
-  it("las vencidas van arriba, con badge rojo, y las de hoy abajo", async () => {
+  it("las de días anteriores van arriba, sin badge ni la palabra Vencido, y las de hoy abajo", async () => {
     mockToday(todayReply([BILL, CALL]));
     renderToday();
 
-    const overdue = await screen.findByRole("region", { name: strings.today.overdue });
+    const overdue = await screen.findByRole("region", { name: strings.today.earlier });
     const today = screen.getByRole("region", { name: strings.today.label });
     expect(within(overdue).getByText(BILL.title)).toBeTruthy();
     expect(within(today).getByText(CALL.title)).toBeTruthy();
     expect(within(today).queryByText(BILL.title)).toBeNull();
-    expect(within(rowOf(BILL.title)).getByText(strings.today.overdue)).toBeTruthy();
-    expect(within(rowOf(CALL.title)).queryByText(strings.today.overdue)).toBeNull();
+    expect(screen.queryByText(/vencid/i)).toBeNull();
     expect(overdue.compareDocumentPosition(today) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -351,18 +351,12 @@ describe("TodayPage", () => {
       expect(rows[0].textContent).toContain(CALL_BACK.title);
     });
 
-    it("un vencido, delegado o recordatorio, muestra el badge rojo Vencido; el próximo no", async () => {
+    it("un vencido, delegado o recordatorio, no lleva badge ni la palabra Vencido", async () => {
       mockToday(todayReply([], [REPORT, CALL_BACK, RENEW]));
       renderToday();
 
       await screen.findByRole("region", { name: strings.today.waiting.title });
-      expect(within(rowOf(REPORT.title)).getByText(strings.today.overdue).className).toContain(
-        "today-badge",
-      );
-      expect(within(rowOf(RENEW.title)).getByText(strings.today.overdue).className).toContain(
-        "today-badge",
-      );
-      expect(within(rowOf(CALL_BACK.title)).queryByText(strings.today.overdue)).toBeNull();
+      expect(screen.queryByText(/vencid/i)).toBeNull();
     });
 
     it("una delegada muestra la persona y la fecha de seguimiento", async () => {
@@ -453,6 +447,22 @@ describe("TodayPage", () => {
         expect(screen.getByRole("dialog")).toBe(dialog);
       });
 
+      it("Tab no sale del diálogo: del último control vuelve al primero, y Shift+Tab al revés", async () => {
+        mockToday(todayReply([], [QUOTE]));
+        renderToday();
+
+        const dialog = await openWaitingReschedule(QUOTE);
+        const cancel = within(dialog).getByRole("button", { name: strings.inbox.cancel });
+        const first = dialog.querySelector<HTMLElement>("input");
+
+        cancel.focus();
+        fireEvent.keyDown(dialog, { key: "Tab" });
+        expect(document.activeElement).toBe(first);
+
+        fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+        expect(document.activeElement).toBe(cancel);
+      });
+
       it("con la fecha vacía Guardar queda deshabilitado", async () => {
         mockToday(todayReply([], [QUOTE]));
         renderToday();
@@ -479,6 +489,22 @@ describe("TodayPage", () => {
           "value",
           "17:00",
         );
+      });
+
+      it("Tab no sale del diálogo: del último control vuelve al primero, y Shift+Tab al revés", async () => {
+        mockToday(todayReply([], [CALL_BACK]));
+        renderToday();
+
+        const dialog = await openWaitingReschedule(CALL_BACK);
+        const cancel = within(dialog).getByRole("button", { name: strings.inbox.cancel });
+        const first = dialog.querySelector<HTMLElement>("input");
+
+        cancel.focus();
+        fireEvent.keyDown(dialog, { key: "Tab" });
+        expect(document.activeElement).toBe(first);
+
+        fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+        expect(document.activeElement).toBe(cancel);
       });
 
       it("manda PATCH con reminder_at y warn_before_hours, y vuelve a pedir Para hoy", async () => {

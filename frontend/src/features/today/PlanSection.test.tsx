@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { formatDay } from "../inbox/time";
 import { PlanSection } from "./PlanSection";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
@@ -207,7 +208,7 @@ describe("PlanSection", () => {
     expect(await screen.findByRole("button", { name: plan.chooseRock })).toBeTruthy();
     expect(screen.getByRole("region", { name: plan.title })).toBeTruthy();
     expect(button(plan.addSecondary)).toBeTruthy();
-    expect(screen.getByText(plan.forDate(TODAY))).toBeTruthy();
+    expect(screen.getByText(plan.forDate(formatDay(TODAY)))).toBeTruthy();
     expect(screen.getAllByRole("checkbox")).toHaveLength(6);
     for (const box of screen.getAllByRole<HTMLInputElement>("checkbox")) {
       expect(box.checked).toBe(false);
@@ -515,7 +516,7 @@ describe("PlanSection", () => {
 
         fireEvent.click(await screen.findByRole("button", { name: plan.tomorrow }));
 
-        expect(await screen.findByText(plan.forDate(tomorrow))).toBeTruthy();
+        expect(await screen.findByText(plan.forDate(formatDay(tomorrow)))).toBeTruthy();
         expect(get).toHaveBeenCalledWith(PLAN_PATH, { params: { path: { date: tomorrow } } });
         expect(button(plan.tomorrow).getAttribute("aria-pressed")).toBe("true");
         expect(button(plan.today).getAttribute("aria-pressed")).toBe("false");
