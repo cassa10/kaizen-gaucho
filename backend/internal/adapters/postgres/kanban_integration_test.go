@@ -1690,4 +1690,15 @@ func TestKanbanActionDateIgnoresDateStyle(t *testing.T) {
 		t.Fatalf("CompleteNextAction: %v", err)
 	}
 	want(t, "CompleteNextAction", completed.ActionDate)
+
+	delegate := e.contextID(t, repo, u.ID, inbox.DelegateContextCode)
+	delegada := newAction(t, e, u.ID, "Delegada", delegate, segs[0].ID, nil)
+	setDelegation(t, e, delegada, inbox.Delegation{To: "Ana", FollowUp: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)})
+	due, err := dmyRepo.DelegatedDue(ctx, u.ID, day)
+	if err != nil || len(due) != 1 {
+		t.Fatalf("DelegatedDue: %d acciones, err %v, want 1", len(due), err)
+	}
+	if got := due[0].Delegation.FollowUp.Format(time.DateOnly); got != day {
+		t.Fatalf("DelegatedDue: follow_up_date = %q, want %s", got, day)
+	}
 }
