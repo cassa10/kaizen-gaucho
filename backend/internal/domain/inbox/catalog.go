@@ -45,7 +45,7 @@ type Project struct {
 	Title        string
 	Status       ProjectStatus
 	Description  *string    // nil: sin descripción
-	TargetDate   *time.Time // solo fecha, sin hora; nil: sin fecha objetivo
+	TargetDate   *time.Time // solo fecha, sin hora; nil: sin fecha objetivo. Fecha de calendario: leer y escribir solo con time.DateOnly, nunca convertir con .In(loc)
 	ActionsTotal int
 	ActionsDone  int
 }

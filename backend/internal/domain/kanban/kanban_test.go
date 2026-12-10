@@ -256,6 +256,24 @@ func TestParseTargetDate(t *testing.T) {
 	}
 }
 
+// La fecha parseada conserva su día aunque time.Local sea otra zona horaria (issue #23). Equal no lo detecta: compara instantes.
+func TestParseTargetDateKeepsCalendarDay(t *testing.T) {
+	loc, err := time.LoadLocation("America/Argentina/Buenos_Aires")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	orig := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = orig })
+	got, err := ParseTargetDate("2026-12-15")
+	if err != nil {
+		t.Fatalf("ParseTargetDate: %v", err)
+	}
+	if d := got.Format(time.DateOnly); d != "2026-12-15" {
+		t.Fatalf("Format = %q, want 2026-12-15", d)
+	}
+}
+
 func TestCustomContextCode(t *testing.T) {
 	t.Parallel()
 	if got := CustomContextCode("0190-abc"); got != "custom_0190-abc" {
