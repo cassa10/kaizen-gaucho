@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -130,20 +132,32 @@ func (r InboxRepository) Process(ctx context.Context, it inbox.Item, next *inbox
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, is_reminder, reminder_at, warn_before_hours, delegated_to, follow_up_date) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
 			next.ID, next.UserID, next.Title, next.ContextID, next.SegmentID, next.IsReminder, next.ReminderAt, next.WarnBeforeHours, delegatedTo, followUp); err != nil {
-			return fmt.Errorf("insertar acción siguiente: %w", err)
+			return fmt.Errorf("insertar acción siguiente: %w", processFKError(err))
 		}
 	}
 	if proj != nil {
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO projects (id, user_id, segment_id, title, status) VALUES ($1, $2, $3, $4, $5)`,
 			proj.ID, proj.UserID, proj.SegmentID, proj.Title, string(proj.Status)); err != nil {
-			return fmt.Errorf("insertar proyecto: %w", err)
+			return fmt.Errorf("insertar proyecto: %w", processFKError(err))
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("confirmar procesamiento: %w", err)
 	}
 	return nil
+}
+
+// processFKError traduce la FK rota de un INSERT de Process (contexto o segmento borrados después del chequeo del servicio) al not found del dominio. Otros errores pasan sin cambio.
+func processFKError(err error) error {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != pgForeignKeyViolation {
+		return err
+	}
+	if strings.Contains(pgErr.ConstraintName, "context_id") {
+		return inbox.ErrContextNotFound
+	}
+	return inbox.ErrSegmentNotFound
 }
 
 func (r InboxRepository) ListContexts(ctx context.Context, userID string) ([]inbox.Context, error) {
