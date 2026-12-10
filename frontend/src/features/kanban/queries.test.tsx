@@ -3,11 +3,12 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
-import { TODAY_KEY, useBatchDone } from "./queries";
+import { TODAY_KEY, useBatchDone, useMoveNextAction } from "./queries";
 
-vi.mock("../../api/client", () => ({ api: { POST: vi.fn() } }));
+vi.mock("../../api/client", () => ({ api: { POST: vi.fn(), PATCH: vi.fn() } }));
 
 const post = vi.mocked(api.POST);
+const patch = vi.mocked(api.PATCH);
 
 describe("useBatchDone", () => {
   beforeEach(() => {
@@ -35,6 +36,44 @@ describe("useBatchDone", () => {
 
     await waitFor(() => {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: TODAY_KEY });
+    });
+  });
+});
+
+describe("useMoveNextAction", () => {
+  beforeEach(() => {
+    patch.mockReset();
+  });
+
+  it("manda delegated_to y follow_up_date en el body del PATCH cuando se pasan", async () => {
+    patch.mockResolvedValueOnce({
+      data: {} as never,
+      response: new Response(null, { status: 204 }),
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useMoveNextAction(), { wrapper });
+
+    act(() => {
+      result.current.mutate({
+        id: "50000000-0000-4000-8000-000000000002",
+        contextId: "50000000-0000-4000-8000-000000000004",
+        delegatedTo: "Ana",
+        followUpDate: "2026-12-20",
+      });
+    });
+
+    await waitFor(() => {
+      expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+        params: { path: { id: "50000000-0000-4000-8000-000000000002" } },
+        body: {
+          context_id: "50000000-0000-4000-8000-000000000004",
+          delegated_to: "Ana",
+          follow_up_date: "2026-12-20",
+        },
+      });
     });
   });
 });

@@ -67,11 +67,15 @@ func (s *Service) Process(ctx context.Context, userID, itemID string, cmd inboun
 	if err != nil {
 		return inbox.Item{}, fmt.Errorf("buscar ítem: %w", err)
 	}
-	processed, err := item.Process(d, s.clock.Now())
+	// Los campos de Delegar solo van con Acción Siguiente o recordatorio (RN-37): con otro outcome responden 422 después de buscar el ítem (RN-19) y antes de procesarlo.
+	if !d.CreatesNextAction() && (cmd.DelegatedTo != nil || cmd.FollowUpDate != nil) {
+		return inbox.Item{}, inbox.ErrDelegationNotAllowed
+	}
+	next, proj, err := s.creations(ctx, userID, item, d, cmd)
 	if err != nil {
 		return inbox.Item{}, err
 	}
-	next, proj, err := s.creations(ctx, userID, item, d)
+	processed, err := item.Process(d, s.clock.Now())
 	if err != nil {
 		return inbox.Item{}, err
 	}
@@ -100,11 +104,8 @@ func (s *Service) seed(ctx context.Context, userID string) error {
 	return nil
 }
 
-// creations arma lo que crea el procesamiento: una Acción Siguiente para next_action y reminder, un Proyecto para project. done_now y discarded no crean nada.
-func (s *Service) creations(ctx context.Context, userID string, item inbox.Item, d inbox.Decision) (*inbox.NextAction, *inbox.Project, error) {
-	if !d.CreatesNextAction() && !d.CreatesProject() {
-		return nil, nil, nil
-	}
+// creations arma lo que crea el procesamiento: una Acción Siguiente para next_action y reminder, un Proyecto para project. done_now y discarded no crean nada. La delegación (RN-37) se valida después del contexto y del segmento: lo ajeno responde 404 antes que la validación.
+func (s *Service) creations(ctx context.Context, userID string, item inbox.Item, d inbox.Decision, cmd inbound.ProcessCommand) (*inbox.NextAction, *inbox.Project, error) {
 	var c inbox.Context
 	if d.CreatesNextAction() {
 		found, err := s.repo.FindContext(ctx, userID, d.ContextID)
@@ -116,12 +117,20 @@ func (s *Service) creations(ctx context.Context, userID string, item inbox.Item,
 		}
 		c = found
 	}
+	if !d.CreatesNextAction() && !d.CreatesProject() {
+		return nil, nil, nil
+	}
 	seg, err := s.repo.FindSegment(ctx, userID, d.SegmentID)
 	if errors.Is(err, inbox.ErrNotFound) {
 		return nil, nil, inbox.ErrSegmentNotFound
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("buscar segmento: %w", err)
+	}
+	// Sin Acción Siguiente, c queda vacío: Process ya rechazó los campos de Delegar de ese outcome.
+	delegation, err := inbox.NewDelegation(c.Code, d.Outcome == inbox.OutcomeReminder, cmd.DelegatedTo, cmd.FollowUpDate)
+	if err != nil {
+		return nil, nil, err
 	}
 	id, err := s.ids.New()
 	if err != nil {
@@ -132,5 +141,6 @@ func (s *Service) creations(ctx context.Context, userID string, item inbox.Item,
 		return nil, &p, nil
 	}
 	na := d.NextAction(id, item, seg, c)
+	na.Delegation = delegation
 	return &na, nil, nil
 }

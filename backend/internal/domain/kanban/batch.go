@@ -12,6 +12,7 @@ type ActionSnapshot struct {
 	ID          string
 	Done        bool
 	ContextCode string
+	IsReminder  bool
 }
 
 // ValidateBatchIDs exige entre 2 y 10 ids, sin repetir.

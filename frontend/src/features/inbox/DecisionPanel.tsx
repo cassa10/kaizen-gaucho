@@ -2,6 +2,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { useMe } from "../auth/queries";
+import {
+  DELEGATE_CONTEXT_CODE,
+  DelegationFields,
+  isDelegationComplete,
+  type Delegation,
+} from "../delegation/DelegationFields";
 import { SEGMENTS_KEY, useSegments } from "../kanban/queries";
 import { REMINDERS_KEY } from "../reminders/queries";
 import { DEFAULT_WARN_BEFORE_HOURS, parseWarnBeforeHours } from "../reminders/warn";
@@ -32,6 +38,7 @@ interface Fields {
   date: string;
   time: string;
   warn: string;
+  delegation: Delegation;
 }
 
 const EMPTY_FIELDS: Fields = {
@@ -40,6 +47,7 @@ const EMPTY_FIELDS: Fields = {
   date: "",
   time: "",
   warn: String(DEFAULT_WARN_BEFORE_HOURS),
+  delegation: { delegatedTo: "", followUpDate: "" },
 };
 
 function subscribeDesktop(onChange: () => void): () => void {
@@ -54,7 +62,7 @@ function useIsDesktop(): boolean {
   return useSyncExternalStore(subscribeDesktop, () => window.matchMedia(DESKTOP_QUERY).matches);
 }
 
-function isComplete(outcome: Outcome | null, fields: Fields): boolean {
+function isComplete(outcome: Outcome | null, fields: Fields, delegate: boolean): boolean {
   switch (outcome) {
     case null:
       return false;
@@ -62,7 +70,11 @@ function isComplete(outcome: Outcome | null, fields: Fields): boolean {
     case "discarded":
       return true;
     case "next_action":
-      return fields.segmentId !== "" && fields.contextId !== "";
+      return (
+        fields.segmentId !== "" &&
+        fields.contextId !== "" &&
+        (!delegate || isDelegationComplete(fields.delegation))
+      );
     case "project":
       return fields.segmentId !== "" && fields.projectStatus !== undefined;
     case "reminder":
@@ -82,13 +94,21 @@ function buildBody(
   outcome: Outcome,
   fields: Fields,
   timeZone: string | undefined,
+  delegate: boolean,
 ): InboxBody | null {
   switch (outcome) {
     case "done_now":
     case "discarded":
       return { outcome };
     case "next_action":
-      return { outcome, segment_id: fields.segmentId, context_id: fields.contextId };
+      if (!delegate) return { outcome, segment_id: fields.segmentId, context_id: fields.contextId };
+      return {
+        outcome,
+        segment_id: fields.segmentId,
+        context_id: fields.contextId,
+        delegated_to: fields.delegation.delegatedTo.trim(),
+        follow_up_date: fields.delegation.followUpDate,
+      };
     case "project":
       return { outcome, segment_id: fields.segmentId, project_status: fields.projectStatus };
     case "reminder": {
@@ -145,6 +165,11 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
   const timeZone = me.data?.timezone;
   const needsContext = outcome === "next_action" || outcome === "reminder";
   const needsSegment = needsContext || outcome === "project";
+  // Delegar (RN-37) se reconoce por el código del contexto elegido. Un recordatorio no pide persona ni fecha.
+  const delegate =
+    contexts.data?.find((context) => context.id === fields.contextId)?.code ===
+    DELEGATE_CONTEXT_CODE;
+  const needsDelegation = outcome === "next_action" && delegate;
   // Sin segmentos o contextos, o sin zona de la cuenta para el recordatorio, Guardar no tiene cómo mandar el destino.
   const blocked =
     (needsSegment && segments.isError) ||
@@ -173,6 +198,8 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
     setOutcome(next);
     setConfirming(false);
     decision.reset();
+    // Un recordatorio no va a Delegar (la API responde 422): si estaba elegido, se quita.
+    if (next === "reminder" && delegate) setFields((prev) => ({ ...prev, contextId: "" }));
   }
 
   // En escritorio no hay hoja que devuelva el foco: el botón que lo tenía sale del DOM, así que va al título de la lista.
@@ -183,7 +210,7 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
 
   function send() {
     if (!item || outcome === null) return;
-    const body = buildBody(outcome, fields, timeZone);
+    const body = buildBody(outcome, fields, timeZone, delegate);
     if (body === null) return;
     decision.mutate(
       { id: item.id, body },
@@ -287,7 +314,11 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
                   {strings.inbox.contextPlaceholder}
                 </option>
                 {contexts.data?.map((context) => (
-                  <option key={context.id} value={context.id}>
+                  <option
+                    key={context.id}
+                    value={context.id}
+                    disabled={outcome === "reminder" && context.code === DELEGATE_CONTEXT_CODE}
+                  >
                     {context.name}
                   </option>
                 ))}
@@ -298,6 +329,14 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
                 </p>
               )}
             </div>
+          )}
+          {needsDelegation && (
+            <DelegationFields
+              value={fields.delegation}
+              onChange={(delegation) => {
+                setFields((prev) => ({ ...prev, delegation }));
+              }}
+            />
           )}
           {outcome === "project" && (
             <fieldset className="field">
@@ -406,7 +445,7 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
               ref={saveRef}
               type="button"
               className="decision-save"
-              disabled={!isComplete(outcome, fields) || blocked || pending}
+              disabled={!isComplete(outcome, fields, delegate) || blocked || pending}
               onClick={save}
             >
               {pending ? strings.inbox.saving : strings.inbox.save}

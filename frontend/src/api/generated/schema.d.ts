@@ -442,6 +442,13 @@ export interface components {
             reminder_at?: string;
             /** @description Opcional, solo con reminder: horas de aviso antes de reminder_at. Si se omite, vale 24; 0 es un valor válido (sin aviso previo). No se envía con los demás destinos: 422 en warn_before_hours. */
             warn_before_hours?: number;
+            /** @description Solo con next_action en el contexto Delegar, donde es obligatorio (RN-37): la persona a la que se delega. Con otro destino o contexto responde 422 en delegated_to. Se recortan los espacios de los extremos. El límite de 200 caracteres se aplica al texto enviado, antes de recortar. Tras recortar no puede quedar vacío ni tener caracteres NUL. */
+            delegated_to?: string;
+            /**
+             * Format: date
+             * @description Solo con next_action en el contexto Delegar, donde es obligatoria (RN-37): fecha de seguimiento en AAAA-MM-DD. Una fecha pasada se acepta.
+             */
+            follow_up_date?: string;
         };
         ProcessedInboxItem: {
             /** Format: uuid */
@@ -683,8 +690,15 @@ export interface components {
              * @description Proyecto de la acción; la acción hereda su segmento. Uno ajeno o inexistente responde 404 (RN-19).
              */
             project_id: string;
+            /** @description Solo en el contexto Delegar, donde es obligatoria junto con follow_up_date (RN-37): la persona a la que se delega. Con otro contexto responde 422 en delegated_to. Se recortan los espacios de los extremos. El límite de 200 caracteres se aplica al texto enviado, antes de recortar. Tras recortar no puede quedar vacío ni tener caracteres NUL. */
+            delegated_to?: string;
+            /**
+             * Format: date
+             * @description Solo en el contexto Delegar, donde es obligatoria junto con delegated_to (RN-37): fecha de seguimiento en AAAA-MM-DD. Una fecha pasada se acepta.
+             */
+            follow_up_date?: string;
         };
-        /** @description Hay que mandar exactamente uno de context_id, today y reminder. Ninguno o más de uno responden 422. */
+        /** @description Hay que mandar exactamente uno de context_id, today y reminder. Ninguno o más de uno responden 422. delegated_to y follow_up_date van solo con context_id (RN-37). */
         UpdateNextActionRequest: {
             /**
              * Format: uuid
@@ -694,6 +708,13 @@ export interface components {
             /** @description true: la acción va a Para hoy con la fecha de hoy del usuario. false: la quita. Un recordatorio no va a hoy: 422 (reminder-not-todayable). */
             today?: boolean;
             reminder?: components["schemas"]["ReminderSchedule"];
+            /** @description Solo con context_id en el contexto Delegar, donde es obligatoria junto con follow_up_date (RN-37): la persona a la que se delega. Con otro contexto o en un recordatorio responde 422 en delegated_to. Se recortan los espacios de los extremos. El límite de 200 caracteres se aplica al texto enviado, antes de recortar. Tras recortar no puede quedar vacío ni tener caracteres NUL. */
+            delegated_to?: string;
+            /**
+             * Format: date
+             * @description Solo con context_id en el contexto Delegar, donde es obligatoria junto con delegated_to (RN-37): fecha de seguimiento en AAAA-MM-DD. Una fecha pasada se acepta.
+             */
+            follow_up_date?: string;
         };
         /** @description Reprograma un recordatorio abierto. Una acción que no es recordatorio responde 422 (not-a-reminder); una hecha, 409. */
         ReminderSchedule: {
@@ -996,7 +1017,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Campos inválidos para el destino (RN-01 y RN-01.a), incluido el segmento faltante o no admitido (segment_id), y warn_before_hours con un destino que no es reminder o fuera de 0..720. */
+            /** @description Campos inválidos para el destino (RN-01 y RN-01.a), incluido el segmento faltante o no admitido (segment_id), warn_before_hours con un destino que no es reminder o fuera de 0..720, y los campos de Delegar (delegated_to, follow_up_date) según RN-37. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1532,7 +1553,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description El título queda vacío tras recortar o supera 200 caracteres. context_id o project_id no son uuid o faltan. */
+            /** @description El título queda vacío tras recortar o supera 200 caracteres. context_id o project_id no son uuid o faltan. Los campos de Delegar (RN-37) también responden 422 con code validation-error: sin persona en el contexto Delegar, en delegated_to; sin fecha de seguimiento, en follow_up_date; con otro contexto, en delegated_to. Una persona inválida va en delegated_to; una fecha de seguimiento mal formada, en follow_up_date. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1628,7 +1649,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description El id de la ruta o context_id no son uuid; o no viene exactamente uno de context_id, today y reminder (ninguno o más de uno): code validation-error con errors[]. En reminder, reminder_at ausente o sin RFC 3339 con offset, o warn_before_hours ausente o fuera de 0..720: code validation-error, campos reminder.reminder_at y reminder.warn_before_hours en errors[]. Un recordatorio con today true: code reminder-not-todayable, campo today en errors[]. Reprogramar una acción que no es recordatorio: code not-a-reminder. */
+            /** @description El id de la ruta o context_id no son uuid; o no viene exactamente uno de context_id, today y reminder (ninguno o más de uno), o viene delegated_to o follow_up_date sin context_id: code validation-error con errors[]. En reminder, reminder_at ausente o sin RFC 3339 con offset, o warn_before_hours ausente o fuera de 0..720: code validation-error, campos reminder.reminder_at y reminder.warn_before_hours en errors[]. Un recordatorio con today true: code reminder-not-todayable, campo today en errors[]. Reprogramar una acción que no es recordatorio: code not-a-reminder. Mover a Delegar (RN-37) sin persona: code validation-error, campo delegated_to en errors[]; sin fecha de seguimiento: campo follow_up_date. Con los campos fuera de Delegar, o un recordatorio a Delegar: code validation-error, campo delegated_to en errors[]. Una persona inválida también va en delegated_to; una fecha de seguimiento mal formada, en follow_up_date. */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -19,7 +19,7 @@ type KanbanRepository interface {
 	ListProjects(ctx context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error)
 	// InsertProject guarda un proyecto del usuario p.UserID. Devuelve kanban.ErrNotFound si el segmento no es suyo (RN-19).
 	InsertProject(ctx context.Context, p inbox.Project) error
-	// InsertNextAction guarda una Acción Siguiente abierta del usuario en su proyecto, en una transacción que bloquea la fila del proyecto y hereda su segmento. Devuelve inbox.ErrProjectNotFound o inbox.ErrContextNotFound si el proyecto o el contexto no existen o son de otro usuario (RN-19).
+	// InsertNextAction guarda una Acción Siguiente abierta del usuario en su proyecto, en una transacción que bloquea la fila del proyecto y hereda su segmento. Guarda su delegación (RN-37), si tiene. Devuelve inbox.ErrProjectNotFound o inbox.ErrContextNotFound si el proyecto o el contexto no existen o son de otro usuario (RN-19).
 	InsertNextAction(ctx context.Context, a inbox.NextAction) (inbox.NextAction, error)
 	// CompleteNextAction marca hecha la acción del usuario con at, salvo que ya lo esté: entonces la devuelve sin cambios (idempotente). Devuelve kanban.ErrNotFound si no existe o es de otro usuario.
 	CompleteNextAction(ctx context.Context, userID, actionID string, at time.Time) (inbox.NextAction, error)
@@ -29,8 +29,8 @@ type KanbanRepository interface {
 	UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, at time.Time) (inbox.Project, error)
 	// FindAction devuelve kanban.ErrNotFound si la acción no existe o es de otro usuario.
 	FindAction(ctx context.Context, userID, id string) (kanban.ActionSnapshot, error)
-	// MoveAction cambia el contexto de la acción. Devuelve kanban.ErrAlreadyDone si la acción ya estaba hecha al escribir.
-	MoveAction(ctx context.Context, userID, actionID, contextID string) error
+	// MoveAction cambia el contexto de la acción y su delegación: con d nil, los campos de Delegar quedan NULL (RN-37). Devuelve kanban.ErrAlreadyDone si la acción ya estaba hecha al escribir.
+	MoveAction(ctx context.Context, userID, actionID, contextID string, d *inbox.Delegation) error
 	// UserTimezone devuelve la zona horaria IANA del usuario (users.timezone). Lo ajeno o inexistente responde kanban.ErrNotFound.
 	UserTimezone(ctx context.Context, userID string) (string, error)
 	// TodayActions devuelve las Acciones Siguientes abiertas del usuario que no son recordatorios y tienen action_date <= today, en orden de action_date, created_at e id.

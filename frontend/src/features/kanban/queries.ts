@@ -139,11 +139,21 @@ export function useBatchDone() {
 export function useMoveNextAction() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, contextId }: { id: string; contextId: string }) => {
+    mutationFn: async ({
+      id,
+      contextId,
+      delegatedTo,
+      followUpDate,
+    }: {
+      id: string;
+      contextId: string;
+      delegatedTo?: string;
+      followUpDate?: string;
+    }) => {
       // 204 no trae cuerpo: el éxito se ve por el status, no por data.
       const { error, response } = await api.PATCH("/next-actions/{id}", {
         params: { path: { id } },
-        body: { context_id: contextId },
+        body: { context_id: contextId, delegated_to: delegatedTo, follow_up_date: followUpDate },
       });
       if (!response.ok) throw new HttpError(response.status, error?.type, error?.code);
     },

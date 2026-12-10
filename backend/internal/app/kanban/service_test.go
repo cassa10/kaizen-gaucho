@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -124,7 +125,7 @@ func TestMoveActionMovesOpenActionToOwnContext(t *testing.T) {
 	t.Parallel()
 	f := fixture()
 	svc, _ := newService(f)
-	if err := svc.moveAction(context.Background(), userA, "act-1", "ctx-rock"); err != nil {
+	if err := svc.moveAction(context.Background(), userA, "act-1", "ctx-rock", nil, nil); err != nil {
 		t.Fatalf("MoveAction: %v", err)
 	}
 	if len(f.moves) != 1 || f.moves[0] != (move{userID: userA, actionID: "act-1", contextID: "ctx-rock"}) {
@@ -153,7 +154,7 @@ func TestMoveActionRejectsWithoutWriting(t *testing.T) {
 			t.Parallel()
 			f := fixture()
 			svc, _ := newService(f)
-			if err := svc.moveAction(context.Background(), userA, tt.actionID, tt.ctxID); !errors.Is(err, tt.wantErr) {
+			if err := svc.moveAction(context.Background(), userA, tt.actionID, tt.ctxID, nil, nil); !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
 			if len(f.moves) != 0 {
@@ -183,7 +184,7 @@ func TestMoveActionErrors(t *testing.T) {
 			f := fixture()
 			f.fail[tt.op] = tt.err
 			svc, _ := newService(f)
-			if err := svc.moveAction(context.Background(), userA, "act-1", "ctx-rock"); !errors.Is(err, tt.wantErr) {
+			if err := svc.moveAction(context.Background(), userA, "act-1", "ctx-rock", nil, nil); !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
 		})
@@ -718,6 +719,7 @@ func TestCreateNextActionErrors(t *testing.T) {
 	}{
 		{name: "generar id falla", setup: func(_ *fakeRepo, ids *fakeIDs) { ids.err = errBoom }},
 		{name: "guardar falla", setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["InsertNextAction"] = errBoom }},
+		{name: "buscar contexto falla", setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["FindContext"] = errBoom }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -727,6 +729,78 @@ func TestCreateNextActionErrors(t *testing.T) {
 			tt.setup(f, ids)
 			if _, err := svc.CreateNextAction(context.Background(), userA, inbound.CreateNextActionCommand{Title: "Llamar", ContextID: "ctx-compu", ProjectID: "proj-1"}); !errors.Is(err, errBoom) {
 				t.Fatalf("err = %v, want errBoom", err)
+			}
+		})
+	}
+}
+
+// El alta con contexto Delegar exige persona y fecha, y las guarda recortadas y como fecha sin hora (RN-37). Fuera de Delegar no hay delegación; un contexto ajeno responde not found antes de validar (RN-19).
+func TestCreateNextActionDelegation(t *testing.T) {
+	t.Parallel()
+	dec20 := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name       string
+		contextID  string
+		to, follow *string
+		want       *inbox.Delegation
+		wantErr    error
+	}{
+		{name: "en Delegar con persona y fecha guarda la delegación recortada", contextID: "ctx-delegar", to: strPtr("  Ana  "), follow: strPtr("2026-12-20"), want: &inbox.Delegation{To: "Ana", FollowUp: dec20}},
+		{name: "fuera de Delegar sin campos no delega", contextID: "ctx-rock"},
+		{name: "en Delegar sin campos (422)", contextID: "ctx-delegar", wantErr: inbox.ErrDelegatedToRequired},
+		{name: "en Delegar sin fecha (422)", contextID: "ctx-delegar", to: strPtr("Ana"), wantErr: inbox.ErrFollowUpDateRequired},
+		{name: "en Delegar con persona vacía tras recortar (422)", contextID: "ctx-delegar", to: strPtr("   "), follow: strPtr("2026-12-20"), wantErr: inbox.ErrInvalidDelegatedTo},
+		{name: "fuera de Delegar con campos (422)", contextID: "ctx-rock", to: strPtr("Ana"), follow: strPtr("2026-12-20"), wantErr: inbox.ErrDelegationNotAllowed},
+		{name: "contexto ajeno con campos responde no encontrado (RN-19)", contextID: "ctx-ajeno", to: strPtr("Ana"), follow: strPtr("2026-12-20"), wantErr: inbox.ErrContextNotFound},
+		{name: "contexto ajeno con persona de 201 caracteres responde no encontrado (RN-19)", contextID: "ctx-ajeno", to: strPtr(strings.Repeat("a", 201)), follow: strPtr("2026-12-20"), wantErr: inbox.ErrContextNotFound},
+		{name: "contexto ajeno sin persona responde no encontrado (RN-19)", contextID: "ctx-ajeno", follow: strPtr("2026-12-20"), wantErr: inbox.ErrContextNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := delegarFixture()
+			svc, _ := newService(f)
+			cmd := inbound.CreateNextActionCommand{Title: "Pedir el informe", ContextID: tt.contextID, ProjectID: "proj-1", DelegatedTo: tt.to, FollowUpDate: tt.follow}
+			if _, err := svc.CreateNextAction(context.Background(), userA, cmd); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr != nil {
+				if len(f.inserted) != 0 {
+					t.Fatalf("pedido inválido guardó %+v", f.inserted)
+				}
+				return
+			}
+			if len(f.inserted) != 1 || !reflect.DeepEqual(f.inserted[0].Delegation, tt.want) {
+				t.Fatalf("delegación guardada = %+v, want %+v", f.inserted, tt.want)
+			}
+		})
+	}
+}
+
+// Un proyecto ajeno o inexistente responde not found antes que la validación de Delegar: la delegación se revisa después del proyecto (RN-19).
+func TestCreateNextActionProjectBeforeDelegation(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		projectID  string
+		to, follow *string
+	}{
+		{name: "proyecto ajeno con persona sin fecha", projectID: "proj-ajeno", to: strPtr("Ana")},
+		{name: "proyecto ajeno con persona de 201 caracteres", projectID: "proj-ajeno", to: strPtr(strings.Repeat("a", 201)), follow: strPtr("2026-12-20")},
+		{name: "proyecto ajeno sin persona", projectID: "proj-ajeno", follow: strPtr("2026-12-20")},
+		{name: "proyecto inexistente con fecha mal formada", projectID: "proj-nope", to: strPtr("Ana"), follow: strPtr("20/12/2026")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := delegarFixture()
+			svc, _ := newService(f)
+			cmd := inbound.CreateNextActionCommand{Title: "Pedir el informe", ContextID: "ctx-delegar", ProjectID: tt.projectID, DelegatedTo: tt.to, FollowUpDate: tt.follow}
+			if _, err := svc.CreateNextAction(context.Background(), userA, cmd); !errors.Is(err, inbox.ErrProjectNotFound) {
+				t.Fatalf("err = %v, want inbox.ErrProjectNotFound", err)
+			}
+			if len(f.inserted) != 0 {
+				t.Fatalf("pedido ajeno guardó %+v", f.inserted)
 			}
 		})
 	}
@@ -1115,5 +1189,122 @@ func TestUpdateNextActionRescheduleError(t *testing.T) {
 	in := inbound.UpdateInput{Reminder: &inbound.ReminderInput{ReminderAt: now, WarnBeforeHours: 24}}
 	if err := svc.UpdateNextAction(context.Background(), userA, "rec-proximo", in); !errors.Is(err, errBoom) {
 		t.Fatalf("err = %v, want errBoom", err)
+	}
+}
+
+// strPtr devuelve un puntero al texto, para los campos opcionales del pedido.
+func strPtr(s string) *string { return &s }
+
+// delegarFixture suma a fixture el contexto Delegar del usuario, una acción abierta en él y un recordatorio en él (RN-37).
+func delegarFixture() *fakeRepo {
+	f := fixture()
+	f.addContext(userA, inbox.Context{ID: "ctx-delegar", Code: inbox.DelegateContextCode, Name: "Delegar", IsSystem: true})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-delegada", UserID: userA, Title: "Pedir el informe", ContextID: "ctx-delegar"}, code: inbox.DelegateContextCode})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "rec-delegar", UserID: userA, Title: "Llamar", ContextID: "ctx-delegar", IsReminder: true, ReminderAt: &now, WarnBeforeHours: 24}, code: inbox.DelegateContextCode})
+	return f
+}
+
+// Los campos de Delegar siguen al contexto de destino (RN-37): en Delegar con persona y fecha el repo recibe la delegación, con la persona recortada; en los demás casos recibe nil y la base borra o no guarda nada.
+func TestUpdateNextActionDelegationOnMove(t *testing.T) {
+	t.Parallel()
+	dec20 := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	jan5 := time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name       string
+		actionID   string
+		ctxID      string
+		to, follow *string
+		want       *inbox.Delegation
+	}{
+		{name: "a Delegar con persona y fecha guarda las dos", actionID: "act-1", ctxID: "ctx-delegar", to: strPtr("  Ana  "), follow: strPtr("2026-12-20"), want: &inbox.Delegation{To: "Ana", FollowUp: dec20}},
+		{name: "de Delegar a Delegar con las dos reemplaza", actionID: "act-delegada", ctxID: "ctx-delegar", to: strPtr("Luis"), follow: strPtr("2027-01-05"), want: &inbox.Delegation{To: "Luis", FollowUp: jan5}},
+		{name: "de Delegar a otro contexto sin campos borra la delegación", actionID: "act-delegada", ctxID: "ctx-compu"},
+		{name: "fuera de Delegar sin campos no delega", actionID: "act-1", ctxID: "ctx-rock"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := delegarFixture()
+			svc, _ := newService(f)
+			in := inbound.UpdateInput{ContextID: &tt.ctxID, DelegatedTo: tt.to, FollowUpDate: tt.follow}
+			if err := svc.UpdateNextAction(context.Background(), userA, tt.actionID, in); err != nil {
+				t.Fatalf("UpdateNextAction: %v", err)
+			}
+			if len(f.moves) != 1 || !reflect.DeepEqual(f.moves[0].delegation, tt.want) {
+				t.Fatalf("moves = %+v, want una delegación %+v", f.moves, tt.want)
+			}
+		})
+	}
+}
+
+// Lo que no cumple RN-37 responde su error de dominio y no escribe. La ajena responde 404 antes de validar (RN-19).
+func TestUpdateNextActionDelegationRejectsWithoutWriting(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		actionID   string
+		ctxID      string
+		to, follow *string
+		wantErr    error
+	}{
+		{name: "a Delegar sin campos (422)", actionID: "act-1", ctxID: "ctx-delegar", wantErr: inbox.ErrDelegatedToRequired},
+		{name: "a Delegar sin fecha (422)", actionID: "act-1", ctxID: "ctx-delegar", to: strPtr("Ana"), wantErr: inbox.ErrFollowUpDateRequired},
+		{name: "a Delegar sin persona (422)", actionID: "act-1", ctxID: "ctx-delegar", follow: strPtr("2026-12-20"), wantErr: inbox.ErrDelegatedToRequired},
+		{name: "de Delegar a Delegar sin campos (422)", actionID: "act-delegada", ctxID: "ctx-delegar", wantErr: inbox.ErrDelegatedToRequired},
+		{name: "persona de 201 caracteres (422)", actionID: "act-1", ctxID: "ctx-delegar", to: strPtr(strings.Repeat("a", 201)), follow: strPtr("2026-12-20"), wantErr: inbox.ErrInvalidDelegatedTo},
+		{name: "fecha con otro formato (422)", actionID: "act-1", ctxID: "ctx-delegar", to: strPtr("Ana"), follow: strPtr("20/12/2026"), wantErr: inbox.ErrInvalidFollowUpDate},
+		{name: "campos fuera de Delegar (422)", actionID: "act-1", ctxID: "ctx-rock", to: strPtr("Ana"), follow: strPtr("2026-12-20"), wantErr: inbox.ErrDelegationNotAllowed},
+		{name: "recordatorio en Delegar con campos (422)", actionID: "rec-delegar", ctxID: "ctx-delegar", to: strPtr("Ana"), follow: strPtr("2026-12-20"), wantErr: inbox.ErrReminderNotDelegable},
+		{name: "recordatorio en Delegar sin campos (422)", actionID: "rec-delegar", ctxID: "ctx-delegar", wantErr: inbox.ErrReminderNotDelegable},
+		{name: "acción ajena responde no encontrado (RN-19)", actionID: "act-ajena", ctxID: "ctx-delegar", to: strPtr("Ana"), follow: strPtr("2026-12-20"), wantErr: kanban.ErrNotFound},
+		// La ajena responde 404 antes de validar: la persona sola no llega a ErrDelegatedToRequired.
+		{name: "acción ajena con campos de Delegar incompletos responde no encontrado (RN-19)", actionID: "act-ajena", ctxID: "ctx-delegar", to: strPtr("Ana"), wantErr: kanban.ErrNotFound},
+		{name: "acción ajena con persona de 201 caracteres responde no encontrado (RN-19)", actionID: "act-ajena", ctxID: "ctx-delegar", to: strPtr(strings.Repeat("a", 201)), follow: strPtr("2026-12-20"), wantErr: kanban.ErrNotFound},
+		{name: "contexto ajeno con persona de 201 caracteres responde no encontrado (RN-19)", actionID: "act-1", ctxID: "ctx-ajeno", to: strPtr(strings.Repeat("a", 201)), follow: strPtr("2026-12-20"), wantErr: kanban.ErrNotFound},
+		{name: "contexto ajeno sin persona responde no encontrado (RN-19)", actionID: "act-1", ctxID: "ctx-ajeno", follow: strPtr("2026-12-20"), wantErr: kanban.ErrNotFound},
+		// La delegación se valida antes que el 409: un pedido mal armado no se contesta según el estado de la acción.
+		{name: "acción hecha con campos de Delegar incompletos (422 antes que 409)", actionID: "act-2", ctxID: "ctx-delegar", wantErr: inbox.ErrDelegatedToRequired},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := delegarFixture()
+			svc, _ := newService(f)
+			in := inbound.UpdateInput{ContextID: &tt.ctxID, DelegatedTo: tt.to, FollowUpDate: tt.follow}
+			if err := svc.UpdateNextAction(context.Background(), userA, tt.actionID, in); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.moves) != 0 {
+				t.Fatalf("rechazado pero movió: %+v", f.moves)
+			}
+		})
+	}
+}
+
+// Los campos de Delegar sin context_id, o junto con today o reminder, responden kanban.ErrInvalidUpdate sin escribir: no cuentan como el campo principal.
+func TestUpdateNextActionDelegationNeedsContextID(t *testing.T) {
+	t.Parallel()
+	yes := true
+	rem := &inbound.ReminderInput{ReminderAt: now, WarnBeforeHours: 24}
+	tests := []struct {
+		name string
+		in   inbound.UpdateInput
+	}{
+		{name: "solo campos de Delegar", in: inbound.UpdateInput{DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-20")}},
+		{name: "campos de Delegar con hoy", in: inbound.UpdateInput{Today: &yes, DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-20")}},
+		{name: "campos de Delegar con recordatorio", in: inbound.UpdateInput{Reminder: rem, DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-20")}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := delegarFixture()
+			svc, _ := newService(f)
+			if err := svc.UpdateNextAction(context.Background(), userA, "act-1", tt.in); !errors.Is(err, kanban.ErrInvalidUpdate) {
+				t.Fatalf("err = %v, want ErrInvalidUpdate", err)
+			}
+			if len(f.moves) != 0 || len(f.dateSets) != 0 || len(f.reschedules) != 0 {
+				t.Fatalf("rechazado pero escribió: moves = %+v, dateSets = %+v, reschedules = %+v", f.moves, f.dateSets, f.reschedules)
+			}
+		})
 	}
 }

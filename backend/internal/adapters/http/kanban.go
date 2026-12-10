@@ -78,11 +78,13 @@ type kanbanFiltersRequest struct {
 	ProjectID json.RawMessage `json:"project_id"`
 }
 
-// updateNextActionRequest: los tres campos son opcionales. Ausente y null llegan nil; que venga exactamente uno lo decide el caso de uso (kanban.ErrInvalidUpdate).
+// updateNextActionRequest: los tres campos son opcionales, y delegated_to y follow_up_date van solo con context_id (RN-37). Ausente y null llegan nil; que venga exactamente uno lo decide el caso de uso (kanban.ErrInvalidUpdate).
 type updateNextActionRequest struct {
-	ContextID *string          `json:"context_id"`
-	Today     *bool            `json:"today"`
-	Reminder  *reminderRequest `json:"reminder"`
+	ContextID    *string          `json:"context_id"`
+	Today        *bool            `json:"today"`
+	Reminder     *reminderRequest `json:"reminder"`
+	DelegatedTo  *string          `json:"delegated_to"`
+	FollowUpDate *string          `json:"follow_up_date"`
 }
 
 // reminderRequest: los dos campos son obligatorios. reminder_at ausente llega vacío y warn_before_hours ausente llega nil (0 es un valor válido).
@@ -133,11 +135,13 @@ type updateProjectRequest struct {
 	CloseOpenActions bool   `json:"close_open_actions"`
 }
 
-// createNextActionRequest: los tres campos son obligatorios; un id ausente no es uuid y responde 422.
+// createNextActionRequest: los tres campos son obligatorios; un id ausente no es uuid y responde 422. delegated_to y follow_up_date van solo con el contexto Delegar (RN-37); ausente llega nil.
 type createNextActionRequest struct {
-	Title     string `json:"title"`
-	ContextID string `json:"context_id"`
-	ProjectID string `json:"project_id"`
+	Title        string  `json:"title"`
+	ContextID    string  `json:"context_id"`
+	ProjectID    string  `json:"project_id"`
+	DelegatedTo  *string `json:"delegated_to"`
+	FollowUpDate *string `json:"follow_up_date"`
 }
 
 // createProjectRequest: status, description y target_date son opcionales. Ausente y null (que encoding/json deja en el cero del string) llegan vacíos al caso de uso.
@@ -261,7 +265,7 @@ func (h *inboxHandler) createProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toProjectBody(p))
 }
 
-// createNextAction crea la acción en un proyecto del usuario. Los ids malformados responden 422 antes del caso de uso; el título lo valida el caso de uso.
+// createNextAction crea la acción en un proyecto del usuario. Los ids malformados responden 422 antes del caso de uso; el título y la delegación los valida el caso de uso.
 func (h *inboxHandler) createNextAction(w http.ResponseWriter, r *http.Request) {
 	var body createNextActionRequest
 	if !readJSONBody(w, r, &body) {
@@ -280,7 +284,7 @@ func (h *inboxHandler) createNextAction(w http.ResponseWriter, r *http.Request) 
 		writeValidation(w, r, errs)
 		return
 	}
-	cmd := inbound.CreateNextActionCommand{Title: body.Title, ContextID: ctxID, ProjectID: projID}
+	cmd := inbound.CreateNextActionCommand{Title: body.Title, ContextID: ctxID, ProjectID: projID, DelegatedTo: body.DelegatedTo, FollowUpDate: body.FollowUpDate}
 	a, err := h.kanban.CreateNextAction(r.Context(), userIDFrom(r.Context()), cmd)
 	if err != nil {
 		h.fail(w, r, err)
@@ -356,7 +360,7 @@ func (h *inboxHandler) reminders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
-// updateNextAction cambia el contexto, fija/quita la acción de "Para hoy" o reprograma un recordatorio. Lo que llega va al caso de uso tal cual; que venga exactamente uno lo decide él (kanban.ErrInvalidUpdate). En reminder, la fecha y las horas de aviso son obligatorias: un faltante o una fecha mal formada responden 422 acá.
+// updateNextAction cambia el contexto, fija/quita la acción de "Para hoy" o reprograma un recordatorio. Lo que llega va al caso de uso tal cual, la delegación incluida; que venga exactamente uno lo decide él (kanban.ErrInvalidUpdate). En reminder, la fecha y las horas de aviso son obligatorias: un faltante o una fecha mal formada responden 422 acá.
 func (h *inboxHandler) updateNextAction(w http.ResponseWriter, r *http.Request) {
 	var body updateNextActionRequest
 	if !readJSONBody(w, r, &body) {
@@ -367,7 +371,7 @@ func (h *inboxHandler) updateNextAction(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		errs = append(errs, uuidFieldError("id"))
 	}
-	in := inbound.UpdateInput{Today: body.Today}
+	in := inbound.UpdateInput{Today: body.Today, DelegatedTo: body.DelegatedTo, FollowUpDate: body.FollowUpDate}
 	if body.ContextID != nil {
 		ctxID, ok := canonicalUUID(*body.ContextID)
 		if !ok {
@@ -517,7 +521,7 @@ func kanbanFieldError(err error) (fieldError, bool) {
 	case errors.Is(err, kanban.ErrInvalidTargetDate):
 		return fieldError{Field: "target_date", Message: "La fecha tiene que ser AAAA-MM-DD, por ejemplo 2026-12-15."}, true
 	case errors.Is(err, kanban.ErrInvalidUpdate):
-		return fieldError{Field: "context_id", Message: "Enviá context_id, today o reminder, uno solo."}, true
+		return fieldError{Field: "context_id", Message: "Enviá context_id, today o reminder, uno solo. La persona y la fecha de Delegar van solo con context_id y no cuentan como campo."}, true
 	case errors.Is(err, kanban.ErrInvalidWarnBeforeHours):
 		return fieldError{Field: "reminder.warn_before_hours", Message: warnBeforeHoursMessage}, true
 	}

@@ -13,7 +13,9 @@ type ProcessCommand struct {
 	ContextID       string
 	ProjectStatus   string
 	ReminderAt      string
-	WarnBeforeHours *int // nil: ausente; en reminder vale 24
+	WarnBeforeHours *int    // nil: ausente; en reminder vale 24
+	DelegatedTo     *string // nil: ausente; solo Delegar (RN-37)
+	FollowUpDate    *string // nil: ausente; AAAA-MM-DD, solo Delegar (RN-37)
 }
 
 // Inbox son los casos de uso del Inbox y de sus listas de apoyo. Todos reciben el user_id del token.

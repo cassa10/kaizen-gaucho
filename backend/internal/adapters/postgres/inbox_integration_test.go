@@ -10,9 +10,12 @@ import (
 	"testing"
 	"time"
 
+	appinbox "github.com/cassa10/kaizen-gaucho/backend/internal/app/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -503,6 +506,54 @@ func TestProcessNextActionStoresDefaultWarnBeforeHours(t *testing.T) {
 	}
 	if got != 24 {
 		t.Fatalf("warn_before_hours = %d, want 24", got)
+	}
+}
+
+// RN-37: la Acción Siguiente en Delegar guarda la persona y la fecha de seguimiento en sus columnas.
+func TestProcessNextActionStoresDelegation(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo := seededRepo(t, e, u.ID)
+	delegar := e.contextByCode(t, repo, u.ID, inbox.DelegateContextCode)
+	segs, _ := repo.ListSegments(ctx, u.ID)
+	svc := appinbox.NewService(repo, ids.Generator{}, clock.System{})
+
+	to, fu := "Ana Pérez", "2026-12-20"
+	if _, err := svc.Process(ctx, u.ID, newInboxItem(t, e, u.ID, "Pedir el presupuesto"), inbound.ProcessCommand{Outcome: "next_action", SegmentID: segs[0].ID, ContextID: delegar.ID, DelegatedTo: &to, FollowUpDate: &fu}); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	var gotTo *string
+	var gotFollowUp *time.Time
+	if err := e.pool.QueryRow(ctx, `SELECT delegated_to, follow_up_date FROM next_actions WHERE user_id = $1 AND title = 'Pedir el presupuesto'`, u.ID).Scan(&gotTo, &gotFollowUp); err != nil {
+		t.Fatalf("leer delegación: %v", err)
+	}
+	if gotTo == nil || *gotTo != to || gotFollowUp == nil || !gotFollowUp.Equal(time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("delegated_to = %v, follow_up_date = %v", gotTo, gotFollowUp)
+	}
+}
+
+// RN-19: un contexto Delegar de otro usuario responde no encontrado y el ítem queda pendiente.
+func TestProcessDelegationRejectsOtherUserContext(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	otro := e.newUser(identidad.RoleMember)
+	repo := seededRepo(t, e, u.ID)
+	seededRepo(t, e, otro.ID)
+	ajeno := e.contextByCode(t, repo, otro.ID, inbox.DelegateContextCode)
+	segs, _ := repo.ListSegments(ctx, u.ID)
+	itemID := newInboxItem(t, e, u.ID, "Pedir el presupuesto")
+	svc := appinbox.NewService(repo, ids.Generator{}, clock.System{})
+
+	to, fu := "Ana Pérez", "2026-12-20"
+	_, err := svc.Process(ctx, u.ID, itemID, inbound.ProcessCommand{Outcome: "next_action", SegmentID: segs[0].ID, ContextID: ajeno.ID, DelegatedTo: &to, FollowUpDate: &fu})
+	if !errors.Is(err, inbox.ErrContextNotFound) {
+		t.Fatalf("err = %v, want ErrContextNotFound", err)
+	}
+	got, err := repo.FindItem(ctx, u.ID, itemID)
+	if err != nil || got.Status != inbox.StatusPending {
+		t.Fatalf("ítem = %+v, err = %v; want pendiente", got, err)
 	}
 }
 

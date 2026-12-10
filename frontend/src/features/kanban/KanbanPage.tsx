@@ -3,6 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
+import { DelegateDialog } from "./DelegateDialog";
 import type { MoveRequest } from "./dnd";
 import { KanbanCard } from "./KanbanCard";
 import { KanbanFilterBar } from "./KanbanFilterBar";
@@ -39,6 +41,8 @@ export function KanbanPage() {
   const batch = useBatchDone();
   const move = useMoveNextAction();
   const [creating, setCreating] = useState(false);
+  // Movimiento a Delegar en espera: el diálogo pide persona y fecha antes de mandarlo.
+  const [delegating, setDelegating] = useState<MoveRequest | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   // Tras un movimiento, el foco va a la tarjeta en su columna; la que ya no está en el tablero cede al encabezado.
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
@@ -102,15 +106,26 @@ export function KanbanPage() {
     else headingRef.current?.focus();
   }
 
-  function moveAction(request: MoveRequest) {
+  // Tras moverse con éxito, el anuncio dice la columna nueva y el foco va a la tarjeta ahí.
+  function landMoved(request: MoveRequest) {
     const columnName =
       groups?.find((group) => group.context.id === request.toContextId)?.context.name ?? "";
+    announce(strings.kanban.moved(columnName));
+    landFocus(request.actionId, request.toContextId);
+  }
+
+  function moveAction(request: MoveRequest) {
+    // Menú y arrastre pasan por acá: Delegar (RN-37) pide persona y fecha antes de mover.
+    const target = contexts.find((context) => context.id === request.toContextId);
+    if (target?.code === DELEGATE_CONTEXT_CODE) {
+      setDelegating(request);
+      return;
+    }
     move.mutate(
       { id: request.actionId, contextId: request.toContextId },
       {
         onSuccess: () => {
-          announce(strings.kanban.moved(columnName));
-          landFocus(request.actionId, request.toContextId);
+          landMoved(request);
         },
         // Si la acción sigue en su columna de origen, el foco vuelve a su tarjeta.
         onError: () => {
@@ -211,6 +226,20 @@ export function KanbanPage() {
             </KanbanColumn>
           ))}
         </div>
+      )}
+      {delegating && (
+        <DelegateDialog
+          request={delegating}
+          onMoved={() => {
+            setDelegating(null);
+            landMoved(delegating);
+          }}
+          onCancel={() => {
+            setDelegating(null);
+            // Sin mover, la tarjeta sigue en su columna: el foco vuelve a ella.
+            landFocus(delegating.actionId, delegating.fromContextId);
+          }}
+        />
       )}
       {selectedIds.length > 0 && (
         <div className="kanban-batch">
