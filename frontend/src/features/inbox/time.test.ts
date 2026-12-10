@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatAge, toRfc3339 } from "./time";
+import { formatAge, toRfc3339, wallClock } from "./time";
 
 const HOUR = 3_600_000;
 const NOW = Date.parse("2026-12-08T12:00:00-03:00");
@@ -31,5 +31,33 @@ describe("toRfc3339", () => {
 
   it("en UTC escribe +00:00 y no una Z", () => {
     expect(toRfc3339("2026-12-15", "10:30", "UTC")).toBe("2026-12-15T10:30:00+00:00");
+  });
+});
+
+describe("wallClock", () => {
+  it("da la fecha y la hora de pared del instante en la zona de la cuenta", () => {
+    expect(wallClock("2026-12-15T13:30:00Z", "America/Argentina/Buenos_Aires")).toEqual({
+      date: "2026-12-15",
+      time: "10:30",
+    });
+  });
+
+  it("cruza de día según la zona y respeta su cambio de horario", () => {
+    expect(wallClock("2026-12-15T23:30:00Z", "Asia/Kolkata")).toEqual({
+      date: "2026-12-16",
+      time: "05:00",
+    });
+    expect(wallClock("2026-07-15T08:30:00Z", "Europe/Madrid")).toEqual({
+      date: "2026-07-15",
+      time: "10:30",
+    });
+  });
+
+  it("es la inversa de toRfc3339", () => {
+    const iso = toRfc3339("2026-12-15", "10:30", "America/Argentina/Buenos_Aires");
+    expect(wallClock(iso, "America/Argentina/Buenos_Aires")).toEqual({
+      date: "2026-12-15",
+      time: "10:30",
+    });
   });
 });

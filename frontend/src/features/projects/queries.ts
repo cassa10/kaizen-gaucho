@@ -4,6 +4,7 @@ import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { HttpError } from "../inbox/queries";
 import { KANBAN_KEY, PROJECTS_KEY, SEGMENTS_KEY, TODAY_KEY, problemError } from "../kanban/queries";
+import { REMINDERS_KEY } from "../reminders/queries";
 
 export type Project = components["schemas"]["Project"];
 export type ProjectStatus = components["schemas"]["ProjectStatus"];
@@ -93,12 +94,13 @@ export function useProject(id: string) {
   });
 }
 
-/** Cambia acciones (marcar, agregar o cerrar): el progreso del proyecto (detalle y listado), el tablero y Para hoy. */
+/** Cambia acciones (marcar, agregar o cerrar): el progreso del proyecto (detalle y listado), el tablero, Para hoy y los recordatorios (completarlos usa este mismo hook). */
 function invalidateActions(queryClient: QueryClient) {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: PROJECTS_KEY }),
     queryClient.invalidateQueries({ queryKey: KANBAN_KEY }),
     queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
+    queryClient.invalidateQueries({ queryKey: REMINDERS_KEY }),
   ]);
 }
 

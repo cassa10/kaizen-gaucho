@@ -113,6 +113,25 @@ func TestInboxMigrationConstraints(t *testing.T) {
 			e.newID(), u.ID, contextID, segID)
 		requireSQLState(t, err, "23514")
 	})
+	t.Run("horas de aviso fuera de 0 a 720 o nulas", func(t *testing.T) {
+		contextID := e.contextByCode(t, repo, u.ID, "computer").ID
+		segID := e.segmentID(t, repo, u.ID)
+		for _, w := range []any{-1, 721, nil} {
+			_, err := e.pool.Exec(ctx, `INSERT INTO next_actions (id, user_id, title, context_id, segment_id, is_reminder, reminder_at, warn_before_hours) VALUES ($1, $2, 'Aviso', $3, $4, true, now(), $5)`,
+				e.newID(), u.ID, contextID, segID, w)
+			if w == nil {
+				requireSQLState(t, err, "23502")
+			} else {
+				requireSQLState(t, err, "23514")
+			}
+		}
+		for _, w := range []int{0, 720} {
+			if _, err := e.pool.Exec(ctx, `INSERT INTO next_actions (id, user_id, title, context_id, segment_id, is_reminder, reminder_at, warn_before_hours) VALUES ($1, $2, 'Aviso', $3, $4, true, now(), $5)`,
+				e.newID(), u.ID, contextID, segID, w); err != nil {
+				t.Fatalf("aviso %d: %v", w, err)
+			}
+		}
+	})
 	t.Run("proyecto con estado fuera de MVP", func(t *testing.T) {
 		_, err := e.pool.Exec(ctx, `INSERT INTO projects (id, user_id, segment_id, title, status) VALUES ($1, $2, $3, 'Pausado', 'paused')`,
 			e.newID(), u.ID, e.segmentID(t, repo, u.ID))
@@ -315,7 +334,7 @@ func TestListPendingNewestFirstAndOnlyPending(t *testing.T) {
 	newer := mk("Nuevo", base.Add(time.Hour))
 	done := mk("Hecho", base.Add(2*time.Hour))
 
-	d, err := inbox.NewDecision("done_now", "", "", "", "")
+	d, err := inbox.NewDecision("done_now", "", "", "", "", nil)
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
@@ -350,7 +369,7 @@ func TestProcessWritesReminderNextAction(t *testing.T) {
 	}
 	ctxRow := e.contextByCode(t, repo, u.ID, "computer")
 	segs, _ := repo.ListSegments(ctx, u.ID)
-	d, err := inbox.NewDecision("reminder", segs[1].ID, ctxRow.ID, "", "2026-12-15T10:30:00-03:00")
+	d, err := inbox.NewDecision("reminder", segs[1].ID, ctxRow.ID, "", "2026-12-15T10:30:00-03:00", nil)
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
@@ -395,7 +414,98 @@ func TestProcessWritesReminderNextAction(t *testing.T) {
 	}
 }
 
+// El recordatorio guarda sus horas de aviso: omitidas valen 24 (RN-36) y los extremos 0 y 720 se respetan.
+func TestProcessPersistsWarnBeforeHours(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo := seededRepo(t, e, u.ID)
+	ctxRow := e.contextByCode(t, repo, u.ID, "computer")
+	segs, _ := repo.ListSegments(ctx, u.ID)
+	six, zero, limit := 6, 0, 720
+
+	cases := []struct {
+		name string
+		warn *int
+		want int
+	}{
+		{"omitidas valen 24", nil, 24},
+		{"6", &six, 6},
+		{"0 explícito vale 0", &zero, 0},
+		{"720", &limit, 720},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			item, err := repo.FindItem(ctx, u.ID, newInboxItem(t, e, u.ID, "Recordatorio"))
+			if err != nil {
+				t.Fatalf("FindItem: %v", err)
+			}
+			d, err := inbox.NewDecision("reminder", segs[1].ID, ctxRow.ID, "", "2026-12-15T10:30:00-03:00", tt.warn)
+			if err != nil {
+				t.Fatalf("NewDecision: %v", err)
+			}
+			processed, err := item.Process(d, time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC))
+			if err != nil {
+				t.Fatalf("Process dominio: %v", err)
+			}
+			chosen, err := repo.FindSegment(ctx, u.ID, d.SegmentID)
+			if err != nil {
+				t.Fatalf("FindSegment: %v", err)
+			}
+			na := d.NextAction(e.newID(), item, chosen, ctxRow)
+			if err := repo.Process(ctx, processed, &na, nil); err != nil {
+				t.Fatalf("Process repo: %v", err)
+			}
+			var got int
+			if err := e.pool.QueryRow(ctx, `SELECT warn_before_hours FROM next_actions WHERE id = $1 AND user_id = $2`, na.ID, u.ID).Scan(&got); err != nil {
+				t.Fatalf("leer warn_before_hours: %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("warn_before_hours = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
 // RN-01 / CA-16: el outcome project crea un Proyecto con el título del ítem, el segmento elegido y el estado elegido, sin Acción Siguiente.
+// Una acción siguiente que no es recordatorio guarda warn_before_hours = 24, el defecto de la columna, no 0.
+func TestProcessNextActionStoresDefaultWarnBeforeHours(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo := seededRepo(t, e, u.ID)
+	ctxRow := e.contextByCode(t, repo, u.ID, "computer")
+	segs, _ := repo.ListSegments(ctx, u.ID)
+
+	item, err := repo.FindItem(ctx, u.ID, newInboxItem(t, e, u.ID, "Llamar al banco"))
+	if err != nil {
+		t.Fatalf("FindItem: %v", err)
+	}
+	d, err := inbox.NewDecision("next_action", segs[1].ID, ctxRow.ID, "", "", nil)
+	if err != nil {
+		t.Fatalf("NewDecision: %v", err)
+	}
+	processed, err := item.Process(d, time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("Process dominio: %v", err)
+	}
+	chosen, err := repo.FindSegment(ctx, u.ID, d.SegmentID)
+	if err != nil {
+		t.Fatalf("FindSegment: %v", err)
+	}
+	na := d.NextAction(e.newID(), item, chosen, ctxRow)
+	if err := repo.Process(ctx, processed, &na, nil); err != nil {
+		t.Fatalf("Process repo: %v", err)
+	}
+	var got int
+	if err := e.pool.QueryRow(ctx, `SELECT warn_before_hours FROM next_actions WHERE id = $1 AND user_id = $2`, na.ID, u.ID).Scan(&got); err != nil {
+		t.Fatalf("leer warn_before_hours: %v", err)
+	}
+	if got != 24 {
+		t.Fatalf("warn_before_hours = %d, want 24", got)
+	}
+}
+
 func TestProcessCreatesProject(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -408,7 +518,7 @@ func TestProcessCreatesProject(t *testing.T) {
 		t.Fatalf("FindItem: %v", err)
 	}
 	segs, _ := repo.ListSegments(ctx, u.ID)
-	d, err := inbox.NewDecision("project", segs[1].ID, "", "future", "")
+	d, err := inbox.NewDecision("project", segs[1].ID, "", "future", "", nil)
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
@@ -470,7 +580,7 @@ func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 			t.Fatalf("FindItem: %v", err)
 		}
 		ctxRow := e.contextByCode(t, repo, u.ID, "computer")
-		d, err := inbox.NewDecision("next_action", "seg-inexistente", ctxRow.ID, "", "")
+		d, err := inbox.NewDecision("next_action", "seg-inexistente", ctxRow.ID, "", "", nil)
 		if err != nil {
 			t.Fatalf("NewDecision: %v", err)
 		}
@@ -494,7 +604,7 @@ func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 		if err != nil {
 			t.Fatalf("FindItem: %v", err)
 		}
-		d, err := inbox.NewDecision("project", "seg-inexistente", "", "active", "")
+		d, err := inbox.NewDecision("project", "seg-inexistente", "", "active", "", nil)
 		if err != nil {
 			t.Fatalf("NewDecision: %v", err)
 		}
@@ -558,7 +668,7 @@ func TestConcurrentProcessCreatesOnce(t *testing.T) {
 			if tt.outcome == "next_action" {
 				contextID = ctxRow.ID
 			}
-			d, err := inbox.NewDecision(tt.outcome, "seg", contextID, tt.projectStatus, "")
+			d, err := inbox.NewDecision(tt.outcome, "seg", contextID, tt.projectStatus, "", nil)
 			if err != nil {
 				t.Fatalf("NewDecision: %v", err)
 			}

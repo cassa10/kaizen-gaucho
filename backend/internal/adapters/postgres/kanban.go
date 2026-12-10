@@ -28,11 +28,11 @@ func NewKanbanRepository(pool *pgxpool.Pool, ids outbound.IDGenerator) KanbanRep
 	return KanbanRepository{InboxRepository: NewInboxRepository(pool, ids)}
 }
 
-// OpenActions devuelve las acciones abiertas del usuario. Los filtros se combinan con AND; un campo nil no filtra. Orden: created_at, id.
+// OpenActions devuelve las acciones abiertas del usuario que no son recordatorios: el tablero no los muestra (tienen su lista). Los filtros se combinan con AND; un campo nil no filtra. Orden: created_at, id.
 // El JOIN con segments trae el nombre del segmento y exige el mismo usuario (RN-19). segment_id es NOT NULL con FK compuesta: no pierde filas.
 func (r KanbanRepository) OpenActions(ctx context.Context, userID string, f kanban.Filter) ([]inbox.NextAction, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, to_char(na.action_date, 'YYYY-MM-DD') FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND ($2::uuid IS NULL OR na.segment_id = $2) AND ($3::uuid IS NULL OR na.project_id = $3) ORDER BY na.created_at, na.id`,
+		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, to_char(na.action_date, 'YYYY-MM-DD') FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND ($2::uuid IS NULL OR na.segment_id = $2) AND ($3::uuid IS NULL OR na.project_id = $3) ORDER BY na.created_at, na.id`,
 		userID, f.SegmentID, f.ProjectID)
 	if err != nil {
 		return nil, fmt.Errorf("listar acciones: %w", err)
@@ -344,6 +344,59 @@ func (r KanbanRepository) SetActionDate(ctx context.Context, userID, actionID st
 	return nil
 }
 
+// OpenReminders devuelve los recordatorios abiertos del usuario por reminder_at e id (el índice de la migración 00008). El vencimiento lo pone el app.
+func (r KanbanRepository) OpenReminders(ctx context.Context, userID string) ([]kanban.ReminderView, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id::text, title, context_id::text, segment_id::text, project_id::text, reminder_at, warn_before_hours FROM next_actions WHERE user_id = $1 AND is_reminder AND NOT done ORDER BY reminder_at, id`,
+		userID)
+	if err != nil {
+		return nil, fmt.Errorf("listar recordatorios: %w", err)
+	}
+	reminders, err := pgx.CollectRows(rows, scanReminder)
+	if err != nil {
+		return nil, fmt.Errorf("leer recordatorios: %w", err)
+	}
+	return reminders, nil
+}
+
+// RescheduleReminder cambia reminder_at y warn_before_hours en una transacción. El FOR UPDATE bloquea la acción: lo ajeno, inexistente o con id mal formado es kanban.ErrNotFound (RN-19), la hecha kanban.ErrAlreadyDone y la que no es recordatorio kanban.ErrNotAReminder, en ese orden. Ningún error escribe.
+func (r KanbanRepository) RescheduleReminder(ctx context.Context, userID, actionID string, reminderAt time.Time, warnBeforeHours int) error {
+	cid, ok := canonicalID(actionID)
+	if !ok {
+		return kanban.ErrNotFound
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	var done, reminder bool
+	err = tx.QueryRow(ctx,
+		`SELECT done, is_reminder FROM next_actions WHERE id = $2 AND user_id = $1 FOR UPDATE`, userID, cid).Scan(&done, &reminder)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return kanban.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("bloquear acción: %w", err)
+	}
+	if done {
+		return kanban.ErrAlreadyDone
+	}
+	if !reminder {
+		return kanban.ErrNotAReminder
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE next_actions SET reminder_at = $3, warn_before_hours = $4, updated_at = now() WHERE user_id = $1 AND id = $2`,
+		userID, cid, reminderAt, warnBeforeHours); err != nil {
+		return fmt.Errorf("reprogramar recordatorio: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("confirmar reprogramación: %w", err)
+	}
+	return nil
+}
+
 // UserTimezone lee users.timezone de la fila del propio usuario. Sin fila, kanban.ErrNotFound.
 func (r KanbanRepository) UserTimezone(ctx context.Context, userID string) (string, error) {
 	var tz string
@@ -462,6 +515,13 @@ func scanNextAction(row pgx.CollectableRow) (inbox.NextAction, error) {
 func scanTodayAction(row pgx.CollectableRow) (kanban.TodayAction, error) {
 	a, err := scanNextAction(row)
 	return kanban.TodayAction{NextAction: a}, err
+}
+
+// scanReminder lee las columnas de OpenReminders, en el mismo orden del SELECT. El vencimiento lo pone el app.
+func scanReminder(row pgx.CollectableRow) (kanban.ReminderView, error) {
+	var r kanban.ReminderView
+	err := row.Scan(&r.ID, &r.Title, &r.ContextID, &r.SegmentID, &r.ProjectID, &r.ReminderAt, &r.WarnBeforeHours)
+	return r, err
 }
 
 // scanProject lee las columnas de ListProjects, en el mismo orden del SELECT. El estado llega como texto.

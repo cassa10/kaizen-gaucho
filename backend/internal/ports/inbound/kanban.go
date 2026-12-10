@@ -2,6 +2,7 @@ package inbound
 
 import (
 	"context"
+	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
@@ -23,10 +24,17 @@ type CreateNextActionCommand struct {
 	ProjectID string
 }
 
-// UpdateInput es el pedido de actualizar una Acción Siguiente tal como llega del cliente. Exactamente uno de los dos campos viene; nil es ausente. Today true la pone para hoy y false la quita.
+// UpdateInput es el pedido de actualizar una Acción Siguiente tal como llega del cliente. Exactamente uno de los tres campos viene; nil es ausente. Today true la pone para hoy y false la quita. Reminder reprograma un recordatorio.
 type UpdateInput struct {
 	ContextID *string
 	Today     *bool
+	Reminder  *ReminderInput
+}
+
+// ReminderInput es la nueva fecha y hora de un recordatorio y sus horas de aviso.
+type ReminderInput struct {
+	ReminderAt      time.Time
+	WarnBeforeHours int
 }
 
 // Kanban son los casos de uso del tablero por contexto (E4). Todos reciben el user_id del token.
@@ -46,10 +54,12 @@ type Kanban interface {
 	CompleteNextAction(ctx context.Context, userID string, actionID string) (inbox.NextAction, error)
 	Filters(ctx context.Context, userID string) (kanban.Filter, error)
 	SaveFilters(ctx context.Context, userID string, f kanban.Filter) error
-	// UpdateNextAction cambia el contexto o fija/quita la acción de hoy. Exige exactamente un campo (kanban.ErrInvalidUpdate). Lo ajeno o inexistente responde kanban.ErrNotFound; la hecha, kanban.ErrAlreadyDone; un recordatorio no va a hoy, kanban.ErrReminderNotTodayable.
+	// UpdateNextAction cambia el contexto, fija/quita la acción de hoy o reprograma un recordatorio. Exige exactamente un campo (kanban.ErrInvalidUpdate). Lo ajeno o inexistente responde kanban.ErrNotFound; la hecha, kanban.ErrAlreadyDone; un recordatorio no va a hoy, kanban.ErrReminderNotTodayable; reprogramar lo que no es recordatorio, kanban.ErrNotAReminder; horas de aviso fuera de 0..720, kanban.ErrInvalidWarnBeforeHours.
 	UpdateNextAction(ctx context.Context, userID, actionID string, input UpdateInput) error
 	// Today devuelve la vista "Para hoy" del usuario, con la fecha de hoy en su zona horaria.
 	Today(ctx context.Context, userID string) (kanban.TodayView, error)
+	// Reminders devuelve los recordatorios abiertos del usuario con su vencimiento: vencidos, próximos y el resto; dentro de cada grupo, por reminder_at.
+	Reminders(ctx context.Context, userID string) ([]kanban.ReminderView, error)
 	BatchDone(ctx context.Context, userID string, ids []string) error
 	CreateContext(ctx context.Context, userID, name string) (inbox.Context, error)
 }

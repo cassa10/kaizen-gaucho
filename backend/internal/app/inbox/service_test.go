@@ -160,6 +160,34 @@ func TestProcessReminderKeepsInstant(t *testing.T) {
 	}
 }
 
+// Las horas de aviso del pedido llegan a la acción; omitidas valen 24 (RN-36).
+func TestProcessReminderWarnBeforeHours(t *testing.T) {
+	t.Parallel()
+	six := 6
+	tests := []struct {
+		name string
+		warn *int
+		want int
+	}{
+		{name: "omitidas", warn: nil, want: 24},
+		{name: "seis horas", warn: &six, want: 6},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, _ := newService(f)
+			cmd := inbound.ProcessCommand{Outcome: "reminder", SegmentID: "seg-trabajo", ContextID: "ctx-compu", ReminderAt: "2026-12-15T10:30:00-03:00", WarnBeforeHours: tt.warn}
+			if _, err := svc.Process(context.Background(), userA, "item-1", cmd); err != nil {
+				t.Fatalf("Process: %v", err)
+			}
+			if got := f.nexts[0].WarnBeforeHours; got != tt.want {
+				t.Fatalf("horas de aviso = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
 // RN-01 / CA-16: el outcome project crea un Proyecto con el título del ítem, el segmento elegido y el estado elegido. No crea Acción Siguiente.
 func TestProcessProjectCreatesProject(t *testing.T) {
 	t.Parallel()
@@ -193,6 +221,7 @@ func TestProcessProjectCreatesProject(t *testing.T) {
 // Cada caso devuelve el error de dominio y no deja nada escrito.
 func TestProcessRejectsWithoutWriting(t *testing.T) {
 	t.Parallel()
+	tooMany := 721
 	tests := []struct {
 		name    string
 		itemID  string
@@ -213,6 +242,7 @@ func TestProcessRejectsWithoutWriting(t *testing.T) {
 		{name: "reminder sin fecha", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "reminder", SegmentID: "seg-trabajo", ContextID: "ctx-compu"}, wantErr: inbox.ErrReminderRequired},
 		{name: "reminder con fecha sin offset", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "reminder", SegmentID: "seg-trabajo", ContextID: "ctx-compu", ReminderAt: "2026-12-15T10:30:00"}, wantErr: inbox.ErrInvalidReminder},
 		{name: "fecha en un outcome que no la lleva", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "discarded", ReminderAt: "2026-12-15T10:30:00-03:00"}, wantErr: inbox.ErrReminderNotAllowed},
+		{name: "reminder con aviso fuera de rango", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "reminder", SegmentID: "seg-trabajo", ContextID: "ctx-compu", ReminderAt: "2026-12-15T10:30:00-03:00", WarnBeforeHours: &tooMany}, wantErr: inbox.ErrInvalidWarnBeforeHours},
 		{name: "ítem de otro usuario responde no encontrado (RN-19)", itemID: "item-ajeno", cmd: inbound.ProcessCommand{Outcome: "done_now"}, wantErr: inbox.ErrNotFound},
 		{name: "ítem inexistente", itemID: "nope", cmd: inbound.ProcessCommand{Outcome: "done_now"}, wantErr: inbox.ErrNotFound},
 		{name: "ítem ya procesado (409)", itemID: "item-2", cmd: inbound.ProcessCommand{Outcome: "done_now"}, wantErr: inbox.ErrAlreadyProcessed},

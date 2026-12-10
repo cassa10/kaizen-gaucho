@@ -43,6 +43,7 @@ func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc i
 	mux.Handle("POST /api/v1/next-actions/{id}/done", secured(h.completeNextAction))
 	mux.Handle("PATCH /api/v1/next-actions/{id}", secured(h.updateNextAction))
 	mux.Handle("GET /api/v1/today", secured(h.today))
+	mux.Handle("GET /api/v1/reminders", secured(h.reminders))
 	mux.Handle("POST /api/v1/next-actions/batch-done", secured(h.batchDone))
 	mux.Handle("GET /api/v1/daily-plans/{date}", secured(h.getDailyPlan))
 	mux.Handle("PUT /api/v1/daily-plans/{date}", secured(h.putDailyPlan))
@@ -81,11 +82,12 @@ type captureRequest struct {
 }
 
 type processRequest struct {
-	Outcome       string `json:"outcome"`
-	SegmentID     string `json:"segment_id"`
-	ContextID     string `json:"context_id"`
-	ProjectStatus string `json:"project_status"`
-	ReminderAt    string `json:"reminder_at"`
+	Outcome         string `json:"outcome"`
+	SegmentID       string `json:"segment_id"`
+	ContextID       string `json:"context_id"`
+	ProjectStatus   string `json:"project_status"`
+	ReminderAt      string `json:"reminder_at"`
+	WarnBeforeHours *int   `json:"warn_before_hours"` // opcional: ausente llega nil y el dominio decide (reminder: 24; otro destino: 422)
 }
 
 func (h *inboxHandler) list(w http.ResponseWriter, r *http.Request) {
@@ -120,11 +122,12 @@ func (h *inboxHandler) process(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cmd := inbound.ProcessCommand{
-		Outcome:       body.Outcome,
-		SegmentID:     body.SegmentID,
-		ContextID:     body.ContextID,
-		ProjectStatus: body.ProjectStatus,
-		ReminderAt:    body.ReminderAt,
+		Outcome:         body.Outcome,
+		SegmentID:       body.SegmentID,
+		ContextID:       body.ContextID,
+		ProjectStatus:   body.ProjectStatus,
+		ReminderAt:      body.ReminderAt,
+		WarnBeforeHours: body.WarnBeforeHours,
 	}
 	item, err := h.svc.Process(r.Context(), userIDFrom(r.Context()), r.PathValue("id"), cmd)
 	if err != nil {
@@ -192,6 +195,8 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeProblem(w, r, http.StatusNotFound, "not-found", "El recurso no existe.")
 	case errors.Is(err, kanban.ErrAlreadyDone):
 		writeProblem(w, r, http.StatusConflict, "already-done", "La acción ya está hecha.")
+	case errors.Is(err, kanban.ErrNotAReminder):
+		writeProblem(w, r, http.StatusUnprocessableEntity, "not-a-reminder", "La acción no es un recordatorio.")
 	case errors.Is(err, dailyplan.ErrDateNotEditable):
 		writeProblem(w, r, http.StatusUnprocessableEntity, "plan-date-not-editable", "Solo se edita el plan de hoy y el de mañana.")
 	case errors.Is(err, dailyplan.ErrActionNotPlannable):
@@ -230,10 +235,20 @@ func inboxFieldError(err error) (fieldError, bool) {
 	case errors.Is(err, inbox.ErrReminderNotAllowed):
 		return fieldError{Field: "reminder_at", Message: "Este destino no lleva fecha y hora de recordatorio."}, true
 	case errors.Is(err, inbox.ErrInvalidReminder):
-		return fieldError{Field: "reminder_at", Message: "La fecha y hora tiene que estar en RFC 3339 con offset, por ejemplo 2026-12-15T10:30:00-03:00."}, true
+		return fieldError{Field: "reminder_at", Message: reminderAtMessage}, true
+	case errors.Is(err, inbox.ErrWarnBeforeHoursNotAllowed):
+		return fieldError{Field: "warn_before_hours", Message: "Este destino no lleva horas de aviso."}, true
+	case errors.Is(err, inbox.ErrInvalidWarnBeforeHours):
+		return fieldError{Field: "warn_before_hours", Message: warnBeforeHoursMessage}, true
 	}
 	return fieldError{}, false
 }
+
+// Mensajes de reminder_at y warn_before_hours: los comparten /process y el PATCH de recordatorios.
+const (
+	reminderAtMessage      = "La fecha y hora tiene que estar en RFC 3339 con offset, por ejemplo 2026-12-15T10:30:00-03:00."
+	warnBeforeHoursMessage = "Las horas de aviso tienen que ser un entero de 0 a 720."
+)
 
 // readJSONBody exige Content-Type application/json (defensa CSRF, ADR-0004 §11) y decodifica el cuerpo. Si algo falla, responde 400 y devuelve false.
 func readJSONBody(w http.ResponseWriter, r *http.Request, v any) bool {

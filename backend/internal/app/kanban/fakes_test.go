@@ -53,22 +53,30 @@ type fakeRepo struct {
 
 	fail map[string]error
 
-	seeded     int
-	ctxByUser  map[string][]inbox.Context
-	segsByUser map[string][]inbox.Segment
-	projects   []inbox.Project
-	actions    []fakeAction
-	filters    map[string]kanban.Filter
-	checked    kanban.Filter
-	gotFilter  kanban.Filter
-	opened     int
-	moves      []move
-	batches    []batchCall
-	statusSets []statusCall
-	inserted   []inbox.NextAction
-	completed  []completeCall
-	timezones  map[string]string
-	dateSets   []dateCall
+	seeded      int
+	ctxByUser   map[string][]inbox.Context
+	segsByUser  map[string][]inbox.Segment
+	projects    []inbox.Project
+	actions     []fakeAction
+	filters     map[string]kanban.Filter
+	checked     kanban.Filter
+	gotFilter   kanban.Filter
+	opened      int
+	moves       []move
+	batches     []batchCall
+	statusSets  []statusCall
+	inserted    []inbox.NextAction
+	completed   []completeCall
+	timezones   map[string]string
+	dateSets    []dateCall
+	reschedules []rescheduleCall
+}
+
+// rescheduleCall es lo que el servicio le pide al repo para reprogramar un recordatorio.
+type rescheduleCall struct {
+	userID, actionID string
+	reminderAt       time.Time
+	warnBeforeHours  int
 }
 
 // completeCall es lo que el servicio le pide al repo para marcar hecha una acción.
@@ -348,6 +356,40 @@ func (f *fakeRepo) SetActionDate(_ context.Context, userID, actionID string, dat
 			}
 			f.dateSets = append(f.dateSets, dateCall{userID: userID, actionID: actionID, date: date})
 			f.actions[i].na.ActionDate = date
+			return nil
+		}
+	}
+	return kanban.ErrNotFound
+}
+
+// OpenReminders devuelve los recordatorios abiertos del usuario en el orden del fixture. Ordenar es cosa del app.
+func (f *fakeRepo) OpenReminders(_ context.Context, userID string) ([]kanban.ReminderView, error) {
+	if err := f.err("OpenReminders"); err != nil {
+		return nil, err
+	}
+	var out []kanban.ReminderView
+	for _, a := range f.actions {
+		if a.na.UserID == userID && !a.done && a.na.IsReminder {
+			out = append(out, kanban.ReminderView{ID: a.na.ID, Title: a.na.Title, ContextID: a.na.ContextID, SegmentID: a.na.SegmentID, ProjectID: a.na.ProjectID, ReminderAt: *a.na.ReminderAt, WarnBeforeHours: a.na.WarnBeforeHours})
+		}
+	}
+	return out, nil
+}
+
+// RescheduleReminder aplica el contrato del puerto: ajena o inexistente es kanban.ErrNotFound, hecha es kanban.ErrAlreadyDone y una acción común es kanban.ErrNotAReminder. Guarda la llamada solo si escribe.
+func (f *fakeRepo) RescheduleReminder(_ context.Context, userID, actionID string, reminderAt time.Time, warnBeforeHours int) error {
+	if err := f.err("RescheduleReminder"); err != nil {
+		return err
+	}
+	for _, a := range f.actions {
+		if a.na.ID == actionID && a.na.UserID == userID {
+			switch {
+			case a.done:
+				return kanban.ErrAlreadyDone
+			case !a.na.IsReminder:
+				return kanban.ErrNotAReminder
+			}
+			f.reschedules = append(f.reschedules, rescheduleCall{userID: userID, actionID: actionID, reminderAt: reminderAt, warnBeforeHours: warnBeforeHours})
 			return nil
 		}
 	}

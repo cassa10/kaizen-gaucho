@@ -178,6 +178,28 @@ func TestInboxSuccessBodies(t *testing.T) {
 		}
 	})
 
+	// warn_before_hours llega como puntero: ausente es nil y 0 es un 0 explícito, que el dominio distingue del defecto.
+	t.Run("procesar pasa las horas de aviso como puntero", func(t *testing.T) {
+		t.Parallel()
+		h48, h0 := 48, 0
+		const base = `{"outcome":"reminder","segment_id":"` + kanbanSegmentID + `","context_id":"` + contextID + `","reminder_at":"2026-12-15T10:30:00-03:00"`
+		for _, tt := range []struct {
+			name, body string
+			want       *int
+		}{
+			{name: "ausente", body: base + `}`, want: nil},
+			{name: "48", body: base + `,"warn_before_hours":48}`, want: &h48},
+			{name: "0 explícito", body: base + `,"warn_before_hours":0}`, want: &h0},
+		} {
+			fake := &fakeInbox{item: processed}
+			rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}), http.MethodPost, "/api/v1/inbox-items/"+itemID+"/process", validJSON, tt.body, nil, map[string]string{"Authorization": bearerGood})
+			got := fake.gotCmd.WarnBeforeHours
+			if rec.Code != http.StatusOK || (got == nil) != (tt.want == nil) || (got != nil && *got != *tt.want) {
+				t.Fatalf("%s: status = %d, horas = %v; want 200 y %v (%s)", tt.name, rec.Code, got, tt.want, rec.Body.String())
+			}
+		}
+	})
+
 	t.Run("contextos van en items", func(t *testing.T) {
 		t.Parallel()
 		fake := &fakeInbox{contexts: []inbox.Context{{ID: contextID, Code: "rock", Name: "Roca", IsSystem: true}}}
@@ -216,6 +238,8 @@ func TestInboxErrorMapping(t *testing.T) {
 		{name: "falta recordatorio", err: inbox.ErrReminderRequired, wantCode: 422, wantProb: "validation-error", wantField: "reminder_at"},
 		{name: "recordatorio no admitido", err: inbox.ErrReminderNotAllowed, wantCode: 422, wantProb: "validation-error", wantField: "reminder_at"},
 		{name: "recordatorio inválido", err: inbox.ErrInvalidReminder, wantCode: 422, wantProb: "validation-error", wantField: "reminder_at"},
+		{name: "horas de aviso no admitidas", err: inbox.ErrWarnBeforeHoursNotAllowed, wantCode: 422, wantProb: "validation-error", wantField: "warn_before_hours"},
+		{name: "horas de aviso inválidas", err: inbox.ErrInvalidWarnBeforeHours, wantCode: 422, wantProb: "validation-error", wantField: "warn_before_hours"},
 		{name: "error interno", err: errBoom, wantCode: http.StatusInternalServerError, wantProb: "internal-error"},
 	}
 	for _, tt := range tests {

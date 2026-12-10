@@ -37,6 +37,8 @@ type fakeKanban struct {
 	action  inbox.NextAction
 	today   kanban.TodayView
 
+	reminders []kanban.ReminderView
+
 	calls        int
 	gotUser      string
 	gotFilter    kanban.Filter
@@ -126,6 +128,12 @@ func (f *fakeKanban) Today(_ context.Context, userID string) (kanban.TodayView, 
 	f.calls++
 	f.gotUser = userID
 	return f.today, f.err
+}
+
+func (f *fakeKanban) Reminders(_ context.Context, userID string) ([]kanban.ReminderView, error) {
+	f.calls++
+	f.gotUser = userID
+	return f.reminders, f.err
 }
 
 func (f *fakeKanban) BatchDone(_ context.Context, userID string, ids []string) error {
@@ -299,7 +307,7 @@ func checkTodayFieldError(t *testing.T, _ *fakeKanban, body string) {
 	}
 }
 
-// checkContextFieldError exige que el 422 de un PATCH sin campos señale context_id, que es el campo que el mensaje nombra primero.
+// checkContextFieldError exige que el 422 de un PATCH sin campos señale context_id, que es el campo que el mensaje nombra primero, y que el mensaje también nombre reminder.
 func checkContextFieldError(t *testing.T, _ *fakeKanban, body string) {
 	t.Helper()
 	var got struct {
@@ -308,8 +316,8 @@ func checkContextFieldError(t *testing.T, _ *fakeKanban, body string) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatalf("body no decodifica: %v", err)
 	}
-	if len(got.Errors) != 1 || got.Errors[0].Field != "context_id" {
-		t.Fatalf("errors = %+v, want un error en context_id", got.Errors)
+	if len(got.Errors) != 1 || got.Errors[0].Field != "context_id" || !strings.Contains(got.Errors[0].Message, "reminder") {
+		t.Fatalf("errors = %+v, want un error en context_id que nombre reminder", got.Errors)
 	}
 }
 
@@ -318,6 +326,49 @@ func checkBothInput(t *testing.T, f *fakeKanban, _ string) {
 	t.Helper()
 	if f.gotInput.ContextID == nil || f.gotInput.Today == nil {
 		t.Fatalf("entrada = %+v, want context_id y today", f.gotInput)
+	}
+}
+
+// checkRemindersBody compara la lista de la respuesta con la del fake, campo por campo. Un null en items falla: el spec exige array.
+func checkRemindersBody(t *testing.T, f *fakeKanban, body string) {
+	t.Helper()
+	var got listBody[reminderBody]
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	want := make([]reminderBody, 0, len(f.reminders))
+	for _, r := range f.reminders {
+		want = append(want, reminderBody{ID: r.ID, Title: r.Title, ContextID: r.ContextID, SegmentID: r.SegmentID, ProjectID: r.ProjectID, ReminderAt: r.ReminderAt, WarnBeforeHours: r.WarnBeforeHours, DueStatus: r.DueStatus})
+	}
+	if !reflect.DeepEqual(got.Items, want) {
+		t.Fatalf("recordatorios = %+v, want %+v", got.Items, want)
+	}
+}
+
+// wantsReminderInput exige que el caso de uso reciba solo reminder, con esa fecha y esas horas de aviso.
+func wantsReminderInput(at time.Time, warn int) func(*testing.T, *fakeKanban, string) {
+	return func(t *testing.T, f *fakeKanban, _ string) {
+		t.Helper()
+		r := f.gotInput.Reminder
+		if f.gotInput.ContextID != nil || f.gotInput.Today != nil || r == nil || !r.ReminderAt.Equal(at) || r.WarnBeforeHours != warn {
+			t.Fatalf("entrada = %+v, reminder = %+v; want solo reminder %v con %d horas", f.gotInput, r, at, warn)
+		}
+	}
+}
+
+// wantsFieldError exige un 422 con un solo error, en ese campo, y que el caso de uso se haya llamado wantCalls veces (0: lo rechazó el adaptador).
+func wantsFieldError(field string, wantCalls int) func(*testing.T, *fakeKanban, string) {
+	return func(t *testing.T, f *fakeKanban, body string) {
+		t.Helper()
+		var got struct {
+			Errors []fieldError `json:"errors"`
+		}
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("body no decodifica: %v", err)
+		}
+		if len(got.Errors) != 1 || got.Errors[0].Field != field || f.calls != wantCalls {
+			t.Fatalf("errors = %+v, llamadas = %d; want un error en %s y %d llamadas", got.Errors, f.calls, field, wantCalls)
+		}
 	}
 }
 
@@ -352,6 +403,21 @@ func TestContractKanban(t *testing.T) {
 		{NextAction: inbox.NextAction{ID: nextActionID, Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj, ActionDate: &overdue}, DueStatus: kanban.DueOverdue},
 		{NextAction: inbox.NextAction{ID: otherActionID, Title: "De hoy", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ActionDate: &today}, DueStatus: kanban.DueNone},
 	}}
+
+	// Recordatorios: uno vencido sin aviso, uno próximo con proyecto y uno lejano; reminder_at en UTC para comparar la respuesta tal cual.
+	remindAt := time.Date(2026, 12, 15, 13, 30, 0, 0, time.UTC)
+	reminders := []kanban.ReminderView{
+		{ID: nextActionID, Title: "Renovar el seguro", ContextID: contextID, SegmentID: kanbanSegmentID, ReminderAt: remindAt.Add(-72 * time.Hour), WarnBeforeHours: 0, DueStatus: kanban.DueOverdue},
+		{ID: otherActionID, Title: "Pagar el alquiler", ContextID: contextID, SegmentID: kanbanSegmentID, ProjectID: &proj, ReminderAt: remindAt, WarnBeforeHours: 48, DueStatus: kanban.DueUpcoming},
+		{ID: kanbanProjectID, Title: "Turno del dentista", ContextID: contextID, SegmentID: kanbanSegmentID, ReminderAt: remindAt.Add(720 * time.Hour), WarnBeforeHours: 24, DueStatus: kanban.DueNone},
+	}
+	const (
+		remindBody  = `{"reminder":{"reminder_at":"2026-12-15T10:30:00-03:00","warn_before_hours":48}}`
+		noWarnBody  = `{"reminder":{"reminder_at":"2026-12-15T10:30:00-03:00"}}`
+		noAtBody    = `{"reminder":{"warn_before_hours":48}}`
+		badAtBody   = `{"reminder":{"reminder_at":"mañana","warn_before_hours":48}}`
+		bigWarnBody = `{"reminder":{"reminder_at":"2026-12-15T10:30:00-03:00","warn_before_hours":721}}`
+	)
 
 	tests := []kanbanContract{
 		{name: "tablero 200", method: http.MethodGet, path: "/api/v1/kanban", fake: &fakeKanban{groups: []kanban.Group{group}}, wantStatus: 200},
@@ -389,6 +455,29 @@ func TestContractKanban(t *testing.T) {
 		{name: "hoy 200 vacío", method: http.MethodGet, path: "/api/v1/today", fake: &fakeKanban{today: kanban.TodayView{Date: today}}, wantStatus: 200, check: checkTodayBody},
 		{name: "hoy 200 con vencida", method: http.MethodGet, path: "/api/v1/today", fake: &fakeKanban{today: todayWithOverdue}, wantStatus: 200, check: checkTodayBody},
 		{name: "hoy 404 usuario sin fila", method: http.MethodGet, path: "/api/v1/today", fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
+		{name: "recordatorios 200", method: http.MethodGet, path: "/api/v1/reminders", fake: &fakeKanban{reminders: reminders}, wantStatus: 200, check: checkRemindersBody},
+		// Sin recordatorios, items va en []: el spec no admite null.
+		{name: "recordatorios 200 vacío", method: http.MethodGet, path: "/api/v1/reminders", fake: &fakeKanban{}, wantStatus: 200, check: checkRemindersBody},
+		{name: "reprogramar 204", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: remindBody, fake: &fakeKanban{}, wantStatus: 204, check: wantsReminderInput(remindAt, 48)},
+		// warn_before_hours 0 es un valor válido, no una ausencia; una fecha pasada también se acepta (RN-36).
+		{name: "reprogramar 204 aviso 0 y fecha pasada", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"reminder":{"reminder_at":"2020-01-01T00:00:00Z","warn_before_hours":0}}`, fake: &fakeKanban{}, wantStatus: 204, check: wantsReminderInput(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), 0)},
+		{name: "reprogramar 404 acción ajena o inexistente", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: remindBody, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
+		{name: "reprogramar 409 acción ya hecha", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: remindBody, fake: &fakeKanban{err: kanban.ErrAlreadyDone}, wantProb: "already-done", wantStatus: 409},
+		{name: "reprogramar 422 no es un recordatorio", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: remindBody, fake: &fakeKanban{err: kanban.ErrNotAReminder}, wantProb: "not-a-reminder", wantStatus: 422},
+		// Las horas de aviso fuera de 0..720 no cumplen el spec; el caso de uso también las rechaza y el 422 señala el campo anidado.
+		{name: "reprogramar 422 horas de aviso fuera de rango", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: bigWarnBody, fake: &fakeKanban{err: kanban.ErrInvalidWarnBeforeHours}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("reminder.warn_before_hours", 1)},
+		// warn_before_hours es obligatorio en el contrato: sin él el spec no se cumple y el adaptador responde 422 sin llegar al caso de uso.
+		{name: "reprogramar 422 falta warn_before_hours", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: noWarnBody, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("reminder.warn_before_hours", 0)},
+		{name: "reprogramar 422 falta reminder_at", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: noAtBody, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("reminder.reminder_at", 0)},
+		{name: "reprogramar 422 fecha inválida", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: badAtBody, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("reminder.reminder_at", 0)},
+		{name: "reprogramar 422 fecha sin offset", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"reminder":{"reminder_at":"2026-12-15T10:30:00","warn_before_hours":48}}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("reminder.reminder_at", 0)},
+		// reminder y today a la vez: el spec no lo rechaza, el caso de uso responde ErrInvalidUpdate. El check exige que el adaptador pase los dos campos.
+		{name: "actualizar 422 reminder y today a la vez", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true,"reminder":{"reminder_at":"2026-12-15T10:30:00-03:00","warn_before_hours":48}}`, fake: &fakeKanban{err: kanban.ErrInvalidUpdate}, wantProb: "validation-error", wantStatus: 422, check: func(t *testing.T, f *fakeKanban, _ string) {
+			t.Helper()
+			if f.gotInput.Today == nil || f.gotInput.Reminder == nil {
+				t.Fatalf("entrada = %+v, want today y reminder", f.gotInput)
+			}
+		}},
 		{name: "lote 200", method: http.MethodPost, path: "/api/v1/next-actions/batch-done", ctype: validJSON, body: batchBody, fake: &fakeKanban{}, wantStatus: 200},
 		{name: "lote 200 ids en mayúsculas", method: http.MethodPost, path: "/api/v1/next-actions/batch-done", ctype: validJSON, body: `{"ids":["` + strings.ToUpper(nextActionID) + `","` + strings.ToUpper(otherActionID) + `"]}`, fake: &fakeKanban{}, wantStatus: 200},
 		{name: "lote 404 acción ajena", method: http.MethodPost, path: "/api/v1/next-actions/batch-done", ctype: validJSON, body: batchBody, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
@@ -581,6 +670,7 @@ func TestKanbanRequiresAuth(t *testing.T) {
 		{http.MethodPatch, "/api/v1/projects/" + kanbanProjectID, `{"status":"completed"}`},
 		{http.MethodGet, "/api/v1/kanban/filters", ""},
 		{http.MethodGet, "/api/v1/today", ""},
+		{http.MethodGet, "/api/v1/reminders", ""},
 		{http.MethodPut, "/api/v1/kanban/filters", `{"segment_id":null,"project_id":null}`},
 		{http.MethodPatch, "/api/v1/next-actions/" + nextActionID, `{"context_id":"` + contextID + `"}`},
 		{http.MethodPost, "/api/v1/next-actions/batch-done", `{"ids":["` + nextActionID + `","` + otherActionID + `"]}`},

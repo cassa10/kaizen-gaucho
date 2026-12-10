@@ -78,10 +78,29 @@ type kanbanFiltersRequest struct {
 	ProjectID json.RawMessage `json:"project_id"`
 }
 
-// updateNextActionRequest: los dos campos son opcionales. Ausente y null llegan nil; que venga exactamente uno lo decide el caso de uso (kanban.ErrInvalidUpdate).
+// updateNextActionRequest: los tres campos son opcionales. Ausente y null llegan nil; que venga exactamente uno lo decide el caso de uso (kanban.ErrInvalidUpdate).
 type updateNextActionRequest struct {
-	ContextID *string `json:"context_id"`
-	Today     *bool   `json:"today"`
+	ContextID *string          `json:"context_id"`
+	Today     *bool            `json:"today"`
+	Reminder  *reminderRequest `json:"reminder"`
+}
+
+// reminderRequest: los dos campos son obligatorios. reminder_at ausente llega vacío y warn_before_hours ausente llega nil (0 es un valor válido).
+type reminderRequest struct {
+	ReminderAt      string `json:"reminder_at"`
+	WarnBeforeHours *int   `json:"warn_before_hours"`
+}
+
+// reminderBody es un recordatorio abierto de la lista, con su vencimiento.
+type reminderBody struct {
+	ID              string    `json:"id"`
+	Title           string    `json:"title"`
+	ContextID       string    `json:"context_id"`
+	SegmentID       string    `json:"segment_id"`
+	ProjectID       *string   `json:"project_id"`
+	ReminderAt      time.Time `json:"reminder_at"`
+	WarnBeforeHours int       `json:"warn_before_hours"`
+	DueStatus       string    `json:"due_status"`
 }
 
 // todayBody es la vista "Para hoy": la fecha local del usuario y sus acciones.
@@ -323,7 +342,21 @@ func (h *inboxHandler) today(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
-// updateNextAction cambia el contexto o fija/quita la acción de "Para hoy". Lo que llega va al caso de uso tal cual; que venga exactamente uno lo decide él (kanban.ErrInvalidUpdate).
+// reminders devuelve los recordatorios abiertos con su vencimiento, en el orden que dio el caso de uso. Sin recordatorios, items va en [] (el spec no admite null).
+func (h *inboxHandler) reminders(w http.ResponseWriter, r *http.Request) {
+	rs, err := h.kanban.Reminders(r.Context(), userIDFrom(r.Context()))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	body := listBody[reminderBody]{Items: make([]reminderBody, 0, len(rs))}
+	for _, rm := range rs {
+		body.Items = append(body.Items, reminderBody{ID: rm.ID, Title: rm.Title, ContextID: rm.ContextID, SegmentID: rm.SegmentID, ProjectID: rm.ProjectID, ReminderAt: rm.ReminderAt, WarnBeforeHours: rm.WarnBeforeHours, DueStatus: rm.DueStatus})
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+// updateNextAction cambia el contexto, fija/quita la acción de "Para hoy" o reprograma un recordatorio. Lo que llega va al caso de uso tal cual; que venga exactamente uno lo decide él (kanban.ErrInvalidUpdate). En reminder, la fecha y las horas de aviso son obligatorias: un faltante o una fecha mal formada responden 422 acá.
 func (h *inboxHandler) updateNextAction(w http.ResponseWriter, r *http.Request) {
 	var body updateNextActionRequest
 	if !readJSONBody(w, r, &body) {
@@ -341,6 +374,19 @@ func (h *inboxHandler) updateNextAction(w http.ResponseWriter, r *http.Request) 
 			errs = append(errs, uuidFieldError("context_id"))
 		}
 		in.ContextID = &ctxID
+	}
+	if rm := body.Reminder; rm != nil {
+		at, err := time.Parse(time.RFC3339, rm.ReminderAt)
+		if err != nil {
+			errs = append(errs, fieldError{Field: "reminder.reminder_at", Message: reminderAtMessage})
+		}
+		var warn int
+		if rm.WarnBeforeHours == nil {
+			errs = append(errs, fieldError{Field: "reminder.warn_before_hours", Message: warnBeforeHoursMessage})
+		} else {
+			warn = *rm.WarnBeforeHours
+		}
+		in.Reminder = &inbound.ReminderInput{ReminderAt: at, WarnBeforeHours: warn}
 	}
 	if len(errs) > 0 {
 		writeValidation(w, r, errs)
@@ -471,7 +517,9 @@ func kanbanFieldError(err error) (fieldError, bool) {
 	case errors.Is(err, kanban.ErrInvalidTargetDate):
 		return fieldError{Field: "target_date", Message: "La fecha tiene que ser AAAA-MM-DD, por ejemplo 2026-12-15."}, true
 	case errors.Is(err, kanban.ErrInvalidUpdate):
-		return fieldError{Field: "context_id", Message: "Enviá context_id o today, uno solo."}, true
+		return fieldError{Field: "context_id", Message: "Enviá context_id, today o reminder, uno solo."}, true
+	case errors.Is(err, kanban.ErrInvalidWarnBeforeHours):
+		return fieldError{Field: "reminder.warn_before_hours", Message: warnBeforeHoursMessage}, true
 	}
 	return fieldError{}, false
 }

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vite
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
 import { endSession, startSession } from "../../state/session";
+import { REMINDERS_KEY } from "../reminders/queries";
 import type { InboxItem } from "./InboxList";
 import { DecisionPanel } from "./DecisionPanel";
 
@@ -97,7 +98,7 @@ function renderPanel(selected: InboxItem | null = item, onClose = vi.fn()) {
       <DecisionPanel item={selected} onClose={onClose} />
     </QueryClientProvider>,
   );
-  return { onClose };
+  return { onClose, queryClient };
 }
 
 function choose(label: string) {
@@ -307,7 +308,114 @@ describe("DecisionPanel", () => {
           segment_id: SEGMENT_ID,
           context_id: CONTEXT_ID,
           reminder_at: "2026-12-15T10:30:00-03:00",
+          warn_before_hours: 24,
         },
+      });
+    });
+  });
+
+  describe("aviso previo del recordatorio", () => {
+    // Deja el recordatorio listo para guardar, con el aviso en su valor por defecto.
+    async function fillReminder() {
+      choose(strings.inbox.outcomes.reminder);
+      await chooseSegment();
+      await screen.findByRole("option", { name: "Casa" });
+      fireEvent.change(screen.getByLabelText(strings.inbox.contextLabel), {
+        target: { value: CONTEXT_ID },
+      });
+      fireEvent.change(screen.getByLabelText(strings.inbox.dateLabel), {
+        target: { value: "2026-12-15" },
+      });
+      fireEvent.change(screen.getByLabelText(strings.inbox.timeLabel), {
+        target: { value: "10:30" },
+      });
+      await screen.findByText(`Hora de ${ZONE} (UTC-03:00)`);
+    }
+
+    const warnInput = () => screen.getByLabelText<HTMLInputElement>(strings.reminders.warnLabel);
+    const saveButton = () => screen.getByRole("button", { name: strings.inbox.save });
+
+    it("arranca en 24 horas y solo aparece con Recordatorio", () => {
+      renderPanel();
+      expect(screen.queryByLabelText(strings.reminders.warnLabel)).toBeNull();
+
+      choose(strings.inbox.outcomes.next_action);
+      expect(screen.queryByLabelText(strings.reminders.warnLabel)).toBeNull();
+
+      choose(strings.inbox.outcomes.reminder);
+      expect(warnInput().value).toBe("24");
+      expect(warnInput().type).toBe("number");
+    });
+
+    it.each([
+      ["48", 48],
+      ["0", 0],
+      ["720", 720],
+    ])("envía el valor elegido (%s horas)", async (typed, expected) => {
+      post.mockResolvedValueOnce({
+        data: { ...processed, outcome: "reminder" },
+        response: new Response(null, { status: 200 }),
+      });
+      renderPanel();
+      await fillReminder();
+      fireEvent.change(warnInput(), { target: { value: typed } });
+      save();
+
+      await waitFor(() => {
+        expect(post).toHaveBeenCalledWith("/inbox-items/{id}/process", {
+          ...processPath(ITEM_ID),
+          body: {
+            outcome: "reminder",
+            segment_id: SEGMENT_ID,
+            context_id: CONTEXT_ID,
+            reminder_at: "2026-12-15T10:30:00-03:00",
+            warn_before_hours: expected,
+          },
+        });
+      });
+    });
+
+    it.each(["", "-1", "721", "1.5"])("con %j deshabilita Guardar", async (typed) => {
+      renderPanel();
+      await fillReminder();
+      expect(saveButton()).toHaveProperty("disabled", false);
+
+      fireEvent.change(warnInput(), { target: { value: typed } });
+
+      expect(saveButton()).toHaveProperty("disabled", true);
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it("con 422 en warn_before_hours muestra el motivo del servidor", async () => {
+      post.mockResolvedValueOnce({
+        error: {
+          ...problem(422, "validation-error"),
+          errors: [{ field: "warn_before_hours", message: "El aviso va de 0 a 720 horas." }],
+        },
+        response: new Response(null, { status: 422 }),
+      });
+      renderPanel();
+      await fillReminder();
+      save();
+
+      expect(await screen.findByRole("alert")).toHaveProperty(
+        "textContent",
+        "No se pudo procesar el ítem: El aviso va de 0 a 720 horas.",
+      );
+    });
+
+    it("al guardar con éxito vuelve a pedir los recordatorios", async () => {
+      post.mockResolvedValueOnce({
+        data: { ...processed, outcome: "reminder" },
+        response: new Response(null, { status: 200 }),
+      });
+      const { queryClient } = renderPanel();
+      const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+      await fillReminder();
+      save();
+
+      await waitFor(() => {
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: REMINDERS_KEY });
       });
     });
   });

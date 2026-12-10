@@ -63,6 +63,9 @@ export function AppShell() {
           <NavLink to="/proyectos" className="app-nav-item">
             {strings.shell.projects}
           </NavLink>
+          <NavLink to="/recordatorios" className="app-nav-item">
+            {strings.shell.reminders}
+          </NavLink>
           <button type="button" disabled className="app-nav-item is-disabled app-nav-guide">
             {strings.shell.guide}
           </button>
