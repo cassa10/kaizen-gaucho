@@ -414,7 +414,7 @@ func TestProcessWritesReminderNextAction(t *testing.T) {
 	}
 }
 
-// El recordatorio guarda sus horas de aviso: omitidas valen 24 (R5) y los extremos 0 y 720 se respetan.
+// El recordatorio guarda sus horas de aviso: omitidas valen 24 (RN-36) y los extremos 0 y 720 se respetan.
 func TestProcessPersistsWarnBeforeHours(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -468,7 +468,7 @@ func TestProcessPersistsWarnBeforeHours(t *testing.T) {
 }
 
 // RN-01 / CA-16: el outcome project crea un Proyecto con el título del ítem, el segmento elegido y el estado elegido, sin Acción Siguiente.
-// Una acción siguiente que no es recordatorio guarda warn_before_hours = 24, el defecto de la columna (R12), no 0.
+// Una acción siguiente que no es recordatorio guarda warn_before_hours = 24, el defecto de la columna, no 0.
 func TestProcessNextActionStoresDefaultWarnBeforeHours(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()

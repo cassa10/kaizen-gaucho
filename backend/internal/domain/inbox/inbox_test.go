@@ -156,7 +156,7 @@ func TestNewDecisionFieldsByOutcome(t *testing.T) {
 		{name: "done_now con aviso", outcome: "done_now", warn: intPtr(24), wantErr: ErrWarnBeforeHoursNotAllowed},
 		{name: "next_action con aviso", outcome: "next_action", segmentID: segID, contextID: ctxID, warn: intPtr(24), wantErr: ErrWarnBeforeHoursNotAllowed},
 		{name: "project con aviso", outcome: "project", segmentID: segID, projectStatus: status, warn: intPtr(24), wantErr: ErrWarnBeforeHoursNotAllowed},
-		// R4: un recordatorio en el pasado se acepta y nace vencido.
+		// RN-36: un recordatorio en el pasado se acepta y nace vencido.
 		{name: "reminder en el pasado", outcome: "reminder", segmentID: segID, contextID: ctxID, reminderAt: "2020-01-01T10:00:00-03:00"},
 		{name: "outcome de V1", outcome: "resource", wantErr: ErrOutcomeNotInMVP},
 		{name: "outcome inválido", outcome: "otro", wantErr: ErrInvalidOutcome},

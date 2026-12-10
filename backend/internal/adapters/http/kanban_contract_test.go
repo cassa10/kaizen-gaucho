@@ -459,14 +459,14 @@ func TestContractKanban(t *testing.T) {
 		// Sin recordatorios, items va en []: el spec no admite null.
 		{name: "recordatorios 200 vacío", method: http.MethodGet, path: "/api/v1/reminders", fake: &fakeKanban{}, wantStatus: 200, check: checkRemindersBody},
 		{name: "reprogramar 204", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: remindBody, fake: &fakeKanban{}, wantStatus: 204, check: wantsReminderInput(remindAt, 48)},
-		// warn_before_hours 0 es un valor válido, no una ausencia; una fecha pasada también se acepta (R4).
+		// warn_before_hours 0 es un valor válido, no una ausencia; una fecha pasada también se acepta (RN-36).
 		{name: "reprogramar 204 aviso 0 y fecha pasada", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"reminder":{"reminder_at":"2020-01-01T00:00:00Z","warn_before_hours":0}}`, fake: &fakeKanban{}, wantStatus: 204, check: wantsReminderInput(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), 0)},
 		{name: "reprogramar 404 acción ajena o inexistente", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: remindBody, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
 		{name: "reprogramar 409 acción ya hecha", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: remindBody, fake: &fakeKanban{err: kanban.ErrAlreadyDone}, wantProb: "already-done", wantStatus: 409},
 		{name: "reprogramar 422 no es un recordatorio", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: remindBody, fake: &fakeKanban{err: kanban.ErrNotAReminder}, wantProb: "not-a-reminder", wantStatus: 422},
 		// Las horas de aviso fuera de 0..720 no cumplen el spec; el caso de uso también las rechaza y el 422 señala el campo anidado.
 		{name: "reprogramar 422 horas de aviso fuera de rango", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: bigWarnBody, fake: &fakeKanban{err: kanban.ErrInvalidWarnBeforeHours}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("reminder.warn_before_hours", 1)},
-		// warn_before_hours es obligatorio (R10): sin él el spec no se cumple y el adaptador responde 422 sin llegar al caso de uso.
+		// warn_before_hours es obligatorio en el contrato: sin él el spec no se cumple y el adaptador responde 422 sin llegar al caso de uso.
 		{name: "reprogramar 422 falta warn_before_hours", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: noWarnBody, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("reminder.warn_before_hours", 0)},
 		{name: "reprogramar 422 falta reminder_at", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: noAtBody, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("reminder.reminder_at", 0)},
 		{name: "reprogramar 422 fecha inválida", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: badAtBody, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("reminder.reminder_at", 0)},

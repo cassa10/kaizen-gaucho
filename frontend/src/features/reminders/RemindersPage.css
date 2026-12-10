@@ -65,7 +65,7 @@
   gap: 0 0.75rem;
 }
 
-/* Próximo a vencer: neutro. El rojo de Vencido es el de Para hoy (R1); el diseño final de ambos va en #40. */
+/* Próximo a vencer: neutro. El rojo de Vencido es el de Para hoy; el diseño final de ambos va en #40. */
 .reminder-badge {
   padding: 0.125rem 0.5rem;
   font-size: 0.8125rem;

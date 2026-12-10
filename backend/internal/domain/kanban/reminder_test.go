@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Vencido si ya pasó; próximo desde reminder_at menos las horas de aviso, inclusive; si no, none (R6).
+// Vencido si ya pasó; próximo desde reminder_at menos las horas de aviso, inclusive; si no, none (RN-36).
 func TestReminderDueStatus(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
@@ -56,7 +56,7 @@ func TestValidateWarnBeforeHours(t *testing.T) {
 	}
 }
 
-// Primero los vencidos, después los próximos y al final el resto; dentro de cada grupo por reminder_at y, si empatan, por id (R3).
+// Primero los vencidos, después los próximos y al final el resto; dentro de cada grupo por reminder_at y, si empatan, por id (RN-36).
 func TestSortReminders(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)

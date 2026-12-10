@@ -41,7 +41,7 @@ export function RescheduleDialog({
 
   function submit() {
     if (incomplete || reschedule.isPending) return;
-    // Siempre los dos campos: el servidor exige el aviso aunque no cambie (R10). Una fecha pasada se acepta (R4).
+    // Siempre los dos campos: el servidor exige el aviso aunque no cambie. Una fecha pasada se acepta (RN-36).
     reschedule.mutate(
       {
         id: reminder.id,

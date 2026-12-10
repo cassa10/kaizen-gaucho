@@ -160,7 +160,7 @@ func TestProcessReminderKeepsInstant(t *testing.T) {
 	}
 }
 
-// Las horas de aviso del pedido llegan a la acción; omitidas valen 24 (R5).
+// Las horas de aviso del pedido llegan a la acción; omitidas valen 24 (RN-36).
 func TestProcessReminderWarnBeforeHours(t *testing.T) {
 	t.Parallel()
 	six := 6

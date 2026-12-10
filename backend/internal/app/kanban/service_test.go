@@ -1022,7 +1022,7 @@ func remindersFixture() *fakeRepo {
 	return f
 }
 
-// Lista solo los recordatorios abiertos y propios: vencidos, próximos y el resto; dentro de cada grupo, por fecha (R3, R6).
+// Lista solo los recordatorios abiertos y propios: vencidos, próximos y el resto; dentro de cada grupo, por fecha (RN-36).
 func TestRemindersOrdersByDueStatusThenDate(t *testing.T) {
 	t.Parallel()
 	svc, _ := newService(remindersFixture())
@@ -1059,7 +1059,7 @@ func TestRemindersError(t *testing.T) {
 	}
 }
 
-// Reprogramar manda el nuevo instante y las horas al repo, sin mover ni fijar fecha. Un instante pasado se acepta (R4).
+// Reprogramar manda el nuevo instante y las horas al repo, sin mover ni fijar fecha. Un instante pasado se acepta (RN-36).
 func TestUpdateNextActionReschedulesReminder(t *testing.T) {
 	t.Parallel()
 	f := remindersFixture()

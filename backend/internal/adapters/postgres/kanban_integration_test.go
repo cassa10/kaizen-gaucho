@@ -192,7 +192,7 @@ func TestKanbanOpenActions(t *testing.T) {
 	})
 
 	// Va al final: crea una acción que los casos anteriores no esperan.
-	t.Run("el tablero no trae recordatorios (R8)", func(t *testing.T) {
+	t.Run("el tablero no trae recordatorios (RN-36)", func(t *testing.T) {
 		recordatorio := newAction(t, e, u.ID, "recordatorio", computer, work, nil)
 		setReminder(t, e, recordatorio)
 		got, err := repo.OpenActions(ctx, u.ID, kanban.Filter{})
@@ -1214,7 +1214,7 @@ func TestKanbanOpenReminders(t *testing.T) {
 	})
 }
 
-// RescheduleReminder cambia reminder_at y las horas de aviso de un recordatorio propio y abierto; una hora pasada se acepta (R4). Errores, por orden: lo ajeno, inexistente o con id mal formado es ErrNotFound (RN-19); lo hecho, ErrAlreadyDone; lo que no es recordatorio, ErrNotAReminder. Ningún error escribe.
+// RescheduleReminder cambia reminder_at y las horas de aviso de un recordatorio propio y abierto; una hora pasada se acepta (RN-36). Errores, por orden: lo ajeno, inexistente o con id mal formado es ErrNotFound (RN-19); lo hecho, ErrAlreadyDone; lo que no es recordatorio, ErrNotAReminder. Ningún error escribe.
 func TestKanbanRescheduleReminder(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -1290,7 +1290,7 @@ func TestKanbanRescheduleReminder(t *testing.T) {
 	})
 }
 
-// Un recordatorio se completa como cualquier acción: por CompleteNextAction y en lote (R8).
+// Un recordatorio se completa como cualquier acción: por CompleteNextAction y en lote (RN-36).
 func TestKanbanCompletesReminders(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
