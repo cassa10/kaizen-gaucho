@@ -220,9 +220,10 @@ func TestLoginRejects(t *testing.T) {
 			ctype:      validJSON,
 			body:       `{"email":"` + strings.Repeat("a", 1<<20) + `"}`,
 			identity:   &fakeIdentity{},
-			wantStatus: 400,
-			wantCode:   "bad-request",
+			wantStatus: 413,
+			wantCode:   "payload-too-large",
 		},
+		{name: "campo desconocido", ctype: validJSON, body: `{"email":"a@b.com","password":"x","extra":1}`, identity: &fakeIdentity{}, wantStatus: 400, wantCode: "bad-request"},
 		{name: "email y password vacíos son 422", ctype: validJSON, body: `{}`, identity: &fakeIdentity{}, wantStatus: 422, wantCode: "validation-error"},
 		{
 			name:       "password de más de 1024 caracteres es 422",

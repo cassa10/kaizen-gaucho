@@ -26,11 +26,6 @@ type WaitingItem struct {
 	DueStatus       string
 }
 
-// FollowUpDueStatus: una delegada está vencida solo si su seguimiento es anterior a hoy. Igual a hoy es none, sin badge.
-func FollowUpDueStatus(today, followUp string) string {
-	return DueStatus(&followUp, today)
-}
-
 // waitingRank: vencido primero; upcoming y none van juntos en el resto, que se ordena por fecha clave.
 var waitingRank = map[string]int{DueOverdue: 0, DueUpcoming: 1, DueNone: 1}
 

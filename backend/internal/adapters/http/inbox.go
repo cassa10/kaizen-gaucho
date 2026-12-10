@@ -157,6 +157,20 @@ func (h *inboxHandler) contexts(w http.ResponseWriter, r *http.Request) {
 
 // fail traduce un error del Inbox, del Kanban o del plan del día a RFC 9457. Lo que no es de dominio se loguea con el error y el request_id, y la respuesta sale con mensaje fijo. El error no lleva el cuerpo del pedido: los wrappers del caso de uso usan textos fijos.
 func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
+	// errors.Join de errores de validación (CreateProject): un elemento por campo inválido.
+	var joined interface{ Unwrap() []error }
+	if errors.As(err, &joined) {
+		var fields []fieldError
+		for _, e := range joined.Unwrap() {
+			if field, ok := kanbanFieldError(e); ok {
+				fields = append(fields, field)
+			}
+		}
+		if len(fields) > 0 {
+			writeValidation(w, r, fields)
+			return
+		}
+	}
 	if field, ok := inboxFieldError(err); ok {
 		writeValidation(w, r, []fieldError{field})
 		return
@@ -266,17 +280,34 @@ const (
 	warnBeforeHoursMessage = "Las horas de aviso tienen que ser un entero de 0 a 720."
 )
 
-// readJSONBody exige Content-Type application/json (defensa CSRF, ADR-0004 §11) y decodifica el cuerpo. Si algo falla, responde 400 y devuelve false.
+// readJSONBody exige Content-Type application/json (defensa CSRF, ADR-0004 §11) y decodifica el cuerpo, sin campos desconocidos. Si algo falla, responde 400 (413 si el cuerpo pasa maxBodyBytes) y devuelve false.
 func readJSONBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	if !requireJSON(r) {
 		writeProblem(w, r, http.StatusBadRequest, "invalid-content-type", "El Content-Type debe ser application/json.")
 		return false
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(v); err != nil {
-		writeProblem(w, r, http.StatusBadRequest, "bad-request", "El cuerpo no es JSON válido.")
+	if err := decodeJSON(w, r, v); err != nil {
+		writeBodyError(w, r, err)
 		return false
 	}
 	return true
+}
+
+// decodeJSON lee un cuerpo de hasta maxBodyBytes y rechaza los campos que el spec no define.
+func decodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
+}
+
+// writeBodyError responde 413 si el cuerpo superó maxBodyBytes y 400 en cualquier otro fallo de lectura.
+func writeBodyError(w http.ResponseWriter, r *http.Request, err error) {
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		writeProblem(w, r, http.StatusRequestEntityTooLarge, "payload-too-large", "El cuerpo supera el máximo de 1 MiB.")
+		return
+	}
+	writeProblem(w, r, http.StatusBadRequest, "bad-request", "El cuerpo no es JSON válido.")
 }
 
 func toItemBody(it inbox.Item) inboxItemBody {

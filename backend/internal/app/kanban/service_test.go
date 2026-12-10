@@ -550,7 +550,7 @@ func TestCreateProjectStoresOptionalFields(t *testing.T) {
 	f := withSegments(fixture())
 	svc, _ := newService(f)
 	got, err := svc.CreateProject(context.Background(), userA, inbound.CreateProjectCommand{
-		Title: "Viaje a Mendoza", SegmentID: "seg-trabajo", Status: "future", Description: "  Reservar en marzo ", TargetDate: "2027-03-15",
+		Title: "Viaje a Mendoza", SegmentID: "seg-trabajo", Status: strPtr("future"), Description: "  Reservar en marzo ", TargetDate: strPtr("2027-03-15"),
 	})
 	if err != nil {
 		t.Fatalf("CreateProject: %v", err)
@@ -572,11 +572,14 @@ func TestCreateProjectValidatesBeforeTouchingRepo(t *testing.T) {
 		wantErr error
 	}{
 		{name: "título vacío", cmd: inbound.CreateProjectCommand{Title: "  ", SegmentID: "seg-trabajo"}, wantErr: kanban.ErrInvalidProjectTitle},
-		{name: "título de 121 caracteres", cmd: inbound.CreateProjectCommand{Title: strings.Repeat("a", 121), SegmentID: "seg-trabajo"}, wantErr: kanban.ErrInvalidProjectTitle},
-		{name: "estado completed", cmd: inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", Status: "completed"}, wantErr: kanban.ErrInvalidProjectStatus},
-		{name: "estado archived", cmd: inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", Status: "archived"}, wantErr: kanban.ErrInvalidProjectStatus},
+		{name: "título de 201 caracteres", cmd: inbound.CreateProjectCommand{Title: strings.Repeat("a", 201), SegmentID: "seg-trabajo"}, wantErr: kanban.ErrInvalidProjectTitle},
+		{name: "estado completed", cmd: inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", Status: strPtr("completed")}, wantErr: kanban.ErrInvalidProjectStatus},
+		{name: "estado archived", cmd: inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", Status: strPtr("archived")}, wantErr: kanban.ErrInvalidProjectStatus},
 		{name: "descripción con NUL", cmd: inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", Description: "a\x00"}, wantErr: kanban.ErrInvalidProjectDescription},
-		{name: "fecha inválida", cmd: inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", TargetDate: "15/03/2027"}, wantErr: kanban.ErrInvalidTargetDate},
+		{name: "descripción de 5001 caracteres", cmd: inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", Description: strings.Repeat("a", 5001)}, wantErr: kanban.ErrInvalidProjectDescription},
+		{name: "fecha inválida", cmd: inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", TargetDate: strPtr("15/03/2027")}, wantErr: kanban.ErrInvalidTargetDate},
+		{name: "estado vacío explícito", cmd: inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", Status: strPtr("")}, wantErr: kanban.ErrInvalidProjectStatus},
+		{name: "fecha vacía explícita", cmd: inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", TargetDate: strPtr("")}, wantErr: kanban.ErrInvalidTargetDate},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -592,6 +595,22 @@ func TestCreateProjectValidatesBeforeTouchingRepo(t *testing.T) {
 				t.Fatalf("pedido inválido guardó un proyecto: %+v", f.projects)
 			}
 		})
+	}
+}
+
+// Cada campo inválido suma su error: el cliente los ve todos juntos. Con campos inválidos no se busca el segmento, aunque sea ajeno.
+func TestCreateProjectAccumulatesFieldErrors(t *testing.T) {
+	t.Parallel()
+	f := withSegments(fixture())
+	svc, _ := newService(f)
+	_, err := svc.CreateProject(context.Background(), userA, inbound.CreateProjectCommand{Title: " ", SegmentID: "seg-ajeno", Status: strPtr("completed"), Description: "a\x00", TargetDate: strPtr("x")})
+	for _, want := range []error{kanban.ErrInvalidProjectTitle, kanban.ErrInvalidProjectStatus, kanban.ErrInvalidProjectDescription, kanban.ErrInvalidTargetDate} {
+		if !errors.Is(err, want) {
+			t.Fatalf("err = %v, want que incluya %v", err, want)
+		}
+	}
+	if errors.Is(err, inbox.ErrSegmentNotFound) {
+		t.Fatalf("err = %v, no debe mirar el segmento", err)
 	}
 }
 
@@ -774,6 +793,18 @@ func TestCreateNextActionDelegation(t *testing.T) {
 				t.Fatalf("delegación guardada = %+v, want %+v", f.inserted, tt.want)
 			}
 		})
+	}
+}
+
+// Un proyecto ajeno o inexistente responde 404 aunque el título sea inválido: la propiedad se revisa antes que el título (RN-19).
+func TestCreateNextActionProjectBeforeTitle(t *testing.T) {
+	t.Parallel()
+	for _, projectID := range []string{"proj-ajeno", "proj-nope"} {
+		f := fixture()
+		svc, _ := newService(f)
+		if _, err := svc.CreateNextAction(context.Background(), userA, inbound.CreateNextActionCommand{Title: "", ContextID: "ctx-compu", ProjectID: projectID}); !errors.Is(err, inbox.ErrProjectNotFound) {
+			t.Fatalf("proyecto %q: err = %v, want inbox.ErrProjectNotFound", projectID, err)
+		}
 	}
 }
 

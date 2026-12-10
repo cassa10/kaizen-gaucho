@@ -60,9 +60,9 @@ func TestValidateProjectTitle(t *testing.T) {
 		{name: "vacío", in: "", wantErr: ErrInvalidProjectTitle},
 		{name: "solo espacios", in: " \t ", wantErr: ErrInvalidProjectTitle},
 		{name: "NUL al final", in: "Casa\x00", wantErr: ErrInvalidProjectTitle},
-		{name: "120 puntos de código se aceptan", in: strings.Repeat("ñ", 120), want: strings.Repeat("ñ", 120)},
-		{name: "121 puntos de código se rechazan", in: strings.Repeat("ñ", 121), wantErr: ErrInvalidProjectTitle},
-		{name: "los espacios de los extremos no cuentan", in: " " + strings.Repeat("a", 120) + " ", want: strings.Repeat("a", 120)},
+		{name: "200 puntos de código se aceptan", in: strings.Repeat("ñ", 200), want: strings.Repeat("ñ", 200)},
+		{name: "201 puntos de código se rechazan", in: strings.Repeat("ñ", 201), wantErr: ErrInvalidProjectTitle},
+		{name: "los espacios de los extremos no cuentan", in: " " + strings.Repeat("a", 200) + " ", want: strings.Repeat("a", 200)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -78,7 +78,7 @@ func TestValidateProjectTitle(t *testing.T) {
 	}
 }
 
-// Al crear, vacío es active y solo se admiten active y future: completed y archived se cierran desde la gestión (RN-30).
+// Al crear solo se admiten active y future: completed y archived se cierran desde la gestión (RN-30).
 func TestParseNewProjectStatus(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -86,7 +86,7 @@ func TestParseNewProjectStatus(t *testing.T) {
 		want    inbox.ProjectStatus
 		wantErr error
 	}{
-		{in: "", want: inbox.ProjectActive},
+		{in: "", wantErr: ErrInvalidProjectStatus},
 		{in: "active", want: inbox.ProjectActive},
 		{in: "future", want: inbox.ProjectFuture},
 		{in: "completed", wantErr: ErrInvalidProjectStatus},
@@ -210,7 +210,8 @@ func TestNormalizeProjectDescription(t *testing.T) {
 		{name: "recorta espacios", in: "  Cambiar el plan \n", want: &text},
 		{name: "vacío es nil", in: ""},
 		{name: "solo espacios es nil", in: " \t\n "},
-		{name: "sin tope de largo", in: strings.Repeat("a", 5000), want: func() *string { s := strings.Repeat("a", 5000); return &s }()},
+		{name: "5000 puntos de código se aceptan", in: strings.Repeat("ñ", 5000), want: func() *string { s := strings.Repeat("ñ", 5000); return &s }()},
+		{name: "5001 puntos de código se rechazan", in: strings.Repeat("ñ", 5001), wantErr: ErrInvalidProjectDescription},
 		{name: "NUL", in: "Plan\x00", wantErr: ErrInvalidProjectDescription},
 	}
 	for _, tt := range tests {
@@ -236,7 +237,7 @@ func TestParseTargetDate(t *testing.T) {
 		wantErr error
 	}{
 		{name: "fecha válida", in: "2026-12-15", want: func() *time.Time { d := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC); return &d }()},
-		{name: "vacía es nil", in: ""},
+		{name: "vacía es inválida", in: "", wantErr: ErrInvalidTargetDate},
 		{name: "día que no existe", in: "2026-02-30", wantErr: ErrInvalidTargetDate},
 		{name: "con hora", in: "2026-12-15T10:30:00Z", wantErr: ErrInvalidTargetDate},
 		{name: "otro formato", in: "15/12/2026", wantErr: ErrInvalidTargetDate},
