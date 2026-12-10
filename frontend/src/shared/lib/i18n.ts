@@ -250,6 +250,20 @@ export const strings = {
       set: "No pudimos cambiar Para hoy. Probá de nuevo.",
       reminderNotTodayable: "Un recordatorio no se puede marcar para hoy.",
     },
+    waiting: {
+      title: "En Espera",
+      delegatedTo: (person: string, followUp: string) =>
+        `Delegado a ${person} · seguimiento ${followUp}`,
+      reschedule: "Reprogramar",
+      rescheduleFor: (title: string) => `Reprogramar "${title}"`,
+      complete: "Completar",
+      completeFor: (title: string) => `Completar "${title}"`,
+      dialogTitle: "Reprogramar delegada",
+      errors: {
+        reschedule: "No pudimos reprogramar la delegada. Probá de nuevo.",
+        complete: "No pudimos completar la acción. Probá de nuevo.",
+      },
+    },
     plan: {
       title: "Plan",
       day: "Día del plan",

@@ -1,20 +1,11 @@
 import { useRef, useState, type MouseEvent } from "react";
 import { strings } from "../../shared/lib/i18n";
 import { useMe } from "../auth/queries";
+import { formatWhen } from "../inbox/time";
 import { useCompleteNextAction } from "../projects/queries";
 import { RescheduleDialog } from "./RescheduleDialog";
 import { completeFailure, useReminders, type Reminder } from "./queries";
 import "./RemindersPage.css";
-
-// h23: la hora se ve en 24 h, igual que en los campos de hora.
-function formatWhen(reminderAt: string, timeZone: string): string {
-  return new Intl.DateTimeFormat("es-AR", {
-    timeZone,
-    dateStyle: "medium",
-    timeStyle: "short",
-    hourCycle: "h23",
-  }).format(Date.parse(reminderAt));
-}
 
 /** Recordatorios abiertos, en el orden y con el vencimiento que manda el servidor (ADR-0011). */
 export function RemindersPage() {

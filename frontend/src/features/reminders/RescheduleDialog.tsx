@@ -5,7 +5,8 @@ import { rescheduleFailure, useRescheduleReminder, type Reminder } from "./queri
 import { parseWarnBeforeHours } from "./warn";
 
 interface RescheduleDialogProps {
-  reminder: Reminder;
+  // Un recordatorio de la lista o un ítem de En Espera de kind reminder: solo los campos que usa.
+  reminder: Pick<Reminder, "id" | "title" | "reminder_at" | "warn_before_hours">;
   timeZone: string;
   returnFocusTo: RefObject<HTMLElement | null>;
   onClose: () => void;

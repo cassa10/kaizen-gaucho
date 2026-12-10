@@ -1,19 +1,35 @@
+import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { useMe } from "../auth/queries";
+import { formatDay, formatWhen } from "../inbox/time";
+import { useCompleteNextAction } from "../projects/queries";
+import { RescheduleDialog } from "../reminders/RescheduleDialog";
 import { PlanSection } from "./PlanSection";
-import { useSetToday, useToday } from "./queries";
+import { RescheduleDelegationDialog } from "./RescheduleDelegationDialog";
+import {
+  isWaitingDelegation,
+  isWaitingReminder,
+  useSetToday,
+  useToday,
+  type WaitingDelegation,
+  type WaitingReminder,
+} from "./queries";
 import "./TodayPage.css";
 
 type TodayAction = components["schemas"]["TodayAction"];
+type WaitingItem = components["schemas"]["WaitingItem"];
 
 const OVERDUE_ID = "today-overdue";
 const DUE_TODAY_ID = "today-due";
+const WAITING_ID = "today-waiting";
 
 /** Para hoy: vencidas arriba, las de hoy abajo. El vencimiento lo decide el servidor (ADR-0011). */
 export function TodayPage() {
   const today = useToday();
   const setToday = useSetToday();
   const actions = today.data?.actions ?? [];
+  const waiting = today.data?.waiting ?? [];
   const overdue = actions.filter((action) => action.due_status === "overdue");
   const dueToday = actions.filter((action) => action.due_status !== "overdue");
   const removingId = setToday.isPending ? setToday.variables.id : null;
@@ -33,7 +49,9 @@ export function TodayPage() {
         </p>
       )}
       {today.data && <PlanSection today={today.data.date} />}
-      {today.data && actions.length === 0 && <p className="today-empty">{strings.today.empty}</p>}
+      {today.data && actions.length === 0 && waiting.length === 0 && (
+        <p className="today-empty">{strings.today.empty}</p>
+      )}
       {overdue.length > 0 && (
         <TodaySection
           id={OVERDUE_ID}
@@ -56,6 +74,7 @@ export function TodayPage() {
           }}
         />
       )}
+      {waiting.length > 0 && <WaitingSection items={waiting} />}
       {setToday.isError && (
         <p role="alert" className="today-error">
           {strings.today.errors.set}
@@ -104,5 +123,155 @@ function TodaySection({ id, title, actions, removingId, onRemove }: TodaySection
         ))}
       </ul>
     </section>
+  );
+}
+
+interface WaitingSectionProps {
+  items: WaitingItem[];
+}
+
+/** En Espera: delegadas con seguimiento y recordatorios próximos o vencidos, en el orden que manda el servidor (RN-36, RN-37). */
+function WaitingSection({ items }: WaitingSectionProps) {
+  const me = useMe();
+  const complete = useCompleteNextAction();
+  const [rescheduling, setRescheduling] = useState<WaitingReminder | null>(null);
+  const [delegating, setDelegating] = useState<WaitingDelegation | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  // Sin la zona de la cuenta no se muestra ni se reprograma la hora del recordatorio: no se usa la del navegador.
+  const timeZone = me.data?.timezone;
+  const completingId = complete.isPending ? complete.variables : null;
+
+  return (
+    <>
+      <section aria-labelledby={WAITING_ID} className="today-section">
+        <h2 id={WAITING_ID} className="today-section-title">
+          {strings.today.waiting.title}
+        </h2>
+        <ul className="today-list">
+          {items.map((item) => {
+            if (isWaitingDelegation(item)) {
+              return (
+                <WaitingRow
+                  key={item.id}
+                  item={item}
+                  meta={strings.today.waiting.delegatedTo(
+                    item.delegated_to,
+                    formatDay(item.follow_up_date),
+                  )}
+                  rescheduleDisabled={false}
+                  completing={completingId === item.id}
+                  onReschedule={(event) => {
+                    openerRef.current = event.currentTarget;
+                    setDelegating(item);
+                  }}
+                  onComplete={() => {
+                    complete.mutate(item.id);
+                  }}
+                />
+              );
+            }
+            if (isWaitingReminder(item)) {
+              return (
+                <WaitingRow
+                  key={item.id}
+                  item={item}
+                  meta={
+                    timeZone === undefined ? null : (
+                      <time dateTime={item.reminder_at}>
+                        {formatWhen(item.reminder_at, timeZone)}
+                      </time>
+                    )
+                  }
+                  rescheduleDisabled={timeZone === undefined}
+                  completing={completingId === item.id}
+                  onReschedule={(event) => {
+                    openerRef.current = event.currentTarget;
+                    setRescheduling(item);
+                  }}
+                  onComplete={() => {
+                    complete.mutate(item.id);
+                  }}
+                />
+              );
+            }
+            return null;
+          })}
+        </ul>
+        {complete.isError && (
+          <p role="alert" className="today-error">
+            {strings.today.waiting.errors.complete}
+          </p>
+        )}
+      </section>
+      {delegating && (
+        <RescheduleDelegationDialog
+          key={delegating.id}
+          item={delegating}
+          returnFocusTo={openerRef}
+          onClose={() => {
+            setDelegating(null);
+          }}
+        />
+      )}
+      {rescheduling && timeZone !== undefined && (
+        <RescheduleDialog
+          key={rescheduling.id}
+          reminder={rescheduling}
+          timeZone={timeZone}
+          returnFocusTo={openerRef}
+          onClose={() => {
+            setRescheduling(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+interface WaitingRowProps {
+  item: WaitingItem;
+  meta: ReactNode;
+  rescheduleDisabled: boolean;
+  completing: boolean;
+  onReschedule: (event: MouseEvent<HTMLButtonElement>) => void;
+  onComplete: () => void;
+}
+
+function WaitingRow({
+  item,
+  meta,
+  rescheduleDisabled,
+  completing,
+  onReschedule,
+  onComplete,
+}: WaitingRowProps) {
+  return (
+    <li className="today-row">
+      <div className="today-row-body">
+        <p className="today-row-title">{item.title}</p>
+        <span className="today-row-meta">{meta}</span>
+      </div>
+      {item.due_status === "overdue" && (
+        <span className="today-badge">{strings.today.overdue}</span>
+      )}
+      <button
+        type="button"
+        className="today-button"
+        disabled={rescheduleDisabled}
+        aria-label={strings.today.waiting.rescheduleFor(item.title)}
+        onClick={onReschedule}
+      >
+        {strings.today.waiting.reschedule}
+      </button>
+      <button
+        type="button"
+        className="today-button"
+        disabled={completing}
+        aria-label={strings.today.waiting.completeFor(item.title)}
+        onClick={onComplete}
+      >
+        {strings.today.waiting.complete}
+      </button>
+    </li>
   );
 }
