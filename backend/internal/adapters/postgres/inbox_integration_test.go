@@ -645,7 +645,7 @@ func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 			t.Fatalf("FindItem: %v", err)
 		}
 		ctxRow := e.contextByCode(t, repo, u.ID, "computer")
-		d, err := inbox.NewDecision("next_action", e.segmentID(t, repo, u.ID), ctxRow.ID, "", "")
+		d, err := inbox.NewDecision("next_action", e.segmentID(t, repo, u.ID), ctxRow.ID, "", "", nil)
 		if err != nil {
 			t.Fatalf("NewDecision: %v", err)
 		}
