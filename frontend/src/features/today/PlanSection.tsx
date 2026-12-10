@@ -316,7 +316,7 @@ interface ActionPickerProps {
   onCancel: () => void;
 }
 
-/** Acciones abiertas del tablero (la misma consulta de Kanban) que todavía no están en el plan. */
+/** Acciones abiertas del tablero (la misma consulta de Kanban), sin recordatorios (RN-35), que todavía no están en el plan. */
 function ActionPicker({ title, excluded, returnFocusTo, onPick, onCancel }: ActionPickerProps) {
   const board = useKanban(ALL_ACTIONS);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -330,11 +330,9 @@ function ActionPicker({ title, excluded, returnFocusTo, onPick, onCancel }: Acti
     };
   }, [returnFocusTo]);
 
-  // El tablero no distingue recordatorios (no trae is_reminder): si se elige uno, el servidor responde
-  // 422 action-not-plannable y el aviso lo explica. shortcut: se filtra por el campo cuando el contrato lo exponga.
   const actions = (board.data ?? [])
     .flatMap((group) => group.actions)
-    .filter((action) => !action.done && !excluded.has(action.id));
+    .filter((action) => !action.done && !action.is_reminder && !excluded.has(action.id));
 
   return (
     <div role="group" aria-labelledby={`${id}-heading`} className="plan-picker">

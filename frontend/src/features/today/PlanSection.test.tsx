@@ -78,11 +78,15 @@ function failure(status: number, code = "internal-error", message?: string) {
   };
 }
 
+// Un recordatorio abierto del tablero: no es plan elegible (RN-35) y no está en CATALOG.
+const REMINDER = item(6, "Renovar el seguro");
+
 function boardReply() {
-  const actions = CATALOG.map(({ id, title, done }) => ({
+  const actions = [...CATALOG, REMINDER].map(({ id, title, done }) => ({
     id,
     title,
     done,
+    is_reminder: id === REMINDER.id,
     context_id: "c0000000-0000-4000-8000-000000000001",
     segment_id: "50000000-0000-4000-8000-000000000001",
     project_id: null,
@@ -214,6 +218,17 @@ describe("PlanSection", () => {
     expectPut(TODAY, { rock_id: CALL.id, secondary_ids: [BILLS.id], ritual });
     expect(await screen.findByRole("button", { name: plan.chooseAnotherRock })).toBeTruthy();
     expect(screen.queryByRole("group", { name: plan.pickRock })).toBeNull();
+  });
+
+  it("el listado no ofrece recordatorios abiertos (RN-35)", async () => {
+    serve();
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
+    const picker = await screen.findByRole("group", { name: plan.pickRock });
+
+    expect(await within(picker).findByRole("button", { name: CALL.title })).toBeTruthy();
+    expect(within(picker).queryByRole("button", { name: REMINDER.title })).toBeNull();
   });
 
   it("el listado ofrece solo acciones abiertas que no están ya en el plan", async () => {
