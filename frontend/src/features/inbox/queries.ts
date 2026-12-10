@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { TODAY_KEY } from "../kanban/queries";
 
 export type InboxBody = components["schemas"]["ProcessInboxItemRequest"];
 
@@ -113,7 +114,13 @@ export function useProcessInboxItem() {
       return data;
     },
     // También tras un error: un 409 significa que la lista que se ve está vieja.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: INBOX_KEY }),
+    onSettled: (_data, _error, { body }) => {
+      // Delegar crea una espera: Hoy la muestra en En Espera sin recargar.
+      if (body.delegated_to !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: TODAY_KEY });
+      }
+      return queryClient.invalidateQueries({ queryKey: INBOX_KEY });
+    },
     onError: (error, { body }) => {
       // Un 404 con contexto significa que la lista de contextos que se ve está vieja.
       if (isContextGone(error, body))
