@@ -1,0 +1,60 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "../../api/client";
+import type { components } from "../../api/generated/schema";
+import { strings } from "../../shared/lib/i18n";
+import { HttpError } from "../inbox/queries";
+import { problemError } from "../kanban/queries";
+
+export type Reminder = components["schemas"]["ReminderView"];
+type ReminderSchedule = components["schemas"]["ReminderSchedule"];
+
+export const REMINDERS_KEY = ["reminders"];
+
+/** Recordatorios abiertos, en el orden y con el vencimiento que calcula el servidor (ADR-0011). */
+export function useReminders() {
+  return useQuery({
+    queryKey: REMINDERS_KEY,
+    queryFn: async () => {
+      const { data, response } = await api.GET("/reminders");
+      if (!data) throw new HttpError(response.status);
+      return data.items;
+    },
+  });
+}
+
+export function useRescheduleReminder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, reminder }: { id: string; reminder: ReminderSchedule }) => {
+      // 204 no trae cuerpo: el éxito se ve por el status, no por data.
+      const { error, response } = await api.PATCH("/next-actions/{id}", {
+        params: { path: { id } },
+        body: { reminder },
+      });
+      if (!response.ok) throw problemError(response.status, error);
+    },
+    // También tras un error: un 404 o un 409 significan que la lista que se ve está vieja.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: REMINDERS_KEY }),
+  });
+}
+
+/** Un 404 (ajeno o inexistente) o un 409 (ya hecho): el recordatorio ya no está pendiente. */
+function isGone(error: unknown): boolean {
+  return error instanceof HttpError && (error.status === 404 || error.status === 409);
+}
+
+/** Aviso de una reprogramación fallida. Un 422 trae el motivo del servidor. */
+export function rescheduleFailure(error: unknown): string {
+  if (isGone(error)) return strings.reminders.errors.gone;
+  if (error instanceof HttpError && error.status === 422) {
+    return error.reason === undefined
+      ? strings.reminders.errors.invalid
+      : strings.reminders.errors.unprocessable(error.reason);
+  }
+  return strings.reminders.errors.reschedule;
+}
+
+/** Aviso de un recordatorio que no se pudo completar. */
+export function completeFailure(error: unknown): string {
+  return isGone(error) ? strings.reminders.errors.gone : strings.reminders.errors.complete;
+}

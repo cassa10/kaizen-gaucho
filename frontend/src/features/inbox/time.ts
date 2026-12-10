@@ -56,3 +56,10 @@ export function zoneOffset(timeZone: string, date: string, time: string): string
 export function toRfc3339(date: string, time: string, timeZone: string): string {
   return `${date}T${time}:00${zoneOffset(timeZone, date, time)}`;
 }
+
+/** Inversa de toRfc3339: fecha y hora de pared del instante en esa zona, como las muestran un input date y uno time. */
+export function wallClock(instant: string, timeZone: string): { date: string; time: string } {
+  const ms = Date.parse(instant);
+  const wall = new Date(ms + offsetMinutes(timeZone, ms) * 60_000).toISOString();
+  return { date: wall.slice(0, 10), time: wall.slice(11, 16) };
+}

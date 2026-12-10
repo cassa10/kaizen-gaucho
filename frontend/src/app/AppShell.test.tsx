@@ -81,6 +81,47 @@ describe("AppShell", () => {
     expect(screen.queryByRole("button", { name: strings.shell.projects })).toBeNull();
   });
 
+  it("el link Recordatorios está habilitado y lleva a /recordatorios", async () => {
+    renderShell();
+    await screen.findByRole("link", { name: "Inbox 1" });
+
+    const reminders = screen.getByRole("link", { name: strings.shell.reminders });
+    expect(reminders.getAttribute("href")).toBe("/recordatorios");
+    expect(screen.queryByRole("button", { name: strings.shell.reminders })).toBeNull();
+  });
+
+  it("/recordatorios, con sesión, monta la lista bajo el shell", async () => {
+    setSession({ status: "authenticated", accessToken: "t", expiresAt: Date.now() + 900_000 });
+    get.mockImplementation((path) => {
+      if (path === "/reminders") {
+        return Promise.resolve({ data: { items: [] }, response: new Response() });
+      }
+      if (path === "/me") {
+        return Promise.resolve({
+          data: { timezone: "America/Argentina/Buenos_Aires" } as never,
+          response: new Response(),
+        });
+      }
+      return Promise.resolve({ data: { items: [] }, response: new Response() });
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/recordatorios"]}>
+          <AppRoutes />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: strings.reminders.title }),
+    ).toBeTruthy();
+    expect(await screen.findByText(strings.reminders.empty)).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: strings.shell.reminders }).getAttribute("aria-current"),
+    ).toBe("page");
+  });
+
   it("/proyectos, con sesión, monta el listado bajo el shell", async () => {
     setSession({ status: "authenticated", accessToken: "t", expiresAt: Date.now() + 900_000 });
     get.mockImplementation((path) => {

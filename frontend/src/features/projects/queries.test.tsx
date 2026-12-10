@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import { PROJECTS_KEY, TODAY_KEY } from "../kanban/queries";
+import { REMINDERS_KEY } from "../reminders/queries";
 import {
   useCompleteNextAction,
   useCreateProject,
@@ -105,6 +106,22 @@ describe("Para hoy se refresca al cambiar acciones y proyectos", () => {
 
     await waitFor(() => {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: TODAY_KEY });
+    });
+  });
+
+  it("al marcar una acción hecha también se refrescan los recordatorios", async () => {
+    post.mockResolvedValueOnce({
+      data: {} as never,
+      response: new Response(null, { status: 200 }),
+    });
+    const { result, invalidate } = setup(() => useCompleteNextAction());
+
+    act(() => {
+      result.current.mutate(ACTION_ID);
+    });
+
+    await waitFor(() => {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: REMINDERS_KEY });
     });
   });
 

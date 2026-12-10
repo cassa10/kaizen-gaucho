@@ -249,7 +249,8 @@
 
 .field select,
 .field input[type="date"],
-.field input[type="time"] {
+.field input[type="time"],
+.field input[type="number"] {
   box-sizing: border-box;
   width: 100%;
   min-height: 2.75rem;

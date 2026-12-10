@@ -1,0 +1,430 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { api } from "../../api/client";
+import { strings } from "../../shared/lib/i18n";
+import { endSession, startSession } from "../../state/session";
+import type { Reminder } from "./queries";
+import { RemindersPage } from "./RemindersPage";
+
+// Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
+vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PATCH: vi.fn(), POST: vi.fn() } }));
+
+// openapi-fetch tipa GET genérico: la forma de la llamada se tipa a mano.
+const get = vi.mocked(api.GET) as unknown as Mock<
+  (path: string, ...rest: unknown[]) => Promise<unknown>
+>;
+const patch = vi.mocked(api.PATCH);
+const post = vi.mocked(api.POST);
+
+const ZONE = "America/Argentina/Buenos_Aires";
+const SEGMENT_ID = "50000000-0000-4000-8000-000000000001";
+const CONTEXT_ID = "c0000000-0000-4000-8000-000000000001";
+
+function reminder(
+  n: number,
+  title: string,
+  dueStatus: Reminder["due_status"] = "none",
+  overrides: Partial<Reminder> = {},
+): Reminder {
+  return {
+    id: `a0000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+    title,
+    context_id: CONTEXT_ID,
+    segment_id: SEGMENT_ID,
+    project_id: null,
+    reminder_at: "2026-12-15T10:30:00-03:00",
+    warn_before_hours: 24,
+    due_status: dueStatus,
+    ...overrides,
+  };
+}
+
+// El orden de la lista es el del servidor: acá no sigue ni el estado ni la fecha, y la pantalla no lo toca.
+const LATER = reminder(1, "Renovar el seguro", "none", {
+  reminder_at: "2026-12-20T09:00:00-03:00",
+});
+const BILL = reminder(2, "Pagar expensas", "overdue", { reminder_at: "2026-12-07T08:00:00-03:00" });
+const CALL = reminder(3, "Llamar al contador", "upcoming", {
+  reminder_at: "2026-12-12T17:00:00-03:00",
+  warn_before_hours: 0,
+});
+
+function ok(data: unknown) {
+  // El mock no tipa el cuerpo de cada ruta: el tipo real lo fija el cliente generado.
+  return { data: data as never, response: new Response() };
+}
+
+function problem(status: number, code: string, field?: string, message?: string) {
+  return {
+    type: `https://kaicho.jocasforge.com.ar/problems/${code}`,
+    title: "Problem",
+    status,
+    code,
+    ...(field && message ? { errors: [{ field, message }] } : {}),
+  };
+}
+
+function failure(status: number, code = "internal-error", field?: string, message?: string) {
+  return {
+    error: problem(status, code, field, message),
+    response: new Response(null, { status }),
+  };
+}
+
+function remindersReply(items: Reminder[]) {
+  return ok({ items });
+}
+
+/** Cada GET /reminders responde el siguiente turno; el último se repite. /me trae la zona de la cuenta. */
+function mockApi(...replies: unknown[]) {
+  let call = 0;
+  get.mockImplementation((path) => {
+    if (path === "/me") {
+      return Promise.resolve(
+        ok({
+          id: "44444444-4444-4444-8444-444444444444",
+          email: "ana@kaizen.test",
+          display_name: "Ana",
+          role: "member",
+          timezone: ZONE,
+        }),
+      );
+    }
+    if (path !== "/reminders") throw new Error(`GET inesperado: ${path}`);
+    const reply = replies[Math.min(call, replies.length - 1)];
+    call += 1;
+    return Promise.resolve(reply);
+  });
+}
+
+function renderPage() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RemindersPage />
+    </QueryClientProvider>,
+  );
+}
+
+function rowOf(title: string): HTMLElement {
+  const row = screen.getByText(title).closest("li");
+  if (!row) throw new Error(`sin fila para "${title}"`);
+  return row;
+}
+
+async function openReschedule(target: Reminder = LATER) {
+  fireEvent.click(
+    await screen.findByRole("button", { name: strings.reminders.rescheduleFor(target.title) }),
+  );
+  return screen.getByRole("dialog");
+}
+
+function fill(dialog: HTMLElement, label: string, value: string) {
+  fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
+}
+
+const saveIn = (dialog: HTMLElement) =>
+  within(dialog).getByRole("button", { name: strings.inbox.save });
+
+describe("RemindersPage", () => {
+  beforeEach(() => {
+    get.mockReset();
+    patch.mockReset();
+    post.mockReset();
+    startSession("test-token", 900);
+  });
+
+  afterEach(() => {
+    endSession();
+  });
+
+  it("mientras llega la lista muestra que está cargando", async () => {
+    get.mockImplementation(() => new Promise<never>(() => undefined));
+    renderPage();
+
+    expect(await screen.findByRole("status")).toHaveProperty(
+      "textContent",
+      strings.reminders.loading,
+    );
+  });
+
+  it("sin recordatorios abiertos muestra el estado vacío", async () => {
+    mockApi(remindersReply([]));
+    renderPage();
+
+    expect(await screen.findByText(strings.reminders.empty)).toBeTruthy();
+    expect(screen.queryByRole("list")).toBeNull();
+  });
+
+  it("si falla la carga muestra el aviso", async () => {
+    mockApi(failure(500));
+    renderPage();
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.reminders.loadError,
+    );
+  });
+
+  it("lista los recordatorios en el orden del servidor, con fecha y hora en la zona de la cuenta", async () => {
+    mockApi(remindersReply([LATER, BILL, CALL]));
+    renderPage();
+
+    await screen.findByText(LATER.title);
+    const rows = screen.getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    [LATER, BILL, CALL].forEach((item, index) => {
+      expect(rows[index].textContent).toContain(item.title);
+    });
+    // Las 09:00 de Buenos Aires: se ven en la zona de la cuenta, con día y hora absolutos.
+    const later = within(rowOf(LATER.title));
+    expect(later.getByText(/20.*dic.*2026, 09:00/)).toBeTruthy();
+    expect(later.getByText(strings.reminders.warnBefore(24))).toBeTruthy();
+    expect(within(rowOf(CALL.title)).getByText(strings.reminders.warnBefore(0))).toBeTruthy();
+  });
+
+  it("el badge sale del due_status que manda el servidor", async () => {
+    mockApi(remindersReply([LATER, BILL, CALL]));
+    renderPage();
+
+    await screen.findByText(LATER.title);
+    expect(within(rowOf(BILL.title)).getByText(strings.reminders.overdue)).toBeTruthy();
+    expect(within(rowOf(CALL.title)).getByText(strings.reminders.upcoming)).toBeTruthy();
+    const later = within(rowOf(LATER.title));
+    expect(later.queryByText(strings.reminders.overdue)).toBeNull();
+    expect(later.queryByText(strings.reminders.upcoming)).toBeNull();
+  });
+
+  describe("Completar", () => {
+    it("manda POST /done y el recordatorio sale de la lista", async () => {
+      mockApi(remindersReply([LATER, BILL]), remindersReply([LATER]));
+      post.mockResolvedValueOnce({ data: {} as never, response: new Response() });
+      renderPage();
+
+      fireEvent.click(
+        await screen.findByRole("button", { name: strings.reminders.completeFor(BILL.title) }),
+      );
+
+      await waitFor(() => {
+        expect(screen.queryByText(BILL.title)).toBeNull();
+      });
+      expect(post).toHaveBeenCalledWith("/next-actions/{id}/done", {
+        params: { path: { id: BILL.id } },
+      });
+      expect(screen.getByText(LATER.title)).toBeTruthy();
+    });
+
+    it("si falla muestra el aviso y el recordatorio sigue en la lista", async () => {
+      mockApi(remindersReply([BILL]));
+      post.mockResolvedValueOnce(failure(500));
+      renderPage();
+
+      fireEvent.click(
+        await screen.findByRole("button", { name: strings.reminders.completeFor(BILL.title) }),
+      );
+
+      expect(await screen.findByRole("alert")).toHaveProperty(
+        "textContent",
+        strings.reminders.errors.complete,
+      );
+      expect(screen.getByText(BILL.title)).toBeTruthy();
+    });
+
+    it("con 409 avisa que ya no está pendiente y vuelve a pedir la lista", async () => {
+      mockApi(remindersReply([BILL]), remindersReply([]));
+      post.mockResolvedValueOnce(failure(409, "already-done"));
+      renderPage();
+
+      fireEvent.click(
+        await screen.findByRole("button", { name: strings.reminders.completeFor(BILL.title) }),
+      );
+
+      expect(await screen.findByRole("alert")).toHaveProperty(
+        "textContent",
+        strings.reminders.errors.gone,
+      );
+      expect(await screen.findByText(strings.reminders.empty)).toBeTruthy();
+    });
+  });
+
+  describe("Reprogramar", () => {
+    it("abre un diálogo con la fecha, la hora y el aviso actuales", async () => {
+      mockApi(remindersReply([LATER, CALL]));
+      renderPage();
+
+      const dialog = await openReschedule(CALL);
+
+      expect(
+        within(dialog).getByRole("heading", { name: strings.reminders.dialogTitle }),
+      ).toBeTruthy();
+      expect(within(dialog).getByLabelText(strings.inbox.dateLabel)).toHaveProperty(
+        "value",
+        "2026-12-12",
+      );
+      expect(within(dialog).getByLabelText(strings.inbox.timeLabel)).toHaveProperty(
+        "value",
+        "17:00",
+      );
+      expect(within(dialog).getByLabelText(strings.reminders.warnLabel)).toHaveProperty(
+        "value",
+        "0",
+      );
+      expect(within(dialog).getByText(`Hora de ${ZONE} (UTC-03:00)`)).toBeTruthy();
+    });
+
+    it("manda PATCH con reminder_at y warn_before_hours, y refresca la lista", async () => {
+      const moved = reminder(1, LATER.title, "none", { reminder_at: "2026-12-22T18:45:00-03:00" });
+      mockApi(remindersReply([LATER]), remindersReply([moved]));
+      patch.mockResolvedValueOnce({
+        data: undefined,
+        response: new Response(null, { status: 204 }),
+      });
+      renderPage();
+
+      const dialog = await openReschedule();
+      fill(dialog, strings.inbox.dateLabel, "2026-12-22");
+      fill(dialog, strings.inbox.timeLabel, "18:45");
+      fill(dialog, strings.reminders.warnLabel, "48");
+      fireEvent.click(saveIn(dialog));
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+        params: { path: { id: LATER.id } },
+        body: { reminder: { reminder_at: "2026-12-22T18:45:00-03:00", warn_before_hours: 48 } },
+      });
+      expect(await screen.findByText(/22.*dic.*2026, 18:45/)).toBeTruthy();
+    });
+
+    it("manda siempre los dos campos, aunque solo cambie la hora", async () => {
+      mockApi(remindersReply([LATER]));
+      patch.mockResolvedValueOnce({
+        data: undefined,
+        response: new Response(null, { status: 204 }),
+      });
+      renderPage();
+
+      const dialog = await openReschedule();
+      fill(dialog, strings.inbox.timeLabel, "11:00");
+      fireEvent.click(saveIn(dialog));
+
+      await waitFor(() => {
+        expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+          params: { path: { id: LATER.id } },
+          body: { reminder: { reminder_at: "2026-12-20T11:00:00-03:00", warn_before_hours: 24 } },
+        });
+      });
+    });
+
+    it("acepta una fecha pasada: el recordatorio queda vencido", async () => {
+      mockApi(remindersReply([LATER]));
+      patch.mockResolvedValueOnce({
+        data: undefined,
+        response: new Response(null, { status: 204 }),
+      });
+      renderPage();
+
+      const dialog = await openReschedule();
+      fill(dialog, strings.inbox.dateLabel, "2020-01-02");
+      expect(saveIn(dialog)).toHaveProperty("disabled", false);
+      fireEvent.click(saveIn(dialog));
+
+      await waitFor(() => {
+        expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+          params: { path: { id: LATER.id } },
+          body: { reminder: { reminder_at: "2020-01-02T09:00:00-03:00", warn_before_hours: 24 } },
+        });
+      });
+    });
+
+    it.each([
+      [strings.inbox.dateLabel, ""],
+      [strings.inbox.timeLabel, ""],
+      [strings.reminders.warnLabel, ""],
+      [strings.reminders.warnLabel, "721"],
+      [strings.reminders.warnLabel, "-1"],
+      [strings.reminders.warnLabel, "1.5"],
+    ])("con %s en %j deshabilita Guardar", async (label, value) => {
+      mockApi(remindersReply([LATER]));
+      renderPage();
+
+      const dialog = await openReschedule();
+      expect(saveIn(dialog)).toHaveProperty("disabled", false);
+      fill(dialog, label, value);
+
+      expect(saveIn(dialog)).toHaveProperty("disabled", true);
+      expect(patch).not.toHaveBeenCalled();
+    });
+
+    it("Cancelar cierra el diálogo sin mandar nada", async () => {
+      mockApi(remindersReply([LATER]));
+      renderPage();
+
+      const dialog = await openReschedule();
+      fireEvent.click(within(dialog).getByRole("button", { name: strings.inbox.cancel }));
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(patch).not.toHaveBeenCalled();
+    });
+
+    it("Esc (el cancel nativo del dialog) lo cierra", async () => {
+      mockApi(remindersReply([LATER]));
+      renderPage();
+
+      const dialog = await openReschedule();
+      fireEvent(dialog, new Event("cancel", { cancelable: true }));
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("con 422 muestra el motivo del servidor y deja el diálogo abierto", async () => {
+      mockApi(remindersReply([LATER]));
+      patch.mockResolvedValueOnce(
+        failure(
+          422,
+          "validation-error",
+          "reminder.warn_before_hours",
+          "El aviso va de 0 a 720 horas.",
+        ),
+      );
+      renderPage();
+
+      const dialog = await openReschedule();
+      fireEvent.click(saveIn(dialog));
+
+      expect(await within(dialog).findByText(/El aviso va de 0 a 720 horas\./)).toHaveProperty(
+        "textContent",
+        strings.reminders.errors.unprocessable("El aviso va de 0 a 720 horas."),
+      );
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    });
+
+    it.each([
+      [409, "already-done"],
+      [404, "not-found"],
+    ])("con %i avisa que ya no está pendiente y vuelve a pedir la lista", async (status, code) => {
+      mockApi(remindersReply([LATER]), remindersReply([]));
+      patch.mockResolvedValueOnce(failure(status, code));
+      renderPage();
+
+      const dialog = await openReschedule();
+      fireEvent.click(saveIn(dialog));
+
+      expect(await within(dialog).findByText(strings.reminders.errors.gone)).toBeTruthy();
+      expect(await screen.findByText(strings.reminders.empty)).toBeTruthy();
+    });
+
+    it("con otro error muestra el aviso genérico", async () => {
+      mockApi(remindersReply([LATER]));
+      patch.mockResolvedValueOnce(failure(500));
+      renderPage();
+
+      const dialog = await openReschedule();
+      fireEvent.click(saveIn(dialog));
+
+      expect(await within(dialog).findByText(strings.reminders.errors.reschedule)).toBeTruthy();
+    });
+  });
+});

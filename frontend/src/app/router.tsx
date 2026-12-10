@@ -4,6 +4,7 @@ import { InboxPage } from "../features/inbox/InboxPage";
 import { KanbanPage } from "../features/kanban/KanbanPage";
 import { ProjectDetailPage } from "../features/projects/ProjectDetailPage";
 import { ProjectsPage } from "../features/projects/ProjectsPage";
+import { RemindersPage } from "../features/reminders/RemindersPage";
 import { TodayPage } from "../features/today/TodayPage";
 import { AppShell } from "./AppShell";
 import { NotFoundPage } from "./NotFoundPage";
@@ -22,6 +23,7 @@ export function AppRoutes() {
           <Route path="/kanban" element={<KanbanPage />} />
           <Route path="/proyectos" element={<ProjectsPage />} />
           <Route path="/proyectos/:id" element={<ProjectDetailPage />} />
+          <Route path="/recordatorios" element={<RemindersPage />} />
         </Route>
       </Route>
       <Route path="*" element={<NotFoundPage />} />

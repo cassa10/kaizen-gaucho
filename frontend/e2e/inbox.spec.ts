@@ -133,7 +133,8 @@ test.describe("inbox", () => {
     await decision.getByRole("combobox", { name: "Contexto" }).selectOption({ label: "Compu" });
     await pickSegment(decision);
     await decision.getByLabel("Fecha").fill(date);
-    await decision.getByLabel("Hora").fill("10:30");
+    // exact: "Avisar (horas antes)" también contiene "hora".
+    await decision.getByLabel("Hora", { exact: true }).fill("10:30");
     await expect(decision).toContainText(`Hora de ${zone}`);
 
     const bodies = await captureProcessBodies(page);
@@ -143,6 +144,7 @@ test.describe("inbox", () => {
       {
         outcome: "reminder",
         reminder_at: `${date}T10:30:00${offsetFor(zone, date, "10:30")}`,
+        warn_before_hours: 24,
       },
     ]);
   });

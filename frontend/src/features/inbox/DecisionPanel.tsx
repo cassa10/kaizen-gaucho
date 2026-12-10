@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent }
 import { flushSync } from "react-dom";
 import { useMe } from "../auth/queries";
 import { SEGMENTS_KEY, useSegments } from "../kanban/queries";
+import { REMINDERS_KEY } from "../reminders/queries";
+import { DEFAULT_WARN_BEFORE_HOURS, parseWarnBeforeHours } from "../reminders/warn";
 import { strings } from "../../shared/lib/i18n";
 import { LIST_TITLE_ID, type InboxItem } from "./InboxList";
 import {
@@ -29,9 +31,16 @@ interface Fields {
   projectStatus?: ProjectStatus;
   date: string;
   time: string;
+  warn: string;
 }
 
-const EMPTY_FIELDS: Fields = { segmentId: "", contextId: "", date: "", time: "" };
+const EMPTY_FIELDS: Fields = {
+  segmentId: "",
+  contextId: "",
+  date: "",
+  time: "",
+  warn: String(DEFAULT_WARN_BEFORE_HOURS),
+};
 
 function subscribeDesktop(onChange: () => void): () => void {
   const media = window.matchMedia(DESKTOP_QUERY);
@@ -61,7 +70,8 @@ function isComplete(outcome: Outcome | null, fields: Fields): boolean {
         fields.segmentId !== "" &&
         fields.contextId !== "" &&
         fields.date !== "" &&
-        fields.time !== ""
+        fields.time !== "" &&
+        parseWarnBeforeHours(fields.warn) !== null
       );
   }
 }
@@ -81,14 +91,17 @@ function buildBody(
       return { outcome, segment_id: fields.segmentId, context_id: fields.contextId };
     case "project":
       return { outcome, segment_id: fields.segmentId, project_status: fields.projectStatus };
-    case "reminder":
-      if (timeZone === undefined) return null;
+    case "reminder": {
+      const warn = parseWarnBeforeHours(fields.warn);
+      if (timeZone === undefined || warn === null) return null;
       return {
         outcome,
         segment_id: fields.segmentId,
         context_id: fields.contextId,
         reminder_at: toRfc3339(fields.date, fields.time, timeZone),
+        warn_before_hours: warn,
       };
+    }
   }
 }
 
@@ -177,6 +190,8 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
       {
         onSuccess: () => {
           processedRef.current = true;
+          // Un recordatorio nuevo entra en la lista de Recordatorios.
+          void queryClient.invalidateQueries({ queryKey: REMINDERS_KEY });
           closeItem();
         },
         onError: (error) => {
@@ -328,6 +343,25 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
                     setFields((prev) => ({ ...prev, time }));
                   }}
                 />
+              </div>
+              <div className="field">
+                <label htmlFor="inbox-warn">{strings.reminders.warnLabel}</label>
+                <input
+                  id="inbox-warn"
+                  type="number"
+                  min={0}
+                  max={720}
+                  step={1}
+                  aria-describedby="inbox-warn-hint"
+                  value={fields.warn}
+                  onChange={(event) => {
+                    const warn = event.target.value;
+                    setFields((prev) => ({ ...prev, warn }));
+                  }}
+                />
+                <p id="inbox-warn-hint" className="decision-zone">
+                  {strings.reminders.warnHint}
+                </p>
               </div>
               {me.isError && (
                 <p role="alert" className="inbox-error">
