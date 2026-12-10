@@ -232,6 +232,50 @@ func TestDailyPlanItemsRejectForeignActionInSQL(t *testing.T) {
 	}
 }
 
+// Las restricciones de la migración 00007 rechazan lo que el dominio no admite: tiempo libre sin calendario y una posición fuera de 0 a 2. También hay un índice para la FK hacia next_actions.
+func TestDailyPlanMigrationConstraints(t *testing.T) {
+	e := newTestEnv(t)
+	p := newPlanEnv(t, e)
+	ctx := context.Background()
+	const insertPlan = `INSERT INTO daily_plans (id, user_id, plan_date, calendar, free_time) VALUES ($1, $2, $3, $4, $5)`
+
+	t.Run("free_time sin calendar", func(t *testing.T) {
+		_, err := e.pool.Exec(ctx, insertPlan, e.newID(), p.user.ID, planDate, false, true)
+		requireSQLState(t, err, "23514")
+		planID := e.newID()
+		p.save(t, dailyplan.Plan{ID: planID, Date: planDate2, Ritual: dailyplan.Ritual{Calendar: true, FreeTime: true}})
+		_, err = e.pool.Exec(ctx, `UPDATE daily_plans SET calendar = false WHERE id = $1`, planID)
+		requireSQLState(t, err, "23514")
+	})
+
+	t.Run("free_time con calendar y ninguna de las dos pasan", func(t *testing.T) {
+		for i, ritual := range [][2]bool{{true, true}, {true, false}, {false, false}} {
+			if _, err := e.pool.Exec(ctx, insertPlan, e.newID(), p.user.ID, fmt.Sprintf("2027-01-0%d", i+1), ritual[0], ritual[1]); err != nil {
+				t.Fatalf("calendar=%v free_time=%v: %v", ritual[0], ritual[1], err)
+			}
+		}
+	})
+
+	t.Run("position fuera de 0 a 2", func(t *testing.T) {
+		planID := e.newID()
+		p.save(t, dailyplan.Plan{ID: planID, Date: "2027-02-01"})
+		for _, pos := range []int{-1, 3} {
+			_, err := e.pool.Exec(ctx, `INSERT INTO daily_plan_items (plan_id, user_id, action_id, role, position) VALUES ($1, $2, $3, 'secondary', $4)`, planID, p.user.ID, p.action(t, "a"), pos)
+			requireSQLState(t, err, "23514")
+		}
+	})
+
+	t.Run("índice sobre action_id y user_id", func(t *testing.T) {
+		var n int
+		if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM pg_indexes WHERE tablename = 'daily_plan_items' AND indexdef LIKE '%(action_id, user_id)'`).Scan(&n); err != nil {
+			t.Fatalf("leer índices: %v", err)
+		}
+		if n != 1 {
+			t.Fatalf("índices sobre (action_id, user_id) = %d, want 1: la FK hacia next_actions lo necesita al borrar acciones", n)
+		}
+	})
+}
+
 // Un id que no es uuid no existe: ni PlanActions ni SavePlan llegan a la base con él (sin error 500). Uno en mayúsculas sí existe y se guarda canónico.
 func TestDailyPlanMalformedID(t *testing.T) {
 	p := newPlanEnv(t, newTestEnv(t))

@@ -16,6 +16,8 @@ CREATE TABLE daily_plans (
     next_actions boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
+    -- free_time va indentado bajo calendar: no se puede anotar el tiempo libre sin mirar el calendario.
+    CONSTRAINT daily_plans_free_time_needs_calendar CHECK (NOT free_time OR calendar),
     UNIQUE (user_id, plan_date),
     -- Blanco de la FK compuesta de daily_plan_items (RN-19).
     UNIQUE (id, user_id)
@@ -27,11 +29,14 @@ CREATE TABLE daily_plan_items (
     user_id uuid NOT NULL,
     action_id uuid NOT NULL,
     role text NOT NULL CHECK (role IN ('rock', 'secondary')),
-    position smallint NOT NULL,
+    position smallint NOT NULL CHECK (position BETWEEN 0 AND 2),
     PRIMARY KEY (plan_id, action_id),
     FOREIGN KEY (plan_id, user_id) REFERENCES daily_plans (id, user_id) ON DELETE CASCADE,
     FOREIGN KEY (action_id, user_id) REFERENCES next_actions (id, user_id) ON DELETE CASCADE
 );
+
+-- La FK hacia next_actions: sin este índice, borrar una acción recorre toda la tabla (la PK arranca por plan_id).
+CREATE INDEX daily_plan_items_action_idx ON daily_plan_items (action_id, user_id);
 
 -- Una sola Roca por plan.
 CREATE UNIQUE INDEX daily_plan_items_one_rock ON daily_plan_items (plan_id) WHERE role = 'rock';
