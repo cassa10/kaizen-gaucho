@@ -6,8 +6,8 @@ import { isSegmentGone, projectFailure, useCreateProject } from "./queries";
 
 type NewStatus = "active" | "future";
 const STATUSES: NewStatus[] = ["active", "future"];
-// Mismo criterio que el servidor: tras recortar, de 1 a 120 caracteres.
-const TITLE_MAX = 120;
+// Mismo criterio que el servidor: tras recortar, de 1 a 200 caracteres.
+const TITLE_MAX = 200;
 
 interface NewProjectDialogProps {
   returnFocusTo: RefObject<HTMLElement | null>;

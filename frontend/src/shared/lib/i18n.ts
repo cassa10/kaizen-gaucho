@@ -155,7 +155,7 @@ export const strings = {
     newProject: "+ Nuevo proyecto",
     dialogTitle: "Nuevo proyecto",
     titleLabel: "Título",
-    titleTooLong: "El título tiene que tener 120 caracteres como máximo.",
+    titleTooLong: "El título tiene que tener 200 caracteres como máximo.",
     descriptionLabel: "Descripción (opcional)",
     segmentLabel: "Segmento",
     segmentPlaceholder: "Elegí un segmento",
