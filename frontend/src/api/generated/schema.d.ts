@@ -247,6 +247,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recordatorios abiertos del usuario con su vencimiento (ADR-0011). Orden: vencidos, próximos y el resto; dentro de cada grupo, por reminder_at. */
+        get: operations["listReminders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/daily-plans/{date}": {
         parameters: {
             query?: never;
@@ -312,7 +329,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Mueve una Acción Siguiente a otro contexto del usuario o la fija/quita de Para hoy. Exige Content-Type application/json. */
+        /** Mueve una Acción Siguiente a otro contexto del usuario, la fija/quita de Para hoy o reprograma un recordatorio. Exige Content-Type application/json. */
         patch: operations["updateNextAction"];
         trace?: never;
     };
@@ -423,6 +440,8 @@ export interface components {
              * @description Obligatorio con reminder, con fecha y hora en RFC 3339 con offset, por ejemplo 2026-12-15T10:30:00-03:00. No se envía con los demás destinos.
              */
             reminder_at?: string;
+            /** @description Opcional, solo con reminder: horas de aviso antes de reminder_at. Si se omite, vale 24; 0 es un valor válido (sin aviso previo). No se envía con los demás destinos: 422 en warn_before_hours. */
+            warn_before_hours?: number;
         };
         ProcessedInboxItem: {
             /** Format: uuid */
@@ -552,6 +571,36 @@ export interface components {
              */
             due_status: "none" | "overdue";
         };
+        ReminderView: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** Format: uuid */
+            context_id: string;
+            /** Format: uuid */
+            segment_id: string;
+            /**
+             * Format: uuid
+             * @description Proyecto del recordatorio. Null: no tiene proyecto.
+             */
+            project_id: string | null;
+            /**
+             * Format: date-time
+             * @description Fecha y hora del recordatorio, en RFC 3339.
+             */
+            reminder_at: string;
+            /** @description Horas de aviso antes de reminder_at. */
+            warn_before_hours: number;
+            /**
+             * @description overdue: reminder_at ya pasó. upcoming: entró en la ventana de aviso (ahora llegó a reminder_at menos warn_before_hours) y todavía no venció. none: el resto.
+             * @enum {string}
+             */
+            due_status: "none" | "upcoming" | "overdue";
+        };
+        ReminderList: {
+            /** @description Recordatorios abiertos: vencidos, próximos y el resto; dentro de cada grupo, por reminder_at. Sin recordatorios, []. */
+            items: components["schemas"]["ReminderView"][];
+        };
         /** @description Los seis pasos del ritual de la mañana. true: el paso está hecho. */
         DailyPlanRitual: {
             /** @description Mirar el calendario de hoy y de mañana. */
@@ -635,7 +684,7 @@ export interface components {
              */
             project_id: string;
         };
-        /** @description Hay que mandar exactamente uno de context_id y today. Ninguno o los dos responden 422. */
+        /** @description Hay que mandar exactamente uno de context_id, today y reminder. Ninguno o más de uno responden 422. */
         UpdateNextActionRequest: {
             /**
              * Format: uuid
@@ -644,6 +693,17 @@ export interface components {
             context_id?: string;
             /** @description true: la acción va a Para hoy con la fecha de hoy del usuario. false: la quita. Un recordatorio no va a hoy: 422 (reminder-not-todayable). */
             today?: boolean;
+            reminder?: components["schemas"]["ReminderSchedule"];
+        };
+        /** @description Reprograma un recordatorio abierto. Una acción que no es recordatorio responde 422 (not-a-reminder); una hecha, 409. */
+        ReminderSchedule: {
+            /**
+             * Format: date-time
+             * @description Fecha y hora nuevas en RFC 3339 con offset, por ejemplo 2026-12-15T10:30:00-03:00. Una fecha pasada se acepta: el recordatorio queda vencido.
+             */
+            reminder_at: string;
+            /** @description Horas de aviso antes de reminder_at. Obligatorio: el cliente manda el valor actual si no lo cambia. */
+            warn_before_hours: number;
         };
         BatchDoneRequest: {
             ids: string[];
@@ -936,7 +996,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Campos inválidos para el destino (RN-01 y RN-01.a), incluido el segmento faltante o no admitido (segment_id). */
+            /** @description Campos inválidos para el destino (RN-01 y RN-01.a), incluido el segmento faltante o no admitido (segment_id), y warn_before_hours con un destino que no es reminder o fuera de 0..720. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1329,6 +1389,28 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    listReminders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lista de recordatorios. items va en [] si no hay recordatorios. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
     getDailyPlan: {
         parameters: {
             query?: never;
@@ -1528,7 +1610,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Acción o contexto inexistente o ajeno (RN-19). */
+            /** @description Acción o contexto inexistente o ajeno (RN-19): code not-found. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1537,7 +1619,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description La Acción Siguiente ya está hecha. */
+            /** @description La Acción Siguiente ya está hecha: code already-done. Vale también para reprogramar un recordatorio hecho. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1546,7 +1628,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description El id de la ruta o context_id no son uuid; o no viene exactamente uno de context_id y today (ninguno o los dos): code validation-error con errors[]. Un recordatorio con today true: code reminder-not-todayable, campo today en errors[]. */
+            /** @description El id de la ruta o context_id no son uuid; o no viene exactamente uno de context_id, today y reminder (ninguno o más de uno): code validation-error con errors[]. En reminder, reminder_at ausente o sin RFC 3339 con offset, o warn_before_hours ausente o fuera de 0..720: code validation-error, campos reminder.reminder_at y reminder.warn_before_hours en errors[]. Un recordatorio con today true: code reminder-not-todayable, campo today en errors[]. Reprogramar una acción que no es recordatorio: code not-a-reminder. */
             422: {
                 headers: {
                     [name: string]: unknown;
