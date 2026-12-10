@@ -33,7 +33,7 @@ services:
     logging: *logging
 
   migrate:
-    image: golang:1.27.4-alpine
+    image: golang:1.27.5-alpine
     working_dir: /src/backend
     command: ["go", "run", "./cmd/kaizen", "migrate", "up"]
     environment:
@@ -49,7 +49,7 @@ services:
     restart: "no"
 
   api:
-    image: golang:1.27.4-alpine
+    image: golang:1.27.5-alpine
     working_dir: /src/backend
     command: ["go", "run", "./cmd/api"]
     environment:
@@ -73,7 +73,7 @@ services:
 
   # Solo dev: crea el admin de dev con el email de deploy/.env y la contraseña por stdin. Sin email avisa y sale con 0. Con email y sin contraseña falla. Si ya existe un admin, sale con 0 sin tocar nada, pero antes valida email, nombre y contraseña: con datos inválidos falla igual.
   seed:
-    image: golang:1.27.4-alpine
+    image: golang:1.27.5-alpine
     working_dir: /src/backend
     command: ["sh", "-c", 'printf "%s\n" "$$KAIZEN_DEV_ADMIN_PASSWORD" | go run ./cmd/kaizen admin seed-dev']
     environment:
