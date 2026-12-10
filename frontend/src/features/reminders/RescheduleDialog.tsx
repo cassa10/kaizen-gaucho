@@ -42,11 +42,13 @@ export function RescheduleDialog({
   function submit() {
     if (incomplete || reschedule.isPending) return;
     // Siempre los dos campos: el servidor exige el aviso aunque no cambie. Una fecha pasada se acepta (RN-36).
+    // El input time trae solo HH:mm: si no se tocó fecha ni hora, se manda el instante original con sus segundos.
+    const keepInstant = date === initial.date && time === initial.time;
     reschedule.mutate(
       {
         id: reminder.id,
         reminder: {
-          reminder_at: toRfc3339(date, time, timeZone),
+          reminder_at: keepInstant ? reminder.reminder_at : toRfc3339(date, time, timeZone),
           warn_before_hours: warnBeforeHours,
         },
       },

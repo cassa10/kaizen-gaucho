@@ -318,6 +318,29 @@ describe("RemindersPage", () => {
       });
     });
 
+    it("reprogramar solo el aviso conserva los segundos de reminder_at", async () => {
+      const timed = reminder(4, "Firmar el poder", "none", {
+        reminder_at: "2026-12-20T10:30:45-03:00",
+      });
+      mockApi(remindersReply([timed]));
+      patch.mockResolvedValueOnce({
+        data: undefined,
+        response: new Response(null, { status: 204 }),
+      });
+      renderPage();
+
+      const dialog = await openReschedule(timed);
+      fill(dialog, strings.reminders.warnLabel, "48");
+      fireEvent.click(saveIn(dialog));
+
+      await waitFor(() => {
+        expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+          params: { path: { id: timed.id } },
+          body: { reminder: { reminder_at: "2026-12-20T10:30:45-03:00", warn_before_hours: 48 } },
+        });
+      });
+    });
+
     it("acepta una fecha pasada: el recordatorio queda vencido", async () => {
       mockApi(remindersReply([LATER]));
       patch.mockResolvedValueOnce({
