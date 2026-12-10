@@ -1,14 +1,7 @@
-import {
-  useEffect,
-  useEffectEvent,
-  useId,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type RefObject,
-} from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type RefObject } from "react";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { keepTabInside } from "../../shared/lib/modal";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { useSetToday } from "../today/queries";
 import type { MoveRequest } from "./dnd";
@@ -221,19 +214,4 @@ function MoveDialog({ options, returnFocusTo, onChoose, onCancel }: MoveDialogPr
       </button>
     </dialog>
   );
-}
-
-/** showModal no encierra el Tab: al pasar del último botón vuelve al primero, y al revés. */
-function keepTabInside(event: KeyboardEvent<HTMLDialogElement>) {
-  if (event.key !== "Tab") return;
-  const controls = event.currentTarget.querySelectorAll<HTMLButtonElement>("button");
-  const first = controls[0];
-  const last = controls[controls.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
-  }
 }
