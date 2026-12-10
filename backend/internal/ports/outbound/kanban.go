@@ -37,6 +37,10 @@ type KanbanRepository interface {
 	TodayActions(ctx context.Context, userID, today string) ([]kanban.TodayAction, error)
 	// SetActionDate fija la fecha "para hoy" (action_date) de la acción del usuario, o la quita si date es nil. Devuelve kanban.ErrNotFound si no existe o es de otro usuario, kanban.ErrAlreadyDone si ya está hecha y kanban.ErrReminderNotTodayable si es un recordatorio.
 	SetActionDate(ctx context.Context, userID, actionID string, date *string) error
+	// OpenReminders devuelve los recordatorios abiertos (is_reminder y no hechos) del usuario. El vencimiento y el orden los pone el app.
+	OpenReminders(ctx context.Context, userID string) ([]kanban.ReminderView, error)
+	// RescheduleReminder cambia reminder_at y warn_before_hours del recordatorio del usuario. Devuelve kanban.ErrNotFound si no existe o es de otro usuario, kanban.ErrAlreadyDone si ya está hecho y kanban.ErrNotAReminder si no es un recordatorio.
+	RescheduleReminder(ctx context.Context, userID, actionID string, reminderAt time.Time, warnBeforeHours int) error
 	// BatchDone bloquea las acciones pedidas, llama a kanban.CheckBatch y, si pasa, las marca hechas con doneAt en una transacción.
 	BatchDone(ctx context.Context, userID string, ids []string, doneAt time.Time) error
 	// InsertContext guarda un contexto propio al final de la lista (sort_order = máximo + 1).

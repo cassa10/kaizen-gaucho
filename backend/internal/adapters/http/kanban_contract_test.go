@@ -128,6 +128,12 @@ func (f *fakeKanban) Today(_ context.Context, userID string) (kanban.TodayView, 
 	return f.today, f.err
 }
 
+func (f *fakeKanban) Reminders(_ context.Context, userID string) ([]kanban.ReminderView, error) {
+	f.calls++
+	f.gotUser = userID
+	return nil, f.err
+}
+
 func (f *fakeKanban) BatchDone(_ context.Context, userID string, ids []string) error {
 	f.calls++
 	f.gotUser, f.gotIDs = userID, ids

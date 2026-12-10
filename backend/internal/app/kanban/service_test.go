@@ -937,12 +937,16 @@ func TestUpdateNextActionTodayRejectsWithoutWriting(t *testing.T) {
 func TestUpdateNextActionNeedsExactlyOneField(t *testing.T) {
 	t.Parallel()
 	yes, ctxID := true, "ctx-rock"
+	rem := &inbound.ReminderInput{ReminderAt: now, WarnBeforeHours: 24}
 	tests := []struct {
 		name string
 		in   inbound.UpdateInput
 	}{
 		{name: "pedido vacío", in: inbound.UpdateInput{}},
 		{name: "contexto y hoy juntos", in: inbound.UpdateInput{ContextID: &ctxID, Today: &yes}},
+		{name: "contexto y recordatorio juntos", in: inbound.UpdateInput{ContextID: &ctxID, Reminder: rem}},
+		{name: "hoy y recordatorio juntos", in: inbound.UpdateInput{Today: &yes, Reminder: rem}},
+		{name: "los tres juntos", in: inbound.UpdateInput{ContextID: &ctxID, Today: &yes, Reminder: rem}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -950,6 +954,7 @@ func TestUpdateNextActionNeedsExactlyOneField(t *testing.T) {
 			f := fixture()
 			f.fail["MoveAction"] = errBoom // si se llamara, el error sería otro
 			f.fail["SetActionDate"] = errBoom
+			f.fail["RescheduleReminder"] = errBoom
 			svc, _ := newService(f)
 			if err := svc.UpdateNextAction(context.Background(), userA, "act-1", tt.in); !errors.Is(err, kanban.ErrInvalidUpdate) {
 				t.Fatalf("err = %v, want ErrInvalidUpdate", err)
@@ -999,5 +1004,116 @@ func TestUpdateNextActionTodayErrors(t *testing.T) {
 				t.Fatalf("falló pero escribió: %+v", f.dateSets)
 			}
 		})
+	}
+}
+
+// remindersFixture suma a fixture recordatorios en desorden: uno vencido, uno próximo, dos sin aviso todavía (el de las 14:00 no avisa: 0 horas), uno hecho y uno ajeno. now es el 8 a las 12:00 UTC.
+func remindersFixture() *fakeRepo {
+	f := fixture()
+	rem := func(id, user string, at time.Time, warn int, done bool) {
+		f.addAction(fakeAction{na: inbox.NextAction{ID: id, UserID: user, Title: id, ContextID: "ctx-compu", SegmentID: "seg-trabajo", IsReminder: true, ReminderAt: &at, WarnBeforeHours: warn}, done: done, code: "computer"})
+	}
+	rem("rec-lejos", userA, now.Add(48*time.Hour), 24, false)
+	rem("rec-sin-aviso", userA, now.Add(2*time.Hour), 0, false)
+	rem("rec-proximo", userA, now.Add(5*time.Hour), 24, false)
+	rem("rec-vencido", userA, now.Add(-time.Hour), 24, false)
+	rem("rec-hecho", userA, now.Add(-time.Hour), 24, true)
+	rem("rec-ajeno", userB, now.Add(-time.Hour), 24, false)
+	return f
+}
+
+// Lista solo los recordatorios abiertos y propios: vencidos, próximos y el resto; dentro de cada grupo, por fecha (R3, R6).
+func TestRemindersOrdersByDueStatusThenDate(t *testing.T) {
+	t.Parallel()
+	svc, _ := newService(remindersFixture())
+	got, err := svc.Reminders(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Reminders: %v", err)
+	}
+	var ids []string
+	for _, r := range got {
+		ids = append(ids, r.ID+":"+r.DueStatus)
+	}
+	if want := "rec-vencido:overdue,rec-proximo:upcoming,rec-sin-aviso:none,rec-lejos:none"; strings.Join(ids, ",") != want {
+		t.Fatalf("recordatorios = %v, want %s", ids, want)
+	}
+}
+
+// Sin recordatorios la lista viene vacía, sin error.
+func TestRemindersEmpty(t *testing.T) {
+	t.Parallel()
+	svc, _ := newService(fixture())
+	got, err := svc.Reminders(context.Background(), userA)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("Reminders = %+v, %v; want vacía", got, err)
+	}
+}
+
+func TestRemindersError(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["OpenReminders"] = errBoom
+	svc, _ := newService(f)
+	if _, err := svc.Reminders(context.Background(), userA); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
+	}
+}
+
+// Reprogramar manda el nuevo instante y las horas al repo, sin mover ni fijar fecha. Un instante pasado se acepta (R4).
+func TestUpdateNextActionReschedulesReminder(t *testing.T) {
+	t.Parallel()
+	f := remindersFixture()
+	svc, _ := newService(f)
+	past := now.Add(-72 * time.Hour)
+	in := inbound.UpdateInput{Reminder: &inbound.ReminderInput{ReminderAt: past, WarnBeforeHours: 6}}
+	if err := svc.UpdateNextAction(context.Background(), userA, "rec-proximo", in); err != nil {
+		t.Fatalf("UpdateNextAction: %v", err)
+	}
+	want := rescheduleCall{userID: userA, actionID: "rec-proximo", reminderAt: past, warnBeforeHours: 6}
+	if len(f.reschedules) != 1 || f.reschedules[0] != want || len(f.moves) != 0 || len(f.dateSets) != 0 {
+		t.Fatalf("reschedules = %+v, moves = %+v, dateSets = %+v; want solo %+v", f.reschedules, f.moves, f.dateSets, want)
+	}
+}
+
+// Horas de aviso fuera de rango se rechazan antes del repo; ajena, inexistente, hecha o no recordatorio las rechaza el repo. Ninguna escribe (RN-19).
+func TestUpdateNextActionRescheduleRejectsWithoutWriting(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		actionID string
+		warn     int
+		wantErr  error
+	}{
+		{name: "aviso negativo", actionID: "rec-proximo", warn: -1, wantErr: kanban.ErrInvalidWarnBeforeHours},
+		{name: "aviso de más de 720 horas", actionID: "rec-proximo", warn: 721, wantErr: kanban.ErrInvalidWarnBeforeHours},
+		{name: "recordatorio ajeno responde no encontrado (RN-19)", actionID: "rec-ajeno", warn: 24, wantErr: kanban.ErrNotFound},
+		{name: "acción inexistente", actionID: "nope", warn: 24, wantErr: kanban.ErrNotFound},
+		{name: "recordatorio hecho (409)", actionID: "rec-hecho", warn: 24, wantErr: kanban.ErrAlreadyDone},
+		{name: "acción que no es recordatorio (422)", actionID: "act-1", warn: 24, wantErr: kanban.ErrNotAReminder},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := remindersFixture()
+			svc, _ := newService(f)
+			in := inbound.UpdateInput{Reminder: &inbound.ReminderInput{ReminderAt: now, WarnBeforeHours: tt.warn}}
+			if err := svc.UpdateNextAction(context.Background(), userA, tt.actionID, in); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.reschedules) != 0 {
+				t.Fatalf("rechazado pero escribió: %+v", f.reschedules)
+			}
+		})
+	}
+}
+
+func TestUpdateNextActionRescheduleError(t *testing.T) {
+	t.Parallel()
+	f := remindersFixture()
+	f.fail["RescheduleReminder"] = errBoom
+	svc, _ := newService(f)
+	in := inbound.UpdateInput{Reminder: &inbound.ReminderInput{ReminderAt: now, WarnBeforeHours: 24}}
+	if err := svc.UpdateNextAction(context.Background(), userA, "rec-proximo", in); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
 	}
 }

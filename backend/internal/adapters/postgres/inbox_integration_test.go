@@ -315,7 +315,7 @@ func TestListPendingNewestFirstAndOnlyPending(t *testing.T) {
 	newer := mk("Nuevo", base.Add(time.Hour))
 	done := mk("Hecho", base.Add(2*time.Hour))
 
-	d, err := inbox.NewDecision("done_now", "", "", "", "")
+	d, err := inbox.NewDecision("done_now", "", "", "", "", nil)
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
@@ -350,7 +350,7 @@ func TestProcessWritesReminderNextAction(t *testing.T) {
 	}
 	ctxRow := e.contextByCode(t, repo, u.ID, "computer")
 	segs, _ := repo.ListSegments(ctx, u.ID)
-	d, err := inbox.NewDecision("reminder", segs[1].ID, ctxRow.ID, "", "2026-12-15T10:30:00-03:00")
+	d, err := inbox.NewDecision("reminder", segs[1].ID, ctxRow.ID, "", "2026-12-15T10:30:00-03:00", nil)
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
@@ -408,7 +408,7 @@ func TestProcessCreatesProject(t *testing.T) {
 		t.Fatalf("FindItem: %v", err)
 	}
 	segs, _ := repo.ListSegments(ctx, u.ID)
-	d, err := inbox.NewDecision("project", segs[1].ID, "", "future", "")
+	d, err := inbox.NewDecision("project", segs[1].ID, "", "future", "", nil)
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
@@ -470,7 +470,7 @@ func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 			t.Fatalf("FindItem: %v", err)
 		}
 		ctxRow := e.contextByCode(t, repo, u.ID, "computer")
-		d, err := inbox.NewDecision("next_action", "seg-inexistente", ctxRow.ID, "", "")
+		d, err := inbox.NewDecision("next_action", "seg-inexistente", ctxRow.ID, "", "", nil)
 		if err != nil {
 			t.Fatalf("NewDecision: %v", err)
 		}
@@ -494,7 +494,7 @@ func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 		if err != nil {
 			t.Fatalf("FindItem: %v", err)
 		}
-		d, err := inbox.NewDecision("project", "seg-inexistente", "", "active", "")
+		d, err := inbox.NewDecision("project", "seg-inexistente", "", "active", "", nil)
 		if err != nil {
 			t.Fatalf("NewDecision: %v", err)
 		}
@@ -558,7 +558,7 @@ func TestConcurrentProcessCreatesOnce(t *testing.T) {
 			if tt.outcome == "next_action" {
 				contextID = ctxRow.ID
 			}
-			d, err := inbox.NewDecision(tt.outcome, "seg", contextID, tt.projectStatus, "")
+			d, err := inbox.NewDecision(tt.outcome, "seg", contextID, tt.projectStatus, "", nil)
 			if err != nil {
 				t.Fatalf("NewDecision: %v", err)
 			}

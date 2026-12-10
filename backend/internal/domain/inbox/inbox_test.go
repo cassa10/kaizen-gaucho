@@ -113,6 +113,7 @@ func TestNewDecisionFieldsByOutcome(t *testing.T) {
 		contextID     string
 		projectStatus string
 		reminderAt    string
+		warn          *int
 		wantErr       error
 	}{
 		// done_now y discarded no admiten campos.
@@ -147,13 +148,23 @@ func TestNewDecisionFieldsByOutcome(t *testing.T) {
 		{name: "reminder solo con fecha (sin offset)", outcome: "reminder", segmentID: segID, contextID: ctxID, reminderAt: "2026-12-15T10:00:00", wantErr: ErrInvalidReminder},
 		{name: "reminder con fecha sin hora", outcome: "reminder", segmentID: segID, contextID: ctxID, reminderAt: "2026-12-15", wantErr: ErrInvalidReminder},
 		{name: "reminder con formato argentino", outcome: "reminder", segmentID: segID, contextID: ctxID, reminderAt: "15/12/2026 10:00", wantErr: ErrInvalidReminder},
+		// Las horas de aviso son opcionales y solo en reminder; van de 0 a 720.
+		{name: "reminder con aviso 0", outcome: "reminder", segmentID: segID, contextID: ctxID, reminderAt: reminder, warn: intPtr(0)},
+		{name: "reminder con aviso 720", outcome: "reminder", segmentID: segID, contextID: ctxID, reminderAt: reminder, warn: intPtr(720)},
+		{name: "reminder con aviso negativo", outcome: "reminder", segmentID: segID, contextID: ctxID, reminderAt: reminder, warn: intPtr(-1), wantErr: ErrInvalidWarnBeforeHours},
+		{name: "reminder con aviso 721", outcome: "reminder", segmentID: segID, contextID: ctxID, reminderAt: reminder, warn: intPtr(721), wantErr: ErrInvalidWarnBeforeHours},
+		{name: "done_now con aviso", outcome: "done_now", warn: intPtr(24), wantErr: ErrWarnBeforeHoursNotAllowed},
+		{name: "next_action con aviso", outcome: "next_action", segmentID: segID, contextID: ctxID, warn: intPtr(24), wantErr: ErrWarnBeforeHoursNotAllowed},
+		{name: "project con aviso", outcome: "project", segmentID: segID, projectStatus: status, warn: intPtr(24), wantErr: ErrWarnBeforeHoursNotAllowed},
+		// R4: un recordatorio en el pasado se acepta y nace vencido.
+		{name: "reminder en el pasado", outcome: "reminder", segmentID: segID, contextID: ctxID, reminderAt: "2020-01-01T10:00:00-03:00"},
 		{name: "outcome de V1", outcome: "resource", wantErr: ErrOutcomeNotInMVP},
 		{name: "outcome inválido", outcome: "otro", wantErr: ErrInvalidOutcome},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			d, err := NewDecision(tt.outcome, tt.segmentID, tt.contextID, tt.projectStatus, tt.reminderAt)
+			d, err := NewDecision(tt.outcome, tt.segmentID, tt.contextID, tt.projectStatus, tt.reminderAt, tt.warn)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
@@ -166,23 +177,29 @@ func TestNewDecisionFieldsByOutcome(t *testing.T) {
 
 func TestNewDecisionValues(t *testing.T) {
 	t.Parallel()
-	d, err := NewDecision("reminder", "seg-1", "ctx-1", "", "2026-12-15T10:30:00-03:00")
+	d, err := NewDecision("reminder", "seg-1", "ctx-1", "", "2026-12-15T10:30:00-03:00", nil)
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
-	if d.SegmentID != "seg-1" || d.ContextID != "ctx-1" {
-		t.Fatalf("reminder = %+v", d)
+	if d.SegmentID != "seg-1" || d.ContextID != "ctx-1" || d.WarnBeforeHours != DefaultWarnBeforeHours {
+		t.Fatalf("reminder = %+v; want aviso por defecto %d", d, DefaultWarnBeforeHours)
 	}
 	want := time.Date(2026, 12, 15, 13, 30, 0, 0, time.UTC)
 	if !d.ReminderAt.Equal(want) {
 		t.Fatalf("ReminderAt = %v, want %v (mismo instante en UTC)", d.ReminderAt, want)
 	}
 
-	p, err := NewDecision("project", "seg-1", "", "future", "")
+	// Aviso 0 explícito no es omitido: queda 0, no 24.
+	z, err := NewDecision("reminder", "seg-1", "ctx-1", "", "2026-12-15T10:30:00-03:00", intPtr(0))
+	if err != nil || z.WarnBeforeHours != 0 {
+		t.Fatalf("reminder con aviso 0 = %+v, %v; want aviso 0", z, err)
+	}
+
+	p, err := NewDecision("project", "seg-1", "", "future", "", nil)
 	if err != nil {
 		t.Fatalf("NewDecision project: %v", err)
 	}
-	if p.ProjectStatus != ProjectFuture || p.ContextID != "" {
+	if p.ProjectStatus != ProjectFuture || p.ContextID != "" || p.WarnBeforeHours != 0 {
 		t.Fatalf("project = %+v", p)
 	}
 }
@@ -191,7 +208,7 @@ func TestItemProcess(t *testing.T) {
 	t.Parallel()
 	pending := Item{ID: "item-1", UserID: "user-1", Title: "Llamar al banco", Status: StatusPending}
 
-	d, err := NewDecision("done_now", "", "", "", "")
+	d, err := NewDecision("done_now", "", "", "", "", nil)
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
@@ -256,16 +273,16 @@ func TestDecisionNextAction(t *testing.T) {
 		if na.ID != "na-1" || na.UserID != "user-1" || na.Title != item.Title || na.ContextID != ctx.ID || na.SegmentID != seg.ID {
 			t.Fatalf("next action = %+v", na)
 		}
-		if na.IsReminder || na.ReminderAt != nil {
+		if na.IsReminder || na.ReminderAt != nil || na.WarnBeforeHours != 0 {
 			t.Fatalf("next_action no es recordatorio: %+v", na)
 		}
 	})
 
 	t.Run("reminder marca is_reminder y el instante", func(t *testing.T) {
 		t.Parallel()
-		d := Decision{Outcome: OutcomeReminder, ContextID: ctx.ID, ReminderAt: at}
+		d := Decision{Outcome: OutcomeReminder, ContextID: ctx.ID, ReminderAt: at, WarnBeforeHours: 48}
 		na := d.NextAction("na-3", item, seg, ctx)
-		if !na.IsReminder || na.ReminderAt == nil || !na.ReminderAt.Equal(at) {
+		if !na.IsReminder || na.ReminderAt == nil || !na.ReminderAt.Equal(at) || na.WarnBeforeHours != 48 {
 			t.Fatalf("reminder = %+v", na)
 		}
 	})
@@ -294,3 +311,5 @@ func TestDefaultSeeds(t *testing.T) {
 		t.Fatalf("segmentos = %d, want 2", len(DefaultSegments))
 	}
 }
+
+func intPtr(n int) *int { return &n }

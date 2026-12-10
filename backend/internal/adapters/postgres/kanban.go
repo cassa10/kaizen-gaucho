@@ -344,6 +344,17 @@ func (r KanbanRepository) SetActionDate(ctx context.Context, userID, actionID st
 	return nil
 }
 
+// errRemindersNotImplemented: shortcut: los recordatorios todavía no tienen SQL (falta la columna warn_before_hours); los implementa el PR6 con su migración.
+var errRemindersNotImplemented = errors.New("postgres: recordatorios sin implementar")
+
+func (r KanbanRepository) OpenReminders(context.Context, string) ([]kanban.ReminderView, error) {
+	return nil, errRemindersNotImplemented
+}
+
+func (r KanbanRepository) RescheduleReminder(context.Context, string, string, time.Time, int) error {
+	return errRemindersNotImplemented
+}
+
 // UserTimezone lee users.timezone de la fila del propio usuario. Sin fila, kanban.ErrNotFound.
 func (r KanbanRepository) UserTimezone(ctx context.Context, userID string) (string, error) {
 	var tz string

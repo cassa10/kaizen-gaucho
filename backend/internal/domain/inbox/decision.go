@@ -35,17 +35,24 @@ var outcomeFieldRules = map[Outcome]outcomeFields{
 	OutcomeDiscarded:  {},
 }
 
+// Horas de aviso de un recordatorio: omitidas valen DefaultWarnBeforeHours; van de 0 a MaxWarnBeforeHours (30 días).
+const (
+	DefaultWarnBeforeHours = 24
+	MaxWarnBeforeHours     = 720
+)
+
 // Decision es el procesamiento ya validado: el outcome y solo los campos que admite. Un campo vacío es un campo ausente.
 type Decision struct {
-	Outcome       Outcome
-	SegmentID     string
-	ContextID     string
-	ProjectStatus ProjectStatus // solo en project
-	ReminderAt    time.Time     // solo en reminder; cero en los demás
+	Outcome         Outcome
+	SegmentID       string
+	ContextID       string
+	ProjectStatus   ProjectStatus // solo en project
+	ReminderAt      time.Time     // solo en reminder; cero en los demás
+	WarnBeforeHours int           // solo en reminder; cero en los demás
 }
 
-// NewDecision valida el outcome y los campos según lo que admite cada outcome (RN-01). reminderAt va en RFC 3339 con offset.
-func NewDecision(outcome, segmentID, contextID, projectStatus, reminderAt string) (Decision, error) {
+// NewDecision valida el outcome y los campos según lo que admite cada outcome (RN-01). reminderAt va en RFC 3339 con offset; warnBeforeHours nil es ausente (en reminder vale DefaultWarnBeforeHours).
+func NewDecision(outcome, segmentID, contextID, projectStatus, reminderAt string, warnBeforeHours *int) (Decision, error) {
 	o, err := ParseOutcome(outcome)
 	if err != nil {
 		return Decision{}, err
@@ -63,6 +70,10 @@ func NewDecision(outcome, segmentID, contextID, projectStatus, reminderAt string
 	if err := checkField(reminderAt != "", rules.reminder, ErrReminderRequired, ErrReminderNotAllowed); err != nil {
 		return Decision{}, err
 	}
+	// Las horas de aviso son opcionales: no pasan por checkField, que exige lo admitido.
+	if warnBeforeHours != nil && !rules.reminder {
+		return Decision{}, ErrWarnBeforeHoursNotAllowed
+	}
 	d := Decision{Outcome: o, SegmentID: segmentID, ContextID: contextID}
 	if projectStatus != "" {
 		ps, err := ParseProjectStatus(projectStatus)
@@ -77,6 +88,13 @@ func NewDecision(outcome, segmentID, contextID, projectStatus, reminderAt string
 			return Decision{}, ErrInvalidReminder
 		}
 		d.ReminderAt = t
+		d.WarnBeforeHours = DefaultWarnBeforeHours
+	}
+	if warnBeforeHours != nil {
+		if *warnBeforeHours < 0 || *warnBeforeHours > MaxWarnBeforeHours {
+			return Decision{}, ErrInvalidWarnBeforeHours
+		}
+		d.WarnBeforeHours = *warnBeforeHours
 	}
 	return d, nil
 }
@@ -105,17 +123,18 @@ func (d Decision) CreatesProject() bool {
 // NextAction es la Acción Siguiente que crea un procesamiento. Los campos opcionales son punteros, como en identidad.
 // ProjectID y SegmentName los llena solo la lectura del Kanban; el procesamiento no los escribe.
 type NextAction struct {
-	ID          string
-	UserID      string
-	Title       string
-	ContextID   string
-	SegmentID   string
-	SegmentName string
-	ProjectID   *string
-	Done        bool
-	IsReminder  bool
-	ReminderAt  *time.Time
-	ActionDate  *string // AAAA-MM-DD: la fecha "para hoy". Nil sin fecha. La escribe el Kanban, no el procesamiento.
+	ID              string
+	UserID          string
+	Title           string
+	ContextID       string
+	SegmentID       string
+	SegmentName     string
+	ProjectID       *string
+	Done            bool
+	IsReminder      bool
+	ReminderAt      *time.Time
+	WarnBeforeHours int     // horas de aviso antes de ReminderAt; solo en recordatorios
+	ActionDate      *string // AAAA-MM-DD: la fecha "para hoy". Nil sin fecha. La escribe el Kanban, no el procesamiento.
 }
 
 // NextAction arma la Acción Siguiente con el título del ítem, el contexto y el segmento. Solo vale si CreatesNextAction.
@@ -124,6 +143,7 @@ func (d Decision) NextAction(id string, item Item, seg Segment, c Context) NextA
 	if d.Outcome == OutcomeReminder {
 		na.IsReminder = true
 		na.ReminderAt = &d.ReminderAt
+		na.WarnBeforeHours = d.WarnBeforeHours
 	}
 	return na
 }

@@ -56,7 +56,7 @@ func (s *Service) Capture(ctx context.Context, userID, rawTitle string) (inbox.I
 
 // Process aplica RN-01: valida la decisión, busca el ítem del usuario, lo pasa a procesado y crea lo que el outcome pide (Acción Siguiente o Proyecto).
 func (s *Service) Process(ctx context.Context, userID, itemID string, cmd inbound.ProcessCommand) (inbox.Item, error) {
-	d, err := inbox.NewDecision(cmd.Outcome, cmd.SegmentID, cmd.ContextID, cmd.ProjectStatus, cmd.ReminderAt)
+	d, err := inbox.NewDecision(cmd.Outcome, cmd.SegmentID, cmd.ContextID, cmd.ProjectStatus, cmd.ReminderAt, cmd.WarnBeforeHours)
 	if err != nil {
 		return inbox.Item{}, err
 	}

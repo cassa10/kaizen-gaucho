@@ -197,13 +197,28 @@ func (s *Service) moveAction(ctx context.Context, userID, actionID, contextID st
 	return nil
 }
 
-// UpdateNextAction cambia el contexto o fija/quita la acción de "Para hoy". Exige exactamente un campo: ninguno o los dos responde kanban.ErrInvalidUpdate antes de tocar el repo. Fijar para hoy usa la fecha local del usuario.
+// UpdateNextAction cambia el contexto, fija/quita la acción de "Para hoy" o reprograma un recordatorio. Exige exactamente un campo: ninguno o más de uno responde kanban.ErrInvalidUpdate antes de tocar el repo. Fijar para hoy usa la fecha local del usuario.
 func (s *Service) UpdateNextAction(ctx context.Context, userID, actionID string, in inbound.UpdateInput) error {
-	if (in.ContextID == nil) == (in.Today == nil) {
+	set := 0
+	for _, present := range []bool{in.ContextID != nil, in.Today != nil, in.Reminder != nil} {
+		if present {
+			set++
+		}
+	}
+	if set != 1 {
 		return kanban.ErrInvalidUpdate
 	}
 	if in.ContextID != nil {
 		return s.moveAction(ctx, userID, actionID, *in.ContextID)
+	}
+	if r := in.Reminder; r != nil {
+		if err := kanban.ValidateWarnBeforeHours(r.WarnBeforeHours); err != nil {
+			return err
+		}
+		if err := s.repo.RescheduleReminder(ctx, userID, actionID, r.ReminderAt, r.WarnBeforeHours); err != nil {
+			return fmt.Errorf("reprogramar recordatorio: %w", err)
+		}
+		return nil
 	}
 	var date *string
 	if *in.Today {
@@ -233,6 +248,20 @@ func (s *Service) Today(ctx context.Context, userID string) (kanban.TodayView, e
 		actions[i].DueStatus = kanban.DueStatus(actions[i].ActionDate, today)
 	}
 	return kanban.TodayView{Date: today, Actions: actions}, nil
+}
+
+// Reminders lista los recordatorios abiertos del usuario con su vencimiento respecto del reloj (ADR-0011) y en el orden de la lista: vencidos, próximos y el resto.
+func (s *Service) Reminders(ctx context.Context, userID string) ([]kanban.ReminderView, error) {
+	rs, err := s.repo.OpenReminders(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("listar recordatorios: %w", err)
+	}
+	now := s.clock.Now()
+	for i := range rs {
+		rs[i].DueStatus = kanban.ReminderDueStatus(now, rs[i].ReminderAt, rs[i].WarnBeforeHours)
+	}
+	kanban.SortReminders(rs)
+	return rs, nil
 }
 
 // todayDate es la fecha de hoy del usuario: el reloj en la zona de users.timezone. Una zona que no carga es error, no se pasa a UTC. "" y "Local" no son IANA: LoadLocation las da por UTC o por el reloj del servidor, así que se rechazan antes.
