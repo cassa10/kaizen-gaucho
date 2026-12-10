@@ -157,8 +157,12 @@ export function useMoveNextAction() {
       });
       if (!response.ok) throw new HttpError(response.status, error?.type, error?.code);
     },
-    // También tras un error: el tablero se vuelve a pedir para ver dónde quedó la acción.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: KANBAN_KEY }),
+    // También tras un error: el tablero y Para hoy se vuelven a pedir para ver dónde quedó la acción.
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: KANBAN_KEY }),
+        queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
+      ]),
   });
 }
 
