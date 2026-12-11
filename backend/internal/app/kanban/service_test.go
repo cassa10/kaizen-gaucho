@@ -1517,6 +1517,34 @@ func TestTodayBoundaryIsStartOfTomorrowInUserZone(t *testing.T) {
 	}
 }
 
+// Santiago salta de 00:00 a 01:00 el 6/9/2026: a las 00:30 del 5 el corte sigue siendo el inicio del 6, no el de hoy: sumarle un día a la hora local (AddDate) da las 00:30 del 6, que no existe, y cae en el 5.
+func TestTodayBoundaryWithMidnightGapInUserZone(t *testing.T) {
+	t.Parallel()
+	loc, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	startOf := func(day string) *time.Time {
+		s, err := kanban.StartOfDay(day, loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &s
+	}
+	f := fixture()
+	f.timezones[userA] = "America/Santiago"
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-hoy", UserID: userA, Title: "De hoy", ContextID: "ctx-compu", ActionDate: startOf("2026-09-05")}, code: "computer"})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-manana", UserID: userA, Title: "De mañana", ContextID: "ctx-compu", ActionDate: startOf("2026-09-06")}, code: "computer"})
+	svc := NewService(f, &fakeIDs{}, clock.Fake{T: time.Date(2026, 9, 5, 0, 30, 0, 0, loc)})
+	view, err := svc.Today(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Today: %v", err)
+	}
+	if len(view.Actions) != 1 || view.Actions[0].ID != "act-hoy" {
+		t.Fatalf("acciones = %+v, want solo act-hoy", view.Actions)
+	}
+}
+
 // Marcar para hoy fija la fecha local del usuario y no toca el contexto.
 func TestUpdateNextActionTodaySetsLocalDate(t *testing.T) {
 	t.Parallel()

@@ -120,7 +120,7 @@ func newItem(a inbox.NextAction, today string, loc *time.Location) Item {
 
 // EditableDate exige que date (AAAA-MM-DD) sea hoy o mañana en loc. now es el instante actual.
 func EditableDate(date string, now time.Time, loc *time.Location) error {
-	if date != kanban.LocalDate(now, loc) && date != kanban.LocalDate(now.In(loc).AddDate(0, 0, 1), loc) {
+	if date != kanban.LocalDate(now, loc) && date != kanban.Tomorrow(now, loc) {
 		return ErrDateNotEditable
 	}
 	return nil

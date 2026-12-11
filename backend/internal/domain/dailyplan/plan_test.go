@@ -93,10 +93,15 @@ func TestActionIDs(t *testing.T) {
 // Solo se edita el plan de hoy y el de mañana, en la zona del usuario.
 func TestEditableDate(t *testing.T) {
 	t.Parallel()
+	santiago, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
 		name string
 		date string
 		now  time.Time
+		loc  *time.Location // nil es ba
 		want error
 	}{
 		{name: "hoy", date: "2026-12-08", now: time.Date(2026, 12, 8, 9, 0, 0, 0, ba)},
@@ -105,11 +110,17 @@ func TestEditableDate(t *testing.T) {
 		{name: "pasado mañana", date: "2026-12-10", now: time.Date(2026, 12, 8, 9, 0, 0, 0, ba), want: ErrDateNotEditable},
 		{name: "mañana cruza el año", date: "2027-01-01", now: time.Date(2026, 12, 31, 23, 0, 0, 0, ba)},
 		{name: "pasado mañana cruza el año", date: "2027-01-02", now: time.Date(2026, 12, 31, 23, 0, 0, 0, ba), want: ErrDateNotEditable},
+		// Santiago salta de 00:00 a 01:00 el 6/9/2026: sumarle un día a la hora local (AddDate) da las 00:30 del 6, que no existe, y cae en el 5.
+		{name: "mañana con el cambio horario a la medianoche", date: "2026-09-06", now: time.Date(2026, 9, 5, 0, 30, 0, 0, santiago), loc: santiago},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if err := EditableDate(tt.date, tt.now, ba); !errors.Is(err, tt.want) {
+			loc := tt.loc
+			if loc == nil {
+				loc = ba
+			}
+			if err := EditableDate(tt.date, tt.now, loc); !errors.Is(err, tt.want) {
 				t.Fatalf("EditableDate(%s) = %v, want %v", tt.name, err, tt.want)
 			}
 		})

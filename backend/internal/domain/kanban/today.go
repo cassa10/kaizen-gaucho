@@ -32,6 +32,12 @@ func LocalDate(now time.Time, loc *time.Location) string {
 	return now.In(loc).Format(time.DateOnly)
 }
 
+// Tomorrow devuelve el día siguiente al de now en loc. Suma sobre la fecha de calendario en UTC, no sobre el instante: el cambio horario no mueve el día.
+func Tomorrow(now time.Time, loc *time.Location) string {
+	y, m, d := now.In(loc).Date()
+	return time.Date(y, m, d+1, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+}
+
 // DueStatus dice si una acción con fecha actionDate (nil si no tiene) está vencida respecto de today, la fecha local en loc. Una fecha de hoy o futura no está vencida: none.
 func DueStatus(actionDate *time.Time, today string, loc *time.Location) string {
 	if actionDate != nil && LocalDate(*actionDate, loc) < today {
