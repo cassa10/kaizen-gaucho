@@ -139,7 +139,8 @@ type batchDoneBody struct {
 	DoneIDs []string `json:"done_ids"`
 }
 
-type createContextRequest struct {
+// contextRequest es el nombre de un contexto propio: lo usan el alta y el renombrado.
+type contextRequest struct {
 	Name string `json:"name"`
 }
 
@@ -470,7 +471,7 @@ func (h *inboxHandler) batchDone(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *inboxHandler) createContext(w http.ResponseWriter, r *http.Request) {
-	var body createContextRequest
+	var body contextRequest
 	if !readJSONBody(w, r, &body) {
 		return
 	}
@@ -480,6 +481,27 @@ func (h *inboxHandler) createContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, toContextBody(c))
+}
+
+func (h *inboxHandler) renameContext(w http.ResponseWriter, r *http.Request) {
+	var body contextRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	c, err := h.kanban.RenameContext(r.Context(), userIDFrom(r.Context()), r.PathValue("id"), body.Name)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toContextBody(c))
+}
+
+func (h *inboxHandler) deleteContext(w http.ResponseWriter, r *http.Request) {
+	if err := h.kanban.DeleteContext(r.Context(), userIDFrom(r.Context()), r.PathValue("id")); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *inboxHandler) createSegment(w http.ResponseWriter, r *http.Request) {

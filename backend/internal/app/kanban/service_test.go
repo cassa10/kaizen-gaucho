@@ -316,6 +316,154 @@ func TestCreateContextErrors(t *testing.T) {
 	}
 }
 
+// addOwnContext agrega un contexto propio de A; useOwnContext le pone una acción, que lo deja en uso.
+func addOwnContext(f *fakeRepo) {
+	f.addContext(userA, inbox.Context{ID: "ctx-propio", Code: "custom_ctx-propio", Name: "Taller"})
+}
+
+func useOwnContext(f *fakeRepo) {
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-propia", UserID: userA, Title: "Cambiar la canilla", ContextID: "ctx-propio"}})
+}
+
+// Un contexto propio de B: A no lo ve, así que responde como inexistente (RN-19).
+func addForeignContext(f *fakeRepo) {
+	f.addContext(userB, inbox.Context{ID: "ctx-ajeno-propio", Code: "custom_ctx-ajeno-propio", Name: "Ajeno"})
+}
+
+// Renombrar cambia el nombre, deja el código y devuelve el contexto (RN-42).
+func TestRenameContextChangesNameKeepsCode(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	addOwnContext(f)
+	svc, _ := newService(f)
+	got, err := svc.RenameContext(context.Background(), userA, "ctx-propio", "  Casa de mamá  ")
+	if err != nil {
+		t.Fatalf("RenameContext: %v", err)
+	}
+	want := inbox.Context{ID: "ctx-propio", Code: "custom_ctx-propio", Name: "Casa de mamá"}
+	if got != want || f.ctxByUser[userA][2] != want {
+		t.Fatalf("contexto = %+v, guardado = %+v, want %+v", got, f.ctxByUser[userA][2], want)
+	}
+}
+
+// Una acción que usa el contexto no impide renombrarlo (RN-42): el nombre cambia y el código sigue.
+func TestRenameContextAllowedWhenInUse(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	addOwnContext(f)
+	useOwnContext(f)
+	svc, _ := newService(f)
+	got, err := svc.RenameContext(context.Background(), userA, "ctx-propio", "Casa")
+	if err != nil {
+		t.Fatalf("RenameContext en uso: %v", err)
+	}
+	if want := (inbox.Context{ID: "ctx-propio", Code: "custom_ctx-propio", Name: "Casa"}); got != want {
+		t.Fatalf("contexto = %+v, want %+v", got, want)
+	}
+}
+
+// El nombre se valida antes de tocar el repo: si no, la búsqueda fallida daría otro error.
+func TestRenameContextValidatesNameBeforeTouchingRepo(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	addOwnContext(f)
+	f.fail["FindContext"] = errBoom
+	svc, _ := newService(f)
+	for _, name := range []string{"", "   ", "Casa\x00", strings.Repeat("a", 61)} {
+		if _, err := svc.RenameContext(context.Background(), userA, "ctx-propio", name); !errors.Is(err, kanban.ErrInvalidContextName) {
+			t.Fatalf("RenameContext(%q) err = %v, want ErrInvalidContextName", name, err)
+		}
+	}
+	if got := f.ctxByUser[userA][2].Name; got != "Taller" {
+		t.Fatalf("nombre = %q, want Taller sin cambios", got)
+	}
+}
+
+func TestRenameContextErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		contextID string
+		setup     func(f *fakeRepo)
+		fail      map[string]error
+		want      error
+	}{
+		{name: "ajeno responde como inexistente", contextID: "ctx-ajeno-propio", setup: addForeignContext, want: inbox.ErrContextNotFound},
+		{name: "inexistente", contextID: "no-existe", want: inbox.ErrContextNotFound},
+		{name: "predefinido", contextID: "ctx-rock", want: kanban.ErrSystemContext},
+		{name: "borrado antes de guardar", contextID: "ctx-propio", fail: map[string]error{"RenameContext": kanban.ErrNotFound}, want: inbox.ErrContextNotFound},
+		{name: "guardar falla", contextID: "ctx-propio", fail: map[string]error{"RenameContext": errBoom}, want: errBoom},
+		{name: "buscar falla", contextID: "ctx-propio", fail: map[string]error{"FindContext": errBoom}, want: errBoom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			addOwnContext(f)
+			if tt.setup != nil {
+				tt.setup(f)
+			}
+			for op, err := range tt.fail {
+				f.fail[op] = err
+			}
+			svc, _ := newService(f)
+			if _, err := svc.RenameContext(context.Background(), userA, tt.contextID, "Casa"); !errors.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+// Borrar un contexto propio sin acciones lo quita; los predefinidos quedan.
+func TestDeleteContextRemovesUnusedCustomContext(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	addOwnContext(f)
+	svc, _ := newService(f)
+	if err := svc.DeleteContext(context.Background(), userA, "ctx-propio"); err != nil {
+		t.Fatalf("DeleteContext: %v", err)
+	}
+	if list := f.ctxByUser[userA]; len(list) != 2 || list[0].ID != "ctx-rock" || list[1].ID != "ctx-compu" {
+		t.Fatalf("contextos de A = %+v, want los dos predefinidos", list)
+	}
+}
+
+func TestDeleteContextErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		contextID string
+		setup     func(f *fakeRepo)
+		fail      map[string]error
+		want      error
+	}{
+		{name: "ajeno responde como inexistente", contextID: "ctx-ajeno-propio", setup: addForeignContext, want: inbox.ErrContextNotFound},
+		{name: "inexistente", contextID: "no-existe", want: inbox.ErrContextNotFound},
+		{name: "predefinido", contextID: "ctx-rock", want: kanban.ErrSystemContext},
+		{name: "en uso por una acción", contextID: "ctx-propio", setup: useOwnContext, want: kanban.ErrContextInUse},
+		{name: "borrado antes de confirmar", contextID: "ctx-propio", fail: map[string]error{"DeleteContext": kanban.ErrNotFound}, want: inbox.ErrContextNotFound},
+		{name: "borrar falla", contextID: "ctx-propio", fail: map[string]error{"DeleteContext": errBoom}, want: errBoom},
+		{name: "buscar falla", contextID: "ctx-propio", fail: map[string]error{"FindContext": errBoom}, want: errBoom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			addOwnContext(f)
+			if tt.setup != nil {
+				tt.setup(f)
+			}
+			for op, err := range tt.fail {
+				f.fail[op] = err
+			}
+			svc, _ := newService(f)
+			if err := svc.DeleteContext(context.Background(), userA, tt.contextID); !errors.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
 // El segmento nuevo va al final, después de los predefinidos, que se siembran antes.
 func TestCreateSegmentAppendsAfterDefaults(t *testing.T) {
 	t.Parallel()

@@ -14,7 +14,7 @@ type Segment = components["schemas"]["Segment"];
 const NAME_MAX = 60;
 
 /** Array.from cuenta puntos de código, como el servidor, y no unidades UTF-16 como .length. */
-function isValidName(trimmed: string): boolean {
+export function isValidName(trimmed: string): boolean {
   const length = Array.from(trimmed).length;
   return length >= 1 && length <= NAME_MAX;
 }
@@ -175,6 +175,24 @@ function DeleteSegmentDialog({
     cancel.current?.focus();
   }, []);
 
+  // mutateAsync y no mutate con onSuccess: el refetch de onSettled puede desmontar esta fila antes de que termine, y entonces el aviso y el foco no corren.
+  async function confirm() {
+    try {
+      await remove.mutateAsync(segment.id);
+    } catch (error) {
+      // 404: el segmento ya no existe y la lista lo saca. El aviso va al lector de pantalla y el foco al título; otros errores quedan en el diálogo.
+      if (error instanceof HttpError && error.code === "segment-not-found") {
+        announce(strings.settings.segments.errors.gone);
+        onDeleted();
+        onClose();
+      }
+      return;
+    }
+    announce(strings.settings.segments.deleted(segment.name));
+    onDeleted();
+    onClose();
+  }
+
   return (
     <dialog
       {...modal}
@@ -196,13 +214,7 @@ function DeleteSegmentDialog({
           className="settings-danger"
           disabled={remove.isPending}
           onClick={() => {
-            remove.mutate(segment.id, {
-              onSuccess: () => {
-                announce(strings.settings.segments.deleted(segment.name));
-                onDeleted();
-                onClose();
-              },
-            });
+            void confirm();
           }}
         >
           {remove.isPending ? strings.inbox.saving : strings.settings.segments.confirmDelete}

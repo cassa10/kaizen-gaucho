@@ -4,6 +4,7 @@ import { useMe } from "../auth/queries";
 import { HttpError } from "../inbox/queries";
 import { useSegments } from "../kanban/queries";
 import { useSettings, useUpdateSettings, useUpdateTimezone, type UserSettings } from "./queries";
+import { ContextsSection } from "./ContextsSection";
 import { SegmentsSection } from "./SegmentsSection";
 import { useFocusInvalid } from "./useFocusInvalid";
 import "./SettingsPage.css";
@@ -32,6 +33,7 @@ export function SettingsPage() {
       )}
       {me.data && <TimezoneForm timezone={me.data.timezone} />}
       {settings.data && <SegmentsSection />}
+      {settings.data && <ContextsSection />}
       {settings.data && <PreferencesForm settings={settings.data} />}
     </div>
   );

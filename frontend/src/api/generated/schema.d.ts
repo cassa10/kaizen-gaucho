@@ -143,6 +143,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/contexts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Borra un contexto propio del usuario (RN-42). Responde 409 si es un predefinido o si una acción lo usa. Un id ajeno o inexistente responde 404 (RN-19). */
+        delete: operations["deleteContext"];
+        options?: never;
+        head?: never;
+        /** Cambia el nombre de un contexto propio del usuario. El código no cambia. Exige Content-Type application/json. Un id ajeno o inexistente responde 404 (RN-19). */
+        patch: operations["renameContext"];
+        trace?: never;
+    };
     "/segments": {
         parameters: {
             query?: never;
@@ -527,7 +545,7 @@ export interface components {
         ContextList: {
             items: components["schemas"]["Context"][];
         };
-        CreateContextRequest: {
+        ContextNameRequest: {
             /** @description Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 60 caracteres; si no, 422. */
             name: string;
         };
@@ -851,6 +869,8 @@ export interface components {
         ProjectId: string;
         /** @description Id del segmento. Un id de otro usuario responde 404 (RN-19). */
         SegmentId: string;
+        /** @description Id del contexto. Un id de otro usuario responde 404 (RN-19). */
+        ContextId: string;
         /** @description Fecha local del plan, AAAA-MM-DD. */
         PlanDate: string;
     };
@@ -1197,7 +1217,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateContextRequest"];
+                "application/json": components["schemas"]["ContextNameRequest"];
             };
         };
         responses: {
@@ -1213,6 +1233,103 @@ export interface operations {
             400: components["responses"]["Problem"];
             413: components["responses"]["Problem"];
             /** @description El nombre queda vacío o supera 60 caracteres tras recortar. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del contexto. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["ContextId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Contexto borrado. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Contexto inexistente o ajeno (RN-19): code context-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description code context-system si es un predefinido; code context-in-use si una acción lo usa (RN-42). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    renameContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del contexto. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["ContextId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContextNameRequest"];
+            };
+        };
+        responses: {
+            /** @description Contexto con el nombre nuevo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Context"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            /** @description Contexto inexistente o ajeno (RN-19): code context-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description code context-system si es un predefinido (RN-42). Renombrar no se bloquea aunque una acción lo use. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["Problem"];
+            /** @description El nombre queda vacío, supera 60 caracteres tras recortar o contiene NUL: code validation-error con errors[] y field name. */
             422: {
                 headers: {
                     [name: string]: unknown;
