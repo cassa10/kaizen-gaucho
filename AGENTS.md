@@ -29,6 +29,7 @@ Reglas para humanos y agentes que tocan este repo. Mínimas a propósito.
 
 - Commits y títulos de PR en Conventional Commits (`feat`, `fix`, `chore`, `docs`, `ci`, `refactor`, `test`, `perf`, `build`, `revert`, `style`).
 - `main` es la única rama de larga vida. Todo cambio entra por PR desde una rama corta; no se pushea directo a `main`. Los releases salen de ramas `release/`, `patch/` o `major/` (ADR-0008).
+- Antes de analizar o cambiar código: `git fetch origin` y trabajar sobre `origin/main` (rama nueva con `git switch -c <rama> origin/main`). El `main` local puede estar desactualizado.
 - No reescribir historia publicada.
 - Un PR que solo cambia documentación (`docs/**` o `*.md`) no corre `backend`, `frontend` ni `e2e` (ADR-0012). `scripts`, `actionlint`, `secrets` y `links` corren siempre.
 - Pendientes que quedan fuera de un PR (deuda, riesgos detectados en el review, mejoras diferidas): crear un issue en GitHub del repo con la estructura de [docs/plantilla-issue.md](docs/plantilla-issue.md). No dejarlos solo en el cuerpo del PR ni en comentarios del código.
