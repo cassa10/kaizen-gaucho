@@ -58,7 +58,8 @@ function delegated(n: number, title: string, dueStatus: "none" | "overdue" = "no
     context_id: DELEGATE_ID,
     kind: "delegated",
     delegated_to: PERSON,
-    follow_up_date: dueStatus === "overdue" ? "2026-12-07" : TODAY_DATE,
+    // Inicio del día en Buenos Aires (03:00 UTC), como lo manda la API (ADR-0014).
+    follow_up_date: dueStatus === "overdue" ? "2026-12-07T03:00:00Z" : `${TODAY_DATE}T03:00:00Z`,
     reminder_at: null,
     warn_before_hours: null,
     due_status: dueStatus,
@@ -386,6 +387,46 @@ describe("TodayPage", () => {
           TODAY_DATE,
         );
         expect(within(dialog).queryByLabelText(strings.delegation.delegatedToLabel)).toBeNull();
+      });
+
+      it("muestra el día de la cuenta y lo manda como AAAA-MM-DD sin cambios", async () => {
+        // 02:00 UTC del 9 son las 23:00 del 8 en Buenos Aires: el campo y el PATCH llevan el 8.
+        const late = { ...QUOTE, follow_up_date: "2026-12-09T02:00:00Z" };
+        mockToday(todayReply([], [late]));
+        patch.mockResolvedValueOnce({
+          data: undefined,
+          response: new Response(null, { status: 204 }),
+        });
+        renderToday();
+
+        const dialog = await openWaitingReschedule(late);
+        expect(within(dialog).getByLabelText(strings.delegation.followUpLabel)).toHaveProperty(
+          "value",
+          "2026-12-08",
+        );
+        fireEvent.click(saveIn(dialog));
+
+        await waitFor(() => {
+          expect(screen.queryByRole("dialog")).toBeNull();
+        });
+        expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+          params: { path: { id: late.id } },
+          body: { context_id: DELEGATE_ID, delegated_to: PERSON, follow_up_date: "2026-12-08" },
+        });
+      });
+
+      it("sin la zona de la cuenta no muestra la fecha de seguimiento ni deja reprogramarla", async () => {
+        get.mockImplementation((path) => {
+          if (path === "/me") return new Promise<never>(() => undefined);
+          return Promise.resolve(path === "/today" ? todayReply([], [QUOTE]) : emptyPlanReply());
+        });
+        renderToday();
+
+        const button = await screen.findByRole("button", {
+          name: strings.today.waiting.rescheduleFor(QUOTE.title),
+        });
+        expect(button).toHaveProperty("disabled", true);
+        expect(within(rowOf(QUOTE.title)).queryByText(/seguimiento/)).toBeNull();
       });
 
       it("manda PATCH con context_id, delegated_to y la fecha nueva", async () => {

@@ -2,7 +2,7 @@ import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { useMe } from "../auth/queries";
-import { formatDay, formatWhen } from "../inbox/time";
+import { formatDay, formatInstantDay, formatWhen } from "../inbox/time";
 import { useCompleteNextAction } from "../projects/queries";
 import { RescheduleDialog } from "../reminders/RescheduleDialog";
 import { PlanSection } from "./PlanSection";
@@ -134,7 +134,7 @@ function WaitingSection({ items }: WaitingSectionProps) {
   const [rescheduling, setRescheduling] = useState<WaitingReminder | null>(null);
   const [delegating, setDelegating] = useState<WaitingDelegation | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
-  // Sin la zona de la cuenta no se muestra ni se reprograma la hora del recordatorio: no se usa la del navegador.
+  // Sin la zona de la cuenta no se muestra ni se reprograma la fecha ni la hora: no se usa la del navegador.
   const timeZone = me.data?.timezone;
   const completingId = complete.isPending ? complete.variables : null;
 
@@ -151,11 +151,15 @@ function WaitingSection({ items }: WaitingSectionProps) {
                 <WaitingRow
                   key={item.id}
                   item={item}
-                  meta={strings.today.waiting.delegatedTo(
-                    item.delegated_to,
-                    formatDay(item.follow_up_date),
-                  )}
-                  rescheduleDisabled={false}
+                  meta={
+                    timeZone === undefined
+                      ? null
+                      : strings.today.waiting.delegatedTo(
+                          item.delegated_to,
+                          formatInstantDay(item.follow_up_date, timeZone),
+                        )
+                  }
+                  rescheduleDisabled={timeZone === undefined}
                   completing={completingId === item.id}
                   onReschedule={(event) => {
                     openerRef.current = event.currentTarget;
@@ -200,10 +204,11 @@ function WaitingSection({ items }: WaitingSectionProps) {
           </p>
         )}
       </section>
-      {delegating && (
+      {delegating && timeZone !== undefined && (
         <RescheduleDelegationDialog
           key={delegating.id}
           item={delegating}
+          timeZone={timeZone}
           returnFocusTo={openerRef}
           onClose={() => {
             setDelegating(null);

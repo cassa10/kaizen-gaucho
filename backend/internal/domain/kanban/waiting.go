@@ -12,15 +12,15 @@ const (
 	WaitingReminder  = "reminder"
 )
 
-// WaitingItem es un ítem de En Espera en Hoy: una delegada con seguimiento hasta hoy, o un recordatorio próximo o vencido (RN-36). Kind dice cuál; los campos de la otra clase quedan en nil o en cero. DateKey es AAAA-MM-DD y ordena dentro del grupo: follow_up_date, o la fecha local de reminder_at (la pone el app con LocalDate). At es reminder_at y desempata dentro del mismo día; queda en cero para delegadas. DueStatus es none u overdue para una delegada, upcoming u overdue para un recordatorio. Un recordatorio con none no entra: el app lo filtra antes de armar la lista.
+// WaitingItem es un ítem de En Espera en Hoy: una delegada con seguimiento hasta hoy, o un recordatorio próximo o vencido (RN-36). Kind dice cuál; los campos de la otra clase quedan en nil o en cero. DateKey es el inicio del día local y ordena dentro del grupo: follow_up_date, o el día local de reminder_at (la pone el app). At es reminder_at y desempata dentro del mismo día; queda en cero para delegadas. DueStatus es none u overdue para una delegada, upcoming u overdue para un recordatorio. Un recordatorio con none no entra: el app lo filtra antes de armar la lista.
 type WaitingItem struct {
 	ID              string
 	Title           string
 	ContextID       string
 	Kind            string
-	DelegatedTo     *string // solo delegadas
-	FollowUpDate    *string // AAAA-MM-DD, solo delegadas
-	DateKey         string
+	DelegatedTo     *string    // solo delegadas
+	FollowUpDate    *time.Time // inicio del día local, solo delegadas
+	DateKey         time.Time
 	At              time.Time // solo recordatorios
 	WarnBeforeHours int       // solo recordatorios
 	DueStatus       string
@@ -34,7 +34,7 @@ func SortWaiting(ws []WaitingItem) {
 	slices.SortFunc(ws, func(a, b WaitingItem) int {
 		return cmp.Or(
 			cmp.Compare(waitingRank[a.DueStatus], waitingRank[b.DueStatus]),
-			cmp.Compare(a.DateKey, b.DateKey),
+			a.DateKey.Compare(b.DateKey),
 			a.At.Compare(b.At),
 			cmp.Compare(a.ID, b.ID),
 		)

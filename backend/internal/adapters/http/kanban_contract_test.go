@@ -190,7 +190,7 @@ func checkProjectsBody(t *testing.T, f *fakeKanban, body string) {
 	for _, p := range f.projs {
 		b := projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone}
 		if p.TargetDate != nil {
-			d := p.TargetDate.Format("2006-01-02")
+			d := p.TargetDate.UTC().Format(time.RFC3339)
 			b.TargetDate = &d
 		}
 		want = append(want, b)
@@ -210,7 +210,7 @@ func checkProjectDetailBody(t *testing.T, f *fakeKanban, body string) {
 	p := f.detail.Project
 	wantProject := projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone}
 	if p.TargetDate != nil {
-		d := p.TargetDate.Format("2006-01-02")
+		d := p.TargetDate.UTC().Format(time.RFC3339)
 		wantProject.TargetDate = &d
 	}
 	wantActions := make([]nextActionBody, 0, len(f.detail.Actions))
@@ -275,7 +275,7 @@ func checkTodayBody(t *testing.T, f *fakeKanban, body string) {
 	want := make([]todayActionBody, 0, len(f.today.Actions))
 	for _, a := range f.today.Actions {
 		want = append(want, todayActionBody{
-			nextActionBody: nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done, ActionDate: a.ActionDate},
+			nextActionBody: nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done, ActionDate: rfc3339Ptr(a.ActionDate)},
 			DueStatus:      a.DueStatus,
 		})
 	}
@@ -285,7 +285,7 @@ func checkTodayBody(t *testing.T, f *fakeKanban, body string) {
 	// En Espera: la delegada trae persona y fecha de seguimiento; el recordatorio, su hora y sus horas de aviso. Lo de la otra clase va en null.
 	wantWaiting := make([]waitingBody, 0, len(f.today.Waiting))
 	for _, w := range f.today.Waiting {
-		b := waitingBody{ID: w.ID, Title: w.Title, ContextID: w.ContextID, Kind: w.Kind, DelegatedTo: w.DelegatedTo, FollowUpDate: w.FollowUpDate, DueStatus: w.DueStatus}
+		b := waitingBody{ID: w.ID, Title: w.Title, ContextID: w.ContextID, Kind: w.Kind, DelegatedTo: w.DelegatedTo, FollowUpDate: rfc3339Ptr(w.FollowUpDate), DueStatus: w.DueStatus}
 		if w.Kind == kanban.WaitingReminder {
 			at, warn := w.At, w.WarnBeforeHours
 			b.ReminderAt, b.WarnBeforeHours = &at, &warn
@@ -471,11 +471,12 @@ func TestContractKanban(t *testing.T) {
 	desc, target := "Reservar en marzo", time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC)
 	fullProject := inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Viaje a Mendoza", Status: inbox.ProjectFuture, Description: &desc, TargetDate: &target, ActionsTotal: 4, ActionsDone: 2}
 
-	// Para hoy con una vencida y una de hoy: cada acción lleva action_date y due_status.
-	today, overdue := "2026-12-08", "2026-12-05"
+	// Para hoy con una vencida y una de hoy: cada acción lleva action_date (inicio del día local) y due_status.
+	today := "2026-12-08"
+	todayAt, overdueAt := time.Date(2026, 12, 8, 3, 0, 0, 0, time.UTC), time.Date(2026, 12, 5, 3, 0, 0, 0, time.UTC)
 	todayWithOverdue := kanban.TodayView{Date: today, Actions: []kanban.TodayAction{
-		{NextAction: inbox.NextAction{ID: nextActionID, Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj, ActionDate: &overdue}, DueStatus: kanban.DueOverdue},
-		{NextAction: inbox.NextAction{ID: otherActionID, Title: "De hoy", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ActionDate: &today}, DueStatus: kanban.DueNone},
+		{NextAction: inbox.NextAction{ID: nextActionID, Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj, ActionDate: &overdueAt}, DueStatus: kanban.DueOverdue},
+		{NextAction: inbox.NextAction{ID: otherActionID, Title: "De hoy", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ActionDate: &todayAt}, DueStatus: kanban.DueNone},
 	}}
 
 	// Recordatorios: uno vencido sin aviso, uno próximo con proyecto y uno lejano; reminder_at en UTC para comparar la respuesta tal cual.
@@ -488,8 +489,8 @@ func TestContractKanban(t *testing.T) {
 	// En Espera: una delegada vencida con persona y un recordatorio próximo; cada uno tiene en null lo que es de la otra clase.
 	delegatedTo := "Ana"
 	waiting := []kanban.WaitingItem{
-		{ID: nextActionID, Title: "Pedir el informe", ContextID: contextID, Kind: kanban.WaitingDelegated, DelegatedTo: &delegatedTo, FollowUpDate: &overdue, DateKey: overdue, DueStatus: kanban.DueOverdue},
-		{ID: otherActionID, Title: "Pagar el alquiler", ContextID: contextID, Kind: kanban.WaitingReminder, DateKey: "2026-12-15", At: remindAt, WarnBeforeHours: 48, DueStatus: kanban.DueUpcoming},
+		{ID: nextActionID, Title: "Pedir el informe", ContextID: contextID, Kind: kanban.WaitingDelegated, DelegatedTo: &delegatedTo, FollowUpDate: &overdueAt, DateKey: overdueAt, DueStatus: kanban.DueOverdue},
+		{ID: otherActionID, Title: "Pagar el alquiler", ContextID: contextID, Kind: kanban.WaitingReminder, DateKey: time.Date(2026, 12, 15, 3, 0, 0, 0, time.UTC), At: remindAt, WarnBeforeHours: 48, DueStatus: kanban.DueUpcoming},
 	}
 	const (
 		remindBody  = `{"reminder":{"reminder_at":"2026-12-15T10:30:00-03:00","warn_before_hours":48}}`
@@ -820,11 +821,13 @@ func TestKanbanRequiresAuth(t *testing.T) {
 func TestKanbanActionFields(t *testing.T) {
 	t.Parallel()
 	proj := kanbanProjectID
+	hoy := time.Date(2026, 12, 8, 0, 0, 0, 0, time.FixedZone("UTC-3", -3*60*60))
 	tests := []struct {
 		name   string
 		action inbox.NextAction
 		want   string
 	}{
+		{name: "para hoy sale en RFC 3339 UTC", action: inbox.NextAction{ID: nextActionID, Title: "Llamar", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ActionDate: &hoy}, want: `"action_date":"2026-12-08T03:00:00Z"`},
 		{name: "sin proyecto", action: inbox.NextAction{ID: nextActionID, Title: "Llamar", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo"}, want: `"project_id":null,"segment_name":"Trabajo"`},
 		{name: "con proyecto", action: inbox.NextAction{ID: nextActionID, Title: "Llamar", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj}, want: `"project_id":"` + kanbanProjectID + `","segment_name":"Trabajo"`},
 		{name: "acción normal", action: inbox.NextAction{ID: nextActionID, Title: "Llamar", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo"}, want: `"done":false,"is_reminder":false`},
@@ -846,17 +849,17 @@ func TestKanbanActionFields(t *testing.T) {
 	}
 }
 
-// description y target_date van siempre en cada proyecto: null si faltan; la fecha sale como AAAA-MM-DD, sin hora.
+// description y target_date van siempre en cada proyecto: null si faltan; la fecha sale en RFC 3339 UTC, con la medianoche local convertida.
 func TestKanbanProjectFields(t *testing.T) {
 	t.Parallel()
-	desc, target := "Reservar en marzo", time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC)
+	desc, target := "Reservar en marzo", time.Date(2027, 3, 15, 0, 0, 0, 0, time.FixedZone("UTC-3", -3*60*60))
 	tests := []struct {
 		name    string
 		project inbox.Project
 		want    string
 	}{
 		{name: "sin descripción ni fecha", project: inbox.Project{ID: kanbanProjectID, Status: inbox.ProjectActive}, want: `"description":null,"target_date":null,"actions_total":0,"actions_done":0`},
-		{name: "con descripción y fecha", project: inbox.Project{ID: kanbanProjectID, Status: inbox.ProjectActive, Description: &desc, TargetDate: &target, ActionsTotal: 5, ActionsDone: 2}, want: `"description":"Reservar en marzo","target_date":"2027-03-15","actions_total":5,"actions_done":2`},
+		{name: "con descripción y fecha", project: inbox.Project{ID: kanbanProjectID, Status: inbox.ProjectActive, Description: &desc, TargetDate: &target, ActionsTotal: 5, ActionsDone: 2}, want: `"description":"Reservar en marzo","target_date":"2027-03-15T03:00:00Z","actions_total":5,"actions_done":2`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

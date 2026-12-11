@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
@@ -128,7 +129,7 @@ func (h *inboxHandler) putDailyPlan(w http.ResponseWriter, r *http.Request) {
 
 // toDailyPlanBody arma la respuesta. Secondary va en [] sin secundarias y rock en null sin Roca (el spec no admite null en el array).
 func toDailyPlanBody(v dailyplan.View) dailyPlanBody {
-	b := dailyPlanBody{Date: v.Date, Secondary: make([]dailyPlanItemBody, 0, len(v.Secondary)), Ritual: dailyPlanRitualBody(v.Ritual)}
+	b := dailyPlanBody{Date: v.Date.UTC().Format(time.RFC3339), Secondary: make([]dailyPlanItemBody, 0, len(v.Secondary)), Ritual: dailyPlanRitualBody(v.Ritual)}
 	if v.Rock != nil {
 		rock := dailyPlanItemBody(*v.Rock)
 		b.Rock = &rock

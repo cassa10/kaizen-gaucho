@@ -558,7 +558,7 @@ func TestCreateProjectStoresOptionalFields(t *testing.T) {
 	if got.Status != inbox.ProjectFuture || got.Description == nil || *got.Description != "Reservar en marzo" {
 		t.Fatalf("proyecto = %+v, want future y descripción recortada", got)
 	}
-	if want := time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC); got.TargetDate == nil || !got.TargetDate.Equal(want) {
+	if want := dayStart("2027-03-15"); got.TargetDate == nil || !got.TargetDate.Equal(want) {
 		t.Fatalf("fecha = %v, want %v", got.TargetDate, want)
 	}
 }
@@ -666,6 +666,44 @@ func TestCreateProjectErrors(t *testing.T) {
 	}
 }
 
+// Con fecha objetivo, el día se guarda al inicio de ese día en la zona del usuario: si la zona no se lee o no carga, no se guarda el proyecto (ADR-0014).
+func TestCreateProjectTargetDateNeedsUserZone(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		setup   func(f *fakeRepo)
+		wantErr error // nil: basta con que haya error
+	}{
+		{name: "leer zona falla", setup: func(f *fakeRepo) { f.fail["UserTimezone"] = errBoom }, wantErr: errBoom},
+		{name: "zona inválida", setup: func(f *fakeRepo) { f.timezones[userA] = "Mars/Olympus" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := withSegments(fixture())
+			tt.setup(f)
+			svc, _ := newService(f)
+			before := len(f.projects)
+			_, err := svc.CreateProject(context.Background(), userA, inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", TargetDate: strPtr("2027-03-15")})
+			if err == nil || (tt.wantErr != nil && !errors.Is(err, tt.wantErr)) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.projects) != before {
+				t.Fatalf("sin zona guardó un proyecto: %+v", f.projects)
+			}
+		})
+	}
+}
+
+// Un fallo al calcular el inicio de la fecha objetivo sube como error (ADR-0014). No va en paralelo: el seam es global.
+func TestCreateProjectTargetDateStartOfDayError(t *testing.T) {
+	failStartOfDay(t, "2027-03-15")
+	svc, _ := newService(fixture())
+	if _, err := svc.CreateProject(context.Background(), userA, inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", TargetDate: strPtr("2027-03-15")}); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
+	}
+}
+
 // CreateNextAction normaliza el título y guarda la acción con el id generado y el usuario del token. El segmento lo pone el repo, del proyecto.
 func TestCreateNextActionStoresNormalizedTitle(t *testing.T) {
 	t.Parallel()
@@ -753,10 +791,35 @@ func TestCreateNextActionErrors(t *testing.T) {
 	}
 }
 
+// La fecha de seguimiento de Delegar también va al inicio del día local: sin zona legible no se guarda la acción (ADR-0014).
+func TestCreateNextActionDelegationNeedsUserZone(t *testing.T) {
+	t.Parallel()
+	f := delegarFixture()
+	f.fail["UserTimezone"] = errBoom
+	svc, _ := newService(f)
+	cmd := inbound.CreateNextActionCommand{Title: "Pedir el informe", ContextID: "ctx-delegar", ProjectID: "proj-1", DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-20")}
+	if _, err := svc.CreateNextAction(context.Background(), userA, cmd); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
+	}
+	if len(f.inserted) != 0 {
+		t.Fatalf("sin zona guardó %+v", f.inserted)
+	}
+}
+
+// El inicio del seguimiento de Delegar que falla sube como error (ADR-0014). No va en paralelo: el seam es global.
+func TestCreateNextActionFollowUpStartOfDayError(t *testing.T) {
+	failStartOfDay(t, "2026-12-20")
+	svc, _ := newService(delegarFixture())
+	cmd := inbound.CreateNextActionCommand{Title: "Pedir el informe", ContextID: "ctx-delegar", ProjectID: "proj-1", DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-20")}
+	if _, err := svc.CreateNextAction(context.Background(), userA, cmd); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
+	}
+}
+
 // El alta con contexto Delegar exige persona y fecha, y las guarda recortadas y como fecha sin hora (RN-37). Fuera de Delegar no hay delegación; un contexto ajeno responde not found antes de validar (RN-19).
 func TestCreateNextActionDelegation(t *testing.T) {
 	t.Parallel()
-	dec20 := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	dec20 := dayStart("2026-12-20")
 	tests := []struct {
 		name       string
 		contextID  string
@@ -966,6 +1029,24 @@ func TestTodayErrors(t *testing.T) {
 	}
 }
 
+// El corte de Para hoy es el inicio de mañana: si ese día no se calcula, Today sube el error (ADR-0014). No va en paralelo: el seam es global.
+func TestTodayStartOfTomorrowError(t *testing.T) {
+	failStartOfDay(t, "2026-12-09")
+	svc, _ := newService(fixture())
+	if _, err := svc.Today(context.Background(), userA); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
+	}
+}
+
+// El inicio del día de un recordatorio que entra en En Espera sube como error. Falla solo el 8, el día de rec-vencido: el corte de mañana (9) sigue bien. No va en paralelo: el seam es global.
+func TestTodayWaitingReminderStartOfDayError(t *testing.T) {
+	failStartOfDay(t, "2026-12-08")
+	svc, _ := newService(remindersFixture())
+	if _, err := svc.Today(context.Background(), userA); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
+	}
+}
+
 // addDelegada suma a f una delegada abierta de userA en el contexto Delegar, con seguimiento followUp (RN-37).
 func addDelegada(f *fakeRepo, id string, followUp time.Time) {
 	f.addAction(fakeAction{na: inbox.NextAction{ID: id, UserID: userA, Title: id, ContextID: "ctx-delegar", Delegation: &inbox.Delegation{To: "Ana", FollowUp: followUp}}, code: inbox.DelegateContextCode})
@@ -980,9 +1061,9 @@ func addRecordatorio(f *fakeRepo, id string, at time.Time) {
 func waitingFixture() *fakeRepo {
 	f := remindersFixture()
 	f.addContext(userA, inbox.Context{ID: "ctx-delegar", Code: inbox.DelegateContextCode, Name: "Delegar", IsSystem: true})
-	addDelegada(f, "del-vencida", time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC))
-	addDelegada(f, "del-hoy", time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
-	addDelegada(f, "del-futura", time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC))
+	addDelegada(f, "del-vencida", dayStart("2026-12-05"))
+	addDelegada(f, "del-hoy", dayStart("2026-12-08"))
+	addDelegada(f, "del-futura", dayStart("2026-12-20"))
 	return f
 }
 
@@ -996,7 +1077,7 @@ func TestTodayWaitingListsDueDelegationsAndReminders(t *testing.T) {
 	}
 	var got []string
 	for _, w := range view.Waiting {
-		got = append(got, w.ID+":"+w.DateKey+":"+w.DueStatus)
+		got = append(got, w.ID+":"+kanban.LocalDate(w.DateKey, ba)+":"+w.DueStatus)
 	}
 	if want := "del-vencida:2026-12-05:overdue,rec-vencido:2026-12-08:overdue,del-hoy:2026-12-08:none,rec-proximo:2026-12-08:upcoming"; strings.Join(got, ",") != want {
 		t.Fatalf("en espera = %v, want %s", got, want)
@@ -1008,8 +1089,8 @@ func TestTodayWaitingOrdersOverdueFirstThenDateThenInstant(t *testing.T) {
 	t.Parallel()
 	f := fixture()
 	f.addContext(userA, inbox.Context{ID: "ctx-delegar", Code: inbox.DelegateContextCode, Name: "Delegar", IsSystem: true})
-	addDelegada(f, "zdel-vencida", time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC))
-	addDelegada(f, "zdel-hoy", time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
+	addDelegada(f, "zdel-vencida", dayStart("2026-12-05"))
+	addDelegada(f, "zdel-hoy", dayStart("2026-12-08"))
 	addRecordatorio(f, "rec-vencido", now.Add(-time.Hour))
 	addRecordatorio(f, "rec-c-temprano", time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC))
 	addRecordatorio(f, "rec-b-tarde", time.Date(2026, 12, 8, 17, 0, 0, 0, time.UTC))
@@ -1021,7 +1102,7 @@ func TestTodayWaitingOrdersOverdueFirstThenDateThenInstant(t *testing.T) {
 	}
 	var got []string
 	for _, w := range view.Waiting {
-		got = append(got, w.ID+":"+w.DateKey+":"+w.DueStatus)
+		got = append(got, w.ID+":"+kanban.LocalDate(w.DateKey, ba)+":"+w.DueStatus)
 	}
 	want := "zdel-vencida:2026-12-05:overdue,rec-vencido:2026-12-08:overdue,zdel-hoy:2026-12-08:none,rec-c-temprano:2026-12-08:upcoming,rec-b-tarde:2026-12-08:upcoming,rec-a-noche:2026-12-08:upcoming"
 	if strings.Join(got, ",") != want {
@@ -1058,7 +1139,7 @@ func TestTodayWaitingCarriesAPIFields(t *testing.T) {
 		byID[w.ID] = w
 	}
 	d := byID["del-vencida"]
-	if d.Title != "del-vencida" || d.ContextID != "ctx-delegar" || d.Kind != kanban.WaitingDelegated || d.DelegatedTo == nil || *d.DelegatedTo != "Ana" || d.FollowUpDate == nil || *d.FollowUpDate != "2026-12-05" || !d.At.IsZero() || d.DueStatus != kanban.DueOverdue {
+	if d.Title != "del-vencida" || d.ContextID != "ctx-delegar" || d.Kind != kanban.WaitingDelegated || d.DelegatedTo == nil || *d.DelegatedTo != "Ana" || d.FollowUpDate == nil || kanban.LocalDate(*d.FollowUpDate, ba) != "2026-12-05" || !d.At.IsZero() || d.DueStatus != kanban.DueOverdue {
 		t.Fatalf("delegada = %+v", d)
 	}
 	r := byID["rec-vencido"]
@@ -1070,8 +1151,8 @@ func TestTodayWaitingCarriesAPIFields(t *testing.T) {
 // sinDelegacionRepo suma a DelegatedDue una fila sin Delegation. La base no la devuelve (migración 00009): es el caso que cubre el guard de waiting.
 type sinDelegacionRepo struct{ *fakeRepo }
 
-func (r sinDelegacionRepo) DelegatedDue(ctx context.Context, userID, today string) ([]inbox.NextAction, error) {
-	rows, err := r.fakeRepo.DelegatedDue(ctx, userID, today)
+func (r sinDelegacionRepo) DelegatedDue(ctx context.Context, userID string, before time.Time) ([]inbox.NextAction, error) {
+	rows, err := r.fakeRepo.DelegatedDue(ctx, userID, before)
 	return append([]inbox.NextAction{{ID: "del-rota", UserID: userID, Title: "Rota", ContextID: "ctx-delegar"}}, rows...), err
 }
 
@@ -1092,6 +1173,31 @@ func TestTodayWaitingSkipsDelegationWithoutFields(t *testing.T) {
 	}
 }
 
+// El corte de Para hoy y de En Espera es el inicio de mañana en la zona del usuario: a las 23:00 del 8 en Buenos Aires (02:00 UTC del 9) lo del 8 entra y lo del 9 todavía no (ADR-0014).
+func TestTodayBoundaryIsStartOfTomorrowInUserZone(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-hoy", UserID: userA, Title: "De hoy", ContextID: "ctx-compu", ActionDate: datePtr("2026-12-08")}, code: "computer"})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-manana", UserID: userA, Title: "De mañana", ContextID: "ctx-compu", ActionDate: datePtr("2026-12-09")}, code: "computer"})
+	addDelegada(f, "del-hoy", dayStart("2026-12-08"))
+	addDelegada(f, "del-manana", dayStart("2026-12-09"))
+	svc := NewService(f, &fakeIDs{}, clock.Fake{T: time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)})
+	view, err := svc.Today(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Today: %v", err)
+	}
+	var actions, waiting []string
+	for _, a := range view.Actions {
+		actions = append(actions, a.ID)
+	}
+	for _, w := range view.Waiting {
+		waiting = append(waiting, w.ID)
+	}
+	if strings.Join(actions, ",") != "act-hoy" || strings.Join(waiting, ",") != "del-hoy" {
+		t.Fatalf("para hoy = %v, en espera = %v; want act-hoy y del-hoy", actions, waiting)
+	}
+}
+
 // Marcar para hoy fija la fecha local del usuario y no toca el contexto.
 func TestUpdateNextActionTodaySetsLocalDate(t *testing.T) {
 	t.Parallel()
@@ -1101,7 +1207,7 @@ func TestUpdateNextActionTodaySetsLocalDate(t *testing.T) {
 	if err := svc.UpdateNextAction(context.Background(), userA, "act-1", inbound.UpdateInput{Today: &yes}); err != nil {
 		t.Fatalf("UpdateNextAction: %v", err)
 	}
-	if len(f.dateSets) != 1 || f.dateSets[0].userID != userA || f.dateSets[0].actionID != "act-1" || f.dateSets[0].date == nil || *f.dateSets[0].date != "2026-12-08" {
+	if len(f.dateSets) != 1 || f.dateSets[0].userID != userA || f.dateSets[0].actionID != "act-1" || f.dateSets[0].date == nil || !f.dateSets[0].date.Equal(dayStart("2026-12-08")) {
 		t.Fatalf("fecha guardada = %+v, want 2026-12-08 en act-1", f.dateSets)
 	}
 	if len(f.moves) != 0 {
@@ -1240,6 +1346,16 @@ func TestUpdateNextActionTodayErrors(t *testing.T) {
 	}
 }
 
+// Un fallo al calcular el inicio de hoy sube como error (ADR-0014). No va en paralelo: el seam es global.
+func TestUpdateNextActionTodayStartOfDayError(t *testing.T) {
+	failStartOfDay(t, "2026-12-08")
+	svc, _ := newService(fixture())
+	yes := true
+	if err := svc.UpdateNextAction(context.Background(), userA, "act-1", inbound.UpdateInput{Today: &yes}); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
+	}
+}
+
 // remindersFixture suma a fixture recordatorios en desorden: uno vencido, uno próximo, dos sin aviso todavía (el de las 14:00 no avisa: 0 horas), uno hecho y uno ajeno. now es el 8 a las 12:00 UTC.
 func remindersFixture() *fakeRepo {
 	f := fixture()
@@ -1366,8 +1482,8 @@ func delegarFixture() *fakeRepo {
 // Los campos de Delegar siguen al contexto de destino (RN-37): en Delegar con persona y fecha el repo recibe la delegación, con la persona recortada; en los demás casos recibe nil y la base borra o no guarda nada.
 func TestUpdateNextActionDelegationOnMove(t *testing.T) {
 	t.Parallel()
-	dec20 := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
-	jan5 := time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC)
+	dec20 := dayStart("2026-12-20")
+	jan5 := dayStart("2027-01-05")
 	tests := []struct {
 		name       string
 		actionID   string
@@ -1393,6 +1509,22 @@ func TestUpdateNextActionDelegationOnMove(t *testing.T) {
 				t.Fatalf("moves = %+v, want una delegación %+v", f.moves, tt.want)
 			}
 		})
+	}
+}
+
+// Al pasar a Delegar, la fecha de seguimiento va al inicio del día local: sin zona legible no se mueve la acción (ADR-0014).
+func TestUpdateNextActionDelegationMoveNeedsUserZone(t *testing.T) {
+	t.Parallel()
+	f := delegarFixture()
+	f.fail["UserTimezone"] = errBoom
+	svc, _ := newService(f)
+	ctxID := "ctx-delegar"
+	in := inbound.UpdateInput{ContextID: &ctxID, DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-20")}
+	if err := svc.UpdateNextAction(context.Background(), userA, "act-1", in); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
+	}
+	if len(f.moves) != 0 {
+		t.Fatalf("sin zona movió: %+v", f.moves)
 	}
 }
 

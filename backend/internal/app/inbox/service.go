@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 )
@@ -128,7 +130,7 @@ func (s *Service) creations(ctx context.Context, userID string, item inbox.Item,
 		return nil, nil, fmt.Errorf("buscar segmento: %w", err)
 	}
 	// Sin Acción Siguiente, c queda vacío: Process ya rechazó los campos de Delegar de ese outcome.
-	delegation, err := inbox.NewDelegation(c.Code, d.Outcome == inbox.OutcomeReminder, cmd.DelegatedTo, cmd.FollowUpDate)
+	delegation, err := s.delegation(ctx, userID, c.Code, d.Outcome == inbox.OutcomeReminder, cmd)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -143,4 +145,41 @@ func (s *Service) creations(ctx context.Context, userID string, item inbox.Item,
 	na := d.NextAction(id, item, seg, c)
 	na.Delegation = delegation
 	return &na, nil, nil
+}
+
+// delegation valida la delegación (RN-37) y cambia su fecha de seguimiento por el inicio de ese día en la zona del usuario (ADR-0014). El parser del dominio la deja a medianoche UTC: ese valor no llega al repo.
+func (s *Service) delegation(ctx context.Context, userID, contextCode string, isReminder bool, cmd inbound.ProcessCommand) (*inbox.Delegation, error) {
+	d, err := inbox.NewDelegation(contextCode, isReminder, cmd.DelegatedTo, cmd.FollowUpDate)
+	if err != nil {
+		return nil, err
+	}
+	if d == nil {
+		return nil, nil
+	}
+	loc, err := s.userLocation(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	start, err := kanban.StartOfDay(*cmd.FollowUpDate, loc)
+	if err != nil {
+		return nil, fmt.Errorf("inicio del día de seguimiento: %w", err)
+	}
+	d.FollowUp = start
+	return d, nil
+}
+
+// userLocation es la zona de users.timezone, con la misma regla que kanban.Service.userLocation: una zona que no carga es error, no se pasa a UTC. "" y "Local" no son IANA: LoadLocation las da por UTC o por el reloj del servidor, así que se rechazan antes.
+func (s *Service) userLocation(ctx context.Context, userID string) (*time.Location, error) {
+	tz, err := s.repo.UserTimezone(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("leer zona horaria: %w", err)
+	}
+	if tz == "" || tz == "Local" {
+		return nil, fmt.Errorf("zona horaria %q no es IANA", tz)
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return nil, fmt.Errorf("cargar zona horaria %q: %w", tz, err)
+	}
+	return loc, nil
 }

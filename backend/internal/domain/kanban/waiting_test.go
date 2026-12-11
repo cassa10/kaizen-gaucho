@@ -11,11 +11,19 @@ func TestSortWaiting(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) // 09:00 del 10 en UTC-3
 	when := func(hours int) time.Time { return now.Add(time.Duration(hours) * time.Hour) }
+	startOf := func(day string) time.Time {
+		start, err := StartOfDay(day, ba)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return start
+	}
 	delegada := func(id, followUp string) WaitingItem {
-		return WaitingItem{ID: id, DateKey: followUp, DueStatus: DueStatus(&followUp, "2026-12-10")}
+		fu := startOf(followUp)
+		return WaitingItem{ID: id, DateKey: fu, DueStatus: DueStatus(&fu, "2026-12-10", ba)}
 	}
 	recordatorio := func(id string, at time.Time, warnHours int) WaitingItem {
-		return WaitingItem{ID: id, DateKey: LocalDate(at, ba), At: at, DueStatus: ReminderDueStatus(now, at, warnHours)}
+		return WaitingItem{ID: id, DateKey: startOf(LocalDate(at, ba)), At: at, DueStatus: ReminderDueStatus(now, at, warnHours)}
 	}
 	tests := []struct {
 		name string

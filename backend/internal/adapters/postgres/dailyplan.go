@@ -25,15 +25,15 @@ func NewDailyPlanRepository(pool *pgxpool.Pool, ids outbound.IDGenerator) DailyP
 }
 
 // planActionSelect es la proyección de las acciones del plan: lo que necesitan la vista y las reglas de elegibilidad (hecha, recordatorio, delegada, fecha). Sin JOIN: el plan no muestra el segmento. Filtra por usuario ($1) y por ids ($2).
-const planActionSelect = `SELECT na.id::text, na.title, na.done, na.is_reminder, to_char(na.action_date, 'YYYY-MM-DD'), na.delegated_to, na.follow_up_date FROM next_actions na WHERE na.user_id = $1 AND na.id = ANY($2::uuid[])`
+const planActionSelect = `SELECT na.id::text, na.title, na.done, na.is_reminder, na.action_date, na.delegated_to, na.follow_up_date FROM next_actions na WHERE na.user_id = $1 AND na.id = ANY($2::uuid[])`
 
 // querier es lo que comparten el pool y una transacción para leer.
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
-// GetPlan devuelve el plan del usuario para date. Sin plan guardado, el vacío de esa fecha (Plan{Date: date}).
-func (r DailyPlanRepository) GetPlan(ctx context.Context, userID, date string) (dailyplan.Plan, error) {
+// GetPlan devuelve el plan del usuario para date, el inicio del día local (ADR-0014). Sin plan guardado, el vacío de esa fecha (Plan{Date: date}).
+func (r DailyPlanRepository) GetPlan(ctx context.Context, userID string, date time.Time) (dailyplan.Plan, error) {
 	return readPlan(ctx, r.pool, userID, date)
 }
 
@@ -81,7 +81,7 @@ func (r DailyPlanRepository) SavePlan(ctx context.Context, userID string, p dail
 	// El upsert bloquea la fila del plan: dos guardados de la misma fecha se turnan y el segundo lee los ítems del primero.
 	var planID string
 	err = tx.QueryRow(ctx,
-		`INSERT INTO daily_plans (id, user_id, plan_date, calendar, free_time, inbox, waiting, weekly_priorities, next_actions) VALUES ($2, $1, $3::date, $4, $5, $6, $7, $8, $9) ON CONFLICT (user_id, plan_date) DO UPDATE SET calendar = EXCLUDED.calendar, free_time = EXCLUDED.free_time, inbox = EXCLUDED.inbox, waiting = EXCLUDED.waiting, weekly_priorities = EXCLUDED.weekly_priorities, next_actions = EXCLUDED.next_actions, updated_at = now() RETURNING id::text`,
+		`INSERT INTO daily_plans (id, user_id, plan_date, calendar, free_time, inbox, waiting, weekly_priorities, next_actions) VALUES ($2, $1, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (user_id, plan_date) DO UPDATE SET calendar = EXCLUDED.calendar, free_time = EXCLUDED.free_time, inbox = EXCLUDED.inbox, waiting = EXCLUDED.waiting, weekly_priorities = EXCLUDED.weekly_priorities, next_actions = EXCLUDED.next_actions, updated_at = now() RETURNING id::text`,
 		userID, p.ID, p.Date, p.Ritual.Calendar, p.Ritual.FreeTime, p.Ritual.Inbox, p.Ritual.Waiting, p.Ritual.WeeklyPriorities, p.Ritual.NextActions).Scan(&planID)
 	if isForeignKeyViolation(err) {
 		return kanban.ErrNotFound
@@ -135,9 +135,9 @@ func (r DailyPlanRepository) SavePlan(ctx context.Context, userID string, p dail
 }
 
 // readPlan lee el plan y sus acciones en una sola consulta, así que ve un único estado de la base. Sin plan, devuelve Plan{Date: date}. Las acciones salen por position: la Roca primero.
-func readPlan(ctx context.Context, q querier, userID, date string) (dailyplan.Plan, error) {
+func readPlan(ctx context.Context, q querier, userID string, date time.Time) (dailyplan.Plan, error) {
 	rows, err := q.Query(ctx,
-		`SELECT p.id::text, p.calendar, p.free_time, p.inbox, p.waiting, p.weekly_priorities, p.next_actions, i.action_id::text, i.role FROM daily_plans p LEFT JOIN daily_plan_items i ON i.plan_id = p.id AND i.user_id = p.user_id WHERE p.user_id = $1 AND p.plan_date = $2::date ORDER BY i.position`,
+		`SELECT p.id::text, p.calendar, p.free_time, p.inbox, p.waiting, p.weekly_priorities, p.next_actions, i.action_id::text, i.role FROM daily_plans p LEFT JOIN daily_plan_items i ON i.plan_id = p.id AND i.user_id = p.user_id WHERE p.user_id = $1 AND p.plan_date = $2 ORDER BY i.position`,
 		userID, date)
 	if err != nil {
 		return dailyplan.Plan{}, fmt.Errorf("leer plan: %w", err)

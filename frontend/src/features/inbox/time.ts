@@ -75,7 +75,14 @@ export function formatWhen(reminderAt: string, timeZone: string): string {
   }).format(Date.parse(reminderAt));
 }
 
-/** Día de calendario (AAAA-MM-DD) sin hora. Va en UTC: es un día, no un instante, y ninguna zona lo debe correr. */
+/** Día de calendario de un instante RFC 3339, en la zona de la cuenta. Zona o instante inválidos lanzan RangeError: no se usa UTC en su lugar. */
+export function formatInstantDay(instant: string, timeZone: string): string {
+  return new Intl.DateTimeFormat("es-AR", { timeZone, dateStyle: "medium" }).format(
+    Date.parse(instant),
+  );
+}
+
+/** Día de calendario (AAAA-MM-DD) sin hora. Va en UTC: es un día, no un instante, y ninguna zona lo debe correr. Un instante va con formatInstantDay. */
 export function formatDay(day: string): string {
   return new Intl.DateTimeFormat("es-AR", { timeZone: "UTC", dateStyle: "medium" }).format(
     Date.parse(`${day}T00:00:00Z`),

@@ -32,7 +32,7 @@ func NewKanbanRepository(pool *pgxpool.Pool, ids outbound.IDGenerator) KanbanRep
 // El JOIN con segments trae el nombre del segmento y exige el mismo usuario (RN-19). segment_id es NOT NULL con FK compuesta: no pierde filas.
 func (r KanbanRepository) OpenActions(ctx context.Context, userID string, f kanban.Filter) ([]inbox.NextAction, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, to_char(na.action_date, 'YYYY-MM-DD') FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND ($2::uuid IS NULL OR na.segment_id = $2) AND ($3::uuid IS NULL OR na.project_id = $3) ORDER BY na.created_at, na.id`,
+		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND ($2::uuid IS NULL OR na.segment_id = $2) AND ($3::uuid IS NULL OR na.project_id = $3) ORDER BY na.created_at, na.id`,
 		userID, f.SegmentID, f.ProjectID)
 	if err != nil {
 		return nil, fmt.Errorf("listar acciones: %w", err)
@@ -81,7 +81,7 @@ func (r KanbanRepository) FindProjectDetail(ctx context.Context, userID, project
 		return inbox.ProjectDetail{}, fmt.Errorf("leer proyecto: %w", err)
 	}
 	rows, err = r.pool.Query(ctx,
-		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, to_char(na.action_date, 'YYYY-MM-DD') FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND na.project_id = $2 ORDER BY na.done, na.id`,
+		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND na.project_id = $2 ORDER BY na.done, na.id`,
 		userID, cid)
 	if err != nil {
 		return inbox.ProjectDetail{}, fmt.Errorf("listar acciones del proyecto: %w", err)
@@ -157,7 +157,7 @@ func (r KanbanRepository) InsertProject(ctx context.Context, p inbox.Project) er
 }
 
 // nextActionSelect es la proyección de una Acción Siguiente con el nombre de su segmento, sin WHERE: cada consulta agrega el suyo.
-const nextActionSelect = `SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, to_char(na.action_date, 'YYYY-MM-DD') FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id`
+const nextActionSelect = `SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id`
 
 // InsertNextAction guarda la acción en una transacción. El FOR UPDATE bloquea el proyecto y su segmento es el que hereda la acción. El chequeo explícito del contexto da inbox.ErrContextNotFound: sin él, la violación de FK sería un 500. La fila que se devuelve se lee dentro de la transacción. Guarda también la delegación (RN-37): sin ella, los dos campos quedan NULL.
 func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextAction) (inbox.NextAction, error) {
@@ -215,7 +215,7 @@ func (r KanbanRepository) CompleteNextAction(ctx context.Context, userID, action
 		return inbox.NextAction{}, kanban.ErrNotFound
 	}
 	rows, err := r.pool.Query(ctx,
-		`UPDATE next_actions na SET done = true, done_at = $3, updated_at = $3 FROM segments s WHERE na.user_id = $1 AND na.id = $2 AND NOT na.done AND s.id = na.segment_id AND s.user_id = na.user_id RETURNING na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, to_char(na.action_date, 'YYYY-MM-DD')`,
+		`UPDATE next_actions na SET done = true, done_at = $3, updated_at = $3 FROM segments s WHERE na.user_id = $1 AND na.id = $2 AND NOT na.done AND s.id = na.segment_id AND s.user_id = na.user_id RETURNING na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date`,
 		userID, cid, at)
 	if err != nil {
 		return inbox.NextAction{}, fmt.Errorf("marcar acción hecha: %w", err)
@@ -322,7 +322,7 @@ func (r KanbanRepository) MoveAction(ctx context.Context, userID, actionID, cont
 }
 
 // SetActionDate fija o quita action_date en una transacción. El FOR UPDATE bloquea la acción: lo ajeno o inexistente es kanban.ErrNotFound (RN-19), la hecha kanban.ErrAlreadyDone y un recordatorio con fecha kanban.ErrReminderNotTodayable. Ningún error escribe.
-func (r KanbanRepository) SetActionDate(ctx context.Context, userID, actionID string, date *string) error {
+func (r KanbanRepository) SetActionDate(ctx context.Context, userID, actionID string, date *time.Time) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("abrir transacción: %w", err)
@@ -345,7 +345,7 @@ func (r KanbanRepository) SetActionDate(ctx context.Context, userID, actionID st
 		return kanban.ErrReminderNotTodayable
 	}
 	if _, err := tx.Exec(ctx,
-		`UPDATE next_actions SET action_date = $3::date, updated_at = now() WHERE user_id = $1 AND id = $2`,
+		`UPDATE next_actions SET action_date = $3, updated_at = now() WHERE user_id = $1 AND id = $2`,
 		userID, actionID, date); err != nil {
 		return fmt.Errorf("fijar fecha: %w", err)
 	}
@@ -370,11 +370,11 @@ func (r KanbanRepository) OpenReminders(ctx context.Context, userID string) ([]k
 	return reminders, nil
 }
 
-// DelegatedDue devuelve las delegadas abiertas del usuario con follow_up_date hasta today (AAAA-MM-DD), por fecha e id: vencidas y de hoy (RN-37). Filtra por el contexto Delegar y excluye los recordatorios. Trae solo id, título, contexto y delegación, lo que En Espera necesita.
-func (r KanbanRepository) DelegatedDue(ctx context.Context, userID, today string) ([]inbox.NextAction, error) {
+// DelegatedDue devuelve las delegadas abiertas del usuario con follow_up_date antes de before (el inicio del día siguiente, ADR-0014), por fecha e id: vencidas y de hoy (RN-37). Filtra por el contexto Delegar y excluye los recordatorios. Trae solo id, título, contexto y delegación, lo que En Espera necesita.
+func (r KanbanRepository) DelegatedDue(ctx context.Context, userID string, before time.Time) ([]inbox.NextAction, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT na.id::text, na.title, na.context_id::text, na.delegated_to, na.follow_up_date FROM next_actions na JOIN contexts c ON c.id = na.context_id AND c.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND c.code = $3 AND na.follow_up_date <= $2::date ORDER BY na.follow_up_date, na.id`,
-		userID, today, inbox.DelegateContextCode)
+		`SELECT na.id::text, na.title, na.context_id::text, na.delegated_to, na.follow_up_date FROM next_actions na JOIN contexts c ON c.id = na.context_id AND c.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND c.code = $3 AND na.follow_up_date < $2 ORDER BY na.follow_up_date, na.id`,
+		userID, before, inbox.DelegateContextCode)
 	if err != nil {
 		return nil, fmt.Errorf("listar delegadas: %w", err)
 	}
@@ -436,11 +436,11 @@ func (r KanbanRepository) UserTimezone(ctx context.Context, userID string) (stri
 	return tz, nil
 }
 
-// TodayActions devuelve las abiertas del usuario que no son recordatorios y tienen action_date hasta today (AAAA-MM-DD), por fecha, creación e id. Las del día y las vencidas entran por igual; el app les pone el vencimiento. Las del contexto Delegar no entran: aparecen en En Espera.
-func (r KanbanRepository) TodayActions(ctx context.Context, userID, today string) ([]kanban.TodayAction, error) {
+// TodayActions devuelve las abiertas del usuario que no son recordatorios y tienen action_date antes de before (el inicio del día siguiente, ADR-0014), por fecha, creación e id. Las del día y las vencidas entran por igual; el app les pone el vencimiento. Las del contexto Delegar no entran: aparecen en En Espera.
+func (r KanbanRepository) TodayActions(ctx context.Context, userID string, before time.Time) ([]kanban.TodayAction, error) {
 	rows, err := r.pool.Query(ctx,
-		nextActionSelect+` WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND na.action_date IS NOT NULL AND na.action_date <= $2::date AND NOT EXISTS (SELECT 1 FROM contexts c WHERE c.id = na.context_id AND c.user_id = na.user_id AND c.code = $3) ORDER BY na.action_date, na.created_at, na.id`,
-		userID, today, inbox.DelegateContextCode)
+		nextActionSelect+` WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND na.action_date IS NOT NULL AND na.action_date < $2 AND NOT EXISTS (SELECT 1 FROM contexts c WHERE c.id = na.context_id AND c.user_id = na.user_id AND c.code = $3) ORDER BY na.action_date, na.created_at, na.id`,
+		userID, before, inbox.DelegateContextCode)
 	if err != nil {
 		return nil, fmt.Errorf("listar acciones de hoy: %w", err)
 	}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 )
@@ -19,6 +20,9 @@ type Service struct {
 }
 
 var _ inbound.DailyPlans = (*Service)(nil)
+
+// startOfDay es un seam para los tests: ninguna zona IANA dispara su error (±36 h), así que sin él esas ramas no se cubren.
+var startOfDay = kanban.StartOfDay
 
 func NewService(repo outbound.DailyPlanRepository, ids outbound.IDGenerator, clock outbound.Clock) *Service {
 	return &Service{repo: repo, ids: ids, clock: clock}
@@ -33,7 +37,12 @@ func (s *Service) Get(ctx context.Context, userID, date string) (dailyplan.View,
 	if err != nil {
 		return dailyplan.View{}, err
 	}
-	plan, err := s.repo.GetPlan(ctx, userID, date)
+	loc := local.Location()
+	day, err := startOfDay(date, loc)
+	if err != nil {
+		return dailyplan.View{}, fmt.Errorf("inicio del día: %w", err)
+	}
+	plan, err := s.repo.GetPlan(ctx, userID, day)
 	if err != nil {
 		return dailyplan.View{}, fmt.Errorf("leer plan: %w", err)
 	}
@@ -41,7 +50,7 @@ func (s *Service) Get(ctx context.Context, userID, date string) (dailyplan.View,
 	if err != nil {
 		return dailyplan.View{}, fmt.Errorf("leer acciones del plan: %w", err)
 	}
-	return dailyplan.NewView(plan, found, local.Format(time.DateOnly)), nil
+	return dailyplan.NewView(plan, found, local.Format(time.DateOnly), loc), nil
 }
 
 // Put reemplaza el plan de la fecha. Valida en orden: fecha, que sea hoy o mañana del usuario, las reglas del plan y que las acciones se puedan planear (las que ya estaban en el plan guardado se mantienen aunque estén hechas). El id del plan es el del primer guardado: el repo conserva el que ya tenía.
@@ -53,14 +62,19 @@ func (s *Service) Put(ctx context.Context, userID, date string, input inbound.Da
 	if err != nil {
 		return dailyplan.View{}, err
 	}
-	if err := dailyplan.EditableDate(date, local); err != nil {
+	loc := local.Location()
+	day, err := startOfDay(date, loc)
+	if err != nil {
+		return dailyplan.View{}, fmt.Errorf("inicio del día: %w", err)
+	}
+	if err := dailyplan.EditableDate(day, local, loc); err != nil {
 		return dailyplan.View{}, err
 	}
-	plan := dailyplan.Plan{Date: date, RockID: input.RockID, SecondaryIDs: input.SecondaryIDs, Ritual: input.Ritual}
+	plan := dailyplan.Plan{Date: day, RockID: input.RockID, SecondaryIDs: input.SecondaryIDs, Ritual: input.Ritual}
 	if err := plan.Validate(); err != nil {
 		return dailyplan.View{}, err
 	}
-	saved, err := s.repo.GetPlan(ctx, userID, date)
+	saved, err := s.repo.GetPlan(ctx, userID, day)
 	if err != nil {
 		return dailyplan.View{}, fmt.Errorf("leer plan: %w", err)
 	}
@@ -77,7 +91,7 @@ func (s *Service) Put(ctx context.Context, userID, date string, input inbound.Da
 	if err := s.repo.SavePlan(ctx, userID, plan); err != nil {
 		return dailyplan.View{}, fmt.Errorf("guardar plan: %w", err)
 	}
-	return dailyplan.NewView(plan, found, local.Format(time.DateOnly)), nil
+	return dailyplan.NewView(plan, found, local.Format(time.DateOnly), loc), nil
 }
 
 // localNow es el reloj en la zona de users.timezone, con la misma regla que kanban.Service.todayDate: una zona que no carga es error, no se pasa a UTC. "" y "Local" no son IANA: LoadLocation las da por UTC o por el reloj del servidor, así que se rechazan antes.

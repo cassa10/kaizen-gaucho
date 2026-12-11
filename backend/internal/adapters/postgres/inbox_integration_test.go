@@ -229,6 +229,28 @@ func TestFindSegment(t *testing.T) {
 	}
 }
 
+// UserTimezone del Inbox lee users.timezone de la fila del propio usuario: la zona por defecto, la que se cambie, y inbox.ErrNotFound si el usuario no existe.
+func TestInboxUserTimezone(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo := seededRepo(t, e, u.ID)
+
+	tz, err := repo.UserTimezone(ctx, u.ID)
+	if err != nil || tz != "America/Argentina/Buenos_Aires" {
+		t.Fatalf("UserTimezone = %q, %v; want la zona por defecto", tz, err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE users SET timezone = 'Pacific/Kiritimati' WHERE id = $1`, u.ID); err != nil {
+		t.Fatalf("cambiar zona: %v", err)
+	}
+	if tz, err := repo.UserTimezone(ctx, u.ID); err != nil || tz != "Pacific/Kiritimati" {
+		t.Fatalf("UserTimezone tras el cambio = %q, %v; want Pacific/Kiritimati", tz, err)
+	}
+	if _, err := repo.UserTimezone(ctx, e.newID()); !errors.Is(err, inbox.ErrNotFound) {
+		t.Fatalf("UserTimezone de usuario inexistente = %v, want inbox.ErrNotFound", err)
+	}
+}
+
 // Las FK compuestas de projects, next_actions y user_settings rechazan lo de otro usuario (23503). Las columnas nullable siguen aceptando NULL, y borrar el proyecto o el segmento solo las pone en NULL.
 func TestCompositeFKsKeepUsersApart(t *testing.T) {
 	e := newTestEnv(t)
@@ -515,7 +537,12 @@ func TestProcessNextActionStoresDelegation(t *testing.T) {
 	if err := e.pool.QueryRow(ctx, `SELECT delegated_to, follow_up_date FROM next_actions WHERE user_id = $1 AND title = 'Pedir el presupuesto'`, u.ID).Scan(&gotTo, &gotFollowUp); err != nil {
 		t.Fatalf("leer delegación: %v", err)
 	}
-	if gotTo == nil || *gotTo != to || gotFollowUp == nil || !gotFollowUp.Equal(time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)) {
+	// Inicio del día local del usuario, Buenos Aires (ADR-0014), no medianoche UTC.
+	loc, err := time.LoadLocation("America/Argentina/Buenos_Aires")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	if gotTo == nil || *gotTo != to || gotFollowUp == nil || !gotFollowUp.Equal(time.Date(2026, 12, 20, 0, 0, 0, 0, loc)) {
 		t.Fatalf("delegated_to = %v, follow_up_date = %v", gotTo, gotFollowUp)
 	}
 }

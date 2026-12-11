@@ -236,6 +236,15 @@ describe("PlanSection", () => {
     expect(checkbox(plan.ritual.waiting).checked).toBe(false);
   });
 
+  it("si la API manda la fecha del plan en RFC 3339, el día y la clave siguen siendo los de hoy", async () => {
+    serve([], ok(view(`${TODAY}T03:00:00Z`, { rock: CALL })));
+    renderPlan();
+
+    expect(await screen.findByText(CALL.title)).toBeTruthy();
+    expect(screen.getByText(plan.forDate(formatDay(TODAY)))).toBeTruthy();
+    expect(get).toHaveBeenCalledWith(PLAN_PATH, { params: { path: { date: TODAY } } });
+  });
+
   it("una Roca ya hecha se sigue mostrando, marcada como hecha", async () => {
     serve([view(TODAY, { rock: SENT })]);
     renderPlan();

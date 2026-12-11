@@ -1,10 +1,12 @@
 import { useId, useState, type RefObject } from "react";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
+import { wallClock } from "../inbox/time";
 import { useRescheduleDelegation, type WaitingDelegation } from "./queries";
 
 interface RescheduleDelegationDialogProps {
   item: WaitingDelegation;
+  timeZone: string;
   returnFocusTo: RefObject<HTMLElement | null>;
   onClose: () => void;
 }
@@ -12,11 +14,13 @@ interface RescheduleDelegationDialogProps {
 /** Reprograma la fecha de seguimiento de una delegada: la persona no cambia. Al cerrarse devuelve el foco al botón que lo abrió. */
 export function RescheduleDelegationDialog({
   item,
+  timeZone,
   returnFocusTo,
   onClose,
 }: RescheduleDelegationDialogProps) {
   const id = useId();
-  const [followUpDate, setFollowUpDate] = useState(item.follow_up_date);
+  // El día de la cuenta (no el de UTC) y AAAA-MM-DD, que es lo que pide el input date y lo que se manda.
+  const [followUpDate, setFollowUpDate] = useState(wallClock(item.follow_up_date, timeZone).date);
   const reschedule = useRescheduleDelegation();
   const modal = useModalDialog({ returnFocusTo, onClose, pending: reschedule.isPending });
   const incomplete = followUpDate === "";

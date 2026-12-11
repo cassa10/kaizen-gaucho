@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { formatAge, toRfc3339, wallClock } from "./time";
+import { formatAge, formatDay, formatInstantDay, toRfc3339, wallClock } from "./time";
 
 const HOUR = 3_600_000;
 const NOW = Date.parse("2026-12-08T12:00:00-03:00");
+const BUENOS_AIRES = "America/Argentina/Buenos_Aires";
 
 describe("formatAge", () => {
   it("muestra la antigüedad en español con la primera letra en mayúscula", () => {
@@ -59,5 +60,35 @@ describe("wallClock", () => {
       date: "2026-12-15",
       time: "10:30",
     });
+  });
+
+  it("su fecha es el día de la zona, que en Buenos Aires va un día atrás respecto de UTC", () => {
+    expect(wallClock("2026-12-09T02:00:00Z", BUENOS_AIRES).date).toBe("2026-12-08");
+  });
+});
+
+describe("formatInstantDay", () => {
+  it("cuenta el día de la zona: al este de UTC, la medianoche local ya es el día siguiente en UTC", () => {
+    // 20:00 UTC del 8 son las 01:30 del 9 en India (+05:30).
+    expect(formatInstantDay("2026-12-08T20:00:00Z", "Asia/Kolkata")).toBe(formatDay("2026-12-09"));
+  });
+
+  it("cuenta el día de la zona: al oeste de UTC, la noche local todavía es el día anterior en UTC", () => {
+    // 02:00 UTC del 9 son las 23:00 del 8 en Buenos Aires (-03:00).
+    expect(formatInstantDay("2026-12-09T02:00:00Z", BUENOS_AIRES)).toBe(formatDay("2026-12-08"));
+  });
+
+  it("cambia de día justo en la medianoche local", () => {
+    // Inicio del día de Buenos Aires: 03:00 UTC. Un segundo antes sigue el día anterior.
+    expect(formatInstantDay("2026-12-08T03:00:00Z", BUENOS_AIRES)).toBe(formatDay("2026-12-08"));
+    expect(formatInstantDay("2026-12-08T02:59:59Z", BUENOS_AIRES)).toBe(formatDay("2026-12-07"));
+  });
+
+  it("con un instante que no es RFC 3339 lanza RangeError y no cae a UTC", () => {
+    expect(() => formatInstantDay("no es una fecha", BUENOS_AIRES)).toThrow(RangeError);
+  });
+
+  it("con una zona que no existe lanza RangeError y no cae a UTC", () => {
+    expect(() => formatInstantDay("2026-12-08T03:00:00Z", "Mars/Olympus")).toThrow(RangeError);
   });
 });

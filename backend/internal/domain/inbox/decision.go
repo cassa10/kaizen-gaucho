@@ -133,8 +133,8 @@ type NextAction struct {
 	Done            bool
 	IsReminder      bool
 	ReminderAt      *time.Time
-	WarnBeforeHours int     // horas de aviso antes de ReminderAt; solo se usa en recordatorios (el resto guarda el defecto)
-	ActionDate      *string // AAAA-MM-DD: la fecha "para hoy". Nil sin fecha. La escribe el Kanban, no el procesamiento.
+	WarnBeforeHours int        // horas de aviso antes de ReminderAt; solo se usa en recordatorios (el resto guarda el defecto)
+	ActionDate      *time.Time // inicio del día local de la fecha "para hoy". Nil sin fecha. La escribe el Kanban, no el procesamiento.
 	// Delegation es la persona y la fecha de seguimiento de Delegar (RN-37). Nil: la base guarda NULL en los dos campos.
 	Delegation *Delegation
 }

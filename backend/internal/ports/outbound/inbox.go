@@ -22,4 +22,6 @@ type InboxRepository interface {
 	ListSegments(ctx context.Context, userID string) ([]inbox.Segment, error)
 	// FindSegment devuelve inbox.ErrNotFound si el segmento no existe o es de otro usuario.
 	FindSegment(ctx context.Context, userID, id string) (inbox.Segment, error)
+	// UserTimezone devuelve la zona horaria IANA del usuario (users.timezone). Sin fila, inbox.ErrNotFound. Mismo contrato que KanbanRepository.UserTimezone, con el error del Inbox.
+	UserTimezone(ctx context.Context, userID string) (string, error)
 }
