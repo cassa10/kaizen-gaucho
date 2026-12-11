@@ -126,7 +126,10 @@ describe("AppShell", () => {
     it.each([
       ["nulo", null],
       ["vacío", ""],
-    ])("con enlace propio %s, la guía cae a la variable", async (_caso, url) => {
+      ["http, no https", "http://notebooklm.example.test/cuaderno"],
+      ["texto que no es URL", "no es una URL"],
+      ["javascript:", "javascript:alert(1)"],
+    ])("con enlace propio no válido (%s), la guía cae a la variable", async (_caso, url) => {
       vi.stubEnv("VITE_GUIDE_URL", "https://example.test/guia");
       renderShell(url);
       await screen.findByRole("link", { name: "Inbox 1" });

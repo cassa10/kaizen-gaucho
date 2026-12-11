@@ -339,12 +339,17 @@ export const strings = {
       time: "Hora",
       notebooklmUrl: "Enlace de NotebookLM",
       saved: "Preferencias guardadas.",
+      dayRequired: "Elegí el día de la revisión.",
+      hourRequired: "Elegí la hora de la revisión.",
+      incomplete: "Día y hora van juntos: completá los dos o dejá los dos sin definir.",
     },
     // Índice = día de time.Weekday: 0 domingo.
     weekdays: ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"],
     errors: {
       timezone: "No pudimos guardar la zona horaria. Probá de nuevo.",
       preferences: "No pudimos guardar las preferencias. Probá de nuevo.",
+      invalid: (names: string) => `No pudimos guardar. Revisá: ${names}.`,
+      segmentGone: "Ese segmento ya no existe. Elegí otro.",
     },
   },
 } as const;

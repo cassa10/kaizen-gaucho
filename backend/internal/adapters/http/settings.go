@@ -1,8 +1,10 @@
 package http
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -56,7 +58,12 @@ func (h *inboxHandler) putSettings(w http.ResponseWriter, r *http.Request) {
 	var errs []fieldError
 	var in inbound.SettingsInput
 	in.DefaultSegmentID, errs = nullableUUID(errs, "default_segment_id", body.DefaultSegmentID)
-	in.WeeklyReview, errs = weeklyReviewFrom(errs, body.WeeklyReview)
+	var err error
+	in.WeeklyReview, errs, err = weeklyReviewFrom(errs, body.WeeklyReview)
+	if err != nil {
+		writeBodyError(w, r, err)
+		return
+	}
 	in.NotebookLMURL, errs = nullableString(errs, "notebooklm_url", body.NotebookLMURL)
 	if len(errs) > 0 {
 		writeValidation(w, r, errs)
@@ -70,16 +77,23 @@ func (h *inboxHandler) putSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toSettingsBody(st))
 }
 
-// weeklyReviewFrom lee la Revisión semanal: null es sin revisión; un objeto tiene que traer weekday y time.
-func weeklyReviewFrom(errs []fieldError, raw json.RawMessage) (*settings.WeeklyReview, []fieldError) {
+// weeklyReviewFrom lee la Revisión semanal: null es sin revisión; un objeto tiene que traer weekday y time. Una clave de más es error de formato del cuerpo (400, como en el nivel de arriba); un tipo malo o un objeto ausente son 422 en weekly_review.
+func weeklyReviewFrom(errs []fieldError, raw json.RawMessage) (*settings.WeeklyReview, []fieldError, error) {
 	if string(raw) == "null" {
-		return nil, errs
+		return nil, errs, nil
 	}
 	var body weeklyReviewRequest
-	if json.Unmarshal(raw, &body) != nil || body.Weekday == nil || body.Time == nil {
-		return nil, append(errs, fieldError{Field: "weekly_review", Message: "Mandá el día y la hora de la revisión, o null."})
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(&body)
+	var typeErr *json.UnmarshalTypeError
+	if err != nil && !errors.As(err, &typeErr) && !errors.Is(err, io.EOF) {
+		return nil, errs, err
 	}
-	return &settings.WeeklyReview{Weekday: time.Weekday(*body.Weekday), Time: *body.Time}, errs
+	if err != nil || body.Weekday == nil || body.Time == nil {
+		return nil, append(errs, fieldError{Field: "weekly_review", Message: "Mandá el día y la hora de la revisión, o null."}), nil
+	}
+	return &settings.WeeklyReview{Weekday: time.Weekday(*body.Weekday), Time: *body.Time}, errs, nil
 }
 
 // nullableString lee un texto o null: null llega como "" (sin valor). Ausente o de otro tipo responde 422.
@@ -102,7 +116,7 @@ func toSettingsBody(st settings.Settings) settingsBody {
 	return b
 }
 
-// settingsFieldError dice qué campo de las preferencias causó un error de validación (422). Devuelve false si el error no es de validación.
+// settingsFieldError dice qué campo de las preferencias causó un error de validación (422). Devuelve false si el error no es de validación. El segmento ajeno no está acá: es 404 (fail).
 func settingsFieldError(err error) (fieldError, bool) {
 	switch {
 	case errors.Is(err, settings.ErrInvalidWeekday):
@@ -111,9 +125,6 @@ func settingsFieldError(err error) (fieldError, bool) {
 		return fieldError{Field: "weekly_review.time", Message: "La hora tiene que ser HH:MM de 24 horas, por ejemplo 18:30."}, true
 	case errors.Is(err, settings.ErrInvalidNotebookLMURL):
 		return fieldError{Field: "notebooklm_url", Message: "El enlace tiene que ser una URL https de hasta 2048 caracteres."}, true
-	case errors.Is(err, settings.ErrSegmentNotFound):
-		// RN-19: un segmento ajeno responde igual que uno inexistente.
-		return fieldError{Field: "default_segment_id", Message: "El segmento no existe."}, true
 	}
 	return fieldError{}, false
 }

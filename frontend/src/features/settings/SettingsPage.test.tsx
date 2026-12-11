@@ -38,6 +38,19 @@ function fail(status: number, errors: { field: string; message: string }[]) {
   };
 }
 
+/** 404 que manda el servidor cuando el segmento por defecto no existe o es de otro usuario (RN-19). */
+function segmentGone() {
+  return {
+    error: {
+      type: "https://kaicho.jocasforge.com.ar/problems/segment-not-found",
+      title: "Problem",
+      status: 404,
+      code: "segment-not-found",
+    },
+    response: new Response(null, { status: 404 }),
+  };
+}
+
 /** Responde por ruta: la cuenta (zona horaria), las preferencias guardadas y los segmentos. */
 function mockApi(settings: UserSettings = NONE, timezone = ZONE) {
   get.mockImplementation((path) => {
@@ -73,6 +86,9 @@ const preferencesForm = () =>
   screen.getByLabelText(strings.settings.preferences.defaultSegment).closest("form") as HTMLElement;
 const saveIn = (form: HTMLElement) =>
   within(form).getByRole("button", { name: strings.inbox.save });
+
+/** Cuántas veces se pidió una ruta GET. */
+const calls = (path: string) => get.mock.calls.filter(([p]) => p === path).length;
 
 /** Texto del mensaje que el control referencia con aria-describedby. */
 function errorOf(control: HTMLElement): string {
@@ -134,11 +150,12 @@ describe("SettingsPage", () => {
     );
   });
 
-  it("guarda la zona con PATCH /me, avisa y vuelve a pedir todo lo que depende de la fecha", async () => {
+  it("guarda la zona con PATCH /me, avisa y vuelve a pedir la cuenta, los segmentos y las preferencias", async () => {
     mockApi();
     patch.mockResolvedValueOnce(ok({ timezone: "Europe/Madrid" }));
     renderPage();
-    const zone = await screen.findByLabelText(strings.settings.timezone.label);
+    await segmentsLoaded();
+    const zone = screen.getByLabelText(strings.settings.timezone.label);
 
     fireEvent.change(zone, { target: { value: "Europe/Madrid" } });
     fireEvent.click(saveIn(timezoneForm()));
@@ -149,8 +166,10 @@ describe("SettingsPage", () => {
       );
     });
     expect(patch).toHaveBeenCalledWith("/me", { body: { timezone: "Europe/Madrid" } });
-    // Tras guardar, la cuenta se vuelve a pedir: la zona cambia las fechas de toda la app.
-    expect(get.mock.calls.filter(([path]) => path === "/me")).toHaveLength(2);
+    // La zona cambia las fechas de toda la app: no solo /me, también lo que se pidió con la zona vieja.
+    expect(calls("/me")).toBe(2);
+    expect(calls("/settings")).toBe(2);
+    expect(calls("/segments")).toBe(2);
   });
 
   it("guarda las preferencias con las tres claves y pasa el domingo como 0", async () => {
@@ -202,7 +221,11 @@ describe("SettingsPage", () => {
     fireEvent.change(screen.getByLabelText(strings.settings.preferences.defaultSegment), {
       target: { value: "" },
     });
+    // Revisión sin definir: día y hora van juntos, así que se borran los dos.
     fireEvent.change(screen.getByLabelText(strings.settings.preferences.weekday), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByLabelText(strings.settings.preferences.time), {
       target: { value: "" },
     });
     fireEvent.change(screen.getByLabelText(strings.settings.preferences.notebooklmUrl), {
@@ -217,7 +240,7 @@ describe("SettingsPage", () => {
     });
   });
 
-  it("con día elegido, la hora es obligatoria y Guardar espera a que la haya", async () => {
+  it("con día elegido, la hora es obligatoria: Guardar espera y el campo lo dice", async () => {
     mockApi();
     renderPage();
     await segmentsLoaded();
@@ -230,12 +253,37 @@ describe("SettingsPage", () => {
     });
     expect(time).toHaveProperty("required", true);
     expect(save).toHaveProperty("disabled", true);
+    expect(errorOf(time)).toBe(strings.settings.preferences.hourRequired);
+    expect(time.getAttribute("aria-invalid")).toBe("true");
+    expect(errorOf(save)).toBe(strings.settings.preferences.incomplete);
 
     fireEvent.change(time, { target: { value: "10:00" } });
     expect(save).toHaveProperty("disabled", false);
+    expect(errorOf(time)).toBe("");
+    expect(errorOf(save)).toBe("");
   });
 
-  it("con 422 muestra el motivo de cada campo junto a su control", async () => {
+  it("con hora y sin día, Guardar espera el día: no manda la revisión en silencio", async () => {
+    mockApi();
+    renderPage();
+    await segmentsLoaded();
+    const weekday = screen.getByLabelText(strings.settings.preferences.weekday);
+    const save = saveIn(preferencesForm());
+
+    fireEvent.change(screen.getByLabelText(strings.settings.preferences.time), {
+      target: { value: "10:00" },
+    });
+
+    expect(save).toHaveProperty("disabled", true);
+    expect(errorOf(weekday)).toBe(strings.settings.preferences.dayRequired);
+    expect(weekday.getAttribute("aria-invalid")).toBe("true");
+    expect(errorOf(save)).toBe(strings.settings.preferences.incomplete);
+    // Un envío igual (Enter en un campo) no llega a la API.
+    fireEvent.submit(preferencesForm());
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("con 422 enfoca el primer campo inválido y el aviso lo nombra", async () => {
     mockApi({
       default_segment_id: null,
       weekly_review: { weekday: 1, time: "08:30" },
@@ -265,12 +313,34 @@ describe("SettingsPage", () => {
     const weekday = screen.getByLabelText(strings.settings.preferences.weekday);
     expect(weekday.getAttribute("aria-invalid")).toBe("false");
     expect(errorOf(weekday)).toBe("");
+    expect(document.activeElement).toBe(time);
     expect(within(preferencesForm()).getByRole("alert").textContent).toBe(
-      strings.settings.errors.preferences,
+      strings.settings.errors.invalid(
+        `${strings.settings.preferences.time}, ${strings.settings.preferences.notebooklmUrl}`,
+      ),
     );
   });
 
-  it("con 422 de zona horaria muestra el motivo junto al select", async () => {
+  it("si el segmento por defecto ya no existe (404), lo marca, enfoca el select y el aviso lo nombra", async () => {
+    mockApi({ default_segment_id: SEGMENT.id, weekly_review: null, notebooklm_url: null });
+    put.mockResolvedValueOnce(segmentGone());
+    renderPage();
+    await segmentsLoaded();
+
+    fireEvent.click(saveIn(preferencesForm()));
+
+    const segment = screen.getByLabelText(strings.settings.preferences.defaultSegment);
+    await waitFor(() => {
+      expect(errorOf(segment)).toBe(strings.settings.errors.segmentGone);
+    });
+    expect(segment.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(segment);
+    expect(within(preferencesForm()).getByRole("alert").textContent).toBe(
+      strings.settings.errors.invalid(strings.settings.preferences.defaultSegment),
+    );
+  });
+
+  it("con 422 de zona horaria enfoca el select y el aviso nombra el campo", async () => {
     mockApi();
     patch.mockResolvedValueOnce(fail(422, [{ field: "timezone", message: "Zona no válida." }]));
     renderPage();
@@ -283,8 +353,9 @@ describe("SettingsPage", () => {
       expect(errorOf(zone)).toBe("Zona no válida.");
     });
     expect(zone.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(zone);
     expect(within(timezoneForm()).getByRole("alert").textContent).toBe(
-      strings.settings.errors.timezone,
+      strings.settings.errors.invalid(strings.settings.timezone.label),
     );
   });
 

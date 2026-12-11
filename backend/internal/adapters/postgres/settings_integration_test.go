@@ -99,11 +99,25 @@ func TestSettingsIsolatedByUser(t *testing.T) {
 	if err := repo.Save(ctx, b.ID, settings.Settings{DefaultSegmentID: &segsA[0].ID}); !errors.Is(err, settings.ErrSegmentNotFound) {
 		t.Fatalf("Save de B con segmento de A: err = %v, want ErrSegmentNotFound", err)
 	}
-	if err := repo.Save(ctx, b.ID, settings.Settings{DefaultSegmentID: &segsB[1].ID}); err != nil {
+	savedB := settings.Settings{DefaultSegmentID: &segsB[1].ID}
+	if err := repo.Save(ctx, b.ID, savedB); err != nil {
 		t.Fatalf("Save de B con su segmento: %v", err)
 	}
 	if got, err := repo.Get(ctx, a.ID); err != nil || !reflect.DeepEqual(got, savedA) {
 		t.Fatalf("Get de A = %+v, %v; want %+v", got, err, savedA)
+	}
+	if got, err := repo.Get(ctx, b.ID); err != nil || !reflect.DeepEqual(got, savedB) {
+		t.Fatalf("Get de B = %+v, %v; want %+v", got, err, savedB)
+	}
+}
+
+// Una FK rota que no es la del segmento (acá, la cuenta no existe) no es ErrSegmentNotFound: sigue como error de la base.
+func TestSettingsOtherForeignKeyStaysDBError(t *testing.T) {
+	e := newTestEnv(t)
+	err := NewSettingsRepository(e.pool).Save(context.Background(), e.newID(), settings.Settings{})
+	requireSQLState(t, err, "23503")
+	if errors.Is(err, settings.ErrSegmentNotFound) {
+		t.Fatalf("FK de user_id traducida a ErrSegmentNotFound: %v", err)
 	}
 }
 
@@ -135,7 +149,7 @@ func TestSettingsKeepKanbanFilters(t *testing.T) {
 	}
 }
 
-// Las CHECK de la migración 00014 rechazan lo que el dominio ya chequea: día fuera de 0 a 6, día y hora separados y enlace de más de 2048 caracteres.
+// Las CHECK de la migración 00014 rechazan lo que el dominio ya chequea: día fuera de 0 a 6, día y hora separados, hora que no es HH:MM antes de 24:00 y enlace de más de 2048 caracteres.
 func TestSettingsMigrationConstraints(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -149,6 +163,9 @@ func TestSettingsMigrationConstraints(t *testing.T) {
 		{name: "día 7", sql: `INSERT INTO user_settings (user_id, weekly_review_weekday, weekly_review_time) VALUES ($1, 7, '09:00')`, args: []any{u.ID}},
 		{name: "día sin hora", sql: `INSERT INTO user_settings (user_id, weekly_review_weekday) VALUES ($1, 1)`, args: []any{u.ID}},
 		{name: "hora sin día", sql: `INSERT INTO user_settings (user_id, weekly_review_time) VALUES ($1, '09:00')`, args: []any{u.ID}},
+		{name: "hora con segundos", sql: `INSERT INTO user_settings (user_id, weekly_review_weekday, weekly_review_time) VALUES ($1, 1, '09:05:30')`, args: []any{u.ID}},
+		{name: "hora con fracción de segundo", sql: `INSERT INTO user_settings (user_id, weekly_review_weekday, weekly_review_time) VALUES ($1, 1, '09:05:00.5')`, args: []any{u.ID}},
+		{name: "hora 24:00:00", sql: `INSERT INTO user_settings (user_id, weekly_review_weekday, weekly_review_time) VALUES ($1, 1, '24:00:00')`, args: []any{u.ID}},
 		{name: "enlace de 2049 caracteres", sql: `INSERT INTO user_settings (user_id, notebooklm_url) VALUES ($1, $2)`, args: []any{u.ID, tooLong}},
 	}
 	for _, tt := range tests {

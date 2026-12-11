@@ -10,6 +10,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/settings"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
@@ -207,6 +208,9 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeProblem(w, r, http.StatusNotFound, "context-not-found", "El contexto no existe.")
 	case errors.Is(err, inbox.ErrSegmentNotFound):
 		// RN-19: un segmento ajeno responde igual que uno inexistente.
+		writeProblem(w, r, http.StatusNotFound, "segment-not-found", "El segmento no existe.")
+	case errors.Is(err, settings.ErrSegmentNotFound):
+		// RN-19: un segmento de las preferencias ajeno responde igual que uno inexistente, como en el Inbox.
 		writeProblem(w, r, http.StatusNotFound, "segment-not-found", "El segmento no existe.")
 	case errors.Is(err, inbox.ErrProjectNotFound):
 		// RN-19: un proyecto ajeno responde igual que uno inexistente.

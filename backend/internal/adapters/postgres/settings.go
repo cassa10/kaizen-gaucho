@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/settings"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -51,7 +53,9 @@ func (r SettingsRepository) Save(ctx context.Context, userID string, s settings.
 	_, err := r.pool.Exec(ctx,
 		`INSERT INTO user_settings (user_id, default_segment_id, weekly_review_weekday, weekly_review_time, notebooklm_url) VALUES ($1, $2, $3, $4::time, $5) ON CONFLICT (user_id) DO UPDATE SET default_segment_id = EXCLUDED.default_segment_id, weekly_review_weekday = EXCLUDED.weekly_review_weekday, weekly_review_time = EXCLUDED.weekly_review_time, notebooklm_url = EXCLUDED.notebooklm_url, updated_at = now()`,
 		userID, s.DefaultSegmentID, weekday, at, s.NotebookLMURL)
-	if isForeignKeyViolation(err) {
+	var pgErr *pgconn.PgError
+	// Solo la FK de default_segment_id es un segmento ajeno (RN-19). Otra FK rota, como la de user_id, sigue siendo error.
+	if errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation && strings.Contains(pgErr.ConstraintName, "default_segment_id") {
 		return settings.ErrSegmentNotFound
 	}
 	if err != nil {

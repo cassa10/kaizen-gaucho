@@ -10,6 +10,16 @@ import { useSettings } from "../features/settings/queries";
 import { strings } from "../shared/lib/i18n";
 import "./AppShell.css";
 
+/** RN-40: el enlace propio solo vale si es una URL https absoluta; si no, queda undefined y rige la guía del build. */
+function ownGuideUrl(url: string | null | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    return new URL(url).protocol === "https:" ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Marco de la app privada: barra lateral en escritorio, barra inferior y botón "+" en móvil. */
 export function AppShell() {
   const inbox = useInboxItems();
@@ -20,7 +30,8 @@ export function AppShell() {
   const captureOpen = captureFrom === pathname;
   const openerRef = useRef<HTMLElement | null>(null);
   // RN-40: el enlace propio de la cuenta gana a la guía del build; sin ninguno, el acceso queda deshabilitado.
-  const guideUrl = settings.data?.notebooklm_url || (import.meta.env.VITE_GUIDE_URL ?? "").trim();
+  const guideUrl =
+    ownGuideUrl(settings.data?.notebooklm_url) ?? (import.meta.env.VITE_GUIDE_URL ?? "").trim();
 
   // En el Inbox se enfoca el campo y se lo pulsa; en el resto de las pantallas se abre el diálogo.
   function openCapture(event: MouseEvent<HTMLElement>) {

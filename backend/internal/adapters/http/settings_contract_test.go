@@ -27,6 +27,7 @@ const (
 // fakeSettings graba lo que recibe y devuelve lo configurado.
 type fakeSettings struct {
 	st      settings.Settings
+	byUser  map[string]settings.Settings // si no es nil, Get responde las preferencias del user_id pedido
 	err     error
 	calls   int
 	gotUser string
@@ -36,6 +37,9 @@ type fakeSettings struct {
 func (f *fakeSettings) Get(_ context.Context, userID string) (settings.Settings, error) {
 	f.calls++
 	f.gotUser = userID
+	if f.byUser != nil {
+		return f.byUser[userID], f.err
+	}
 	return f.st, f.err
 }
 
@@ -150,7 +154,7 @@ func TestContractSettings(t *testing.T) {
 			checkEmptySettingsBody(t, f, body)
 			checkEmptySettingsInput(t, f, body)
 		}},
-		{name: "guardar 422 segmento ajeno o inexistente", method: http.MethodPut, body: settingsFull, fake: &fakeSettings{err: settings.ErrSegmentNotFound}, wantProb: "validation-error", wantStatus: 422, check: checkSettingsFieldError("default_segment_id")},
+		{name: "guardar 404 segmento ajeno o inexistente", method: http.MethodPut, body: settingsFull, fake: &fakeSettings{err: settings.ErrSegmentNotFound}, wantProb: "segment-not-found", wantStatus: 404},
 		{name: "guardar 422 default_segment_id no es uuid", method: http.MethodPut, body: `{"default_segment_id":"abc","weekly_review":null,"notebooklm_url":null}`, fake: &fakeSettings{}, wantProb: "validation-error", wantStatus: 422, check: func(t *testing.T, f *fakeSettings, body string) {
 			checkSettingsFieldError("default_segment_id")(t, f, body)
 			wantsNoSettingsCall(t, f, body)
@@ -171,6 +175,12 @@ func TestContractSettings(t *testing.T) {
 			checkSettingsFieldError("weekly_review")(t, f, body)
 			wantsNoSettingsCall(t, f, body)
 		}},
+		{name: "guardar 422 weekly_review no es objeto", method: http.MethodPut, body: `{"default_segment_id":null,"weekly_review":"lunes","notebooklm_url":null}`, fake: &fakeSettings{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: func(t *testing.T, f *fakeSettings, body string) {
+			checkSettingsFieldError("weekly_review")(t, f, body)
+			wantsNoSettingsCall(t, f, body)
+		}},
+		// Una clave de más dentro de weekly_review es 400, igual que en el nivel de arriba: el spec la rechaza (additionalProperties).
+		{name: "guardar 400 clave de más en weekly_review", method: http.MethodPut, body: `{"default_segment_id":null,"weekly_review":{"weekday":1,"time":"18:30","zona":"Buenos Aires"},"notebooklm_url":null}`, fake: &fakeSettings{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400, check: wantsNoSettingsCall},
 		{name: "guardar 422 falta notebooklm_url", method: http.MethodPut, body: `{"default_segment_id":null,"weekly_review":null}`, fake: &fakeSettings{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: func(t *testing.T, f *fakeSettings, body string) {
 			checkSettingsFieldError("notebooklm_url")(t, f, body)
 			wantsNoSettingsCall(t, f, body)
@@ -237,6 +247,42 @@ func TestContractSettings(t *testing.T) {
 			respIn.SetBodyBytes(rec.Body.Bytes())
 			if err := openapi3filter.ValidateResponse(ctx, respIn); err != nil {
 				t.Fatalf("respuesta no cumple el spec: %v (headers %v)", err, rec.Header())
+			}
+		})
+	}
+}
+
+// GET /settings devuelve solo las preferencias de quien firma el token: dos cuentas con preferencias distintas no se mezclan (RN-19).
+func TestSettingsGetReturnsOnlyOwner(t *testing.T) {
+	t.Parallel()
+	seg := "0190a5d4-0000-7000-8000-000000000009"
+	fake := &fakeSettings{byUser: map[string]settings.Settings{
+		"user-1": {NotebookLMURL: ptrString(notebookURL)},
+		"user-2": {DefaultSegmentID: &seg},
+	}}
+	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, fake)
+	tests := []struct {
+		name, token, owner string
+		want               settingsBody
+	}{
+		{name: "token de user-1", token: bearerGood, owner: "user-1", want: settingsBody{NotebookLMURL: ptrString(notebookURL)}},
+		{name: "token de user-2", token: "Bearer otro", owner: "user-2", want: settingsBody{DefaultSegmentID: &seg}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := do(h, http.MethodGet, settingsPath, "", "", nil, map[string]string{"Authorization": tt.token})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d (%s), want 200", rec.Code, rec.Body.String())
+			}
+			var got settingsBody
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatalf("body no decodifica: %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("preferencias = %+v, want %+v", got, tt.want)
+			}
+			if fake.gotUser != tt.owner {
+				t.Fatalf("user_id del caso de uso = %q, want %q", fake.gotUser, tt.owner)
 			}
 		})
 	}

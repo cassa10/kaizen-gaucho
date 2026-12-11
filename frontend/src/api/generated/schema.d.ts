@@ -407,12 +407,12 @@ export interface components {
         UserSettings: {
             /**
              * Format: uuid
-             * @description Segmento por defecto. Null: sin segmento. Tiene que ser del usuario; uno ajeno o inexistente responde 422 (RN-19).
+             * @description Segmento por defecto. Null: sin segmento. Tiene que ser del usuario; uno ajeno o inexistente responde 404 (RN-19).
              */
             default_segment_id: string | null;
             /** @description Revisión semanal (RN-39). Null: sin revisión. */
             weekly_review: components["schemas"]["WeeklyReview"] | null;
-            /** @description Enlace https propio de NotebookLM (RN-40). Null o texto vacío: sin enlace. */
+            /** @description Enlace https propio de NotebookLM (RN-40). Los espacios de los extremos se recortan antes del límite de 2048 caracteres. Null o texto vacío: sin enlace. */
             notebooklm_url: string | null;
         };
         Health: {
@@ -1683,8 +1683,17 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            /** @description default_segment_id es un segmento ajeno o inexistente (RN-19): code segment-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             413: components["responses"]["Problem"];
-            /** @description code validation-error con errors[]: falta una de las tres preferencias; default_segment_id no es uuid o no es un segmento del usuario (un segmento ajeno responde igual que uno inexistente, RN-19); weekly_review trae un día fuera de 0 a 6 o una hora que no es HH:MM; notebooklm_url no es una URL https absoluta de hasta 2048 caracteres. */
+            /** @description code validation-error con errors[]: falta una de las tres preferencias; default_segment_id no es uuid; weekly_review no es un objeto con día y hora, o trae un día fuera de 0 a 6 o una hora que no es HH:MM; notebooklm_url no es una URL https absoluta de hasta 2048 caracteres. */
             422: {
                 headers: {
                     [name: string]: unknown;

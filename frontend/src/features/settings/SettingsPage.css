@@ -72,8 +72,14 @@
   border-color: var(--color-danger);
 }
 
-.settings-error:empty {
+.settings-error:empty,
+.settings-help:empty {
   display: none;
+}
+
+.settings-help {
+  font-size: 0.875rem;
+  color: var(--color-muted);
 }
 
 .settings-error:not(:empty) {

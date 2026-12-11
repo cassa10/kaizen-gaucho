@@ -6,7 +6,7 @@ import { problemError } from "../kanban/queries";
 
 export type UserSettings = components["schemas"]["UserSettings"];
 
-export const SETTINGS_KEY = ["settings"];
+const SETTINGS_KEY = ["settings"];
 
 export function useSettings() {
   return useQuery({
