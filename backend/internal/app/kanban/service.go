@@ -286,7 +286,7 @@ func (s *Service) Today(ctx context.Context, userID string) (kanban.TodayView, e
 	now := s.clock.Now()
 	today := kanban.LocalDate(now, loc)
 	// El corte es el inicio de mañana en la zona del usuario (ADR-0014): hoy incluido, mañana no.
-	before, err := startOfDay(kanban.LocalDate(now.In(loc).AddDate(0, 0, 1), loc), loc)
+	before, err := startOfDay(kanban.Tomorrow(now, loc), loc)
 	if err != nil {
 		return kanban.TodayView{}, fmt.Errorf("inicio del día siguiente: %w", err)
 	}
