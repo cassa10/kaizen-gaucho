@@ -11,6 +11,8 @@ var (
 	ErrSegmentNameTaken          = errors.New("kanban: nombre de segmento repetido")      // 422 name
 	ErrSegmentInUse              = errors.New("kanban: el segmento está en uso")          // 409 segment-in-use
 	ErrLastSegment               = errors.New("kanban: es el último segmento")            // 409 last-segment
+	ErrSystemContext             = errors.New("kanban: el contexto es del sistema")       // 409 context-system
+	ErrContextInUse              = errors.New("kanban: el contexto lo usa una acción")    // 409 context-in-use
 	ErrInvalidBatch              = errors.New("kanban: lote inválido")                    // 422
 	ErrBatchNotEligible          = errors.New("kanban: acción no elegible para el lote")  // 422
 	ErrInvalidProjectTitle       = errors.New("kanban: título de proyecto inválido")      // 422

@@ -495,6 +495,58 @@ func (r KanbanRepository) InsertContext(ctx context.Context, userID string, c in
 	return nil
 }
 
+// RenameContext cambia el nombre de un contexto propio del usuario. El UPDATE no toca los predefinidos (NOT is_system): ahí, lo ajeno, inexistente o mal formado es kanban.ErrNotFound (RN-19) y un predefinido, kanban.ErrSystemContext. Una acción que lo use no lo impide (RN-42): solo el borrado mira el uso.
+func (r KanbanRepository) RenameContext(ctx context.Context, userID, contextID, name string) error {
+	cid, ok := canonicalID(contextID)
+	if !ok {
+		return kanban.ErrNotFound
+	}
+	tag, err := r.pool.Exec(ctx,
+		`UPDATE contexts SET name = $3, updated_at = now() WHERE id = $2 AND user_id = $1 AND NOT is_system`, userID, cid, name)
+	if err != nil {
+		return fmt.Errorf("renombrar contexto: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return r.missingContext(ctx, userID, cid)
+	}
+	return nil
+}
+
+// DeleteContext borra un contexto propio del usuario. Igual que el renombrado, no toca los predefinidos (NOT is_system) y, con 0 filas, lo explica missingContext. Una acción que lo usa hace fallar el DELETE con 23503 (FK sin ON DELETE): kanban.ErrContextInUse.
+func (r KanbanRepository) DeleteContext(ctx context.Context, userID, contextID string) error {
+	cid, ok := canonicalID(contextID)
+	if !ok {
+		return kanban.ErrNotFound
+	}
+	tag, err := r.pool.Exec(ctx, `DELETE FROM contexts WHERE id = $2 AND user_id = $1 AND NOT is_system`, userID, cid)
+	if violates(err, pgForeignKeyViolation, actionContextFK) {
+		return kanban.ErrContextInUse
+	}
+	if err != nil {
+		return fmt.Errorf("borrar contexto: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return r.missingContext(ctx, userID, cid)
+	}
+	return nil
+}
+
+// missingContext dice por qué el UPDATE o el DELETE no tocaron ninguna fila: un predefinido es kanban.ErrSystemContext; lo ajeno, inexistente o mal formado, kanban.ErrNotFound (RN-19).
+func (r KanbanRepository) missingContext(ctx context.Context, userID, contextID string) error {
+	var system bool
+	err := r.pool.QueryRow(ctx, `SELECT is_system FROM contexts WHERE id = $2 AND user_id = $1`, userID, contextID).Scan(&system)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return kanban.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("leer contexto: %w", err)
+	}
+	if system {
+		return kanban.ErrSystemContext
+	}
+	return kanban.ErrNotFound
+}
+
 // InsertSegment guarda un segmento propio al final de la lista: sort_order = máximo del usuario + 1, en el mismo INSERT, como InsertContext.
 // shortcut: dos altas concurrentes del mismo usuario pueden repetir sort_order (el orden sigue siendo determinístico por id), subir a bloquear al usuario si el orden exacto importa.
 func (r KanbanRepository) InsertSegment(ctx context.Context, userID string, s inbox.Segment) error {
@@ -610,11 +662,12 @@ func isForeignKeyViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation
 }
 
-// Restricciones de segmentos que el repo traduce a errores de dominio (migraciones 00003 y 00015). Por nombre: otra restricción del mismo SQLSTATE sigue siendo error.
+// Restricciones de segmentos y contextos que el repo traduce a errores de dominio (migraciones 00003 y 00015). Por nombre: otra restricción del mismo SQLSTATE sigue siendo error.
 const (
 	segmentNameIndex = "segments_user_name"
 	projectSegmentFK = "projects_segment_id_user_id_fkey"
 	actionSegmentFK  = "next_actions_segment_id_user_id_fkey"
+	actionContextFK  = "next_actions_context_id_user_id_fkey"
 )
 
 // violates indica que la base rechazó err con ese SQLSTATE por una de esas restricciones, por nombre.

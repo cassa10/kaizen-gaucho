@@ -233,19 +233,30 @@ describe("SegmentsSection", () => {
     );
   });
 
-  it("con 404 al borrar, el aviso dice que ya no existe y el diálogo sigue", async () => {
-    del.mockResolvedValueOnce(problem(404, "segment-not-found"));
+  it("con 404 al borrar, la lista ya no trae el segmento: el aviso va al lector de pantalla y el foco al título", async () => {
+    // El servidor ya no lo tiene: la lista que se vuelve a pedir no lo trae, como en el flujo real.
+    del.mockImplementationOnce(() => {
+      segments = [TRABAJO];
+      return Promise.resolve(problem(404, "segment-not-found"));
+    });
     renderSection();
     await screen.findByLabelText(strings.settings.segments.rowLabel("Personal"));
 
     fireEvent.click(deleteButtonOf("Personal"));
-    const dialog = dialogOf("Personal");
     fireEvent.click(
-      within(dialog).getByRole("button", { name: strings.settings.segments.confirmDelete }),
+      within(dialogOf("Personal")).getByRole("button", {
+        name: strings.settings.segments.confirmDelete,
+      }),
     );
 
-    await within(dialog).findByText(strings.settings.segments.errors.gone);
-    expect(dialogOf("Personal")).toBe(dialog);
+    await waitFor(() => {
+      expect(screen.queryByLabelText(strings.settings.segments.rowLabel("Personal"))).toBeNull();
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(announce).toHaveBeenCalledWith(strings.settings.segments.errors.gone);
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: strings.settings.segments.title }),
+    );
   });
 
   it.each([

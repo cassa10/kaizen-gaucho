@@ -74,6 +74,34 @@ export function useDeleteSegment() {
   });
 }
 
+export function useRenameContext() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, name }: { id: string; name: string }) => {
+      const { data, error, response } = await api.PATCH("/contexts/{id}", {
+        params: { path: { id } },
+        body: { name },
+      });
+      if (!data) throw problemError(response.status, error);
+      return data;
+    },
+    // El nombre sale en el Kanban, Para hoy y las columnas: se vuelve a pedir todo, también tras un 404 (lista vieja).
+    onSettled: () => queryClient.invalidateQueries(),
+  });
+}
+
+export function useDeleteContext() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/contexts/{id}", { params: { path: { id } } });
+      if (!response.ok) throw problemError(response.status, error);
+    },
+    // Borrarlo saca su columna del Kanban: se vuelve a pedir todo, también tras un 404 (lista vieja).
+    onSettled: () => queryClient.invalidateQueries(),
+  });
+}
+
 export function useUpdateTimezone() {
   const queryClient = useQueryClient();
   return useMutation({

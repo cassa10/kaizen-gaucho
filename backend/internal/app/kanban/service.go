@@ -431,6 +431,56 @@ func (s *Service) CreateContext(ctx context.Context, userID, rawName string) (in
 	return c, nil
 }
 
+// RenameContext valida el nombre y lo cambia en un contexto propio del usuario. El código no cambia, y una acción que lo use no lo impide (RN-42). Lo ajeno o inexistente es inbox.ErrContextNotFound (RN-19); un predefinido, kanban.ErrSystemContext.
+func (s *Service) RenameContext(ctx context.Context, userID, contextID, rawName string) (inbox.Context, error) {
+	name, err := kanban.ValidateContextName(rawName)
+	if err != nil {
+		return inbox.Context{}, err
+	}
+	c, err := s.findCustomContext(ctx, userID, contextID)
+	if err != nil {
+		return inbox.Context{}, err
+	}
+	if err := s.repo.RenameContext(ctx, userID, contextID, name); err != nil {
+		if errors.Is(err, kanban.ErrNotFound) {
+			return inbox.Context{}, inbox.ErrContextNotFound
+		}
+		return inbox.Context{}, fmt.Errorf("renombrar contexto: %w", err)
+	}
+	c.Name = name
+	return c, nil
+}
+
+// DeleteContext borra un contexto propio del usuario (RN-42). Lo ajeno o inexistente es inbox.ErrContextNotFound (RN-19); un predefinido, kanban.ErrSystemContext; uno que usa una acción, kanban.ErrContextInUse (la FK lo rechaza en el repo).
+func (s *Service) DeleteContext(ctx context.Context, userID, contextID string) error {
+	if _, err := s.findCustomContext(ctx, userID, contextID); err != nil {
+		return err
+	}
+	err := s.repo.DeleteContext(ctx, userID, contextID)
+	if errors.Is(err, kanban.ErrNotFound) {
+		return inbox.ErrContextNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("borrar contexto: %w", err)
+	}
+	return nil
+}
+
+// findCustomContext busca el contexto del usuario. Lo ajeno o inexistente es inbox.ErrContextNotFound (RN-19); un predefinido, kanban.ErrSystemContext: no se renombra ni se borra.
+func (s *Service) findCustomContext(ctx context.Context, userID, contextID string) (inbox.Context, error) {
+	c, err := s.repo.FindContext(ctx, userID, contextID)
+	if errors.Is(err, inbox.ErrNotFound) {
+		return inbox.Context{}, inbox.ErrContextNotFound
+	}
+	if err != nil {
+		return inbox.Context{}, fmt.Errorf("buscar contexto: %w", err)
+	}
+	if c.IsSystem {
+		return inbox.Context{}, kanban.ErrSystemContext
+	}
+	return c, nil
+}
+
 // CreateSegment guarda un segmento propio al final de la lista del usuario. Siembra antes para que los predefinidos queden primero.
 func (s *Service) CreateSegment(ctx context.Context, userID, rawName string) (inbox.Segment, error) {
 	name, err := kanban.ValidateSegmentName(rawName)

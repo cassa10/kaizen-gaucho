@@ -20,6 +20,9 @@ const del = vi.mocked(api.DELETE);
 
 const ZONE = "America/Argentina/Buenos_Aires";
 const SEGMENT = { id: "50000000-0000-4000-8000-000000000001", name: "Laboral" };
+const CONTEXTS = [
+  { id: "70000000-0000-4000-8000-000000000001", code: "rock", name: "Roca", is_system: true },
+];
 const NOTEBOOK = "https://notebooklm.google.com/notebook/abc";
 const NONE: UserSettings = { default_segment_id: null, weekly_review: null, notebooklm_url: null };
 
@@ -70,6 +73,7 @@ function mockApi(settings: UserSettings = NONE, timezone = ZONE, segments = [SEG
     }
     if (path === "/settings") return Promise.resolve(ok(settings));
     if (path === "/segments") return Promise.resolve(ok({ segments }));
+    if (path === "/contexts") return Promise.resolve(ok({ items: CONTEXTS }));
     throw new Error(`GET inesperado: ${path}`);
   });
 }

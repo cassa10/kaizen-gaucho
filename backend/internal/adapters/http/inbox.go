@@ -33,6 +33,8 @@ func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc i
 	mux.Handle("POST /api/v1/inbox-items/{id}/process", secured(h.process))
 	mux.Handle("GET /api/v1/contexts", secured(h.contexts))
 	mux.Handle("POST /api/v1/contexts", secured(h.createContext))
+	mux.Handle("PATCH /api/v1/contexts/{id}", secured(h.renameContext))
+	mux.Handle("DELETE /api/v1/contexts/{id}", secured(h.deleteContext))
 	mux.Handle("GET /api/v1/segments", secured(h.segments))
 	mux.Handle("POST /api/v1/segments", secured(h.createSegment))
 	mux.Handle("PATCH /api/v1/segments/{id}", secured(h.renameSegment))
@@ -231,6 +233,10 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeProblem(w, r, http.StatusConflict, "segment-in-use", "El segmento lo usan proyectos o acciones.")
 	case errors.Is(err, kanban.ErrLastSegment):
 		writeProblem(w, r, http.StatusConflict, "last-segment", "Tiene que quedar al menos un segmento.")
+	case errors.Is(err, kanban.ErrSystemContext):
+		writeProblem(w, r, http.StatusConflict, "context-system", "Los contextos del sistema no se renombran ni se borran.")
+	case errors.Is(err, kanban.ErrContextInUse):
+		writeProblem(w, r, http.StatusConflict, "context-in-use", "Lo usan acciones: no se puede borrar.")
 	case errors.Is(err, kanban.ErrNotAReminder):
 		writeProblem(w, r, http.StatusUnprocessableEntity, "not-a-reminder", "La acción no es un recordatorio.")
 	case errors.Is(err, dailyplan.ErrDateNotEditable):

@@ -447,6 +447,44 @@ func (f *fakeRepo) InsertContext(_ context.Context, userID string, c inbox.Conte
 	return nil
 }
 
+// RenameContext cambia el nombre del contexto del usuario. Lo ajeno o inexistente responde kanban.ErrNotFound, como la base; una acción que lo use no lo impide (RN-42).
+func (f *fakeRepo) RenameContext(_ context.Context, userID, contextID, name string) error {
+	if err := f.err("RenameContext"); err != nil {
+		return err
+	}
+	cs := f.ctxByUser[userID]
+	i := slices.IndexFunc(cs, func(c inbox.Context) bool { return c.ID == contextID })
+	if i < 0 {
+		return kanban.ErrNotFound
+	}
+	cs[i].Name = name
+	return nil
+}
+
+// DeleteContext aplica las reglas de la base: ajeno o inexistente, luego en uso por una acción (la FK).
+func (f *fakeRepo) DeleteContext(_ context.Context, userID, contextID string) error {
+	if err := f.err("DeleteContext"); err != nil {
+		return err
+	}
+	cs := f.ctxByUser[userID]
+	i := slices.IndexFunc(cs, func(c inbox.Context) bool { return c.ID == contextID })
+	if i < 0 {
+		return kanban.ErrNotFound
+	}
+	if f.contextInUse(userID, contextID) {
+		return kanban.ErrContextInUse
+	}
+	f.ctxByUser[userID] = slices.Delete(cs, i, i+1)
+	return nil
+}
+
+// contextInUse dice si una acción del usuario usa el contexto.
+func (f *fakeRepo) contextInUse(userID, contextID string) bool {
+	return slices.ContainsFunc(f.actions, func(a fakeAction) bool {
+		return a.na.UserID == userID && a.na.ContextID == contextID
+	})
+}
+
 // InsertSegment agrega el segmento al final de la lista del usuario, como la base (sort_order = máximo + 1).
 func (f *fakeRepo) InsertSegment(_ context.Context, userID string, s inbox.Segment) error {
 	if err := f.err("InsertSegment"); err != nil {

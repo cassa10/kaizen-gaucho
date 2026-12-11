@@ -151,6 +151,18 @@ func (f *fakeKanban) CreateContext(_ context.Context, userID, name string) (inbo
 	return f.created, f.err
 }
 
+func (f *fakeKanban) RenameContext(_ context.Context, userID, contextID, name string) (inbox.Context, error) {
+	f.calls++
+	f.gotUser, f.gotContext, f.gotName = userID, contextID, name
+	return f.created, f.err
+}
+
+func (f *fakeKanban) DeleteContext(_ context.Context, userID, contextID string) error {
+	f.calls++
+	f.gotUser, f.gotContext = userID, contextID
+	return f.err
+}
+
 func (f *fakeKanban) CreateSegment(_ context.Context, userID, name string) (inbox.Segment, error) {
 	f.calls++
 	f.gotUser, f.gotName = userID, name
@@ -612,6 +624,16 @@ func TestContractKanban(t *testing.T) {
 		{name: "crear contexto 422 nombre vacío", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: `{"name":""}`, fake: &fakeKanban{err: kanban.ErrInvalidContextName}, invalidReq: true, wantStatus: 422},
 		{name: "crear contexto 422 nombre de 61 caracteres", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: longName, fake: &fakeKanban{err: kanban.ErrInvalidContextName}, wantStatus: 422},
 		{name: "crear contexto 400 JSON malformado", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: `{"name":`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
+		{name: "renombrar contexto 200", method: http.MethodPatch, path: "/api/v1/contexts/" + contextID, ctype: validJSON, body: `{"name":"Taller"}`, fake: &fakeKanban{created: inbox.Context{ID: contextID, Code: kanban.CustomContextCode(contextID), Name: "Taller"}}, wantStatus: 200},
+		{name: "renombrar contexto 404 ajeno o inexistente", method: http.MethodPatch, path: "/api/v1/contexts/" + contextID, ctype: validJSON, body: `{"name":"Taller"}`, fake: &fakeKanban{err: inbox.ErrContextNotFound}, wantProb: "context-not-found", wantStatus: 404},
+		{name: "renombrar contexto 409 predefinido", method: http.MethodPatch, path: "/api/v1/contexts/" + contextID, ctype: validJSON, body: `{"name":"Taller"}`, fake: &fakeKanban{err: kanban.ErrSystemContext}, wantProb: "context-system", wantStatus: 409},
+		{name: "renombrar contexto 422 nombre vacío", method: http.MethodPatch, path: "/api/v1/contexts/" + contextID, ctype: validJSON, body: `{"name":""}`, fake: &fakeKanban{err: kanban.ErrInvalidContextName}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("name", 1)},
+		{name: "renombrar contexto 422 nombre de 61 caracteres", method: http.MethodPatch, path: "/api/v1/contexts/" + contextID, ctype: validJSON, body: longName, fake: &fakeKanban{err: kanban.ErrInvalidContextName}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("name", 1)},
+		{name: "renombrar contexto 400 campo desconocido", method: http.MethodPatch, path: "/api/v1/contexts/" + contextID, ctype: validJSON, body: `{"name":"Taller","extra":1}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
+		{name: "borrar contexto 204", method: http.MethodDelete, path: "/api/v1/contexts/" + contextID, fake: &fakeKanban{}, wantStatus: 204},
+		{name: "borrar contexto 404 ajeno o inexistente", method: http.MethodDelete, path: "/api/v1/contexts/" + contextID, fake: &fakeKanban{err: inbox.ErrContextNotFound}, wantProb: "context-not-found", wantStatus: 404},
+		{name: "borrar contexto 409 predefinido", method: http.MethodDelete, path: "/api/v1/contexts/" + contextID, fake: &fakeKanban{err: kanban.ErrSystemContext}, wantProb: "context-system", wantStatus: 409},
+		{name: "borrar contexto 409 en uso", method: http.MethodDelete, path: "/api/v1/contexts/" + contextID, fake: &fakeKanban{err: kanban.ErrContextInUse}, wantProb: "context-in-use", wantStatus: 409},
 		{name: "segmentos 200", method: http.MethodGet, path: "/api/v1/segments", fake: &fakeKanban{segs: []inbox.Segment{{ID: kanbanSegmentID, Name: "Trabajo", SortOrder: 1}}}, wantStatus: 200, check: checkSegmentsBody},
 		// Sin segmentos, el array va en []: el spec no admite null.
 		{name: "segmentos 200 vacío", method: http.MethodGet, path: "/api/v1/segments", fake: &fakeKanban{}, wantStatus: 200, check: checkSegmentsBody},
@@ -842,6 +864,8 @@ func TestKanbanRequiresAuth(t *testing.T) {
 		{http.MethodPatch, "/api/v1/next-actions/" + nextActionID, `{"context_id":"` + contextID + `"}`},
 		{http.MethodPost, "/api/v1/next-actions/batch-done", `{"ids":["` + nextActionID + `","` + otherActionID + `"]}`},
 		{http.MethodPost, "/api/v1/contexts", `{"name":"Taller"}`},
+		{http.MethodPatch, "/api/v1/contexts/" + contextID, `{"name":"Taller"}`},
+		{http.MethodDelete, "/api/v1/contexts/" + contextID, ""},
 		{http.MethodPost, "/api/v1/segments", `{"name":"Laboral"}`},
 		{http.MethodPatch, "/api/v1/segments/" + kanbanSegmentID, `{"name":"Oficina"}`},
 		{http.MethodDelete, "/api/v1/segments/" + kanbanSegmentID, ""},
@@ -1028,6 +1052,22 @@ func TestKanbanPassesParsedInput(t *testing.T) {
 			check: func(t *testing.T, f *fakeKanban) {
 				if f.gotName != "Taller" {
 					t.Fatalf("nombre = %q, want Taller", f.gotName)
+				}
+			},
+		},
+		{
+			name: "renombrar contexto pasa el id del path y el nombre", method: http.MethodPatch, path: "/api/v1/contexts/" + contextID, ctype: validJSON, body: `{"name":"  Taller  "}`, wantStatus: 200,
+			check: func(t *testing.T, f *fakeKanban) {
+				if f.gotContext != contextID || f.gotName != "  Taller  " || f.gotUser != "user-1" {
+					t.Fatalf("contexto = %q, nombre = %q, user = %q", f.gotContext, f.gotName, f.gotUser)
+				}
+			},
+		},
+		{
+			name: "borrar contexto pasa el id del path", method: http.MethodDelete, path: "/api/v1/contexts/" + contextID, wantStatus: 204,
+			check: func(t *testing.T, f *fakeKanban) {
+				if f.gotContext != contextID || f.gotUser != "user-1" {
+					t.Fatalf("contexto = %q, user = %q; want %q y user-1", f.gotContext, f.gotUser, contextID)
 				}
 			},
 		},
