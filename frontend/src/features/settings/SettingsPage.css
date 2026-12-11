@@ -105,3 +105,72 @@
   opacity: 0.6;
   cursor: not-allowed;
 }
+
+.settings-secondary,
+.settings-danger {
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.settings-danger {
+  color: #fff;
+  background: var(--color-danger);
+  border-color: var(--color-danger);
+}
+
+.settings-secondary:disabled,
+.settings-danger:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.settings-list {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-segment-form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.settings-segment-actions,
+.settings-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.settings-dialog {
+  box-sizing: border-box;
+  position: fixed;
+  inset: auto 0 0 0;
+  width: auto;
+  max-width: none;
+  max-height: 85dvh;
+  margin: 0;
+  padding: 1.25rem;
+  overflow-y: auto;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.settings-dialog::backdrop {
+  background: rgb(30 43 42 / 0.4);
+}
+
+.settings-dialog p {
+  margin: 0;
+}

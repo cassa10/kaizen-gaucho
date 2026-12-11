@@ -316,6 +316,177 @@ func TestCreateContextErrors(t *testing.T) {
 	}
 }
 
+// El segmento nuevo va al final, después de los predefinidos, que se siembran antes.
+func TestCreateSegmentAppendsAfterDefaults(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	got, err := svc.CreateSegment(context.Background(), userA, "  Laboral  ")
+	if err != nil {
+		t.Fatalf("CreateSegment: %v", err)
+	}
+	want := inbox.Segment{ID: "new-1", Name: "Laboral"}
+	if got != want {
+		t.Fatalf("segmento = %+v, want %+v", got, want)
+	}
+	list := f.segsByUser[userA]
+	if len(list) != 3 || list[0].Name != "Trabajo" || list[1].Name != "Personal" || list[2] != want {
+		t.Fatalf("segmentos de A = %+v, want los predefinidos y el nuevo al final", list)
+	}
+	if f.seeded != 1 {
+		t.Fatalf("seeded = %d, want 1", f.seeded)
+	}
+}
+
+func TestCreateSegmentValidatesNameBeforeTouchingRepo(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"", "   ", "Casa\x00", strings.Repeat("a", 61)} {
+		f := fixture()
+		svc, _ := newService(f)
+		if _, err := svc.CreateSegment(context.Background(), userA, name); !errors.Is(err, kanban.ErrInvalidSegmentName) {
+			t.Fatalf("CreateSegment(%q) err = %v, want ErrInvalidSegmentName", name, err)
+		}
+		if f.seeded != 0 || len(f.segsByUser[userA]) != 0 {
+			t.Fatalf("nombre inválido tocó el repo: seeded=%d segmentos=%d", f.seeded, len(f.segsByUser[userA]))
+		}
+	}
+}
+
+func TestCreateSegmentErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		setup func(f *fakeRepo, ids *fakeIDs)
+		want  error
+	}{
+		{name: "sembrar falla", setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["EnsureDefaults"] = errBoom }, want: errBoom},
+		{name: "generar id falla", setup: func(_ *fakeRepo, ids *fakeIDs) { ids.err = errBoom }, want: errBoom},
+		{name: "guardar falla", setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["InsertSegment"] = errBoom }, want: errBoom},
+		{name: "nombre repetido", setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["InsertSegment"] = kanban.ErrSegmentNameTaken }, want: kanban.ErrSegmentNameTaken},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, ids := newService(f)
+			tt.setup(f, ids)
+			if _, err := svc.CreateSegment(context.Background(), userA, "Laboral"); !errors.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+// Renombrar cambia el nombre del segmento del usuario y lo devuelve con el mismo id.
+func TestRenameSegmentChangesName(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	if _, err := svc.Segments(context.Background(), userA); err != nil {
+		t.Fatalf("Segments: %v", err)
+	}
+	got, err := svc.RenameSegment(context.Background(), userA, "seg-trabajo", "  Oficina ")
+	if err != nil {
+		t.Fatalf("RenameSegment: %v", err)
+	}
+	want := inbox.Segment{ID: "seg-trabajo", Name: "Oficina", SortOrder: 1}
+	if got != want || f.segsByUser[userA][0] != want {
+		t.Fatalf("segmento = %+v, guardado = %+v, want %+v", got, f.segsByUser[userA][0], want)
+	}
+}
+
+func TestRenameSegmentErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		segmentID string
+		newName   string
+		fail      error
+		want      error
+	}{
+		{name: "ajeno responde como inexistente", segmentID: "seg-ajeno", newName: "Oficina", want: inbox.ErrSegmentNotFound},
+		{name: "inexistente", segmentID: "no-existe", newName: "Oficina", want: inbox.ErrSegmentNotFound},
+		{name: "nombre inválido no llega a la base", segmentID: "seg-trabajo", newName: " ", fail: errBoom, want: kanban.ErrInvalidSegmentName},
+		{name: "nombre repetido", segmentID: "seg-trabajo", newName: "Personal", fail: kanban.ErrSegmentNameTaken, want: kanban.ErrSegmentNameTaken},
+		{name: "guardar falla", segmentID: "seg-trabajo", newName: "Oficina", fail: errBoom, want: errBoom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, _ := newService(f)
+			if _, err := svc.Segments(context.Background(), userA); err != nil {
+				t.Fatalf("Segments: %v", err)
+			}
+			if tt.fail != nil {
+				f.fail["RenameSegment"] = tt.fail
+			}
+			if _, err := svc.RenameSegment(context.Background(), userA, tt.segmentID, tt.newName); !errors.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+// Borrar un segmento sin proyectos ni acciones lo quita de la lista.
+func TestDeleteSegmentRemovesUnusedSegment(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	created, err := svc.CreateSegment(context.Background(), userA, "Laboral")
+	if err != nil {
+		t.Fatalf("CreateSegment: %v", err)
+	}
+	if err := svc.DeleteSegment(context.Background(), userA, created.ID); err != nil {
+		t.Fatalf("DeleteSegment: %v", err)
+	}
+	list := f.segsByUser[userA]
+	if len(list) != 2 || list[0].Name != "Trabajo" || list[1].Name != "Personal" {
+		t.Fatalf("segmentos de A = %+v, want Trabajo y Personal", list)
+	}
+}
+
+func TestDeleteSegmentErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		userID    string
+		segmentID string
+		setup     func(f *fakeRepo)
+		fail      error
+		want      error
+	}{
+		{name: "en uso por un proyecto", userID: userA, segmentID: "seg-trabajo", want: kanban.ErrSegmentInUse},
+		{name: "en uso por una acción", userID: userA, segmentID: "seg-personal", want: kanban.ErrSegmentInUse, setup: func(f *fakeRepo) {
+			f.projects = nil
+			f.addAction(fakeAction{na: inbox.NextAction{ID: "act-x", UserID: userA, Title: "Llamar", SegmentID: "seg-personal"}})
+		}},
+		{name: "ajeno responde como inexistente", userID: userA, segmentID: "seg-ajeno", want: inbox.ErrSegmentNotFound},
+		{name: "inexistente", userID: userA, segmentID: "no-existe", want: inbox.ErrSegmentNotFound},
+		{name: "el último del usuario", userID: userB, segmentID: "seg-ajeno", want: kanban.ErrLastSegment},
+		{name: "borrar falla", userID: userA, segmentID: "seg-trabajo", fail: errBoom, want: errBoom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, _ := newService(f)
+			if _, err := svc.Segments(context.Background(), tt.userID); err != nil {
+				t.Fatalf("Segments: %v", err)
+			}
+			if tt.setup != nil {
+				tt.setup(f)
+			}
+			if tt.fail != nil {
+				f.fail["DeleteSegment"] = tt.fail
+			}
+			if err := svc.DeleteSegment(context.Background(), tt.userID, tt.segmentID); !errors.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
 // Un usuario sin segmentos ve los dos por defecto: Segments siembra antes de listar.
 func TestSegmentsSeedsDefaultsBeforeListing(t *testing.T) {
 	t.Parallel()

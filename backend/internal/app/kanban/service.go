@@ -431,6 +431,54 @@ func (s *Service) CreateContext(ctx context.Context, userID, rawName string) (in
 	return c, nil
 }
 
+// CreateSegment guarda un segmento propio al final de la lista del usuario. Siembra antes para que los predefinidos queden primero.
+func (s *Service) CreateSegment(ctx context.Context, userID, rawName string) (inbox.Segment, error) {
+	name, err := kanban.ValidateSegmentName(rawName)
+	if err != nil {
+		return inbox.Segment{}, err
+	}
+	if err := s.seed(ctx, userID); err != nil {
+		return inbox.Segment{}, err
+	}
+	id, err := s.ids.New()
+	if err != nil {
+		return inbox.Segment{}, fmt.Errorf("generar id: %w", err)
+	}
+	seg := inbox.Segment{ID: id, Name: name}
+	if err := s.repo.InsertSegment(ctx, userID, seg); err != nil {
+		return inbox.Segment{}, fmt.Errorf("guardar segmento: %w", err)
+	}
+	return seg, nil
+}
+
+// RenameSegment valida el nombre y lo cambia en un segmento del usuario. Lo ajeno o inexistente es inbox.ErrSegmentNotFound (RN-19).
+func (s *Service) RenameSegment(ctx context.Context, userID, segmentID, rawName string) (inbox.Segment, error) {
+	name, err := kanban.ValidateSegmentName(rawName)
+	if err != nil {
+		return inbox.Segment{}, err
+	}
+	seg, err := s.repo.RenameSegment(ctx, userID, segmentID, name)
+	if errors.Is(err, kanban.ErrNotFound) {
+		return inbox.Segment{}, inbox.ErrSegmentNotFound
+	}
+	if err != nil {
+		return inbox.Segment{}, fmt.Errorf("renombrar segmento: %w", err)
+	}
+	return seg, nil
+}
+
+// DeleteSegment borra un segmento del usuario. Lo ajeno o inexistente es inbox.ErrSegmentNotFound (RN-19); el repo decide si está en uso o es el último (RN-41).
+func (s *Service) DeleteSegment(ctx context.Context, userID, segmentID string) error {
+	err := s.repo.DeleteSegment(ctx, userID, segmentID)
+	if errors.Is(err, kanban.ErrNotFound) {
+		return inbox.ErrSegmentNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("borrar segmento: %w", err)
+	}
+	return nil
+}
+
 // seed siembra los contextos por defecto del usuario, como el Inbox (E3).
 func (s *Service) seed(ctx context.Context, userID string) error {
 	if err := s.repo.EnsureDefaults(ctx, userID); err != nil {

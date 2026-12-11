@@ -34,6 +34,9 @@ func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc i
 	mux.Handle("GET /api/v1/contexts", secured(h.contexts))
 	mux.Handle("POST /api/v1/contexts", secured(h.createContext))
 	mux.Handle("GET /api/v1/segments", secured(h.segments))
+	mux.Handle("POST /api/v1/segments", secured(h.createSegment))
+	mux.Handle("PATCH /api/v1/segments/{id}", secured(h.renameSegment))
+	mux.Handle("DELETE /api/v1/segments/{id}", secured(h.deleteSegment))
 	mux.Handle("GET /api/v1/projects", secured(h.projects))
 	mux.Handle("POST /api/v1/projects", secured(h.createProject))
 	mux.Handle("GET /api/v1/projects/{id}", secured(h.getProject))
@@ -224,6 +227,10 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeProblem(w, r, http.StatusNotFound, "not-found", "El recurso no existe.")
 	case errors.Is(err, kanban.ErrAlreadyDone):
 		writeProblem(w, r, http.StatusConflict, "already-done", "La acción ya está hecha.")
+	case errors.Is(err, kanban.ErrSegmentInUse):
+		writeProblem(w, r, http.StatusConflict, "segment-in-use", "El segmento lo usan proyectos o acciones.")
+	case errors.Is(err, kanban.ErrLastSegment):
+		writeProblem(w, r, http.StatusConflict, "last-segment", "Tiene que quedar al menos un segmento.")
 	case errors.Is(err, kanban.ErrNotAReminder):
 		writeProblem(w, r, http.StatusUnprocessableEntity, "not-a-reminder", "La acción no es un recordatorio.")
 	case errors.Is(err, dailyplan.ErrDateNotEditable):

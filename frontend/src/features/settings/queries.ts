@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { HttpError } from "../inbox/queries";
-import { problemError } from "../kanban/queries";
+import { problemError, SEGMENTS_KEY } from "../kanban/queries";
 
 export type UserSettings = components["schemas"]["UserSettings"];
 
@@ -31,6 +31,46 @@ export function useUpdateSettings() {
     onSuccess: (saved) => {
       queryClient.setQueryData(SETTINGS_KEY, saved);
     },
+  });
+}
+
+export function useCreateSegment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (name: string) => {
+      const { data, error, response } = await api.POST("/segments", { body: { name } });
+      if (!data) throw problemError(response.status, error);
+      return data;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: SEGMENTS_KEY }),
+  });
+}
+
+export function useRenameSegment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, name }: { id: string; name: string }) => {
+      const { data, error, response } = await api.PATCH("/segments/{id}", {
+        params: { path: { id } },
+        body: { name },
+      });
+      if (!data) throw problemError(response.status, error);
+      return data;
+    },
+    // El nombre sale en el Kanban, los proyectos y Para hoy: se vuelve a pedir todo.
+    onSuccess: () => queryClient.invalidateQueries(),
+  });
+}
+
+export function useDeleteSegment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await api.DELETE("/segments/{id}", { params: { path: { id } } });
+      if (!response.ok) throw problemError(response.status, error);
+    },
+    // Borrarlo deja sin segmento la preferencia y el filtro del Kanban que lo usaban: se vuelve a pedir todo.
+    onSuccess: () => queryClient.invalidateQueries(),
   });
 }
 

@@ -8,12 +8,15 @@ import type { UserSettings } from "./queries";
 import { SettingsPage } from "./SettingsPage";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
-vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PATCH: vi.fn(), PUT: vi.fn() } }));
+vi.mock("../../api/client", () => ({
+  api: { GET: vi.fn(), PATCH: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() },
+}));
 
 // openapi-fetch tipa GET genérico: la forma de la llamada se tipa a mano.
 const get = vi.mocked(api.GET) as unknown as Mock<(path: string) => Promise<unknown>>;
 const patch = vi.mocked(api.PATCH);
 const put = vi.mocked(api.PUT);
+const del = vi.mocked(api.DELETE);
 
 const ZONE = "America/Argentina/Buenos_Aires";
 const SEGMENT = { id: "50000000-0000-4000-8000-000000000001", name: "Laboral" };
@@ -52,7 +55,7 @@ function segmentGone() {
 }
 
 /** Responde por ruta: la cuenta (zona horaria), las preferencias guardadas y los segmentos. */
-function mockApi(settings: UserSettings = NONE, timezone = ZONE) {
+function mockApi(settings: UserSettings = NONE, timezone = ZONE, segments = [SEGMENT]) {
   get.mockImplementation((path) => {
     if (path === "/me") {
       return Promise.resolve(
@@ -66,7 +69,7 @@ function mockApi(settings: UserSettings = NONE, timezone = ZONE) {
       );
     }
     if (path === "/settings") return Promise.resolve(ok(settings));
-    if (path === "/segments") return Promise.resolve(ok({ segments: [SEGMENT] }));
+    if (path === "/segments") return Promise.resolve(ok({ segments }));
     throw new Error(`GET inesperado: ${path}`);
   });
 }
@@ -105,6 +108,7 @@ describe("SettingsPage", () => {
     get.mockReset();
     patch.mockReset();
     put.mockReset();
+    del.mockReset();
     startSession("test-token", 900);
   });
 
@@ -338,6 +342,31 @@ describe("SettingsPage", () => {
     expect(within(preferencesForm()).getByRole("alert").textContent).toBe(
       strings.settings.errors.invalid(strings.settings.preferences.defaultSegment),
     );
+  });
+
+  it("si se borra el segmento por defecto, el formulario lo suelta y guarda sin él", async () => {
+    mockApi({ default_segment_id: SEGMENT.id, weekly_review: null, notebooklm_url: null });
+    del.mockImplementationOnce(() => {
+      // El servidor deja el segmento por defecto en null al borrarlo (ON DELETE SET NULL).
+      mockApi(NONE, ZONE, []);
+      return Promise.resolve({ response: new Response(null, { status: 204 }) }) as never;
+    });
+    put.mockResolvedValue(ok(NONE));
+    renderPage();
+    await segmentsLoaded();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: strings.settings.segments.deleteLabel(SEGMENT.name) }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: strings.settings.segments.confirmDelete }));
+
+    // /settings y /segments se vuelven a pedir por separado: se guarda hasta que el default llegue en null.
+    await waitFor(() => {
+      fireEvent.click(saveIn(preferencesForm()));
+      expect(put).toHaveBeenLastCalledWith("/settings", {
+        body: { default_segment_id: null, weekly_review: null, notebooklm_url: null },
+      });
+    });
   });
 
   it("con 422 de zona horaria enfoca el select y el aviso nombra el campo", async () => {

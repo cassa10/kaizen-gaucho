@@ -7,6 +7,10 @@ var (
 	ErrNotFound                  = errors.New("kanban: no encontrado")                    // 404; también para lo ajeno (RN-19)
 	ErrAlreadyDone               = errors.New("kanban: la acción ya está hecha")          // 409
 	ErrInvalidContextName        = errors.New("kanban: nombre de contexto inválido")      // 422
+	ErrInvalidSegmentName        = errors.New("kanban: nombre de segmento inválido")      // 422
+	ErrSegmentNameTaken          = errors.New("kanban: nombre de segmento repetido")      // 422 name
+	ErrSegmentInUse              = errors.New("kanban: el segmento está en uso")          // 409 segment-in-use
+	ErrLastSegment               = errors.New("kanban: es el último segmento")            // 409 last-segment
 	ErrInvalidBatch              = errors.New("kanban: lote inválido")                    // 422
 	ErrBatchNotEligible          = errors.New("kanban: acción no elegible para el lote")  // 422
 	ErrInvalidProjectTitle       = errors.New("kanban: título de proyecto inválido")      // 422

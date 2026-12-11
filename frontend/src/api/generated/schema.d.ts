@@ -153,11 +153,30 @@ export interface paths {
         /** Segmentos del usuario, en su orden. Los dos predefinidos se siembran la primera vez. */
         get: operations["listSegments"];
         put?: never;
-        post?: never;
+        /** Crea un segmento propio del usuario, al final de su lista. Exige Content-Type application/json. */
+        post: operations["createSegment"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/segments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Borra un segmento del usuario (RN-41). Responde 409 si lo usa un proyecto o una acción, o si es el último del usuario. Un id ajeno o inexistente responde 404 (RN-19). */
+        delete: operations["deleteSegment"];
+        options?: never;
+        head?: never;
+        /** Cambia el nombre de un segmento del usuario. Exige Content-Type application/json. Un id ajeno o inexistente responde 404 (RN-19). */
+        patch: operations["renameSegment"];
         trace?: never;
     };
     "/projects": {
@@ -520,6 +539,10 @@ export interface components {
         SegmentList: {
             segments: components["schemas"]["Segment"][];
         };
+        SegmentNameRequest: {
+            /** @description Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 60 caracteres; si no, 422. */
+            name: string;
+        };
         /** @enum {string} */
         ProjectStatus: "active" | "future" | "completed" | "archived";
         Project: {
@@ -826,6 +849,8 @@ export interface components {
         NextActionId: string;
         /** @description Id del proyecto. Un id de otro usuario responde 404 (RN-19). */
         ProjectId: string;
+        /** @description Id del segmento. Un id de otro usuario responde 404 (RN-19). */
+        SegmentId: string;
         /** @description Fecha local del plan, AAAA-MM-DD. */
         PlanDate: string;
     };
@@ -1215,6 +1240,130 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SegmentList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createSegment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SegmentNameRequest"];
+            };
+        };
+        responses: {
+            /** @description Segmento creado. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Segment"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            413: components["responses"]["Problem"];
+            /** @description El nombre queda vacío o supera 60 caracteres tras recortar, o ya hay un segmento con ese nombre: code validation-error con errors[] y field name. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteSegment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del segmento. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["SegmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Segmento borrado. Su preferencia por defecto y su filtro del Kanban quedan sin segmento. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Segmento inexistente o ajeno (RN-19): code segment-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description code segment-in-use si un proyecto o una acción lo usa; code last-segment si es el último del usuario. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    renameSegment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del segmento. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["SegmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SegmentNameRequest"];
+            };
+        };
+        responses: {
+            /** @description Segmento con el nombre nuevo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Segment"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            /** @description Segmento inexistente o ajeno (RN-19): code segment-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["Problem"];
+            /** @description El nombre queda vacío o supera 60 caracteres tras recortar, o ya hay un segmento con ese nombre: code validation-error con errors[] y field name. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             default: components["responses"]["Problem"];

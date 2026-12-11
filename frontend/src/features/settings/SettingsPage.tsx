@@ -4,6 +4,7 @@ import { useMe } from "../auth/queries";
 import { HttpError } from "../inbox/queries";
 import { useSegments } from "../kanban/queries";
 import { useSettings, useUpdateSettings, useUpdateTimezone, type UserSettings } from "./queries";
+import { SegmentsSection } from "./SegmentsSection";
 import "./SettingsPage.css";
 
 // Lunes primero. El valor es el día de time.Weekday: 0 domingo.
@@ -29,6 +30,7 @@ export function SettingsPage() {
         </p>
       )}
       {me.data && <TimezoneForm timezone={me.data.timezone} />}
+      {settings.data && <SegmentsSection />}
       {settings.data && <PreferencesForm settings={settings.data} />}
     </div>
   );
@@ -122,6 +124,12 @@ function PreferencesForm({ settings }: { settings: UserSettings }) {
   const segments = useSegments();
   const save = useUpdateSettings();
   const [segmentId, setSegmentId] = useState(settings.default_segment_id ?? "");
+  const [serverSegmentId, setServerSegmentId] = useState(settings.default_segment_id);
+  // Si el servidor cambia el segmento por defecto (p. ej. al borrarlo, RN-41), el select lo sigue.
+  if (settings.default_segment_id !== serverSegmentId) {
+    setServerSegmentId(settings.default_segment_id);
+    setSegmentId(settings.default_segment_id ?? "");
+  }
   const [weekday, setWeekday] = useState(
     settings.weekly_review ? String(settings.weekly_review.weekday) : "",
   );

@@ -1,0 +1,222 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
+import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { api } from "../../api/client";
+import { strings } from "../../shared/lib/i18n";
+import { SegmentsSection } from "./SegmentsSection";
+
+// Se mockea el cliente y no fetch, como en SettingsPage.test.tsx.
+vi.mock("../../api/client", () => ({
+  api: { GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn(), DELETE: vi.fn() },
+}));
+// El anuncio pasa por una región viva que jsdom no muestra: se verifica la llamada.
+vi.mock("@atlaskit/pragmatic-drag-and-drop-live-region", () => ({ announce: vi.fn() }));
+
+const get = vi.mocked(api.GET) as unknown as Mock<(path: string) => Promise<unknown>>;
+const post = vi.mocked(api.POST);
+const patch = vi.mocked(api.PATCH);
+const del = vi.mocked(api.DELETE);
+
+const TRABAJO = { id: "60000000-0000-4000-8000-000000000001", name: "Trabajo" };
+const PERSONAL = { id: "60000000-0000-4000-8000-000000000002", name: "Personal" };
+const LABORAL = { id: "60000000-0000-4000-8000-000000000003", name: "Laboral" };
+
+function ok(data: unknown) {
+  return { data: data as never, response: new Response() };
+}
+
+/** Respuesta de error con el code del servidor (RFC 9457) y los campos inválidos, si los hay. */
+function problem(status: number, code: string, errors?: { field: string; message: string }[]) {
+  return {
+    error: {
+      type: `https://kaicho.jocasforge.com.ar/problems/${code}`,
+      title: "Problem",
+      status,
+      code,
+      ...(errors ? { errors } : {}),
+    },
+    response: new Response(null, { status }),
+  };
+}
+
+/** Los segmentos que devuelve GET /segments: cambian cuando el test lo pide. */
+let segments: { id: string; name: string }[];
+
+function renderSection() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <SegmentsSection />
+    </QueryClientProvider>,
+  );
+}
+
+const inputOf = (name: string) =>
+  screen.getByLabelText<HTMLInputElement>(strings.settings.segments.rowLabel(name));
+const rowOf = (name: string) => inputOf(name).closest("li") as HTMLElement;
+const createForm = () =>
+  screen.getByLabelText(strings.settings.segments.newLabel).closest("form") as HTMLElement;
+const dialogOf = (name: string) =>
+  screen.getByRole("dialog", { name: strings.settings.segments.deleteTitle(name) });
+const deleteButtonOf = (name: string) =>
+  screen.getByRole("button", { name: strings.settings.segments.deleteLabel(name) });
+
+describe("SegmentsSection", () => {
+  beforeEach(() => {
+    get.mockReset();
+    post.mockReset();
+    patch.mockReset();
+    del.mockReset();
+    vi.mocked(announce).mockReset();
+    segments = [TRABAJO, PERSONAL];
+    get.mockImplementation((path) => {
+      if (path === "/segments") return Promise.resolve(ok({ segments }));
+      throw new Error(`GET inesperado: ${path}`);
+    });
+  });
+
+  it("lista los segmentos del usuario en su orden", async () => {
+    renderSection();
+    await screen.findByLabelText(strings.settings.segments.rowLabel("Trabajo"));
+
+    expect(inputOf("Trabajo").value).toBe("Trabajo");
+    expect(inputOf("Personal").value).toBe("Personal");
+  });
+
+  it("crea un segmento con el nombre recortado, avisa y vuelve a pedir la lista", async () => {
+    post.mockImplementationOnce(() => {
+      segments = [TRABAJO, PERSONAL, LABORAL];
+      return Promise.resolve(ok(LABORAL)) as never;
+    });
+    renderSection();
+    await screen.findByLabelText(strings.settings.segments.rowLabel("Trabajo"));
+
+    fireEvent.change(screen.getByLabelText(strings.settings.segments.newLabel), {
+      target: { value: "  Laboral  " },
+    });
+    fireEvent.click(
+      within(createForm()).getByRole("button", { name: strings.settings.segments.create }),
+    );
+
+    await screen.findByText(strings.settings.segments.created);
+    expect(post).toHaveBeenCalledWith("/segments", { body: { name: "Laboral" } });
+    await screen.findByLabelText(strings.settings.segments.rowLabel("Laboral"));
+    expect(get.mock.calls.filter(([p]) => p === "/segments")).toHaveLength(2);
+  });
+
+  it("con 422 de nombre repetido, el motivo va al campo del alta", async () => {
+    post.mockResolvedValueOnce(
+      problem(422, "validation-error", [
+        { field: "name", message: "Ya tenés un segmento con ese nombre." },
+      ]),
+    );
+    renderSection();
+    await screen.findByLabelText(strings.settings.segments.rowLabel("Trabajo"));
+
+    const input = screen.getByLabelText<HTMLInputElement>(strings.settings.segments.newLabel);
+    fireEvent.change(input, { target: { value: "Personal" } });
+    fireEvent.click(
+      within(createForm()).getByRole("button", { name: strings.settings.segments.create }),
+    );
+
+    const alert = await within(createForm()).findByText("Ya tenés un segmento con ese nombre.");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("no crea con un nombre vacío y lo dice", async () => {
+    renderSection();
+    await screen.findByLabelText(strings.settings.segments.rowLabel("Trabajo"));
+
+    fireEvent.change(screen.getByLabelText(strings.settings.segments.newLabel), {
+      target: { value: "   " },
+    });
+
+    const submit = within(createForm()).getByRole<HTMLButtonElement>("button", {
+      name: strings.settings.segments.create,
+    });
+    expect(submit.disabled).toBe(true);
+    expect(within(createForm()).getByRole("alert").textContent).toBe(
+      strings.settings.segments.nameLength,
+    );
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("renombra con PATCH por id, avisa y no marca el otro segmento", async () => {
+    patch.mockResolvedValueOnce(ok({ id: TRABAJO.id, name: "Oficina" }));
+    renderSection();
+    await screen.findByLabelText(strings.settings.segments.rowLabel("Trabajo"));
+
+    const row = rowOf("Trabajo");
+    fireEvent.change(inputOf("Trabajo"), { target: { value: "Oficina" } });
+    fireEvent.click(within(row).getByRole("button", { name: strings.inbox.save }));
+
+    await within(row).findByText(strings.settings.segments.renamed);
+    expect(patch).toHaveBeenCalledWith("/segments/{id}", {
+      params: { path: { id: TRABAJO.id } },
+      body: { name: "Oficina" },
+    });
+    expect(within(rowOf("Personal")).queryByText(strings.settings.segments.renamed)).toBeNull();
+  });
+
+  it("borrar pide confirmación con el nombre; cancelar no borra", async () => {
+    renderSection();
+    await screen.findByLabelText(strings.settings.segments.rowLabel("Personal"));
+
+    fireEvent.click(deleteButtonOf("Personal"));
+    fireEvent.click(
+      within(dialogOf("Personal")).getByRole("button", { name: strings.inbox.cancel }),
+    );
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it("confirmar el borrado llama a DELETE por id, cierra el diálogo, quita el segmento, avisa y pasa el foco al título", async () => {
+    del.mockImplementationOnce(() => {
+      segments = [TRABAJO];
+      return Promise.resolve({ response: new Response(null, { status: 204 }) }) as never;
+    });
+    renderSection();
+    await screen.findByLabelText(strings.settings.segments.rowLabel("Personal"));
+
+    fireEvent.click(deleteButtonOf("Personal"));
+    fireEvent.click(
+      within(dialogOf("Personal")).getByRole("button", {
+        name: strings.settings.segments.confirmDelete,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByLabelText(strings.settings.segments.rowLabel("Personal"))).toBeNull();
+    });
+    expect(del).toHaveBeenCalledWith("/segments/{id}", {
+      params: { path: { id: PERSONAL.id } },
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(announce).toHaveBeenCalledWith(strings.settings.segments.deleted("Personal"));
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: strings.settings.segments.title }),
+    );
+  });
+
+  it.each([
+    ["en uso", "segment-in-use", strings.settings.segments.errors.inUse],
+    ["el último", "last-segment", strings.settings.segments.errors.last],
+  ])("con 409 %s, el motivo queda en el diálogo y el segmento sigue", async (_, code, message) => {
+    del.mockResolvedValueOnce(problem(409, code));
+    renderSection();
+    await screen.findByLabelText(strings.settings.segments.rowLabel("Personal"));
+
+    fireEvent.click(deleteButtonOf("Personal"));
+    const dialog = dialogOf("Personal");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: strings.settings.segments.confirmDelete }),
+    );
+
+    await within(dialog).findByText(message);
+    expect(dialogOf("Personal")).toBe(dialog);
+    expect(inputOf("Personal").value).toBe("Personal");
+  });
+});
