@@ -620,12 +620,15 @@ func TestKanbanListProjectsProgress(t *testing.T) {
 		}
 		return id
 	}
-	mixed, allDone, empty := insert("a mixto"), insert("b todo hecho"), insert("c vacío")
+	mixed, allDone, empty, delegada := insert("a mixto"), insert("b todo hecho"), insert("c vacío"), insert("d delegada")
 	newAction(t, e, u.ID, "abierta 1", computer, work, mixed)
 	newAction(t, e, u.ID, "abierta 2", computer, work, mixed)
 	setDone(t, e, newAction(t, e, u.ID, "hecha", computer, work, mixed))
 	setDone(t, e, newAction(t, e, u.ID, "hecha 1", computer, work, allDone))
 	setDone(t, e, newAction(t, e, u.ID, "hecha 2", computer, work, allDone))
+	// Una delegada abierta es pendiente: suma al total y no a las hechas (RN-32, RN-43).
+	delegate := e.contextID(t, repo, u.ID, inbox.DelegateContextCode)
+	setDelegation(t, e, newAction(t, e, u.ID, "delegada abierta", delegate, work, delegada), inbox.Delegation{To: "Ana", FollowUp: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)})
 	newAction(t, e, u.ID, "sin proyecto", computer, work, nil)
 
 	got, err := repo.ListProjects(ctx, u.ID, nil)
@@ -640,7 +643,7 @@ func TestKanbanListProjectsProgress(t *testing.T) {
 	for _, p := range got {
 		counts = append(counts, progress{p.ID, p.ActionsTotal, p.ActionsDone})
 	}
-	want := []progress{{mixed, 3, 1}, {allDone, 2, 2}, {empty, 0, 0}}
+	want := []progress{{mixed, 3, 1}, {allDone, 2, 2}, {empty, 0, 0}, {delegada, 1, 0}}
 	if !slices.Equal(counts, want) {
 		t.Fatalf("conteos = %+v, want %+v", counts, want)
 	}

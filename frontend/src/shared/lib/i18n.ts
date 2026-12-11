@@ -153,6 +153,9 @@ export const strings = {
       `${String(pct)} % · ${total === 1 ? "1 acción" : `${String(total)} acciones`}`,
     focusNote: (n: number) =>
       `Tenés ${String(n)} proyectos activos. Si buscás foco, podés pasar uno a Bolsa.`,
+    noNextAction: "Sin próxima acción",
+    onlyNoNextAction: "Solo sin próxima acción",
+    emptyNoNextAction: "Todos los proyectos activos tienen próxima acción.",
     newProject: "+ Nuevo proyecto",
     dialogTitle: "Nuevo proyecto",
     titleLabel: "Título",
