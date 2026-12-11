@@ -877,6 +877,37 @@ func TestKanbanProjectFields(t *testing.T) {
 	}
 }
 
+// reminder_at sale en UTC aunque el instante guardado esté en otra zona (ADR-0014): el frontend lo lleva a la zona del usuario.
+func TestKanbanReminderAtIsUTC(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 15, 10, 30, 0, 0, time.FixedZone("UTC-3", -3*60*60))
+	fake := &fakeKanban{reminders: []kanban.ReminderView{{ID: nextActionID, Title: "Pagar el alquiler", ReminderAt: at, WarnBeforeHours: 48}}}
+	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{})
+	rec := do(h, http.MethodGet, "/api/v1/reminders", "", "", nil, map[string]string{"Authorization": bearerGood})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
+	}
+	// Se lee el string crudo: time.Time decodificado perdería si la respuesta trae Z o un offset.
+	var got struct {
+		Items []struct {
+			ReminderAt string `json:"reminder_at"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(rec.Body.String()), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	if len(got.Items) != 1 {
+		t.Fatalf("recordatorios = %d, want 1", len(got.Items))
+	}
+	raw := got.Items[0].ReminderAt
+	if !strings.HasSuffix(raw, "Z") {
+		t.Fatalf("reminder_at = %q, want sufijo Z", raw)
+	}
+	if parsed, err := time.Parse(time.RFC3339, raw); err != nil || !parsed.Equal(at) {
+		t.Fatalf("reminder_at = %q (err %v), want el instante %v", raw, err, at)
+	}
+}
+
 // El Kanban recibe lo que mandó el cliente en el campo que corresponde, y el user_id sale del token.
 func TestKanbanPassesParsedInput(t *testing.T) {
 	t.Parallel()
