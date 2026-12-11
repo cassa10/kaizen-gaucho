@@ -41,6 +41,7 @@ export const strings = {
     kanban: "Kanban",
     projects: "Proyectos",
     reminders: "Recordatorios",
+    settings: "Configuración",
     guide: "Guía Kaizen",
     capture: "+ Capturar",
     captureFab: "Capturar",
@@ -317,6 +318,33 @@ export const strings = {
         notFound: "Alguna acción ya no existe. Elegí otra y probá de nuevo.",
         invalid: (reason: string) => `Revisá el plan: ${reason}`,
       },
+    },
+  },
+  settings: {
+    title: "Configuración",
+    loading: "Cargando tu configuración…",
+    loadError: "No pudimos cargar tu configuración por ahora. Volvé a intentarlo en un momento.",
+    timezone: {
+      title: "Zona horaria",
+      label: "Zona horaria",
+      saved: "Zona horaria guardada.",
+    },
+    preferences: {
+      title: "Preferencias",
+      defaultSegment: "Segmento por defecto",
+      noDefaultSegment: "Sin segmento por defecto",
+      weeklyReview: "Revisión semanal",
+      weekday: "Día",
+      noWeeklyReview: "Sin definir",
+      time: "Hora",
+      notebooklmUrl: "Enlace de NotebookLM",
+      saved: "Preferencias guardadas.",
+    },
+    // Índice = día de time.Weekday: 0 domingo.
+    weekdays: ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"],
+    errors: {
+      timezone: "No pudimos guardar la zona horaria. Probá de nuevo.",
+      preferences: "No pudimos guardar las preferencias. Probá de nuevo.",
     },
   },
 } as const;

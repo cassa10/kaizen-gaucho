@@ -69,9 +69,15 @@ function segmentsOk() {
 function mockGets(
   byStatus: Record<string, Project[]>,
   segments: () => Promise<unknown> = segmentsOk,
+  defaultSegmentId: string | null = null,
 ) {
   get.mockImplementation(((path: string, init?: { params?: { query?: { status?: string } } }) => {
     if (path === "/segments") return segments();
+    if (path === "/settings") {
+      return Promise.resolve(
+        ok({ default_segment_id: defaultSegmentId, weekly_review: null, notebooklm_url: null }),
+      );
+    }
     if (path === "/projects") {
       return Promise.resolve(ok({ projects: byStatus[init?.params?.query?.status ?? ""] ?? [] }));
     }
@@ -336,6 +342,34 @@ describe("ProjectsPage: nuevo proyecto", () => {
     expect(
       within(dialog).getByRole("radio", { name: strings.projects.status.active }),
     ).toHaveProperty("checked", true);
+    expect(createButton()).toHaveProperty("disabled", true);
+  });
+
+  it("preselecciona el segmento por defecto si sigue en la lista", async () => {
+    mockGets({}, segmentsOk, LABORAL.id);
+    renderProjects();
+    const dialog = await openDialog();
+
+    const segment = within(dialog).getByRole("combobox", { name: strings.projects.segmentLabel });
+    await waitFor(() => {
+      expect(segment).toHaveProperty("value", LABORAL.id);
+    });
+    typeTitle("Armar el huerto");
+    expect(createButton()).toHaveProperty("disabled", false);
+  });
+
+  it("si el segmento por defecto ya no está en la lista, no se elige otro", async () => {
+    mockGets({}, segmentsOk, "50000000-0000-4000-8000-00000000ffff");
+    renderProjects();
+    const dialog = await openDialog();
+    await waitFor(() => {
+      expect(get).toHaveBeenCalledWith("/settings");
+    });
+
+    expect(
+      within(dialog).getByRole("combobox", { name: strings.projects.segmentLabel }),
+    ).toHaveProperty("value", "");
+    typeTitle("Armar el huerto");
     expect(createButton()).toHaveProperty("disabled", true);
   });
 

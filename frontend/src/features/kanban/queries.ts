@@ -27,7 +27,10 @@ const ALREADY_DONE_CODE = "already-done";
 
 // openapi-fetch deja error en undefined si un 5xx llega sin cuerpo: por eso el tipo lo admite.
 export function problemError(status: number, error: Problem | undefined): HttpError {
-  return new HttpError(status, error?.type, error?.code, error?.errors?.[0]?.message);
+  const fields = Object.fromEntries(
+    (error?.errors ?? []).map(({ field, message }) => [field, message]),
+  );
+  return new HttpError(status, error?.type, error?.code, error?.errors?.[0]?.message, fields);
 }
 
 /** Tablero con esos filtros. Sin filtros leídos todavía no se pide: no se sabe qué mostrar. */

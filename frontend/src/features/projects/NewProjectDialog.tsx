@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import { strings } from "../../shared/lib/i18n";
 import { useSegments } from "../kanban/queries";
+import { useSettings } from "../settings/queries";
 import { isSegmentGone, projectFailure, useCreateProject } from "./queries";
 
 type NewStatus = "active" | "future";
@@ -21,10 +22,12 @@ export function NewProjectDialog({ returnFocusTo, onCreated, onClose }: NewProje
   const id = useId();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [chosenSegmentId, setChosenSegmentId] = useState("");
+  // null: todavía no se eligió, rige el segmento por defecto.
+  const [chosenSegmentId, setChosenSegmentId] = useState<string | null>(null);
   const [targetDate, setTargetDate] = useState("");
   const [status, setStatus] = useState<NewStatus>("active");
   const segments = useSegments();
+  const settings = useSettings();
   // El aviso y el cambio de pestaña van en el hook: corren aunque el diálogo ya no esté.
   const create = useCreateProject((body) => {
     announce(strings.projects.created(body.title));
@@ -33,10 +36,9 @@ export function NewProjectDialog({ returnFocusTo, onCreated, onClose }: NewProje
   const trimmed = title.trim();
   // El servidor cuenta runas: Array.from recorre code points, no unidades UTF-16 como .length.
   const tooLong = Array.from(trimmed).length > TITLE_MAX;
-  // Sin elección, o si el segmento elegido ya no está, queda vacío: no se pasa a otro en silencio.
-  const segmentId = segments.data?.some((segment) => segment.id === chosenSegmentId)
-    ? chosenSegmentId
-    : "";
+  // Sin elección rige el segmento por defecto. Si el segmento ya no está, queda vacío: no se pasa a otro en silencio.
+  const picked = chosenSegmentId ?? settings.data?.default_segment_id ?? "";
+  const segmentId = segments.data?.some((segment) => segment.id === picked) ? picked : "";
   const blocked = trimmed === "" || tooLong || segmentId === "" || create.isPending;
   const error = create.isError ? projectFailure(create.error) : null;
   const titleHintId = `${id}-title-hint`;

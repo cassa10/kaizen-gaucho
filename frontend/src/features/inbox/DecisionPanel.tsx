@@ -12,6 +12,7 @@ import {
 import { SEGMENTS_KEY, useSegments } from "../kanban/queries";
 import { REMINDERS_KEY } from "../reminders/queries";
 import { DEFAULT_WARN_BEFORE_HOURS, parseWarnBeforeHours } from "../reminders/warn";
+import { useSettings } from "../settings/queries";
 import { strings } from "../../shared/lib/i18n";
 import { LIST_TITLE_ID, type InboxItem } from "./InboxList";
 import {
@@ -32,7 +33,8 @@ const PROJECT_STATUSES: ProjectStatus[] = ["active", "future"];
 const DESKTOP_QUERY = "(min-width: 48rem)";
 
 interface Fields {
-  segmentId: string;
+  // null: todavía no se eligió; rige el segmento por defecto (ver resolved en el panel).
+  segmentId: string | null;
   contextId: string;
   projectStatus?: ProjectStatus;
   date: string;
@@ -41,8 +43,11 @@ interface Fields {
   delegation: Delegation;
 }
 
+// Los campos con el segmento ya resuelto: lo que se valida y se manda.
+type ResolvedFields = Omit<Fields, "segmentId"> & { segmentId: string };
+
 const EMPTY_FIELDS: Fields = {
-  segmentId: "",
+  segmentId: null,
   contextId: "",
   date: "",
   time: "",
@@ -62,7 +67,7 @@ function useIsDesktop(): boolean {
   return useSyncExternalStore(subscribeDesktop, () => window.matchMedia(DESKTOP_QUERY).matches);
 }
 
-function isComplete(outcome: Outcome | null, fields: Fields, delegate: boolean): boolean {
+function isComplete(outcome: Outcome | null, fields: ResolvedFields, delegate: boolean): boolean {
   switch (outcome) {
     case null:
       return false;
@@ -92,7 +97,7 @@ function isComplete(outcome: Outcome | null, fields: Fields, delegate: boolean):
 // Sin zona de la cuenta no hay recordatorio: no se usa la del navegador.
 function buildBody(
   outcome: Outcome,
-  fields: Fields,
+  fields: ResolvedFields,
   timeZone: string | undefined,
   delegate: boolean,
 ): InboxBody | null {
@@ -136,6 +141,7 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
   const me = useMe();
   const contexts = useContexts();
   const segments = useSegments();
+  const settings = useSettings();
   const queryClient = useQueryClient();
   const decision = useProcessInboxItem();
   const [outcome, setOutcome] = useState<Outcome | null>(null);
@@ -160,6 +166,12 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
     (needsContext && contexts.isError) ||
     (outcome === "reminder" && timeZone === undefined);
   const failure = decision.isError ? processFailure(decision.error, decision.variables.body) : null;
+  // Sin elección rige el segmento por defecto si sigue en la lista; si el elegido ya no está, queda vacío.
+  const picked = fields.segmentId ?? settings.data?.default_segment_id ?? "";
+  const resolved: ResolvedFields = {
+    ...fields,
+    segmentId: segments.data?.some((segment) => segment.id === picked) ? picked : "",
+  };
 
   // En móvil, showModal deja inerte el resto de la app y Esc va al navegador. Al cerrar, el foco vuelve a la fila que abrió la hoja, o al título de la lista si el ítem se procesó.
   useEffect(() => {
@@ -194,7 +206,7 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
 
   function send() {
     if (!item || outcome === null) return;
-    const body = buildBody(outcome, fields, timeZone, delegate);
+    const body = buildBody(outcome, resolved, timeZone, delegate);
     if (body === null) return;
     decision.mutate(
       { id: item.id, body },
@@ -261,7 +273,7 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
               <label htmlFor="inbox-segment">{strings.inbox.segmentLabel}</label>
               <select
                 id="inbox-segment"
-                value={fields.segmentId}
+                value={resolved.segmentId}
                 onChange={(event) => {
                   const segmentId = event.target.value;
                   setFields((prev) => ({ ...prev, segmentId }));
@@ -429,7 +441,7 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
               ref={saveRef}
               type="button"
               className="decision-save"
-              disabled={!isComplete(outcome, fields, delegate) || blocked || pending}
+              disabled={!isComplete(outcome, resolved, delegate) || blocked || pending}
               onClick={save}
             >
               {pending ? strings.inbox.saving : strings.inbox.save}

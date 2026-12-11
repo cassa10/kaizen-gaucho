@@ -1,0 +1,300 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { api } from "../../api/client";
+import { strings } from "../../shared/lib/i18n";
+import { endSession, startSession } from "../../state/session";
+import type { UserSettings } from "./queries";
+import { SettingsPage } from "./SettingsPage";
+
+// Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
+vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PATCH: vi.fn(), PUT: vi.fn() } }));
+
+// openapi-fetch tipa GET genérico: la forma de la llamada se tipa a mano.
+const get = vi.mocked(api.GET) as unknown as Mock<(path: string) => Promise<unknown>>;
+const patch = vi.mocked(api.PATCH);
+const put = vi.mocked(api.PUT);
+
+const ZONE = "America/Argentina/Buenos_Aires";
+const SEGMENT = { id: "50000000-0000-4000-8000-000000000001", name: "Laboral" };
+const NOTEBOOK = "https://notebooklm.google.com/notebook/abc";
+const NONE: UserSettings = { default_segment_id: null, weekly_review: null, notebooklm_url: null };
+
+function ok(data: unknown) {
+  // El mock no tipa el cuerpo de cada ruta: el tipo real lo fija el cliente generado.
+  return { data: data as never, response: new Response() };
+}
+
+function fail(status: number, errors: { field: string; message: string }[]) {
+  return {
+    error: {
+      type: "https://kaicho.jocasforge.com.ar/problems/validation-error",
+      title: "Problem",
+      status,
+      code: "validation-error",
+      errors,
+    },
+    response: new Response(null, { status }),
+  };
+}
+
+/** Responde por ruta: la cuenta (zona horaria), las preferencias guardadas y los segmentos. */
+function mockApi(settings: UserSettings = NONE, timezone = ZONE) {
+  get.mockImplementation((path) => {
+    if (path === "/me") {
+      return Promise.resolve(
+        ok({
+          id: "44444444-4444-4444-8444-444444444444",
+          email: "ana@kaizen.test",
+          display_name: "Ana",
+          role: "member",
+          timezone,
+        }),
+      );
+    }
+    if (path === "/settings") return Promise.resolve(ok(settings));
+    if (path === "/segments") return Promise.resolve(ok({ segments: [SEGMENT] }));
+    throw new Error(`GET inesperado: ${path}`);
+  });
+}
+
+function renderPage() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <SettingsPage />
+    </QueryClientProvider>,
+  );
+}
+
+const timezoneForm = () =>
+  screen.getByLabelText(strings.settings.timezone.label).closest("form") as HTMLElement;
+const preferencesForm = () =>
+  screen.getByLabelText(strings.settings.preferences.defaultSegment).closest("form") as HTMLElement;
+const saveIn = (form: HTMLElement) =>
+  within(form).getByRole("button", { name: strings.inbox.save });
+
+/** Texto del mensaje que el control referencia con aria-describedby. */
+function errorOf(control: HTMLElement): string {
+  return document.getElementById(control.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+}
+
+/** Espera a que lleguen los segmentos: sin opciones, el select no toma el valor. */
+async function segmentsLoaded() {
+  await screen.findByRole("option", { name: SEGMENT.name });
+}
+
+describe("SettingsPage", () => {
+  beforeEach(() => {
+    get.mockReset();
+    patch.mockReset();
+    put.mockReset();
+    startSession("test-token", 900);
+  });
+
+  afterEach(() => {
+    endSession();
+  });
+
+  it("muestra la zona de la cuenta y las preferencias guardadas", async () => {
+    mockApi({
+      default_segment_id: SEGMENT.id,
+      weekly_review: { weekday: 1, time: "08:30" },
+      notebooklm_url: NOTEBOOK,
+    });
+    renderPage();
+    await segmentsLoaded();
+
+    expect(screen.getByLabelText(strings.settings.timezone.label)).toHaveProperty("value", ZONE);
+    expect(screen.getByLabelText(strings.settings.preferences.defaultSegment)).toHaveProperty(
+      "value",
+      SEGMENT.id,
+    );
+    expect(screen.getByLabelText(strings.settings.preferences.weekday)).toHaveProperty(
+      "value",
+      "1",
+    );
+    expect(screen.getByLabelText(strings.settings.preferences.time)).toHaveProperty(
+      "value",
+      "08:30",
+    );
+    expect(screen.getByLabelText(strings.settings.preferences.notebooklmUrl)).toHaveProperty(
+      "value",
+      NOTEBOOK,
+    );
+  });
+
+  it("si la zona de la cuenta no está en la lista del navegador, la muestra igual", async () => {
+    mockApi(NONE, "Zona/Inexistente");
+    renderPage();
+
+    expect(await screen.findByLabelText(strings.settings.timezone.label)).toHaveProperty(
+      "value",
+      "Zona/Inexistente",
+    );
+  });
+
+  it("guarda la zona con PATCH /me, avisa y vuelve a pedir todo lo que depende de la fecha", async () => {
+    mockApi();
+    patch.mockResolvedValueOnce(ok({ timezone: "Europe/Madrid" }));
+    renderPage();
+    const zone = await screen.findByLabelText(strings.settings.timezone.label);
+
+    fireEvent.change(zone, { target: { value: "Europe/Madrid" } });
+    fireEvent.click(saveIn(timezoneForm()));
+
+    await waitFor(() => {
+      expect(within(timezoneForm()).getByRole("status").textContent).toBe(
+        strings.settings.timezone.saved,
+      );
+    });
+    expect(patch).toHaveBeenCalledWith("/me", { body: { timezone: "Europe/Madrid" } });
+    // Tras guardar, la cuenta se vuelve a pedir: la zona cambia las fechas de toda la app.
+    expect(get.mock.calls.filter(([path]) => path === "/me")).toHaveLength(2);
+  });
+
+  it("guarda las preferencias con las tres claves y pasa el domingo como 0", async () => {
+    mockApi();
+    put.mockResolvedValueOnce(ok(NONE));
+    renderPage();
+    await segmentsLoaded();
+
+    fireEvent.change(screen.getByLabelText(strings.settings.preferences.defaultSegment), {
+      target: { value: SEGMENT.id },
+    });
+    fireEvent.change(screen.getByLabelText(strings.settings.preferences.weekday), {
+      target: { value: "0" },
+    });
+    fireEvent.change(screen.getByLabelText(strings.settings.preferences.time), {
+      target: { value: "19:00" },
+    });
+    fireEvent.change(screen.getByLabelText(strings.settings.preferences.notebooklmUrl), {
+      target: { value: NOTEBOOK },
+    });
+    fireEvent.click(saveIn(preferencesForm()));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith("/settings", {
+        body: {
+          default_segment_id: SEGMENT.id,
+          weekly_review: { weekday: 0, time: "19:00" },
+          notebooklm_url: NOTEBOOK,
+        },
+      });
+    });
+    await waitFor(() => {
+      expect(within(preferencesForm()).getByRole("status").textContent).toBe(
+        strings.settings.preferences.saved,
+      );
+    });
+  });
+
+  it("sin segmento, sin revisión y sin enlace manda null en esas tres claves", async () => {
+    mockApi({
+      default_segment_id: SEGMENT.id,
+      weekly_review: { weekday: 5, time: "07:00" },
+      notebooklm_url: NOTEBOOK,
+    });
+    put.mockResolvedValueOnce(ok(NONE));
+    renderPage();
+    await segmentsLoaded();
+
+    fireEvent.change(screen.getByLabelText(strings.settings.preferences.defaultSegment), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByLabelText(strings.settings.preferences.weekday), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByLabelText(strings.settings.preferences.notebooklmUrl), {
+      target: { value: "" },
+    });
+    fireEvent.click(saveIn(preferencesForm()));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith("/settings", {
+        body: { default_segment_id: null, weekly_review: null, notebooklm_url: null },
+      });
+    });
+  });
+
+  it("con día elegido, la hora es obligatoria y Guardar espera a que la haya", async () => {
+    mockApi();
+    renderPage();
+    await segmentsLoaded();
+    const time = screen.getByLabelText(strings.settings.preferences.time);
+    const save = saveIn(preferencesForm());
+
+    expect(time).toHaveProperty("required", false);
+    fireEvent.change(screen.getByLabelText(strings.settings.preferences.weekday), {
+      target: { value: "2" },
+    });
+    expect(time).toHaveProperty("required", true);
+    expect(save).toHaveProperty("disabled", true);
+
+    fireEvent.change(time, { target: { value: "10:00" } });
+    expect(save).toHaveProperty("disabled", false);
+  });
+
+  it("con 422 muestra el motivo de cada campo junto a su control", async () => {
+    mockApi({
+      default_segment_id: null,
+      weekly_review: { weekday: 1, time: "08:30" },
+      notebooklm_url: null,
+    });
+    put.mockResolvedValueOnce(
+      fail(422, [
+        { field: "weekly_review.time", message: "La hora tiene que ser HH:MM." },
+        { field: "notebooklm_url", message: "El enlace tiene que ser una URL https." },
+      ]),
+    );
+    renderPage();
+    await segmentsLoaded();
+    fireEvent.change(screen.getByLabelText(strings.settings.preferences.notebooklmUrl), {
+      target: { value: "https://notebooklm.example.test/cuaderno" },
+    });
+    fireEvent.click(saveIn(preferencesForm()));
+
+    const time = screen.getByLabelText(strings.settings.preferences.time);
+    const url = screen.getByLabelText(strings.settings.preferences.notebooklmUrl);
+    await waitFor(() => {
+      expect(errorOf(time)).toBe("La hora tiene que ser HH:MM.");
+    });
+    expect(time.getAttribute("aria-invalid")).toBe("true");
+    expect(errorOf(url)).toBe("El enlace tiene que ser una URL https.");
+    expect(url.getAttribute("aria-invalid")).toBe("true");
+    const weekday = screen.getByLabelText(strings.settings.preferences.weekday);
+    expect(weekday.getAttribute("aria-invalid")).toBe("false");
+    expect(errorOf(weekday)).toBe("");
+    expect(within(preferencesForm()).getByRole("alert").textContent).toBe(
+      strings.settings.errors.preferences,
+    );
+  });
+
+  it("con 422 de zona horaria muestra el motivo junto al select", async () => {
+    mockApi();
+    patch.mockResolvedValueOnce(fail(422, [{ field: "timezone", message: "Zona no válida." }]));
+    renderPage();
+    const zone = await screen.findByLabelText(strings.settings.timezone.label);
+
+    fireEvent.change(zone, { target: { value: "Europe/Madrid" } });
+    fireEvent.click(saveIn(timezoneForm()));
+
+    await waitFor(() => {
+      expect(errorOf(zone)).toBe("Zona no válida.");
+    });
+    expect(zone.getAttribute("aria-invalid")).toBe("true");
+    expect(within(timezoneForm()).getByRole("alert").textContent).toBe(
+      strings.settings.errors.timezone,
+    );
+  });
+
+  it("si falla la carga muestra el aviso", async () => {
+    get.mockResolvedValue({ error: undefined, response: new Response(null, { status: 500 }) });
+    renderPage();
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.settings.loadError,
+    );
+  });
+});
