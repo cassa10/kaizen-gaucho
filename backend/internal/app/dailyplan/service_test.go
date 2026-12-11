@@ -21,7 +21,7 @@ func TestGetWithoutSavedPlanReturnsEmptyPlan(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
-	if !view.Date.Equal(dayStart("2026-12-20")) || view.Rock != nil || view.Secondary == nil || len(view.Secondary) != 0 || view.Ritual != (dailyplan.Ritual{}) {
+	if view.Date != "2026-12-20" || view.Rock != nil || view.Secondary == nil || len(view.Secondary) != 0 || view.Ritual != (dailyplan.Ritual{}) {
 		t.Fatalf("Get = %+v, want plan vacío del 2026-12-20", view)
 	}
 }
@@ -31,7 +31,7 @@ func TestGetEnrichesSavedPlan(t *testing.T) {
 	t.Parallel()
 	f := fixture()
 	f.putPlan(userA, dailyplan.Plan{
-		Date:         dayStart("2026-12-09"),
+		Date:         "2026-12-09",
 		RockID:       ptr("act-hecha"),
 		SecondaryIDs: []string{"act-vencida", "act-hoy"},
 		Ritual:       dailyplan.Ritual{Calendar: true, FreeTime: true},
@@ -58,7 +58,7 @@ func TestGetDueStatusUsesUserToday(t *testing.T) {
 		t.Run(planDate, func(t *testing.T) {
 			t.Parallel()
 			f := fixture()
-			f.putPlan(userA, dailyplan.Plan{Date: dayStart(planDate), SecondaryIDs: []string{"act-hoy"}})
+			f.putPlan(userA, dailyplan.Plan{Date: planDate, SecondaryIDs: []string{"act-hoy"}})
 			svc := NewService(f, &fakeIDs{}, clock.Fake{T: time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)})
 			view, err := svc.Get(context.Background(), userA, planDate)
 			if err != nil {
@@ -76,7 +76,7 @@ func TestGetDoesNotShowOtherUsersPlan(t *testing.T) {
 	t.Parallel()
 	f := fixture()
 	f.timezones[userB] = "UTC"
-	f.putPlan(userB, dailyplan.Plan{Date: dayStart("2026-12-08"), RockID: ptr("act-ajena")})
+	f.putPlan(userB, dailyplan.Plan{Date: "2026-12-08", RockID: ptr("act-ajena")})
 	svc, _ := newService(f)
 	view, err := svc.Get(context.Background(), userA, "2026-12-08")
 	if err != nil || view.Rock != nil {
@@ -125,18 +125,6 @@ func TestGetErrors(t *testing.T) {
 	}
 }
 
-// El inicio del día que falla sube como error, en Get y en Put. No va en paralelo: el seam es global.
-func TestGetAndPutStartOfDayError(t *testing.T) {
-	failStartOfDay(t, "2026-12-08")
-	svc, _ := newService(fixture())
-	if _, err := svc.Get(context.Background(), userA, "2026-12-08"); !errors.Is(err, errBoom) {
-		t.Fatalf("Get err = %v, want errBoom", err)
-	}
-	if _, err := svc.Put(context.Background(), userA, "2026-12-08", inbound.DailyPlanInput{RockID: ptr("act-hoy")}); !errors.Is(err, errBoom) {
-		t.Fatalf("Put err = %v, want errBoom", err)
-	}
-}
-
 // Put guarda el plan completo con un id nuevo y devuelve la vista con las acciones enriquecidas.
 func TestPutSavesPlanAndReturnsView(t *testing.T) {
 	t.Parallel()
@@ -151,12 +139,12 @@ func TestPutSavesPlanAndReturnsView(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	want := savedCall{userID: userA, plan: dailyplan.Plan{ID: "new-1", Date: dayStart("2026-12-09"), RockID: ptr("act-hoy"), SecondaryIDs: []string{"act-vencida", "act-libre"}, Ritual: ritual}}
-	if len(f.saved) != 1 || f.saved[0].userID != want.userID || f.saved[0].plan.ID != want.plan.ID || !f.saved[0].plan.Date.Equal(want.plan.Date) ||
+	want := savedCall{userID: userA, plan: dailyplan.Plan{ID: "new-1", Date: "2026-12-09", RockID: ptr("act-hoy"), SecondaryIDs: []string{"act-vencida", "act-libre"}, Ritual: ritual}}
+	if len(f.saved) != 1 || f.saved[0].userID != want.userID || f.saved[0].plan.ID != want.plan.ID || f.saved[0].plan.Date != want.plan.Date ||
 		*f.saved[0].plan.RockID != *want.plan.RockID || !slices.Equal(f.saved[0].plan.SecondaryIDs, want.plan.SecondaryIDs) || f.saved[0].plan.Ritual != ritual {
 		t.Fatalf("guardado = %+v, want %+v", f.saved, want)
 	}
-	if !view.Date.Equal(dayStart("2026-12-09")) || view.Rock == nil || view.Rock.ID != "act-hoy" || view.Rock.Title != "De hoy" ||
+	if view.Date != "2026-12-09" || view.Rock == nil || view.Rock.ID != "act-hoy" || view.Rock.Title != "De hoy" ||
 		len(view.Secondary) != 2 || view.Secondary[0].DueStatus != kanban.DueOverdue || view.Ritual != ritual {
 		t.Fatalf("vista = %+v (Roca %+v), want la Roca act-hoy, 2 secundarias (la primera vencida) y el ritual", view, view.Rock)
 	}
@@ -230,7 +218,7 @@ func TestPutRejectsInvalidDate(t *testing.T) {
 func TestPutEmptyPlanIsSavedAndReplaces(t *testing.T) {
 	t.Parallel()
 	f := fixture()
-	f.putPlan(userA, dailyplan.Plan{Date: dayStart("2026-12-08"), RockID: ptr("act-hoy")})
+	f.putPlan(userA, dailyplan.Plan{Date: "2026-12-08", RockID: ptr("act-hoy")})
 	svc, _ := newService(f)
 	view, err := svc.Put(context.Background(), userA, "2026-12-08", inbound.DailyPlanInput{})
 	if err != nil {
@@ -306,7 +294,7 @@ func TestPutRejectsIneligibleActionsWithoutWriting(t *testing.T) {
 func TestPutKeepsAlreadyPlannedDoneAction(t *testing.T) {
 	t.Parallel()
 	f := fixture()
-	f.putPlan(userA, dailyplan.Plan{Date: dayStart("2026-12-08"), RockID: ptr("act-hecha")})
+	f.putPlan(userA, dailyplan.Plan{Date: "2026-12-08", RockID: ptr("act-hecha")})
 	svc, _ := newService(f)
 	view, err := svc.Put(context.Background(), userA, "2026-12-08", inbound.DailyPlanInput{RockID: ptr("act-hecha"), Ritual: dailyplan.Ritual{Inbox: true}})
 	if err != nil {

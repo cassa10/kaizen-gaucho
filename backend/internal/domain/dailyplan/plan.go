@@ -22,7 +22,7 @@ type Ritual struct {
 // Plan es el plan guardado de un usuario para una fecha local. ID lo genera la app y el repo lo usa solo al crear: si ya hay plan de esa fecha, conserva el suyo.
 type Plan struct {
 	ID           string
-	Date         time.Time // inicio del día local del plan
+	Date         string // día local del plan, AAAA-MM-DD (ADR-0015)
 	RockID       *string
 	SecondaryIDs []string
 	Ritual       Ritual
@@ -38,7 +38,7 @@ type Item struct {
 
 // View es el plan con sus acciones: lo que devuelve el GET.
 type View struct {
-	Date      time.Time
+	Date      string
 	Rock      *Item
 	Secondary []Item
 	Ritual    Ritual
@@ -118,16 +118,15 @@ func newItem(a inbox.NextAction, today string, loc *time.Location) Item {
 	return Item{ID: a.ID, Title: a.Title, Done: a.Done, DueStatus: due}
 }
 
-// EditableDate exige que el día local de date sea hoy o mañana en loc. now es el instante actual.
-func EditableDate(date, now time.Time, loc *time.Location) error {
-	d := kanban.LocalDate(date, loc)
-	if d != kanban.LocalDate(now, loc) && d != kanban.LocalDate(now.In(loc).AddDate(0, 0, 1), loc) {
+// EditableDate exige que date (AAAA-MM-DD) sea hoy o mañana en loc. now es el instante actual.
+func EditableDate(date string, now time.Time, loc *time.Location) error {
+	if date != kanban.LocalDate(now, loc) && date != kanban.LocalDate(now.In(loc).AddDate(0, 0, 1), loc) {
 		return ErrDateNotEditable
 	}
 	return nil
 }
 
-// ValidateDate exige una fecha de calendario AAAA-MM-DD antes de StartOfDay. El año 0000 lo lee Go pero no es una fecha de calendario: se corta acá y no llega como error 500.
+// ValidateDate exige una fecha de calendario AAAA-MM-DD antes de usarla como clave del plan. El año 0000 lo lee Go pero no es una fecha de calendario: se corta acá y no llega como error 500.
 func ValidateDate(raw string) error {
 	if t, err := time.Parse(time.DateOnly, raw); err != nil || t.Year() < 1 {
 		return ErrInvalidDate
