@@ -222,6 +222,27 @@ describe("SegmentsSection", () => {
     expect(document.activeElement).toBe(input);
   });
 
+  it("con 404 al renombrar, la lista ya no trae el segmento: el aviso va al lector de pantalla y el foco al título", async () => {
+    // El servidor ya no lo tiene: la lista que se vuelve a pedir no lo trae, como en el flujo real.
+    patch.mockImplementationOnce(() => {
+      segments = [PERSONAL];
+      return Promise.resolve(problem(404, "segment-not-found")) as never;
+    });
+    renderSection();
+    await screen.findByLabelText(strings.settings.segments.rowLabel("Trabajo"));
+
+    fireEvent.change(inputOf("Trabajo"), { target: { value: "Oficina" } });
+    fireEvent.click(within(rowOf("Trabajo")).getByRole("button", { name: strings.inbox.save }));
+
+    await waitFor(() => {
+      expect(screen.queryByLabelText(strings.settings.segments.rowLabel("Trabajo"))).toBeNull();
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: strings.settings.segments.title }),
+      );
+    });
+    expect(announce).toHaveBeenCalledWith(strings.settings.segments.errors.gone);
+  });
+
   it("al abrir el diálogo de borrado, el foco va a Cancelar", async () => {
     renderSection();
     await screen.findByLabelText(strings.settings.segments.rowLabel("Personal"));

@@ -152,6 +152,27 @@ describe("ContextsSection", () => {
     expect(document.activeElement).toBe(input);
   });
 
+  it("con 404 al renombrar, la lista ya no trae el contexto: el aviso va al lector de pantalla y el foco al título", async () => {
+    // El servidor ya no lo tiene: la lista que se vuelve a pedir no lo trae, como en el flujo real.
+    patch.mockImplementationOnce(() => {
+      contexts = [ROCK];
+      return Promise.resolve(problem(404, "context-not-found")) as never;
+    });
+    renderSection();
+    await screen.findByLabelText(strings.settings.contexts.rowLabel("Taller"));
+
+    fireEvent.change(inputOf("Taller"), { target: { value: "Otro" } });
+    fireEvent.click(within(rowOf("Taller")).getByRole("button", { name: strings.inbox.save }));
+
+    await waitFor(() => {
+      expect(screen.queryByLabelText(strings.settings.contexts.rowLabel("Taller"))).toBeNull();
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: strings.settings.contexts.title }),
+      );
+    });
+    expect(announce).toHaveBeenCalledWith(strings.settings.contexts.errors.gone);
+  });
+
   it("borrar pide confirmación con el nombre; cancelar no borra", async () => {
     renderSection();
     await screen.findByLabelText(strings.settings.contexts.rowLabel("Taller"));

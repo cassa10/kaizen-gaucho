@@ -88,6 +88,18 @@ function SegmentRow({ segment, onDeleted }: SegmentRowProps) {
   const hint = !valid && name !== "" ? strings.settings.segments.nameLength : "";
   const message = hint || failureText(rename.error, strings.settings.segments.errors.save);
 
+  // mutateAsync y no mutate: el refetch de onSettled puede desmontar la fila antes de que corran onSuccess/onError. 404: aviso al lector de pantalla y foco al título.
+  async function submit() {
+    try {
+      await rename.mutateAsync({ id: segment.id, name: trimmed });
+    } catch (error) {
+      if (error instanceof HttpError && error.code === "segment-not-found") {
+        announce(strings.settings.segments.errors.gone);
+        onDeleted();
+      }
+    }
+  }
+
   return (
     <li className="settings-segment">
       <form
@@ -95,7 +107,7 @@ function SegmentRow({ segment, onDeleted }: SegmentRowProps) {
         className="settings-segment-form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (valid && !rename.isPending) rename.mutate({ id: segment.id, name: trimmed });
+          if (valid && !rename.isPending) void submit();
         }}
         onChange={() => {
           if (rename.isError) rename.reset();
