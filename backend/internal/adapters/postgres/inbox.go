@@ -36,19 +36,28 @@ func canonicalID(id string) (string, bool) {
 	return u.String(), true
 }
 
-// EnsureDefaults siembra segmentos y contextos con INSERT ... ON CONFLICT DO NOTHING: llamarla de nuevo no duplica nada.
-// shortcut: 9 INSERT por request (también GET), subir a sembrar una vez por usuario cuando haya borrado de defaults o el costo se note
+// EnsureDefaults siembra los segmentos por defecto solo si el usuario no tiene ninguno: borrarlos o renombrarlos no los vuelve a crear (RN-41). El chequeo y el alta van en un solo INSERT ... SELECT, así un login concurrente no separa uno del otro. Los contextos van con INSERT ... ON CONFLICT DO NOTHING: llamarla de nuevo no duplica nada.
+// shortcut: 8 INSERT por request (también GET), subir a sembrar una vez por usuario si el costo se note
 func (r InboxRepository) EnsureDefaults(ctx context.Context, userID string) error {
+	ids := make([]string, 0, len(inbox.DefaultSegments))
+	names := make([]string, 0, len(inbox.DefaultSegments))
+	orders := make([]int, 0, len(inbox.DefaultSegments))
 	for _, s := range inbox.DefaultSegments {
 		id, err := r.ids.New()
 		if err != nil {
 			return fmt.Errorf("generar id: %w", err)
 		}
-		if _, err := r.pool.Exec(ctx,
-			`INSERT INTO segments (id, user_id, name, sort_order) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
-			id, userID, s.Name, s.SortOrder); err != nil {
-			return fmt.Errorf("sembrar segmento: %w", err)
-		}
+		ids = append(ids, id)
+		names = append(names, s.Name)
+		orders = append(orders, s.SortOrder)
+	}
+	if _, err := r.pool.Exec(ctx,
+		`INSERT INTO segments (id, user_id, name, sort_order)
+		 SELECT s.id, $1::uuid, s.name, s.sort_order FROM unnest($2::uuid[], $3::text[], $4::int[]) AS s(id, name, sort_order)
+		 WHERE NOT EXISTS (SELECT 1 FROM segments WHERE user_id = $1::uuid)
+		 ON CONFLICT DO NOTHING`,
+		userID, ids, names, orders); err != nil {
+		return fmt.Errorf("sembrar segmentos: %w", err)
 	}
 	for _, c := range inbox.DefaultContexts {
 		id, err := r.ids.New()

@@ -47,6 +47,12 @@ type KanbanRepository interface {
 	BatchDone(ctx context.Context, userID string, ids []string, doneAt time.Time) error
 	// InsertContext guarda un contexto propio al final de la lista (sort_order = máximo + 1).
 	InsertContext(ctx context.Context, userID string, c inbox.Context) error
+	// InsertSegment guarda un segmento propio al final de la lista (sort_order = máximo + 1). Un nombre que ya usa otro segmento del usuario responde kanban.ErrSegmentNameTaken.
+	InsertSegment(ctx context.Context, userID string, s inbox.Segment) error
+	// RenameSegment cambia el nombre del segmento del usuario y lo devuelve. Devuelve kanban.ErrNotFound si no existe o es de otro usuario, y kanban.ErrSegmentNameTaken si el nombre ya lo usa otro.
+	RenameSegment(ctx context.Context, userID, segmentID, name string) (inbox.Segment, error)
+	// DeleteSegment borra el segmento del usuario en una transacción que bloquea todos sus segmentos (RN-41). Devuelve kanban.ErrNotFound si no existe o es ajeno, kanban.ErrLastSegment si es el único y kanban.ErrSegmentInUse si un proyecto o una acción lo usa.
+	DeleteSegment(ctx context.Context, userID, segmentID string) error
 	// Filters devuelve el filtro guardado del usuario en user_settings, vacío si no hay.
 	Filters(ctx context.Context, userID string) (kanban.Filter, error)
 	SaveFilters(ctx context.Context, userID string, f kanban.Filter) error

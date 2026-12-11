@@ -68,4 +68,10 @@ type Kanban interface {
 	Reminders(ctx context.Context, userID string) ([]kanban.ReminderView, error)
 	BatchDone(ctx context.Context, userID string, ids []string) error
 	CreateContext(ctx context.Context, userID, name string) (inbox.Context, error)
+	// CreateSegment guarda un segmento propio al final de la lista del usuario. Un nombre inválido responde kanban.ErrInvalidSegmentName (422).
+	CreateSegment(ctx context.Context, userID, name string) (inbox.Segment, error)
+	// RenameSegment cambia el nombre de un segmento del usuario. Lo ajeno o inexistente responde inbox.ErrSegmentNotFound (RN-19).
+	RenameSegment(ctx context.Context, userID, segmentID, name string) (inbox.Segment, error)
+	// DeleteSegment borra un segmento del usuario (RN-41). Lo ajeno o inexistente responde inbox.ErrSegmentNotFound; en uso, kanban.ErrSegmentInUse; el último, kanban.ErrLastSegment.
+	DeleteSegment(ctx context.Context, userID, segmentID string) error
 }

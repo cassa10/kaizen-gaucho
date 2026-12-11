@@ -143,6 +143,11 @@ type createContextRequest struct {
 	Name string `json:"name"`
 }
 
+// segmentRequest es el nombre de un segmento: lo usan el alta y el renombrado.
+type segmentRequest struct {
+	Name string `json:"name"`
+}
+
 // updateProjectRequest: status es obligatorio; close_open_actions ausente es false (RN-31).
 type updateProjectRequest struct {
 	Status           string `json:"status"`
@@ -477,6 +482,40 @@ func (h *inboxHandler) createContext(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toContextBody(c))
 }
 
+func (h *inboxHandler) createSegment(w http.ResponseWriter, r *http.Request) {
+	var body segmentRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	s, err := h.kanban.CreateSegment(r.Context(), userIDFrom(r.Context()), body.Name)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, segmentBody{ID: s.ID, Name: s.Name})
+}
+
+func (h *inboxHandler) renameSegment(w http.ResponseWriter, r *http.Request) {
+	var body segmentRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	s, err := h.kanban.RenameSegment(r.Context(), userIDFrom(r.Context()), r.PathValue("id"), body.Name)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, segmentBody{ID: s.ID, Name: s.Name})
+}
+
+func (h *inboxHandler) deleteSegment(w http.ResponseWriter, r *http.Request) {
+	if err := h.kanban.DeleteSegment(r.Context(), userIDFrom(r.Context()), r.PathValue("id")); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // optionalUUIDQuery: un filtro ausente no filtra; si viene, tiene que ser uuid y una sola vez.
 func optionalUUIDQuery(errs []fieldError, q url.Values, field string) (*string, []fieldError) {
 	if !q.Has(field) {
@@ -540,8 +579,10 @@ func rfc3339Ptr(t *time.Time) *string {
 // kanbanFieldError dice qué campo causó un error de validación del Kanban (422). Devuelve false si el error no es de validación.
 func kanbanFieldError(err error) (fieldError, bool) {
 	switch {
-	case errors.Is(err, kanban.ErrInvalidContextName):
+	case errors.Is(err, kanban.ErrInvalidContextName), errors.Is(err, kanban.ErrInvalidSegmentName):
 		return fieldError{Field: "name", Message: "Escribí entre 1 y 60 caracteres."}, true
+	case errors.Is(err, kanban.ErrSegmentNameTaken):
+		return fieldError{Field: "name", Message: "Ya tenés un segmento con ese nombre."}, true
 	case errors.Is(err, kanban.ErrInvalidBatch):
 		return fieldError{Field: "ids", Message: "Elegí de 2 a 10 acciones, sin repetir."}, true
 	case errors.Is(err, kanban.ErrBatchNotEligible):

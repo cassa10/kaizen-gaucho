@@ -37,6 +37,7 @@ type fakeKanban struct {
 	detail  inbox.ProjectDetail
 	action  inbox.NextAction
 	today   kanban.TodayView
+	seg     inbox.Segment
 
 	reminders []kanban.ReminderView
 
@@ -54,6 +55,7 @@ type fakeKanban struct {
 	gotCloseOpen bool
 	gotCreate    inbound.CreateNextActionCommand
 	gotInput     inbound.UpdateInput
+	gotSegmentID string
 }
 
 func (f *fakeKanban) CreateNextAction(_ context.Context, userID string, cmd inbound.CreateNextActionCommand) (inbox.NextAction, error) {
@@ -149,6 +151,24 @@ func (f *fakeKanban) CreateContext(_ context.Context, userID, name string) (inbo
 	return f.created, f.err
 }
 
+func (f *fakeKanban) CreateSegment(_ context.Context, userID, name string) (inbox.Segment, error) {
+	f.calls++
+	f.gotUser, f.gotName = userID, name
+	return f.seg, f.err
+}
+
+func (f *fakeKanban) RenameSegment(_ context.Context, userID, segmentID, name string) (inbox.Segment, error) {
+	f.calls++
+	f.gotUser, f.gotSegmentID, f.gotName = userID, segmentID, name
+	return f.seg, f.err
+}
+
+func (f *fakeKanban) DeleteSegment(_ context.Context, userID, segmentID string) error {
+	f.calls++
+	f.gotUser, f.gotSegmentID = userID, segmentID
+	return f.err
+}
+
 // kanbanContract es una petición del Kanban. La respuesta siempre se valida contra el spec; la petición, salvo que sea inválida a propósito.
 type kanbanContract struct {
 	name       string
@@ -176,6 +196,18 @@ func checkSegmentsBody(t *testing.T, f *fakeKanban, body string) {
 	}
 	if !reflect.DeepEqual(got.Segments, want) {
 		t.Fatalf("segmentos = %+v, want %+v", got.Segments, want)
+	}
+}
+
+// checkSegmentBody compara el segmento de la respuesta con el del fake: un id o un nombre mal mapeado falla.
+func checkSegmentBody(t *testing.T, f *fakeKanban, body string) {
+	t.Helper()
+	var got segmentBody
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	if want := (segmentBody{ID: f.seg.ID, Name: f.seg.Name}); got != want {
+		t.Fatalf("segmento = %+v, want %+v", got, want)
 	}
 }
 
@@ -583,6 +615,21 @@ func TestContractKanban(t *testing.T) {
 		{name: "segmentos 200", method: http.MethodGet, path: "/api/v1/segments", fake: &fakeKanban{segs: []inbox.Segment{{ID: kanbanSegmentID, Name: "Trabajo", SortOrder: 1}}}, wantStatus: 200, check: checkSegmentsBody},
 		// Sin segmentos, el array va en []: el spec no admite null.
 		{name: "segmentos 200 vacío", method: http.MethodGet, path: "/api/v1/segments", fake: &fakeKanban{}, wantStatus: 200, check: checkSegmentsBody},
+		{name: "crear segmento 201", method: http.MethodPost, path: "/api/v1/segments", ctype: validJSON, body: `{"name":"Laboral"}`, fake: &fakeKanban{seg: inbox.Segment{ID: kanbanSegmentID, Name: "Laboral"}}, wantStatus: 201, check: checkSegmentBody},
+		{name: "crear segmento 422 nombre vacío", method: http.MethodPost, path: "/api/v1/segments", ctype: validJSON, body: `{"name":""}`, fake: &fakeKanban{err: kanban.ErrInvalidSegmentName}, invalidReq: true, wantStatus: 422},
+		{name: "crear segmento 422 nombre de 61 caracteres", method: http.MethodPost, path: "/api/v1/segments", ctype: validJSON, body: longName, fake: &fakeKanban{err: kanban.ErrInvalidSegmentName}, wantStatus: 422},
+		{name: "crear segmento 422 nombre repetido", method: http.MethodPost, path: "/api/v1/segments", ctype: validJSON, body: `{"name":"Personal"}`, fake: &fakeKanban{err: kanban.ErrSegmentNameTaken}, wantStatus: 422},
+		{name: "crear segmento 400 JSON malformado", method: http.MethodPost, path: "/api/v1/segments", ctype: validJSON, body: `{"name":`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
+		{name: "crear segmento 400 campo desconocido", method: http.MethodPost, path: "/api/v1/segments", ctype: validJSON, body: `{"name":"Laboral","extra":1}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
+		{name: "crear segmento 413 cuerpo demasiado grande", method: http.MethodPost, path: "/api/v1/segments", ctype: validJSON, body: `{"name":"` + strings.Repeat("a", maxBodyBytes) + `"}`, fake: &fakeKanban{}, wantProb: "payload-too-large", wantStatus: 413},
+		{name: "renombrar segmento 200", method: http.MethodPatch, path: "/api/v1/segments/" + kanbanSegmentID, ctype: validJSON, body: `{"name":"Oficina"}`, fake: &fakeKanban{seg: inbox.Segment{ID: kanbanSegmentID, Name: "Oficina"}}, wantStatus: 200, check: checkSegmentBody},
+		{name: "renombrar segmento 404 ajeno o inexistente", method: http.MethodPatch, path: "/api/v1/segments/" + kanbanSegmentID, ctype: validJSON, body: `{"name":"Oficina"}`, fake: &fakeKanban{err: inbox.ErrSegmentNotFound}, wantProb: "segment-not-found", wantStatus: 404},
+		{name: "renombrar segmento 422 nombre vacío", method: http.MethodPatch, path: "/api/v1/segments/" + kanbanSegmentID, ctype: validJSON, body: `{"name":""}`, fake: &fakeKanban{err: kanban.ErrInvalidSegmentName}, invalidReq: true, wantStatus: 422},
+		{name: "renombrar segmento 422 nombre repetido", method: http.MethodPatch, path: "/api/v1/segments/" + kanbanSegmentID, ctype: validJSON, body: `{"name":"Personal"}`, fake: &fakeKanban{err: kanban.ErrSegmentNameTaken}, wantStatus: 422},
+		{name: "borrar segmento 204", method: http.MethodDelete, path: "/api/v1/segments/" + kanbanSegmentID, fake: &fakeKanban{}, wantStatus: 204},
+		{name: "borrar segmento 404 ajeno o inexistente", method: http.MethodDelete, path: "/api/v1/segments/" + kanbanSegmentID, fake: &fakeKanban{err: inbox.ErrSegmentNotFound}, wantProb: "segment-not-found", wantStatus: 404},
+		{name: "borrar segmento 409 en uso", method: http.MethodDelete, path: "/api/v1/segments/" + kanbanSegmentID, fake: &fakeKanban{err: kanban.ErrSegmentInUse}, wantProb: "segment-in-use", wantStatus: 409},
+		{name: "borrar segmento 409 el último", method: http.MethodDelete, path: "/api/v1/segments/" + kanbanSegmentID, fake: &fakeKanban{err: kanban.ErrLastSegment}, wantProb: "last-segment", wantStatus: 409},
 		{name: "proyectos 200", method: http.MethodGet, path: "/api/v1/projects", fake: &fakeKanban{projs: []inbox.Project{{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Renovar licencia", Status: inbox.ProjectActive, ActionsTotal: 3, ActionsDone: 1}}}, wantStatus: 200, check: checkProjectsBody},
 		{name: "proyectos 200 con descripción y fecha", method: http.MethodGet, path: "/api/v1/projects", fake: &fakeKanban{projs: []inbox.Project{fullProject}}, wantStatus: 200, check: checkProjectsBody},
 		{name: "proyectos 200 vacío", method: http.MethodGet, path: "/api/v1/projects", fake: &fakeKanban{}, wantStatus: 200, check: checkProjectsBody},
@@ -795,6 +842,9 @@ func TestKanbanRequiresAuth(t *testing.T) {
 		{http.MethodPatch, "/api/v1/next-actions/" + nextActionID, `{"context_id":"` + contextID + `"}`},
 		{http.MethodPost, "/api/v1/next-actions/batch-done", `{"ids":["` + nextActionID + `","` + otherActionID + `"]}`},
 		{http.MethodPost, "/api/v1/contexts", `{"name":"Taller"}`},
+		{http.MethodPost, "/api/v1/segments", `{"name":"Laboral"}`},
+		{http.MethodPatch, "/api/v1/segments/" + kanbanSegmentID, `{"name":"Oficina"}`},
+		{http.MethodDelete, "/api/v1/segments/" + kanbanSegmentID, ""},
 		{http.MethodPost, "/api/v1/projects", `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `"}`},
 		{http.MethodPost, "/api/v1/next-actions", `{"title":"Llamar al banco","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `"}`},
 		{http.MethodPost, "/api/v1/next-actions/" + nextActionID + "/done", ""},
@@ -917,6 +967,30 @@ func TestKanbanPassesParsedInput(t *testing.T) {
 		wantStatus                      int
 		check                           func(*testing.T, *fakeKanban)
 	}{
+		{
+			name: "crear segmento pasa el nombre tal como llegó", method: http.MethodPost, path: "/api/v1/segments", ctype: validJSON, body: `{"name":" Laboral "}`, wantStatus: 201,
+			check: func(t *testing.T, f *fakeKanban) {
+				if f.gotName != " Laboral " || f.gotUser != "user-1" {
+					t.Fatalf("nombre = %q, user = %q; want \" Laboral \" y user-1", f.gotName, f.gotUser)
+				}
+			},
+		},
+		{
+			name: "renombrar segmento pasa el id del path y el nombre", method: http.MethodPatch, path: "/api/v1/segments/" + seg, ctype: validJSON, body: `{"name":"  Oficina  "}`, wantStatus: 200,
+			check: func(t *testing.T, f *fakeKanban) {
+				if f.gotSegmentID != seg || f.gotName != "  Oficina  " || f.gotUser != "user-1" {
+					t.Fatalf("segmento = %q, nombre = %q, user = %q", f.gotSegmentID, f.gotName, f.gotUser)
+				}
+			},
+		},
+		{
+			name: "borrar segmento pasa el id del path", method: http.MethodDelete, path: "/api/v1/segments/" + seg, wantStatus: 204,
+			check: func(t *testing.T, f *fakeKanban) {
+				if f.gotSegmentID != seg || f.gotUser != "user-1" {
+					t.Fatalf("segmento = %q, user = %q; want %q y user-1", f.gotSegmentID, f.gotUser, seg)
+				}
+			},
+		},
 		{
 			name: "tablero pasa el segmento de la query", method: http.MethodGet, path: "/api/v1/kanban?segment_id=" + seg, wantStatus: 200,
 			check: func(t *testing.T, f *fakeKanban) {

@@ -48,6 +48,36 @@ func TestValidateContextName(t *testing.T) {
 	}
 }
 
+func TestValidateSegmentName(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		in      string
+		want    string
+		wantErr error
+	}{
+		{name: "recorta espacios", in: "  Laboral  ", want: "Laboral"},
+		{name: "vacío", in: "", wantErr: ErrInvalidSegmentName},
+		{name: "solo espacios", in: " \t ", wantErr: ErrInvalidSegmentName},
+		{name: "NUL al final", in: "Casa\x00", wantErr: ErrInvalidSegmentName},
+		{name: "60 puntos de código se aceptan", in: strings.Repeat("ñ", 60), want: strings.Repeat("ñ", 60)},
+		{name: "61 puntos de código se rechazan", in: strings.Repeat("ñ", 61), wantErr: ErrInvalidSegmentName},
+		{name: "los espacios de los extremos no cuentan", in: " " + strings.Repeat("a", 60) + " ", want: strings.Repeat("a", 60)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := ValidateSegmentName(tt.in)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestValidateProjectTitle(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -444,6 +445,64 @@ func (f *fakeRepo) InsertContext(_ context.Context, userID string, c inbox.Conte
 	}
 	f.addContext(userID, c)
 	return nil
+}
+
+// InsertSegment agrega el segmento al final de la lista del usuario, como la base (sort_order = máximo + 1).
+func (f *fakeRepo) InsertSegment(_ context.Context, userID string, s inbox.Segment) error {
+	if err := f.err("InsertSegment"); err != nil {
+		return err
+	}
+	f.segsByUser[userID] = append(f.segsByUser[userID], s)
+	return nil
+}
+
+// RenameSegment cambia el nombre del segmento del usuario. Lo ajeno o inexistente responde kanban.ErrNotFound, como la base.
+func (f *fakeRepo) RenameSegment(_ context.Context, userID, segmentID, name string) (inbox.Segment, error) {
+	if err := f.err("RenameSegment"); err != nil {
+		return inbox.Segment{}, err
+	}
+	segs := f.segsByUser[userID]
+	i := slices.IndexFunc(segs, func(s inbox.Segment) bool { return s.ID == segmentID })
+	if i < 0 {
+		return inbox.Segment{}, kanban.ErrNotFound
+	}
+	segs[i].Name = name
+	return segs[i], nil
+}
+
+// DeleteSegment aplica las reglas de la base: ajeno o inexistente, luego el último, luego en uso por un proyecto o una acción (la FK).
+func (f *fakeRepo) DeleteSegment(_ context.Context, userID, segmentID string) error {
+	if err := f.err("DeleteSegment"); err != nil {
+		return err
+	}
+	segs := f.segsByUser[userID]
+	i := slices.IndexFunc(segs, func(s inbox.Segment) bool { return s.ID == segmentID })
+	if i < 0 {
+		return kanban.ErrNotFound
+	}
+	if len(segs) == 1 {
+		return kanban.ErrLastSegment
+	}
+	if f.segmentInUse(userID, segmentID) {
+		return kanban.ErrSegmentInUse
+	}
+	f.segsByUser[userID] = slices.Delete(segs, i, i+1)
+	return nil
+}
+
+// segmentInUse dice si un proyecto o una acción del usuario usa el segmento.
+func (f *fakeRepo) segmentInUse(userID, segmentID string) bool {
+	for _, p := range f.projects {
+		if p.UserID == userID && p.SegmentID == segmentID {
+			return true
+		}
+	}
+	for _, a := range f.actions {
+		if a.na.UserID == userID && a.na.SegmentID == segmentID {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *fakeRepo) Filters(_ context.Context, userID string) (kanban.Filter, error) {

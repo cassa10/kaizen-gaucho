@@ -323,6 +323,99 @@ paths:
                 $ref: "#/components/schemas/SegmentList"
         default:
           $ref: "#/components/responses/Problem"
+    post:
+      operationId: createSegment
+      summary: Crea un segmento propio del usuario, al final de su lista. Exige Content-Type application/json.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SegmentNameRequest"
+      responses:
+        "201":
+          description: Segmento creado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Segment"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "413":
+          $ref: "#/components/responses/Problem"
+        "422":
+          description: "El nombre queda vacío o supera 60 caracteres tras recortar, o ya hay un segmento con ese nombre: code validation-error con errors[] y field name."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /segments/{id}:
+    patch:
+      operationId: renameSegment
+      summary: Cambia el nombre de un segmento del usuario. Exige Content-Type application/json. Un id ajeno o inexistente responde 404 (RN-19).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/SegmentId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SegmentNameRequest"
+      responses:
+        "200":
+          description: Segmento con el nombre nuevo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Segment"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          description: "Segmento inexistente o ajeno (RN-19): code segment-not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/Problem"
+        "422":
+          description: "El nombre queda vacío o supera 60 caracteres tras recortar, o ya hay un segmento con ese nombre: code validation-error con errors[] y field name."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      operationId: deleteSegment
+      summary: Borra un segmento del usuario (RN-41). Responde 409 si lo usa un proyecto o una acción, o si es el último del usuario. Un id ajeno o inexistente responde 404 (RN-19).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/SegmentId"
+      responses:
+        "204":
+          description: Segmento borrado. Su preferencia por defecto y su filtro del Kanban quedan sin segmento.
+        "404":
+          description: "Segmento inexistente o ajeno (RN-19): code segment-not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "code segment-in-use si un proyecto o una acción lo usa; code last-segment si es el último del usuario."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /projects:
     get:
       operationId: listProjects
@@ -873,6 +966,14 @@ components:
       schema:
         type: string
         format: uuid
+    SegmentId:
+      name: id
+      in: path
+      required: true
+      description: Id del segmento. Un id de otro usuario responde 404 (RN-19).
+      schema:
+        type: string
+        format: uuid
     PlanDate:
       name: date
       in: path
@@ -1153,6 +1254,15 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Segment"
+    SegmentNameRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: "Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 60 caracteres; si no, 422."
     ProjectStatus:
       type: string
       enum: [active, future, completed, archived]

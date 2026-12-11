@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
@@ -494,6 +495,85 @@ func (r KanbanRepository) InsertContext(ctx context.Context, userID string, c in
 	return nil
 }
 
+// InsertSegment guarda un segmento propio al final de la lista: sort_order = máximo del usuario + 1, en el mismo INSERT, como InsertContext.
+// shortcut: dos altas concurrentes del mismo usuario pueden repetir sort_order (el orden sigue siendo determinístico por id), subir a bloquear al usuario si el orden exacto importa.
+func (r KanbanRepository) InsertSegment(ctx context.Context, userID string, s inbox.Segment) error {
+	_, err := r.pool.Exec(ctx,
+		`INSERT INTO segments (id, user_id, name, sort_order) VALUES ($1, $2, $3, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM segments WHERE user_id = $2))`,
+		s.ID, userID, s.Name)
+	if violates(err, pgUniqueViolation, segmentNameIndex) {
+		return kanban.ErrSegmentNameTaken
+	}
+	if err != nil {
+		return fmt.Errorf("insertar segmento: %w", err)
+	}
+	return nil
+}
+
+// RenameSegment cambia el nombre del segmento del usuario y lo devuelve. Un id mal formado, inexistente o ajeno responde kanban.ErrNotFound (RN-19).
+func (r KanbanRepository) RenameSegment(ctx context.Context, userID, segmentID, name string) (inbox.Segment, error) {
+	sid, ok := canonicalID(segmentID)
+	if !ok {
+		return inbox.Segment{}, kanban.ErrNotFound
+	}
+	var s inbox.Segment
+	err := r.pool.QueryRow(ctx,
+		`UPDATE segments SET name = $3, updated_at = now() WHERE id = $2 AND user_id = $1 RETURNING id::text, name, sort_order`,
+		userID, sid, name).Scan(&s.ID, &s.Name, &s.SortOrder)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return inbox.Segment{}, kanban.ErrNotFound
+	}
+	if violates(err, pgUniqueViolation, segmentNameIndex) {
+		return inbox.Segment{}, kanban.ErrSegmentNameTaken
+	}
+	if err != nil {
+		return inbox.Segment{}, fmt.Errorf("renombrar segmento: %w", err)
+	}
+	return s, nil
+}
+
+// DeleteSegment borra el segmento del usuario en una transacción que bloquea primero su fila de preferencias (como Save y SaveFilters) y después todos sus segmentos (FOR UPDATE): el conteo del último no se cruza con otro borrado, y el SET NULL no invierte el orden de bloqueo. Un proyecto o una acción que lo usa hace fallar el DELETE con 23503 (FK sin ON DELETE): kanban.ErrSegmentInUse.
+func (r KanbanRepository) DeleteSegment(ctx context.Context, userID, segmentID string) error {
+	sid, ok := canonicalID(segmentID)
+	if !ok {
+		return kanban.ErrNotFound
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	// Sin fila de preferencias no hay nada que bloquear: el orden de bloqueo igual vale.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM user_settings WHERE user_id = $1 FOR UPDATE`, userID); err != nil {
+		return fmt.Errorf("bloquear preferencias: %w", err)
+	}
+	rows, err := tx.Query(ctx, `SELECT id::text FROM segments WHERE user_id = $1 FOR UPDATE`, userID)
+	if err != nil {
+		return fmt.Errorf("bloquear segmentos: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("leer segmentos: %w", err)
+	}
+	if !slices.Contains(ids, sid) {
+		return kanban.ErrNotFound
+	}
+	if len(ids) == 1 {
+		return kanban.ErrLastSegment
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM segments WHERE id = $2 AND user_id = $1`, userID, sid); err != nil {
+		if violates(err, pgForeignKeyViolation, projectSegmentFK, actionSegmentFK) {
+			return kanban.ErrSegmentInUse
+		}
+		return fmt.Errorf("borrar segmento: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("confirmar borrado: %w", err)
+	}
+	return nil
+}
+
 // Filters lee el filtro guardado en user_settings. Sin fila, el filtro está vacío.
 func (r KanbanRepository) Filters(ctx context.Context, userID string) (kanban.Filter, error) {
 	var f kanban.Filter
@@ -528,6 +608,19 @@ func (r KanbanRepository) SaveFilters(ctx context.Context, userID string, f kanb
 func isForeignKeyViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation
+}
+
+// Restricciones de segmentos que el repo traduce a errores de dominio (migraciones 00003 y 00015). Por nombre: otra restricción del mismo SQLSTATE sigue siendo error.
+const (
+	segmentNameIndex = "segments_user_name"
+	projectSegmentFK = "projects_segment_id_user_id_fkey"
+	actionSegmentFK  = "next_actions_segment_id_user_id_fkey"
+)
+
+// violates indica que la base rechazó err con ese SQLSTATE por una de esas restricciones, por nombre.
+func violates(err error, code string, constraints ...string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == code && slices.Contains(constraints, pgErr.ConstraintName)
 }
 
 // scanNextAction lee las columnas de OpenActions y FindProjectDetail, en el mismo orden del SELECT.
