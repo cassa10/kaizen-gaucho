@@ -32,6 +32,7 @@ Reglas para humanos y agentes que tocan este repo. Mínimas a propósito.
 - No reescribir historia publicada.
 - Un PR que solo cambia documentación (`docs/**` o `*.md`) no corre `backend`, `frontend` ni `e2e` (ADR-0012). `scripts`, `actionlint`, `secrets` y `links` corren siempre.
 - Pendientes que quedan fuera de un PR (deuda, riesgos detectados en el review, mejoras diferidas): crear un issue en GitHub del repo con la estructura de [docs/plantilla-issue.md](docs/plantilla-issue.md). No dejarlos solo en el cuerpo del PR ni en comentarios del código.
+- Todo issue nuevo entra al [project de GitHub](https://github.com/users/cassa10/projects/3) y es sub-issue de un padre: el issue con etiqueta `release` de su versión (`gh issue list --label release`) o una `epic`. En el project se cargan `Priority` (P0 a P2) y `Size` (XS a XL); `Status` arranca en `Backlog`. Si la versión no está clara, se pregunta antes de crearlo.
 
 ## Idioma
 
