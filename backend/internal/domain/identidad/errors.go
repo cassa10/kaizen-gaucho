@@ -14,4 +14,5 @@ var (
 	ErrPasswordPolicy     = errors.New("identidad: contraseña fuera de política")
 	ErrInvalidDisplayName = errors.New("identidad: nombre inválido")
 	ErrDisplayNameTooLong = errors.New("identidad: nombre demasiado largo")
+	ErrInvalidTimezone    = errors.New("identidad: zona horaria inválida")
 )

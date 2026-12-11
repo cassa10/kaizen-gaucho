@@ -342,3 +342,22 @@ func TestRefreshTokenRepository(t *testing.T) {
 		}
 	})
 }
+
+// PATCH /me guarda la zona y la cuenta la devuelve (RN-34). Sin fila, identidad.ErrNotFound.
+func TestUserUpdateTimezone(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+
+	got, err := e.users.UpdateTimezone(ctx, u.ID, "Europe/Madrid")
+	if err != nil || got.Timezone != "Europe/Madrid" || got.Email != u.Email {
+		t.Fatalf("UpdateTimezone = %+v, %v; want la cuenta con Europe/Madrid", got, err)
+	}
+	again, err := e.users.FindByID(ctx, u.ID)
+	if err != nil || again.Timezone != "Europe/Madrid" {
+		t.Fatalf("FindByID tras UpdateTimezone = %+v, %v; want Europe/Madrid", again, err)
+	}
+	if _, err := e.users.UpdateTimezone(ctx, e.newID(), "UTC"); !errors.Is(err, identidad.ErrNotFound) {
+		t.Fatalf("UpdateTimezone sin fila: err = %v, want ErrNotFound", err)
+	}
+}

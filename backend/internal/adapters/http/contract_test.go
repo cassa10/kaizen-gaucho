@@ -58,7 +58,7 @@ func TestContract(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			rec := serve(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}), http.MethodGet, tt.path, nil)
+			rec := serve(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}), http.MethodGet, tt.path, nil)
 
 			opReq := httptest.NewRequest(http.MethodGet, tt.opPath, nil)
 			route, pathParams, err := router.FindRoute(opReq)
@@ -117,11 +117,15 @@ func TestContractAuth(t *testing.T) {
 		{name: "logout 400 content-type", method: http.MethodPost, path: "/api/v1/auth/logout", identity: &fakeIdentity{}, invalidReq: true, wantStatus: 400},
 		{name: "me 200", method: http.MethodGet, path: "/api/v1/me", header: map[string]string{"Authorization": "Bearer bueno"}, identity: &fakeIdentity{user: identidad.User{ID: "user-1", Email: "dueno@kaizen.test", DisplayName: "Ana", Role: identidad.RoleAdmin, Timezone: "America/Argentina/Buenos_Aires"}}, wantStatus: 200},
 		{name: "me 401", method: http.MethodGet, path: "/api/v1/me", identity: &fakeIdentity{}, wantStatus: 401},
+		{name: "me patch 200", method: http.MethodPatch, path: "/api/v1/me", ctype: validJSON, body: `{"timezone":"Europe/Madrid"}`, header: map[string]string{"Authorization": "Bearer bueno"}, identity: &fakeIdentity{user: identidad.User{ID: "user-1", Email: "dueno@kaizen.test", DisplayName: "Ana", Role: identidad.RoleAdmin, Timezone: "Europe/Madrid"}}, wantStatus: 200},
+		{name: "me patch 422 zona inválida", method: http.MethodPatch, path: "/api/v1/me", ctype: validJSON, body: `{"timezone":"Local"}`, header: map[string]string{"Authorization": "Bearer bueno"}, identity: &fakeIdentity{tzErr: identidad.ErrInvalidTimezone}, wantStatus: 422},
+		{name: "me patch 422 falta timezone", method: http.MethodPatch, path: "/api/v1/me", ctype: validJSON, body: `{}`, header: map[string]string{"Authorization": "Bearer bueno"}, identity: &fakeIdentity{tzErr: identidad.ErrInvalidTimezone}, invalidReq: true, wantStatus: 422},
+		{name: "me patch 401", method: http.MethodPatch, path: "/api/v1/me", ctype: validJSON, body: `{"timezone":"UTC"}`, identity: &fakeIdentity{}, wantStatus: 401},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(tt.identity), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{})
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(tt.identity), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{})
 			for range tt.warmFails {
 				do(h, tt.method, tt.path, tt.ctype, tt.body, tt.cookie, tt.header)
 			}

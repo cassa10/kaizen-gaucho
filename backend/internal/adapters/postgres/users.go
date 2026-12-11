@@ -70,6 +70,11 @@ func (r UserRepository) UpdateLastLogin(ctx context.Context, userID string, at t
 	return nil
 }
 
+// UpdateTimezone guarda la zona del usuario y devuelve la cuenta. Sin fila, identidad.ErrNotFound.
+func (r UserRepository) UpdateTimezone(ctx context.Context, userID, timezone string) (identidad.User, error) {
+	return r.queryOne(ctx, `UPDATE users SET timezone = $2, updated_at = now() WHERE id = $1 RETURNING `+userColumns, userID, timezone)
+}
+
 func (r UserRepository) queryOne(ctx context.Context, sql string, args ...any) (identidad.User, error) {
 	var u identidad.User
 	var role, status string

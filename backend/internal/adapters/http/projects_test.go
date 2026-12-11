@@ -13,7 +13,7 @@ import (
 func TestProjectDetailPassesIDAndOwner(t *testing.T) {
 	t.Parallel()
 	fake := &fakeKanban{}
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{})
+	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{})
 	rec := do(h, http.MethodGet, "/api/v1/projects/"+kanbanProjectID, "", "", nil, map[string]string{"Authorization": bearerGood})
 	if rec.Code != http.StatusOK || fake.gotProjectID != kanbanProjectID || fake.gotUser != "user-1" {
 		t.Fatalf("status = %d, id = %q, user = %q; want 200, %q y user-1 (%s)", rec.Code, fake.gotProjectID, fake.gotUser, kanbanProjectID, rec.Body.String())
@@ -30,7 +30,7 @@ func TestProjectDetailNotFoundIsProblem(t *testing.T) {
 		t.Run(id, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeKanban{err: inbox.ErrProjectNotFound}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{})
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{})
 			rec := do(h, http.MethodGet, "/api/v1/projects/"+id, "", "", nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("status = %d, want 404 (%s)", rec.Code, rec.Body.String())
@@ -69,7 +69,7 @@ func TestUpdateProjectPassesCommand(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeKanban{project: inbox.Project{ID: kanbanProjectID, Status: tt.wantTarget}}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{})
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{})
 			rec := do(h, http.MethodPatch, "/api/v1/projects/"+kanbanProjectID, validJSON, tt.body, nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != http.StatusOK || fake.gotProjectID != kanbanProjectID || fake.gotUser != "user-1" || fake.gotTarget != tt.wantTarget || fake.gotCloseOpen != tt.wantCloseOpen {
 				t.Fatalf("status = %d, id = %q, user = %q, destino = %q, closeOpen = %v; want 200 con el pedido (%s)", rec.Code, fake.gotProjectID, fake.gotUser, fake.gotTarget, fake.gotCloseOpen, rec.Body.String())
@@ -82,7 +82,7 @@ func TestUpdateProjectPassesCommand(t *testing.T) {
 func TestUpdateProjectNotFoundIsProblem(t *testing.T) {
 	t.Parallel()
 	fake := &fakeKanban{err: inbox.ErrProjectNotFound}
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{})
+	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{})
 	rec := do(h, http.MethodPatch, "/api/v1/projects/"+kanbanProjectID, validJSON, `{"status":"archived"}`, nil, map[string]string{"Authorization": bearerGood})
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404 (%s)", rec.Code, rec.Body.String())
@@ -96,7 +96,7 @@ func TestUpdateProjectNotFoundIsProblem(t *testing.T) {
 func TestUpdateProjectOpenActionsIsConflict(t *testing.T) {
 	t.Parallel()
 	fake := &fakeKanban{err: kanban.OpenActionsError{Count: 3}}
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{})
+	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{})
 	rec := do(h, http.MethodPatch, "/api/v1/projects/"+kanbanProjectID, validJSON, `{"status":"archived"}`, nil, map[string]string{"Authorization": bearerGood})
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409 (%s)", rec.Code, rec.Body.String())
@@ -127,7 +127,7 @@ func TestUpdateProjectInvalidStatusIs422(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeKanban{}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{})
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{})
 			rec := do(h, http.MethodPatch, "/api/v1/projects/"+kanbanProjectID, validJSON, tt.body, nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != http.StatusUnprocessableEntity || fake.calls != 0 {
 				t.Fatalf("status = %d, llamadas = %d; want 422 sin llamar al caso de uso (%s)", rec.Code, fake.calls, rec.Body.String())

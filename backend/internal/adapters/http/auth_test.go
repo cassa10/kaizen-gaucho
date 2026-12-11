@@ -23,13 +23,13 @@ const validJSON = "application/json"
 
 // fakeIdentity graba lo que recibe y devuelve el error configurado. Si users no es nil, Me responde la cuenta del user_id pedido.
 type fakeIdentity struct {
-	loginErr, refreshErr, logoutErr, meErr error
-	session                                inbound.Session
-	user                                   identidad.User
-	users                                  map[string]identidad.User
-	logins                                 int
-	gotEmail                               string
-	gotRefresh, gotLogout, gotUser         string
+	loginErr, refreshErr, logoutErr, meErr, tzErr error
+	session                                       inbound.Session
+	user                                          identidad.User
+	users                                         map[string]identidad.User
+	logins                                        int
+	gotEmail                                      string
+	gotRefresh, gotLogout, gotUser, gotTZ         string
 }
 
 func (f *fakeIdentity) Login(_ context.Context, email, _, _ string) (inbound.Session, error) {
@@ -65,6 +65,14 @@ func (f *fakeIdentity) Me(_ context.Context, userID string) (identidad.User, err
 			return identidad.User{}, identidad.ErrNotFound
 		}
 		return u, nil
+	}
+	return f.user, nil
+}
+
+func (f *fakeIdentity) UpdateTimezone(_ context.Context, userID, timezone string) (identidad.User, error) {
+	f.gotUser, f.gotTZ = userID, timezone
+	if f.tzErr != nil {
+		return identidad.User{}, f.tzErr
 	}
 	return f.user, nil
 }
@@ -113,7 +121,7 @@ func testAuthDeps(id inbound.Identity) AuthDeps {
 }
 
 func testRouter(id inbound.Identity) http.Handler {
-	return NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(id), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{})
+	return NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(id), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{})
 }
 
 // do envía una petición con IP fija (el límite de login se cuenta por RemoteAddr).
@@ -720,7 +728,7 @@ func TestLoginRetryAfterWindowRemainder(t *testing.T) {
 	t.Parallel()
 	clk := &relojMovible{now: testNow}
 	id := &fakeIdentity{loginErr: identidad.ErrInvalidCredentials}
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", AuthDeps{Identity: id, Tokens: fakeVerifier{}, Clock: clk}, &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{})
+	h := NewRouter(discardLogger(), fakeReady{}, "dev", AuthDeps{Identity: id, Tokens: fakeVerifier{}, Clock: clk}, &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{})
 	for range loginMaxFailures {
 		do(h, http.MethodPost, "/api/v1/auth/login", validJSON, loginBody, nil, nil)
 	}
@@ -734,5 +742,18 @@ func TestLoginRetryAfterWindowRemainder(t *testing.T) {
 	}
 	if got := problemCode(t, rec); got != "rate-limited" {
 		t.Fatalf("code = %q, want rate-limited", got)
+	}
+}
+
+// PATCH /me pasa al caso de uso el user_id del token y la zona del cuerpo, sin cambiarla.
+func TestUpdateMeSendsUserAndTimezone(t *testing.T) {
+	t.Parallel()
+	id := &fakeIdentity{}
+	rec := do(testRouter(id), http.MethodPatch, "/api/v1/me", validJSON, `{"timezone":"Europe/Madrid"}`, nil, map[string]string{"Authorization": "Bearer bueno"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	if id.gotUser != "user-1" || id.gotTZ != "Europe/Madrid" {
+		t.Fatalf("usuario = %q, zona = %q; want user-1 y Europe/Madrid", id.gotUser, id.gotTZ)
 	}
 }

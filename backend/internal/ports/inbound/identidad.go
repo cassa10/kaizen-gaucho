@@ -21,4 +21,6 @@ type Identity interface {
 	Refresh(ctx context.Context, rawRefreshToken, userAgent string) (Session, error)
 	Logout(ctx context.Context, rawRefreshToken string) error
 	Me(ctx context.Context, userID string) (identidad.User, error)
+	// UpdateTimezone valida y guarda la zona del usuario (RN-34) y devuelve la cuenta. Una zona que no es IANA responde identidad.ErrInvalidTimezone.
+	UpdateTimezone(ctx context.Context, userID, timezone string) (identidad.User, error)
 }

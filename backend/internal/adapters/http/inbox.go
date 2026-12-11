@@ -10,6 +10,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/settings"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
@@ -18,11 +19,12 @@ type inboxHandler struct {
 	svc        inbound.Inbox
 	kanban     inbound.Kanban
 	dailyPlans inbound.DailyPlans
+	settings   inbound.Settings
 }
 
-// registerInbox monta las rutas del Inbox, del Kanban (E4) y del plan del día. Todas exigen JWT y no se guardan en caché: son datos del Usuario.
-func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans) {
-	h := &inboxHandler{logger: logger, svc: svc, kanban: kanbanSvc, dailyPlans: dailyPlanSvc}
+// registerInbox monta las rutas del Inbox, del Kanban (E4), del plan del día y de las preferencias. Todas exigen JWT y no se guardan en caché: son datos del Usuario.
+func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans, settingsSvc inbound.Settings) {
+	h := &inboxHandler{logger: logger, svc: svc, kanban: kanbanSvc, dailyPlans: dailyPlanSvc, settings: settingsSvc}
 	secured := func(next http.HandlerFunc) http.Handler {
 		return noStore(requireAuth(auth.Tokens, auth.Clock, next))
 	}
@@ -47,6 +49,8 @@ func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc i
 	mux.Handle("POST /api/v1/next-actions/batch-done", secured(h.batchDone))
 	mux.Handle("GET /api/v1/daily-plans/{date}", secured(h.getDailyPlan))
 	mux.Handle("PUT /api/v1/daily-plans/{date}", secured(h.putDailyPlan))
+	mux.Handle("GET /api/v1/settings", secured(h.getSettings))
+	mux.Handle("PUT /api/v1/settings", secured(h.putSettings))
 }
 
 type inboxItemBody struct {
@@ -183,6 +187,10 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeValidation(w, r, []fieldError{field})
 		return
 	}
+	if field, ok := settingsFieldError(err); ok {
+		writeValidation(w, r, []fieldError{field})
+		return
+	}
 	var open kanban.OpenActionsError
 	if errors.As(err, &open) {
 		writeOpenActionsProblem(w, r, open.Count)
@@ -200,6 +208,9 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeProblem(w, r, http.StatusNotFound, "context-not-found", "El contexto no existe.")
 	case errors.Is(err, inbox.ErrSegmentNotFound):
 		// RN-19: un segmento ajeno responde igual que uno inexistente.
+		writeProblem(w, r, http.StatusNotFound, "segment-not-found", "El segmento no existe.")
+	case errors.Is(err, settings.ErrSegmentNotFound):
+		// RN-19: un segmento de las preferencias ajeno responde igual que uno inexistente, como en el Inbox.
 		writeProblem(w, r, http.StatusNotFound, "segment-not-found", "El segmento no existe.")
 	case errors.Is(err, inbox.ErrProjectNotFound):
 		// RN-19: un proyecto ajeno responde igual que uno inexistente.

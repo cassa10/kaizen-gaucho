@@ -17,6 +17,8 @@ type UserRepository interface {
 	// Create devuelve identidad.ErrEmailTaken si el email ya existe.
 	Create(ctx context.Context, user identidad.User) error
 	UpdateLastLogin(ctx context.Context, userID string, at time.Time) error
+	// UpdateTimezone guarda la zona IANA del usuario y devuelve la cuenta. Devuelve identidad.ErrNotFound si no existe.
+	UpdateTimezone(ctx context.Context, userID, timezone string) (identidad.User, error)
 }
 
 type RefreshTokenRepository interface {

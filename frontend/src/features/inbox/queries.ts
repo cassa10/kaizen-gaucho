@@ -19,13 +19,22 @@ export class HttpError extends Error {
   readonly code: string | undefined;
   /** Motivo en castellano que manda el servidor en un 422 (el primer campo inválido). */
   readonly reason: string | undefined;
+  /** Motivo de cada campo inválido de un 422, por nombre del campo (errors[].field). */
+  readonly fields: Partial<Record<string, string>>;
 
-  constructor(status: number, type?: string, code?: string, reason?: string) {
+  constructor(
+    status: number,
+    type?: string,
+    code?: string,
+    reason?: string,
+    fields: Partial<Record<string, string>> = {},
+  ) {
     super(`HTTP ${String(status)}`);
     this.status = status;
     this.type = type;
     this.code = code;
     this.reason = reason;
+    this.fields = fields;
   }
 }
 

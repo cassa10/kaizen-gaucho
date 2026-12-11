@@ -1,0 +1,56 @@
+// Package settings tiene las reglas de las preferencias del usuario (user_settings, RN-39 y RN-40). Sin imports de infraestructura.
+package settings
+
+import (
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// maxNotebookLMURLRunes es el largo máximo del enlace en caracteres (la base lo chequea igual).
+const maxNotebookLMURLRunes = 2048
+
+// Settings son las preferencias del usuario. Lo que no está configurado va en nil.
+type Settings struct {
+	DefaultSegmentID *string
+	WeeklyReview     *WeeklyReview
+	NotebookLMURL    *string
+}
+
+// WeeklyReview es el día y la hora de la Revisión semanal (RN-39). Time es HH:MM de 24 horas, en la zona de users.timezone.
+type WeeklyReview struct {
+	Weekday time.Weekday
+	Time    string
+}
+
+// Validate exige un día de domingo (0) a sábado (6) y una hora HH:MM de 24 horas.
+func (w WeeklyReview) Validate() error {
+	if w.Weekday < time.Sunday || w.Weekday > time.Saturday {
+		return ErrInvalidWeekday
+	}
+	// time.Parse acepta "9:05": el largo fija los dos dígitos de la hora.
+	if len(w.Time) != 5 {
+		return ErrInvalidReviewTime
+	}
+	if _, err := time.Parse("15:04", w.Time); err != nil {
+		return ErrInvalidReviewTime
+	}
+	return nil
+}
+
+// NormalizeNotebookLMURL recorta los espacios de los extremos; un texto vacío es sin enlace (nil). Si no, tiene que ser una URL https absoluta, con host y de hasta 2048 caracteres (RN-40).
+func NormalizeNotebookLMURL(raw string) (*string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil, nil
+	}
+	if utf8.RuneCountInString(s) > maxNotebookLMURLRunes {
+		return nil, ErrInvalidNotebookLMURL
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, ErrInvalidNotebookLMURL
+	}
+	return &s, nil
+}

@@ -15,7 +15,7 @@ vi.mock("../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
 const get = vi.mocked(api.GET);
 const post = vi.mocked(api.POST);
 
-function renderShell() {
+function renderShell(notebooklmUrl: string | null = null) {
   get.mockImplementation((path) => {
     if (path === "/inbox-items") {
       const item = {
@@ -27,6 +27,12 @@ function renderShell() {
     }
     if (path === "/segments") {
       return Promise.resolve({ data: { segments: [] }, response: new Response() });
+    }
+    if (path === "/settings") {
+      return Promise.resolve({
+        data: { default_segment_id: null, weekly_review: null, notebooklm_url: notebooklmUrl },
+        response: new Response(),
+      });
     }
     return Promise.resolve({ data: { items: [] }, response: new Response() });
   });
@@ -92,6 +98,88 @@ describe("AppShell", () => {
       expect(guide.getAttribute("rel")).toBe("noopener noreferrer");
       expect(screen.queryByRole("button", { name: strings.shell.guide })).toBeNull();
     });
+
+    it("con enlace propio en la cuenta, la guía usa ese enlace antes que la variable", async () => {
+      vi.stubEnv("VITE_GUIDE_URL", "https://example.test/guia");
+      renderShell("https://notebooklm.example.test/cuaderno");
+      await screen.findByRole("link", { name: "Inbox 1" });
+
+      await waitFor(() => {
+        expect(screen.getByRole("link", { name: strings.shell.guide }).getAttribute("href")).toBe(
+          "https://notebooklm.example.test/cuaderno",
+        );
+      });
+    });
+
+    it("sin variable, el enlace propio de la cuenta habilita la guía", async () => {
+      vi.stubEnv("VITE_GUIDE_URL", "");
+      renderShell("https://notebooklm.example.test/cuaderno");
+      await screen.findByRole("link", { name: "Inbox 1" });
+
+      await waitFor(() => {
+        expect(screen.getByRole("link", { name: strings.shell.guide }).getAttribute("href")).toBe(
+          "https://notebooklm.example.test/cuaderno",
+        );
+      });
+    });
+
+    it.each([
+      ["nulo", null],
+      ["vacío", ""],
+      ["http, no https", "http://notebooklm.example.test/cuaderno"],
+      ["texto que no es URL", "no es una URL"],
+      ["javascript:", "javascript:alert(1)"],
+    ])("con enlace propio no válido (%s), la guía cae a la variable", async (_caso, url) => {
+      vi.stubEnv("VITE_GUIDE_URL", "https://example.test/guia");
+      renderShell(url);
+      await screen.findByRole("link", { name: "Inbox 1" });
+
+      expect(screen.getByRole("link", { name: strings.shell.guide }).getAttribute("href")).toBe(
+        "https://example.test/guia",
+      );
+    });
+  });
+
+  it("el link Configuración lleva a /configuracion", async () => {
+    renderShell();
+    await screen.findByRole("link", { name: "Inbox 1" });
+
+    const settings = screen.getByRole("link", { name: strings.shell.settings });
+    expect(settings.getAttribute("href")).toBe("/configuracion");
+  });
+
+  it("/configuracion, con sesión, monta la pantalla bajo el shell", async () => {
+    setSession({ status: "authenticated", accessToken: "t", expiresAt: Date.now() + 900_000 });
+    get.mockImplementation((path) => {
+      if (path === "/me") {
+        return Promise.resolve({
+          data: { timezone: "America/Argentina/Buenos_Aires" } as never,
+          response: new Response(),
+        });
+      }
+      if (path === "/settings") {
+        return Promise.resolve({
+          data: { default_segment_id: null, weekly_review: null, notebooklm_url: null },
+          response: new Response(),
+        });
+      }
+      return Promise.resolve({ data: { items: [] }, response: new Response() });
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/configuracion"]}>
+          <AppRoutes />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: strings.settings.title }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: strings.shell.settings }).getAttribute("aria-current"),
+    ).toBe("page");
   });
 
   it("el link Kanban lleva a /kanban", async () => {

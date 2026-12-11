@@ -47,12 +47,13 @@ const failed = () =>
     response: new Response(null, { status: 500 }),
   });
 
-// Responde por ruta: el panel pide la cuenta (zona horaria de la cuenta), los contextos y los segmentos.
+// Responde por ruta: el panel pide la cuenta (zona horaria), las preferencias, los contextos y los segmentos.
 function mockAccount({
   me = true,
   contexts = true,
   segments = true,
-}: { me?: boolean; contexts?: boolean; segments?: boolean } = {}) {
+  defaultSegment = null,
+}: { me?: boolean; contexts?: boolean; segments?: boolean; defaultSegment?: string | null } = {}) {
   get.mockImplementation((path) => {
     if (path === "/segments") {
       return segments
@@ -77,6 +78,12 @@ function mockAccount({
             }
           : { error: problem(500, "internal"), response: new Response(null, { status: 500 }) },
       );
+    }
+    if (path === "/settings") {
+      return Promise.resolve({
+        data: { default_segment_id: defaultSegment, weekly_review: null, notebooklm_url: null },
+        response: new Response(),
+      });
     }
     if (path === "/contexts") {
       return contexts
@@ -248,6 +255,25 @@ describe("DecisionPanel", () => {
         body: { outcome: "next_action", segment_id: SEGMENT_ID, context_id: CONTEXT_ID },
       });
     });
+  });
+
+  it("con segmento por defecto en la lista, lo preselecciona al elegir Próxima acción", async () => {
+    mockAccount({ defaultSegment: SEGMENT_ID });
+    renderPanel();
+    choose(strings.inbox.outcomes.next_action);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(strings.inbox.segmentLabel)).toHaveProperty("value", SEGMENT_ID);
+    });
+  });
+
+  it("si el segmento por defecto ya no está en la lista, no se preselecciona", async () => {
+    mockAccount({ defaultSegment: "99999999-9999-4999-8999-999999999999" });
+    renderPanel();
+    choose(strings.inbox.outcomes.next_action);
+    await screen.findByRole("option", { name: "Casa" });
+
+    expect(screen.getByLabelText(strings.inbox.segmentLabel)).toHaveProperty("value", "");
   });
 
   it("Crear proyecto exige segmento y estado, y envía segment_id y project_status", async () => {

@@ -469,6 +469,34 @@ func TestMe(t *testing.T) {
 	}
 }
 
+// PATCH /me guarda la zona IANA y devuelve la cuenta. Una zona que no carga no llega a la base (RN-34).
+func TestUpdateTimezone(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.seedUser(userA, email, goodPw, identidad.RoleAdmin, identidad.StatusActive)
+	ctx := context.Background()
+
+	u, err := f.svc.UpdateTimezone(ctx, userA, "Europe/Madrid")
+	if err != nil || u.Timezone != "Europe/Madrid" || f.users.byID[userA].Timezone != "Europe/Madrid" {
+		t.Fatalf("UpdateTimezone = %+v, %v; want Europe/Madrid guardada", u, err)
+	}
+	for _, bad := range []string{"", "Local", "Mars/Olympus"} {
+		if _, err := f.svc.UpdateTimezone(ctx, userA, bad); !errors.Is(err, identidad.ErrInvalidTimezone) {
+			t.Fatalf("UpdateTimezone(%q) err = %v, want ErrInvalidTimezone", bad, err)
+		}
+	}
+	if f.users.byID[userA].Timezone != "Europe/Madrid" {
+		t.Fatalf("una zona inválida cambió la guardada: %q", f.users.byID[userA].Timezone)
+	}
+	if _, err := f.svc.UpdateTimezone(ctx, "otro", "UTC"); !errors.Is(err, identidad.ErrNotFound) {
+		t.Fatalf("UpdateTimezone(otro) err = %v, want ErrNotFound", err)
+	}
+	f.users.updateTZErr = errBoom
+	if _, err := f.svc.UpdateTimezone(ctx, userA, "UTC"); !errors.Is(err, errBoom) {
+		t.Fatalf("UpdateTimezone con error de base err = %v, want errBoom", err)
+	}
+}
+
 // familyRevoked indica si todas las filas de la familia están revocadas.
 func familyRevoked(f *fixture, familyID string) bool {
 	found := false

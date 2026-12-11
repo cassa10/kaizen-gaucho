@@ -44,6 +44,7 @@ func registerAuth(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps) {
 	mux.Handle("POST /api/v1/auth/refresh", noStore(http.HandlerFunc(h.refresh)))
 	mux.Handle("POST /api/v1/auth/logout", noStore(http.HandlerFunc(h.logout)))
 	mux.Handle("GET /api/v1/me", noStore(requireAuth(auth.Tokens, auth.Clock, http.HandlerFunc(h.me))))
+	mux.Handle("PATCH /api/v1/me", noStore(requireAuth(auth.Tokens, auth.Clock, http.HandlerFunc(h.updateMe))))
 }
 
 type loginRequest struct {
@@ -63,6 +64,10 @@ type meBody struct {
 	DisplayName string `json:"display_name"`
 	Role        string `json:"role"`
 	Timezone    string `json:"timezone"`
+}
+
+type updateMeRequest struct {
+	Timezone string `json:"timezone"`
 }
 
 type fieldError struct {
@@ -180,13 +185,33 @@ func (h *authHandler) me(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, r)
 		return
 	}
-	writeJSON(w, http.StatusOK, meBody{
-		ID:          user.ID,
-		Email:       user.Email,
-		DisplayName: user.DisplayName,
-		Role:        string(user.Role),
-		Timezone:    user.Timezone,
-	})
+	writeJSON(w, http.StatusOK, toMeBody(user))
+}
+
+// updateMe guarda la zona horaria (RN-34) y responde la cuenta entera, como GET /me. Una zona que no es IANA responde 422 en timezone.
+func (h *authHandler) updateMe(w http.ResponseWriter, r *http.Request) {
+	var body updateMeRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	user, err := h.identity.UpdateTimezone(r.Context(), userIDFrom(r.Context()), body.Timezone)
+	if errors.Is(err, identidad.ErrInvalidTimezone) {
+		writeValidation(w, r, []fieldError{{Field: "timezone", Message: "Elegí una zona horaria IANA, por ejemplo America/Argentina/Buenos_Aires."}})
+		return
+	}
+	if errors.Is(err, identidad.ErrNotFound) {
+		unauthorized(w, r)
+		return
+	}
+	if err != nil {
+		h.internalError(w, r)
+		return
+	}
+	writeJSON(w, http.StatusOK, toMeBody(user))
+}
+
+func toMeBody(user identidad.User) meBody {
+	return meBody{ID: user.ID, Email: user.Email, DisplayName: user.DisplayName, Role: string(user.Role), Timezone: user.Timezone}
 }
 
 // internalError loguea un mensaje fijo: el error puede traer datos de la base (mismo criterio que /readyz).
