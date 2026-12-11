@@ -1,6 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
@@ -43,13 +44,21 @@ function problem(status: number, code: string, errors?: { field: string; message
 /** Los segmentos que devuelve GET /segments: cambian cuando el test lo pide. */
 let segments: { id: string; name: string }[];
 
-function renderSection() {
+function renderSection(extra?: ReactNode) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <SegmentsSection />
+      {extra}
     </QueryClientProvider>,
   );
+}
+
+/** Otra consulta activa, como las de la página real: su refetch espera a que el test la suelte. */
+let otraConsulta: Promise<null> | undefined;
+function OtraConsulta() {
+  useQuery({ queryKey: ["otra-consulta"], queryFn: () => otraConsulta ?? Promise.resolve(null) });
+  return null;
 }
 
 const inputOf = (name: string) =>
@@ -222,20 +231,30 @@ describe("SegmentsSection", () => {
     expect(document.activeElement).toBe(input);
   });
 
-  it("con 404 al renombrar, la lista ya no trae el segmento: el aviso va al lector de pantalla y el foco al título", async () => {
-    // El servidor ya no lo tiene: la lista que se vuelve a pedir no lo trae, como en el flujo real.
+  it("con 404 al renombrar, aunque la fila se desmonte antes de que termine el PATCH, el aviso va al lector de pantalla y el foco al título", async () => {
+    // El servidor ya no lo tiene: la lista que se vuelve a pedir no lo trae.
+    // El refetch de onSettled espera a la otra consulta, así que la fila sale antes de que el PATCH termine.
+    let liberar!: (value: null) => void;
     patch.mockImplementationOnce(() => {
       segments = [PERSONAL];
       return Promise.resolve(problem(404, "segment-not-found")) as never;
     });
-    renderSection();
+    renderSection(<OtraConsulta />);
     await screen.findByLabelText(strings.settings.segments.rowLabel("Trabajo"));
 
+    otraConsulta = new Promise<null>((resolve) => {
+      liberar = resolve;
+    });
     fireEvent.change(inputOf("Trabajo"), { target: { value: "Oficina" } });
     fireEvent.click(within(rowOf("Trabajo")).getByRole("button", { name: strings.inbox.save }));
 
     await waitFor(() => {
       expect(screen.queryByLabelText(strings.settings.segments.rowLabel("Trabajo"))).toBeNull();
+    });
+    expect(announce).not.toHaveBeenCalled();
+    liberar(null);
+
+    await waitFor(() => {
       expect(document.activeElement).toBe(
         screen.getByRole("heading", { name: strings.settings.segments.title }),
       );

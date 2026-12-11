@@ -1,6 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
@@ -51,13 +52,21 @@ function problem(status: number, code: string, errors?: { field: string; message
 /** Los contextos que devuelve GET /contexts: cambian cuando el test lo pide. */
 let contexts: (typeof ROCK | typeof TALLER)[];
 
-function renderSection() {
+function renderSection(extra?: ReactNode) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <ContextsSection />
+      {extra}
     </QueryClientProvider>,
   );
+}
+
+/** Otra consulta activa, como las de la página real: su refetch espera a que el test la suelte. */
+let otraConsulta: Promise<null> | undefined;
+function OtraConsulta() {
+  useQuery({ queryKey: ["otra-consulta"], queryFn: () => otraConsulta ?? Promise.resolve(null) });
+  return null;
 }
 
 const inputOf = (name: string) =>
@@ -152,20 +161,30 @@ describe("ContextsSection", () => {
     expect(document.activeElement).toBe(input);
   });
 
-  it("con 404 al renombrar, la lista ya no trae el contexto: el aviso va al lector de pantalla y el foco al título", async () => {
-    // El servidor ya no lo tiene: la lista que se vuelve a pedir no lo trae, como en el flujo real.
+  it("con 404 al renombrar, aunque la fila se desmonte antes de que termine el PATCH, el aviso va al lector de pantalla y el foco al título", async () => {
+    // El servidor ya no lo tiene: la lista que se vuelve a pedir no lo trae.
+    // El refetch de onSettled espera a la otra consulta, así que la fila sale antes de que el PATCH termine.
+    let liberar!: (value: null) => void;
     patch.mockImplementationOnce(() => {
       contexts = [ROCK];
       return Promise.resolve(problem(404, "context-not-found")) as never;
     });
-    renderSection();
+    renderSection(<OtraConsulta />);
     await screen.findByLabelText(strings.settings.contexts.rowLabel("Taller"));
 
+    otraConsulta = new Promise<null>((resolve) => {
+      liberar = resolve;
+    });
     fireEvent.change(inputOf("Taller"), { target: { value: "Otro" } });
     fireEvent.click(within(rowOf("Taller")).getByRole("button", { name: strings.inbox.save }));
 
     await waitFor(() => {
       expect(screen.queryByLabelText(strings.settings.contexts.rowLabel("Taller"))).toBeNull();
+    });
+    expect(announce).not.toHaveBeenCalled();
+    liberar(null);
+
+    await waitFor(() => {
       expect(document.activeElement).toBe(
         screen.getByRole("heading", { name: strings.settings.contexts.title }),
       );
