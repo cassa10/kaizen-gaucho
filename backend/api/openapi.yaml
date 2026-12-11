@@ -1319,8 +1319,8 @@ components:
       properties:
         date:
           type: string
-          format: date-time
-          description: "Fecha local del plan en RFC 3339 UTC: inicio del día en la zona del usuario."
+          format: date
+          description: "Fecha local del plan, AAAA-MM-DD."
         rock:
           oneOf:
             - $ref: "#/components/schemas/DailyPlanItem"

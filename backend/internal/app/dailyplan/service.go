@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
-	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 )
@@ -20,9 +19,6 @@ type Service struct {
 }
 
 var _ inbound.DailyPlans = (*Service)(nil)
-
-// startOfDay es un seam para los tests: ninguna zona IANA dispara su error (±36 h), así que sin él esas ramas no se cubren.
-var startOfDay = kanban.StartOfDay
 
 func NewService(repo outbound.DailyPlanRepository, ids outbound.IDGenerator, clock outbound.Clock) *Service {
 	return &Service{repo: repo, ids: ids, clock: clock}
@@ -38,11 +34,7 @@ func (s *Service) Get(ctx context.Context, userID, date string) (dailyplan.View,
 		return dailyplan.View{}, err
 	}
 	loc := local.Location()
-	day, err := startOfDay(date, loc)
-	if err != nil {
-		return dailyplan.View{}, fmt.Errorf("inicio del día: %w", err)
-	}
-	plan, err := s.repo.GetPlan(ctx, userID, day)
+	plan, err := s.repo.GetPlan(ctx, userID, date)
 	if err != nil {
 		return dailyplan.View{}, fmt.Errorf("leer plan: %w", err)
 	}
@@ -63,18 +55,14 @@ func (s *Service) Put(ctx context.Context, userID, date string, input inbound.Da
 		return dailyplan.View{}, err
 	}
 	loc := local.Location()
-	day, err := startOfDay(date, loc)
-	if err != nil {
-		return dailyplan.View{}, fmt.Errorf("inicio del día: %w", err)
-	}
-	if err := dailyplan.EditableDate(day, local, loc); err != nil {
+	if err := dailyplan.EditableDate(date, local, loc); err != nil {
 		return dailyplan.View{}, err
 	}
-	plan := dailyplan.Plan{Date: day, RockID: input.RockID, SecondaryIDs: input.SecondaryIDs, Ritual: input.Ritual}
+	plan := dailyplan.Plan{Date: date, RockID: input.RockID, SecondaryIDs: input.SecondaryIDs, Ritual: input.Ritual}
 	if err := plan.Validate(); err != nil {
 		return dailyplan.View{}, err
 	}
-	saved, err := s.repo.GetPlan(ctx, userID, day)
+	saved, err := s.repo.GetPlan(ctx, userID, date)
 	if err != nil {
 		return dailyplan.View{}, fmt.Errorf("leer plan: %w", err)
 	}

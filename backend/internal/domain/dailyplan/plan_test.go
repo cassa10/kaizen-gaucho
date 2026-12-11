@@ -95,16 +95,16 @@ func TestEditableDate(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name string
-		date time.Time
+		date string
 		now  time.Time
 		want error
 	}{
-		{name: "hoy", date: midnight(2026, 12, 8), now: time.Date(2026, 12, 8, 9, 0, 0, 0, ba)},
-		{name: "mañana", date: midnight(2026, 12, 9), now: time.Date(2026, 12, 8, 9, 0, 0, 0, ba)},
-		{name: "ayer", date: midnight(2026, 12, 7), now: time.Date(2026, 12, 8, 9, 0, 0, 0, ba), want: ErrDateNotEditable},
-		{name: "pasado mañana", date: midnight(2026, 12, 10), now: time.Date(2026, 12, 8, 9, 0, 0, 0, ba), want: ErrDateNotEditable},
-		{name: "mañana cruza el año", date: midnight(2027, 1, 1), now: time.Date(2026, 12, 31, 23, 0, 0, 0, ba)},
-		{name: "pasado mañana cruza el año", date: midnight(2027, 1, 2), now: time.Date(2026, 12, 31, 23, 0, 0, 0, ba), want: ErrDateNotEditable},
+		{name: "hoy", date: "2026-12-08", now: time.Date(2026, 12, 8, 9, 0, 0, 0, ba)},
+		{name: "mañana", date: "2026-12-09", now: time.Date(2026, 12, 8, 9, 0, 0, 0, ba)},
+		{name: "ayer", date: "2026-12-07", now: time.Date(2026, 12, 8, 9, 0, 0, 0, ba), want: ErrDateNotEditable},
+		{name: "pasado mañana", date: "2026-12-10", now: time.Date(2026, 12, 8, 9, 0, 0, 0, ba), want: ErrDateNotEditable},
+		{name: "mañana cruza el año", date: "2027-01-01", now: time.Date(2026, 12, 31, 23, 0, 0, 0, ba)},
+		{name: "pasado mañana cruza el año", date: "2027-01-02", now: time.Date(2026, 12, 31, 23, 0, 0, 0, ba), want: ErrDateNotEditable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -177,15 +177,15 @@ func TestNewViewEnrichesItems(t *testing.T) {
 		"hoy":     {ID: "hoy", Title: "De hoy", ActionDate: datePtr(midnight(2026, 12, 8))},
 		"nofecha": {ID: "nofecha", Title: "Sin fecha"},
 	}
-	plan := Plan{Date: midnight(2026, 12, 9), RockID: ptr("rock"), SecondaryIDs: []string{"vieja", "hoy"}, Ritual: Ritual{Calendar: true, NextActions: true}}
+	plan := Plan{Date: "2026-12-09", RockID: ptr("rock"), SecondaryIDs: []string{"vieja", "hoy"}, Ritual: Ritual{Calendar: true, NextActions: true}}
 	got := NewView(plan, found, "2026-12-08", ba)
 	want := View{
-		Date:      midnight(2026, 12, 9),
+		Date:      "2026-12-09",
 		Rock:      &Item{ID: "rock", Title: "Roca", Done: true, DueStatus: kanban.DueNone},
 		Secondary: []Item{{ID: "vieja", Title: "Vieja", DueStatus: kanban.DueOverdue}, {ID: "hoy", Title: "De hoy", DueStatus: kanban.DueNone}},
 		Ritual:    Ritual{Calendar: true, NextActions: true},
 	}
-	if !got.Date.Equal(want.Date) || got.Ritual != want.Ritual || got.Rock == nil || *got.Rock != *want.Rock || !slices.Equal(got.Secondary, want.Secondary) {
+	if got.Date != want.Date || got.Ritual != want.Ritual || got.Rock == nil || *got.Rock != *want.Rock || !slices.Equal(got.Secondary, want.Secondary) {
 		t.Fatalf("NewView = %+v (Rock %+v), want %+v (Rock %+v)", got, got.Rock, want, want.Rock)
 	}
 	// Una acción sin fecha no está vencida.
@@ -197,8 +197,8 @@ func TestNewViewEnrichesItems(t *testing.T) {
 // El plan vacío da Roca nula y secundarias en lista vacía, no nula (el JSON lleva [] y no null).
 func TestNewViewEmptyPlan(t *testing.T) {
 	t.Parallel()
-	got := NewView(Plan{Date: midnight(2026, 12, 9)}, nil, "2026-12-08", ba)
-	if !got.Date.Equal(midnight(2026, 12, 9)) || got.Rock != nil || got.Secondary == nil || len(got.Secondary) != 0 || got.Ritual != (Ritual{}) {
+	got := NewView(Plan{Date: "2026-12-09"}, nil, "2026-12-08", ba)
+	if got.Date != "2026-12-09" || got.Rock != nil || got.Secondary == nil || len(got.Secondary) != 0 || got.Ritual != (Ritual{}) {
 		t.Fatalf("NewView vacío = %+v, want fecha, sin Roca, secundarias [] y ritual en falso", got)
 	}
 }

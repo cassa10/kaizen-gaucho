@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"testing"
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
@@ -79,8 +78,8 @@ func fixture() *fakeRepo {
 	return f
 }
 
-func planKey(userID string, date time.Time) string {
-	return userID + "/" + date.UTC().Format(time.RFC3339)
+func planKey(userID, date string) string {
+	return userID + "/" + date
 }
 
 func (f *fakeRepo) putPlan(userID string, p dailyplan.Plan) { f.plans[planKey(userID, p.Date)] = p }
@@ -97,7 +96,7 @@ func (f *fakeRepo) UserTimezone(_ context.Context, userID string) (string, error
 }
 
 // GetPlan devuelve el plan guardado del usuario o, si no hay, el plan vacío de esa fecha.
-func (f *fakeRepo) GetPlan(_ context.Context, userID string, date time.Time) (dailyplan.Plan, error) {
+func (f *fakeRepo) GetPlan(_ context.Context, userID, date string) (dailyplan.Plan, error) {
 	if err := f.fail["GetPlan"]; err != nil {
 		return dailyplan.Plan{}, err
 	}
@@ -148,17 +147,4 @@ func (f *fakeIDs) New() (string, error) {
 func newService(f *fakeRepo) (*Service, *fakeIDs) {
 	ids := &fakeIDs{}
 	return NewService(f, ids, clock.Fake{T: now}), ids
-}
-
-// failStartOfDay hace que startOfDay falle con errBoom para el día day (AAAA-MM-DD) y responde igual que el original para los demás. Los tests que lo usan no van en paralelo: el seam es global. t.Cleanup lo restaura.
-func failStartOfDay(t *testing.T, day string) {
-	t.Helper()
-	orig := startOfDay
-	t.Cleanup(func() { startOfDay = orig })
-	startOfDay = func(d string, loc *time.Location) (time.Time, error) {
-		if d == day {
-			return time.Time{}, errBoom
-		}
-		return orig(d, loc)
-	}
 }

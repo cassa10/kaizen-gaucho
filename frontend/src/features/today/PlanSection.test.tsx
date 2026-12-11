@@ -236,8 +236,8 @@ describe("PlanSection", () => {
     expect(checkbox(plan.ritual.waiting).checked).toBe(false);
   });
 
-  it("si la API manda la fecha del plan en RFC 3339, el día y la clave siguen siendo los de hoy", async () => {
-    serve([], ok(view(`${TODAY}T03:00:00Z`, { rock: CALL })));
+  it("la fecha del plan viene como AAAA-MM-DD y el día y la clave son los de hoy", async () => {
+    serve([], ok(view(TODAY, { rock: CALL })));
     renderPlan();
 
     expect(await screen.findByText(CALL.title)).toBeTruthy();

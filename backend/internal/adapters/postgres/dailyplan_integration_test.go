@@ -21,12 +21,10 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
-// planDay es la fecha de calendario que recibe el servicio (texto); planDate y planDate2 son esos días a medianoche UTC, para hablar con el repo directo. No son el inicio del día en la zona del usuario (ADR-0014).
-const planDay = "2026-12-09"
-
-var (
-	planDate  = time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
-	planDate2 = time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+// planDate y planDate2 son días de calendario AAAA-MM-DD: la clave del plan no depende de la zona del usuario (ADR-0015).
+const (
+	planDate  = "2026-12-09"
+	planDate2 = "2026-12-10"
 )
 
 // planEnv es un usuario con el Kanban sembrado (para tener contexto y segmento) y el repositorio del plan del día.
@@ -76,7 +74,7 @@ func (p planEnv) save(t *testing.T, plan dailyplan.Plan) {
 	}
 }
 
-func (p planEnv) get(t *testing.T, date time.Time) dailyplan.Plan {
+func (p planEnv) get(t *testing.T, date string) dailyplan.Plan {
 	t.Helper()
 	got, err := p.repo.GetPlan(context.Background(), p.user.ID, date)
 	if err != nil {
@@ -254,7 +252,7 @@ func TestDailyPlanMigrationConstraints(t *testing.T) {
 
 	t.Run("free_time con calendar y ninguna de las dos pasan", func(t *testing.T) {
 		for i, ritual := range [][2]bool{{true, true}, {true, false}, {false, false}} {
-			if _, err := e.pool.Exec(ctx, insertPlan, e.newID(), p.user.ID, time.Date(2027, 1, i+1, 0, 0, 0, 0, time.UTC), ritual[0], ritual[1]); err != nil {
+			if _, err := e.pool.Exec(ctx, insertPlan, e.newID(), p.user.ID, fmt.Sprintf("2027-01-%02d", i+1), ritual[0], ritual[1]); err != nil {
 				t.Fatalf("calendar=%v free_time=%v: %v", ritual[0], ritual[1], err)
 			}
 		}
@@ -262,7 +260,7 @@ func TestDailyPlanMigrationConstraints(t *testing.T) {
 
 	t.Run("position fuera de 0 a 2", func(t *testing.T) {
 		planID := e.newID()
-		p.save(t, dailyplan.Plan{ID: planID, Date: time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)})
+		p.save(t, dailyplan.Plan{ID: planID, Date: "2027-02-01"})
 		for _, pos := range []int{-1, 3} {
 			_, err := e.pool.Exec(ctx, `INSERT INTO daily_plan_items (plan_id, user_id, action_id, role, position) VALUES ($1, $2, $3, 'secondary', $4)`, planID, p.user.ID, p.action(t, "a"), pos)
 			requireSQLState(t, err, "23514")
@@ -394,6 +392,29 @@ func TestDailyPlanUserTimezone(t *testing.T) {
 	}
 }
 
+// Cambiar users.timezone no mueve el plan: la clave es el día local (ADR-0015). Con la zona de Tokyo, leer y guardar el mismo día encuentra el mismo plan, con el mismo id, y no crea otra fila.
+func TestDailyPlanSurvivesTimezoneChange(t *testing.T) {
+	e := newTestEnv(t)
+	p := newPlanEnv(t, e)
+	ctx := context.Background()
+	a := p.action(t, "a")
+	first := dailyplan.Plan{ID: e.newID(), Date: planDate, RockID: &a, Ritual: dailyplan.Ritual{Calendar: true}}
+	p.save(t, first)
+
+	if _, err := e.pool.Exec(ctx, `UPDATE users SET timezone = 'Asia/Tokyo' WHERE id = $1`, p.user.ID); err != nil {
+		t.Fatalf("cambiar zona: %v", err)
+	}
+	requirePlan(t, p.get(t, planDate), first)
+
+	second := dailyplan.Plan{ID: e.newID(), Date: planDate, Ritual: dailyplan.Ritual{Inbox: true}}
+	p.save(t, second)
+	second.ID = first.ID
+	requirePlan(t, p.get(t, planDate), second)
+	if plans := p.count(t, "daily_plans"); plans != 1 {
+		t.Fatalf("planes = %d, want 1: con otra zona el mismo día no crea un segundo plan", plans)
+	}
+}
+
 // Con el servicio real: Put guarda y devuelve la vista, el plan sobrevive entre Put y Get, y una acción ajena o con id mal formado responde ErrNotFound sin guardar nada.
 func TestDailyPlanService(t *testing.T) {
 	e := newTestEnv(t)
@@ -403,21 +424,21 @@ func TestDailyPlanService(t *testing.T) {
 	rock, secondary := p.action(t, "Roca"), p.action(t, "Secundaria")
 	theirs := newPlanEnv(t, e).action(t, "ajena")
 
-	view, err := svc.Put(ctx, p.user.ID, planDay, inbound.DailyPlanInput{RockID: &rock, SecondaryIDs: []string{secondary}, Ritual: dailyplan.Ritual{Calendar: true, FreeTime: true}})
+	view, err := svc.Put(ctx, p.user.ID, planDate, inbound.DailyPlanInput{RockID: &rock, SecondaryIDs: []string{secondary}, Ritual: dailyplan.Ritual{Calendar: true, FreeTime: true}})
 	if err != nil || view.Rock == nil || view.Rock.Title != "Roca" || len(view.Secondary) != 1 {
 		t.Fatalf("Put = %+v, %v; want la vista con la Roca y una secundaria", view, err)
 	}
-	got, err := svc.Get(ctx, p.user.ID, planDay)
+	got, err := svc.Get(ctx, p.user.ID, planDate)
 	if err != nil || got.Rock == nil || got.Rock.ID != rock || len(got.Secondary) != 1 || got.Secondary[0].ID != secondary || !got.Ritual.FreeTime {
 		t.Fatalf("Get = %+v, %v; want el plan guardado", got, err)
 	}
 
 	for _, id := range []string{theirs, "no-es-uuid"} {
-		if _, err := svc.Put(ctx, p.user.ID, planDay, inbound.DailyPlanInput{RockID: &id}); !errors.Is(err, kanban.ErrNotFound) {
+		if _, err := svc.Put(ctx, p.user.ID, planDate, inbound.DailyPlanInput{RockID: &id}); !errors.Is(err, kanban.ErrNotFound) {
 			t.Fatalf("Put con %q = %v, want kanban.ErrNotFound", id, err)
 		}
 	}
-	if got, err := svc.Get(ctx, p.user.ID, planDay); err != nil || got.Rock == nil || got.Rock.ID != rock {
+	if got, err := svc.Get(ctx, p.user.ID, planDate); err != nil || got.Rock == nil || got.Rock.ID != rock {
 		t.Fatalf("Get tras rechazos = %+v, %v; want el plan sin cambios", got, err)
 	}
 }

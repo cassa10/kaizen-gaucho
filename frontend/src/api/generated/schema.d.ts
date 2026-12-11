@@ -680,8 +680,8 @@ export interface components {
         };
         DailyPlanView: {
             /**
-             * Format: date-time
-             * @description Fecha local del plan en RFC 3339 UTC: inicio del día en la zona del usuario.
+             * Format: date
+             * @description Fecha local del plan, AAAA-MM-DD.
              */
             date: string;
             /** @description La Roca del día. Null: sin Roca. */
