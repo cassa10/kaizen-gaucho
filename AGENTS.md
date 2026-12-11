@@ -11,7 +11,7 @@ Reglas para humanos y agentes que tocan este repo. Mínimas a propósito.
 ## Contrato
 
 - Código, tests, `backend/api/openapi.yaml` y migraciones son el contrato. Lo que no está en el código no existe.
-- Docs solo para decisiones (`docs/adr/`) y reglas de negocio (`docs/reglas-de-negocio.md`). No agregar docs de diseño ni de roadmap. Excepción: `docs/design/` guarda las pantallas (`.excalidraw` + PNG) como referencia visual, no como contrato; si difieren del código, manda el código. Excepción: `docs/plantilla-issue.md` es la plantilla de los issues.
+- Docs solo para decisiones (`docs/adr/`) y reglas de negocio (`docs/reglas-de-negocio.md`). Un ID de regla (RN-xx) solo vale si está en `docs/reglas-de-negocio.md`. No agregar docs de diseño ni de roadmap. Excepción: `docs/design/` guarda las pantallas (`.excalidraw` + PNG) como referencia visual, no como contrato; si difieren del código, manda el código. Excepción: `docs/plantilla-issue.md` es la plantilla de los issues.
 - Arquitectura, patrón, stack o CI nuevos: ADR nuevo. Un ADR aceptado no se edita: se reemplaza.
 - Migraciones forward-only: una migración aplicada no se edita.
 
@@ -34,6 +34,12 @@ Reglas para humanos y agentes que tocan este repo. Mínimas a propósito.
 - Un PR que solo cambia documentación (`docs/**` o `*.md`) no corre `backend`, `frontend` ni `e2e` (ADR-0012). `scripts`, `actionlint`, `secrets` y `links` corren siempre.
 - Pendientes que quedan fuera de un PR (deuda, riesgos detectados en el review, mejoras diferidas): crear un issue en GitHub del repo con la estructura de [docs/plantilla-issue.md](docs/plantilla-issue.md). No dejarlos solo en el cuerpo del PR ni en comentarios del código.
 - Todo issue nuevo entra al [project de GitHub](https://github.com/users/cassa10/projects/3) y es sub-issue de un padre: el issue con etiqueta `release` de su versión (`gh issue list --label release`) o una `epic`. En el project se cargan `Priority` (P0 a P2) y `Size` (XS a XL); `Status` arranca en `Backlog`. Si la versión no está clara, se pregunta antes de crearlo.
+
+## Pruebas locales
+
+- Al cerrar un issue con cambios de frontend, antes de abrir el PR: levantá el stack de dev (`docker compose -f deploy/compose.dev.yaml up -d`) y probá en el navegador los flujos afectados.
+- Si aparece un error: PR de fix si está dentro del scope del issue; issue nuevo si está fuera.
+- Dejá en el issue qué se probó.
 
 ## Idioma
 
