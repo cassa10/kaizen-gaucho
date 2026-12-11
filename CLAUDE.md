@@ -7,3 +7,4 @@ Este repo sigue **AGENTS.md**. Leelo antes de cambiar algo.
 - Reglas de negocio por ID (RN-xx) solo si están en `docs/reglas-de-negocio.md`.
 - Docs en español rioplatense; identificadores en inglés. Versiones: solo LTS o stable con soporte activo.
 - Commits y títulos de PR en Conventional Commits. Sin secretos en el repo.
+- Pruebas locales al cerrar un issue con cambios de frontend: antes de abrir el PR, levantá el stack de dev (`docker compose -f deploy/compose.dev.yaml up -d`) y probá en el navegador los flujos afectados. Si aparece un error, PR de fix si está dentro del scope del issue; issue nuevo si está fuera. Dejá en el issue qué se probó.
