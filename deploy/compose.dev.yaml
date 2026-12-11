@@ -79,7 +79,7 @@ services:
     environment:
       KAIZEN_DATABASE_URL: *app_database_url
       KAIZEN_DEV_ADMIN_EMAIL: ${KAIZEN_DEV_ADMIN_EMAIL:-}
-      KAIZEN_DEV_ADMIN_PASSWORD: ${KAIZEN_DEV_ADMIN_PASSWORD:-}
+      KAIZEN_DEV_ADMIN_PASSWORD: ${KAIZEN_DEV_ADMIN_PASSWORD:-local-only-dev-admin}
     volumes:
       - ../backend:/src/backend
       - gomod:/go/pkg/mod
