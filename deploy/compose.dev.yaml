@@ -78,7 +78,7 @@ services:
     command: ["sh", "-c", 'printf "%s\n" "$$KAIZEN_DEV_ADMIN_PASSWORD" | go run ./cmd/kaizen admin seed-dev']
     environment:
       KAIZEN_DATABASE_URL: *app_database_url
-      KAIZEN_DEV_ADMIN_EMAIL: ${KAIZEN_DEV_ADMIN_EMAIL:-}
+      KAIZEN_DEV_ADMIN_EMAIL: ${KAIZEN_DEV_ADMIN_EMAIL:-admin@example.test}
       KAIZEN_DEV_ADMIN_PASSWORD: ${KAIZEN_DEV_ADMIN_PASSWORD:-local-only-dev-admin}
     volumes:
       - ../backend:/src/backend

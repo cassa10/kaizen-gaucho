@@ -26,7 +26,7 @@ docker compose -f deploy/compose.dev.yaml up -d    # api: http://127.0.0.1:8080 
 docker compose -f deploy/compose.dev.yaml down -v  # borra también los datos de dev
 ```
 
-En dev, el admin de prueba lo crea solo el servicio `seed` al levantar el stack (solo local). Su email sale de `deploy/.env`, que no se versiona. La contraseña es `local-only-dev-admin` salvo que la pongas en `deploy/.env`:
+En dev, el admin de prueba lo crea solo el servicio `seed` al levantar el stack (solo local). Por defecto el admin es `admin@example.test` con contraseña `local-only-dev-admin`. Para cambiarlos, ponelos en `deploy/.env`, que no se versiona:
 
 ```bash
 cp deploy/.env.example deploy/.env   # después poné tu email y tu contraseña (de 12 a 128 caracteres)
