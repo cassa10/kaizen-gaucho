@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3filter"
 
@@ -24,6 +25,9 @@ const (
 	// fullRitual es el ritual del cuerpo con un valor distinto en cada casilla alternada: un campo mal mapeado falla.
 	fullRitual = `{"calendar":true,"free_time":false,"inbox":true,"waiting":false,"weekly_priorities":true,"next_actions":false}`
 )
+
+// planStart es el inicio del día del plan en Buenos Aires: la vista lo trae con la zona del usuario y la respuesta lo manda en UTC.
+var planStart = time.Date(2026, 12, 8, 0, 0, 0, 0, time.FixedZone("UTC-3", -3*60*60))
 
 // fakeDailyPlans graba lo que recibe y devuelve lo configurado.
 type fakeDailyPlans struct {
@@ -72,7 +76,7 @@ func checkPlanBody(t *testing.T, f *fakeDailyPlans, body string) {
 		return dailyPlanItemBody{ID: i.ID, Title: i.Title, Done: i.Done, DueStatus: i.DueStatus}
 	}
 	want := dailyPlanBody{
-		Date:      f.view.Date,
+		Date:      f.view.Date.UTC().Format(time.RFC3339),
 		Secondary: make([]dailyPlanItemBody, 0, len(f.view.Secondary)),
 		Ritual: dailyPlanRitualBody{
 			Calendar: f.view.Ritual.Calendar, FreeTime: f.view.Ritual.FreeTime, Inbox: f.view.Ritual.Inbox,
@@ -145,7 +149,7 @@ func TestContractDailyPlans(t *testing.T) {
 	rock := dailyplan.Item{ID: nextActionID, Title: "Llamar al banco", Done: true, DueStatus: kanban.DueNone}
 	sec := dailyplan.Item{ID: otherActionID, Title: "Pagar la luz", DueStatus: kanban.DueOverdue}
 	fullView := dailyplan.View{
-		Date: planDate, Rock: &rock, Secondary: []dailyplan.Item{sec},
+		Date: planStart, Rock: &rock, Secondary: []dailyplan.Item{sec},
 		Ritual: dailyplan.Ritual{Calendar: true, Inbox: true, WeeklyPriorities: true},
 	}
 	putBody := `{"rock_id":"` + nextActionID + `","secondary_ids":["` + otherActionID + `","` + thirdActionID + `"],"ritual":` + fullRitual + `}`
@@ -153,7 +157,7 @@ func TestContractDailyPlans(t *testing.T) {
 
 	tests := []dailyPlanContract{
 		// Sin plan guardado: Roca null y secondary en [] (el spec no admite null).
-		{name: "obtener 200 vacío", method: http.MethodGet, path: planPath, fake: &fakeDailyPlans{view: dailyplan.View{Date: planDate}}, wantStatus: 200, check: checkPlanBody},
+		{name: "obtener 200 vacío", method: http.MethodGet, path: planPath, fake: &fakeDailyPlans{view: dailyplan.View{Date: planStart}}, wantStatus: 200, check: checkPlanBody},
 		{name: "obtener 200 con Roca cerrada y secundaria vencida", method: http.MethodGet, path: planPath, fake: &fakeDailyPlans{view: fullView}, wantStatus: 200, check: checkPlanBody},
 		{name: "obtener 404 usuario sin fila", method: http.MethodGet, path: planPath, fake: &fakeDailyPlans{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
 		// kin-openapi sí valida format date en la ruta: el spec ya rechaza la fecha y el servidor responde 422 igual.
@@ -162,7 +166,7 @@ func TestContractDailyPlans(t *testing.T) {
 			checkPlanBody(t, f, body)
 			checkPlanInput(t, f, body)
 		}},
-		{name: "guardar 200 plan vacío", method: http.MethodPut, path: planPath, body: emptyBody, fake: &fakeDailyPlans{view: dailyplan.View{Date: planDate}}, wantStatus: 200, check: checkEmptyPlanInput},
+		{name: "guardar 200 plan vacío", method: http.MethodPut, path: planPath, body: emptyBody, fake: &fakeDailyPlans{view: dailyplan.View{Date: planStart}}, wantStatus: 200, check: checkEmptyPlanInput},
 		{name: "guardar 404 acción ajena o inexistente", method: http.MethodPut, path: planPath, body: putBody, fake: &fakeDailyPlans{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
 		// Tres secundarias no cumplen maxItems 2 del spec: el servidor también lo rechaza.
 		{name: "guardar 422 más de dos secundarias", method: http.MethodPut, path: planPath, body: `{"rock_id":null,"secondary_ids":["` + nextActionID + `","` + otherActionID + `","` + thirdActionID + `"],"ritual":` + fullRitual + `}`, fake: &fakeDailyPlans{err: dailyplan.ErrTooManySecondaries}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: checkPlanFieldError("secondary_ids")},
@@ -273,8 +277,8 @@ func TestDailyPlanFields(t *testing.T) {
 		view dailyplan.View
 		want string
 	}{
-		{name: "sin plan", view: dailyplan.View{Date: planDate}, want: `"date":"2026-12-08","rock":null,"secondary":[],"ritual":{"calendar":false,"free_time":false,"inbox":false,"waiting":false,"weekly_priorities":false,"next_actions":false}`},
-		{name: "con Roca y ritual", view: dailyplan.View{Date: planDate, Rock: &rock, Ritual: dailyplan.Ritual{Calendar: true, FreeTime: true, Inbox: true, Waiting: true, WeeklyPriorities: true, NextActions: true}}, want: `"rock":{"id":"` + nextActionID + `","title":"Llamar","done":true,"due_status":"none"},"secondary":[],"ritual":{"calendar":true,"free_time":true,"inbox":true,"waiting":true,"weekly_priorities":true,"next_actions":true}`},
+		{name: "sin plan", view: dailyplan.View{Date: planStart}, want: `"date":"2026-12-08T03:00:00Z","rock":null,"secondary":[],"ritual":{"calendar":false,"free_time":false,"inbox":false,"waiting":false,"weekly_priorities":false,"next_actions":false}`},
+		{name: "con Roca y ritual", view: dailyplan.View{Date: planStart, Rock: &rock, Ritual: dailyplan.Ritual{Calendar: true, FreeTime: true, Inbox: true, Waiting: true, WeeklyPriorities: true, NextActions: true}}, want: `"rock":{"id":"` + nextActionID + `","title":"Llamar","done":true,"due_status":"none"},"secondary":[],"ritual":{"calendar":true,"free_time":true,"inbox":true,"waiting":true,"weekly_priorities":true,"next_actions":true}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

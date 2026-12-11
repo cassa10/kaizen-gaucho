@@ -67,6 +67,7 @@ func NormalizeProjectDescription(raw string) (*string, error) {
 }
 
 // ParseTargetDate lee una fecha de calendario AAAA-MM-DD. La fecha ausente (sin fecha objetivo) la resuelve el caso de uso: la vacía es inválida.
+// Solo valida: devuelve medianoche UTC y el caso de uso la convierte con StartOfDay (ADR-0014).
 func ParseTargetDate(raw string) (*time.Time, error) {
 	t, err := time.Parse(time.DateOnly, raw)
 	if err != nil {

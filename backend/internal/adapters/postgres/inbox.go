@@ -206,6 +206,19 @@ func (r InboxRepository) ListSegments(ctx context.Context, userID string) ([]inb
 	return segs, nil
 }
 
+// UserTimezone lee users.timezone de la fila del propio usuario. Sin fila, inbox.ErrNotFound.
+func (r InboxRepository) UserTimezone(ctx context.Context, userID string) (string, error) {
+	var tz string
+	err := r.pool.QueryRow(ctx, `SELECT timezone FROM users WHERE id = $1`, userID).Scan(&tz)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", inbox.ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("leer zona horaria: %w", err)
+	}
+	return tz, nil
+}
+
 func (r InboxRepository) FindSegment(ctx context.Context, userID, id string) (inbox.Segment, error) {
 	sid, ok := canonicalID(id)
 	if !ok {

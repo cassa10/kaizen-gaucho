@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"testing"
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
@@ -25,6 +26,23 @@ const (
 )
 
 func ptr(s string) *string { return &s }
+
+// ba es Buenos Aires: UTC-3 sin horario de verano desde 2009, así que un offset fijo alcanza.
+var ba = time.FixedZone("UTC-3", -3*60*60)
+
+// dayStart es el inicio del día day (AAAA-MM-DD) en Buenos Aires, en UTC: el instante que guarda la app (ADR-0014).
+func dayStart(day string) time.Time {
+	t, err := time.ParseInLocation(time.DateOnly, day, ba)
+	if err != nil {
+		panic(err)
+	}
+	return t.UTC()
+}
+
+func datePtr(day string) *time.Time {
+	t := dayStart(day)
+	return &t
+}
 
 // savedCall es lo que el servicio le pide al repo para guardar un plan.
 type savedCall struct {
@@ -50,10 +68,10 @@ func fixture() *fakeRepo {
 	f := newFakeRepo()
 	f.timezones[userA] = "America/Argentina/Buenos_Aires"
 	f.actions = []inbox.NextAction{
-		{ID: "act-vencida", UserID: userA, Title: "Vencida", ActionDate: ptr("2026-12-05")},
-		{ID: "act-hoy", UserID: userA, Title: "De hoy", ActionDate: ptr("2026-12-08")},
+		{ID: "act-vencida", UserID: userA, Title: "Vencida", ActionDate: datePtr("2026-12-05")},
+		{ID: "act-hoy", UserID: userA, Title: "De hoy", ActionDate: datePtr("2026-12-08")},
 		{ID: "act-libre", UserID: userA, Title: "Libre"},
-		{ID: "act-hecha", UserID: userA, Title: "Hecha", Done: true, ActionDate: ptr("2026-12-05")},
+		{ID: "act-hecha", UserID: userA, Title: "Hecha", Done: true, ActionDate: datePtr("2026-12-05")},
 		{ID: "act-recordatorio", UserID: userA, Title: "Recordatorio", IsReminder: true},
 		{ID: "act-delegada", UserID: userA, Title: "Delegada", Delegation: &inbox.Delegation{To: "Ana", FollowUp: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)}},
 		{ID: "act-ajena", UserID: userB, Title: "Del otro"},
@@ -61,7 +79,9 @@ func fixture() *fakeRepo {
 	return f
 }
 
-func planKey(userID, date string) string { return userID + "/" + date }
+func planKey(userID string, date time.Time) string {
+	return userID + "/" + date.UTC().Format(time.RFC3339)
+}
 
 func (f *fakeRepo) putPlan(userID string, p dailyplan.Plan) { f.plans[planKey(userID, p.Date)] = p }
 
@@ -77,7 +97,7 @@ func (f *fakeRepo) UserTimezone(_ context.Context, userID string) (string, error
 }
 
 // GetPlan devuelve el plan guardado del usuario o, si no hay, el plan vacío de esa fecha.
-func (f *fakeRepo) GetPlan(_ context.Context, userID, date string) (dailyplan.Plan, error) {
+func (f *fakeRepo) GetPlan(_ context.Context, userID string, date time.Time) (dailyplan.Plan, error) {
 	if err := f.fail["GetPlan"]; err != nil {
 		return dailyplan.Plan{}, err
 	}
@@ -128,4 +148,17 @@ func (f *fakeIDs) New() (string, error) {
 func newService(f *fakeRepo) (*Service, *fakeIDs) {
 	ids := &fakeIDs{}
 	return NewService(f, ids, clock.Fake{T: now}), ids
+}
+
+// failStartOfDay hace que startOfDay falle con errBoom para el día day (AAAA-MM-DD) y responde igual que el original para los demás. Los tests que lo usan no van en paralelo: el seam es global. t.Cleanup lo restaura.
+func failStartOfDay(t *testing.T, day string) {
+	t.Helper()
+	orig := startOfDay
+	t.Cleanup(func() { startOfDay = orig })
+	startOfDay = func(d string, loc *time.Location) (time.Time, error) {
+		if d == day {
+			return time.Time{}, errBoom
+		}
+		return orig(d, loc)
+	}
 }

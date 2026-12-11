@@ -904,7 +904,7 @@ func TestKanbanInsertProject(t *testing.T) {
 	}
 }
 
-// target_date es fecha de calendario: el día no cambia aunque time.Local sea otra zona horaria (issue #23).
+// target_date es un instante (ADR-0014): el inicio del día local del usuario. La lectura lo devuelve igual aunque time.Local sea otra zona horaria, y el día se ve en la zona del usuario (issue #23).
 func TestKanbanTargetDateKeepsCalendarDay(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -917,7 +917,7 @@ func TestKanbanTargetDateKeepsCalendarDay(t *testing.T) {
 	t.Cleanup(func() { time.Local = orig })
 	u := e.newUser(identidad.RoleMember)
 	repo, segs := seededKanban(t, e, u.ID)
-	target := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	target := dayStart(t, "2026-12-15")
 	if err := repo.InsertProject(ctx, inbox.Project{ID: e.newID(), UserID: u.ID, SegmentID: segs[0].ID, Title: "Zona horaria", Status: inbox.ProjectActive, TargetDate: &target}); err != nil {
 		t.Fatalf("InsertProject: %v", err)
 	}
@@ -925,8 +925,11 @@ func TestKanbanTargetDateKeepsCalendarDay(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].TargetDate == nil {
 		t.Fatalf("ListProjects = %+v, %v; want el proyecto con fecha", got, err)
 	}
-	if d := got[0].TargetDate.Format(time.DateOnly); d != "2026-12-15" {
-		t.Fatalf("target_date = %q, want 2026-12-15", d)
+	if !got[0].TargetDate.Equal(target) {
+		t.Fatalf("target_date = %v, want %v", got[0].TargetDate, target)
+	}
+	if d := got[0].TargetDate.In(loc).Format(time.DateOnly); d != "2026-12-15" {
+		t.Fatalf("target_date en la zona del usuario = %q, want 2026-12-15", d)
 	}
 }
 
@@ -1137,7 +1140,12 @@ func TestKanbanCreateNextActionDelegation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateNextAction: %v", err)
 		}
-		requireDelegation(t, e, got.ID, &inbox.Delegation{To: "Ana", FollowUp: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)})
+		// Inicio del día local del usuario, Buenos Aires (ADR-0014), no medianoche UTC.
+		loc, err := time.LoadLocation("America/Argentina/Buenos_Aires")
+		if err != nil {
+			t.Fatalf("LoadLocation: %v", err)
+		}
+		requireDelegation(t, e, got.ID, &inbox.Delegation{To: "Ana", FollowUp: time.Date(2026, 12, 20, 0, 0, 0, 0, loc)})
 	})
 	t.Run("fuera de Delegar deja NULL en los dos campos", func(t *testing.T) {
 		got, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "Llamar al banco", ContextID: computer, ProjectID: proj})
@@ -1236,20 +1244,34 @@ func TestKanbanCompleteNextAction(t *testing.T) {
 	})
 }
 
-// readActionDate lee action_date como texto. Nil si la acción no tiene fecha.
-func readActionDate(t *testing.T, e *testEnv, actionID string) *string {
+// dayStart devuelve el inicio del día local day (AAAA-MM-DD) en Buenos Aires, el instante que guarda el app (ADR-0014). Lo usan las pruebas que pasan por el servicio, que calcula el día en esa zona.
+func dayStart(t *testing.T, day string) time.Time {
 	t.Helper()
-	var d *string
-	if err := e.pool.QueryRow(context.Background(), `SELECT to_char(action_date, 'YYYY-MM-DD') FROM next_actions WHERE id = $1`, actionID).Scan(&d); err != nil {
+	loc, err := time.LoadLocation("America/Argentina/Buenos_Aires")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	start, err := kanban.StartOfDay(day, loc)
+	if err != nil {
+		t.Fatalf("StartOfDay: %v", err)
+	}
+	return start
+}
+
+// readActionDate lee action_date. Nil si la acción no tiene fecha.
+func readActionDate(t *testing.T, e *testEnv, actionID string) *time.Time {
+	t.Helper()
+	var d *time.Time
+	if err := e.pool.QueryRow(context.Background(), `SELECT action_date FROM next_actions WHERE id = $1`, actionID).Scan(&d); err != nil {
 		t.Fatalf("leer fecha: %v", err)
 	}
 	return d
 }
 
 // setActionDate fija action_date directo en SQL, para armar el caso sin pasar por el repo que se prueba.
-func setActionDate(t *testing.T, e *testEnv, actionID, date string) {
+func setActionDate(t *testing.T, e *testEnv, actionID string, date time.Time) {
 	t.Helper()
-	if _, err := e.pool.Exec(context.Background(), `UPDATE next_actions SET action_date = $2::date WHERE id = $1`, actionID, date); err != nil {
+	if _, err := e.pool.Exec(context.Background(), `UPDATE next_actions SET action_date = $2 WHERE id = $1`, actionID, date); err != nil {
 		t.Fatalf("fijar fecha: %v", err)
 	}
 }
@@ -1266,7 +1288,7 @@ func setReminder(t *testing.T, e *testEnv, actionID string) {
 func TestKanbanSetActionDate(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
-	today := "2026-12-08"
+	today := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	u := e.newUser(identidad.RoleMember)
 	other := e.newUser(identidad.RoleMember)
 	repo, segs := seededKanban(t, e, u.ID)
@@ -1313,7 +1335,7 @@ func TestKanbanSetActionDate(t *testing.T) {
 		if err := repo.SetActionDate(ctx, u.ID, a, &today); err != nil {
 			t.Fatalf("marcar para hoy: %v", err)
 		}
-		if d := readActionDate(t, e, a); d == nil || *d != today {
+		if d := readActionDate(t, e, a); d == nil || !d.Equal(today) {
 			t.Fatalf("fecha = %v, want %s", d, today)
 		}
 		if err := repo.SetActionDate(ctx, u.ID, a, nil); err != nil {
@@ -1394,11 +1416,10 @@ func TestKanbanOpenReminders(t *testing.T) {
 	})
 }
 
-// DelegatedDue trae las delegadas abiertas del usuario con follow_up_date hasta hoy: vencidas y de hoy, por fecha, con su persona y su contexto (RN-37). Quedan fuera las de otra fecha, las hechas, los recordatorios, las de otro contexto y lo ajeno (RN-19).
+// DelegatedDue trae las delegadas abiertas del usuario con follow_up_date antes del inicio del día siguiente: vencidas y de hoy, por fecha, con su persona y su contexto (RN-37). Quedan fuera las de otra fecha, las hechas, los recordatorios, las de otro contexto y lo ajeno (RN-19).
 func TestKanbanDelegatedDue(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
-	const today = "2026-12-08"
 	u := e.newUser(identidad.RoleMember)
 	other := e.newUser(identidad.RoleMember)
 	repo, segs := seededKanban(t, e, u.ID)
@@ -1406,6 +1427,7 @@ func TestKanbanDelegatedDue(t *testing.T) {
 	delegate := e.contextID(t, repo, u.ID, inbox.DelegateContextCode)
 	computer := e.contextID(t, repo, u.ID, "computer")
 	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
+	before := day(9) // inicio del día siguiente: la de mañana no entra
 
 	vencida := newAction(t, e, u.ID, "Vencida", delegate, segs[0].ID, nil)
 	setDelegation(t, e, vencida, inbox.Delegation{To: "Ana", FollowUp: day(5)})
@@ -1425,7 +1447,7 @@ func TestKanbanDelegatedDue(t *testing.T) {
 
 	type entry struct{ id, title, contextID, to, followUp string }
 	t.Run("solo las vencidas y de hoy, por fecha, con su persona y su contexto", func(t *testing.T) {
-		got, err := repo.DelegatedDue(ctx, u.ID, today)
+		got, err := repo.DelegatedDue(ctx, u.ID, before)
 		if err != nil {
 			t.Fatalf("DelegatedDue: %v", err)
 		}
@@ -1434,7 +1456,7 @@ func TestKanbanDelegatedDue(t *testing.T) {
 			if a.Delegation == nil {
 				t.Fatalf("acción %s sin delegación", a.ID)
 			}
-			entries = append(entries, entry{a.ID, a.Title, a.ContextID, a.Delegation.To, a.Delegation.FollowUp.Format(time.DateOnly)})
+			entries = append(entries, entry{a.ID, a.Title, a.ContextID, a.Delegation.To, a.Delegation.FollowUp.UTC().Format(time.DateOnly)})
 		}
 		want := []entry{
 			{vencida, "Vencida", delegate, "Ana", "2026-12-05"},
@@ -1446,23 +1468,26 @@ func TestKanbanDelegatedDue(t *testing.T) {
 	})
 }
 
-// TodayActions deja fuera las delegadas aunque tengan action_date hasta hoy: cada ítem aparece en un solo lugar, En Espera. Las demás acciones con fecha siguen entrando.
+// TodayActions deja fuera las delegadas aunque tengan action_date hasta hoy: cada ítem aparece en un solo lugar, En Espera. Las demás acciones con fecha siguen entrando, y las de mañana (action_date igual al inicio del día siguiente) quedan fuera.
 func TestKanbanTodayExcludesDelegate(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
-	const today = "2026-12-08"
+	today := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	before := today.AddDate(0, 0, 1) // inicio del día siguiente
 	u := e.newUser(identidad.RoleMember)
 	repo, segs := seededKanban(t, e, u.ID)
 	computer := e.contextID(t, repo, u.ID, "computer")
 	delegate := e.contextID(t, repo, u.ID, inbox.DelegateContextCode)
 
 	delegada := newAction(t, e, u.ID, "Delegada con fecha", delegate, segs[0].ID, nil)
-	setActionDate(t, e, delegada, "2026-12-05")
+	setActionDate(t, e, delegada, time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC))
 	setDelegation(t, e, delegada, inbox.Delegation{To: "Ana", FollowUp: time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)})
 	propia := newAction(t, e, u.ID, "Propia con fecha", computer, segs[0].ID, nil)
 	setActionDate(t, e, propia, today)
+	manana := newAction(t, e, u.ID, "Propia de mañana", computer, segs[0].ID, nil)
+	setActionDate(t, e, manana, before)
 
-	got, err := repo.TodayActions(ctx, u.ID, today)
+	got, err := repo.TodayActions(ctx, u.ID, before)
 	if err != nil {
 		t.Fatalf("TodayActions: %v", err)
 	}
@@ -1590,19 +1615,19 @@ func TestKanbanToday(t *testing.T) {
 
 	// Se crea hoy antes que la vencida: el orden lo da action_date, no created_at.
 	hoy := newAction(t, e, u.ID, "De hoy", computer, segs[0].ID, nil)
-	setActionDate(t, e, hoy, "2026-12-08")
+	setActionDate(t, e, hoy, dayStart(t, "2026-12-08"))
 	vencida := newAction(t, e, u.ID, "Vencida", computer, segs[0].ID, nil)
-	setActionDate(t, e, vencida, "2026-12-05")
+	setActionDate(t, e, vencida, dayStart(t, "2026-12-05"))
 	futura := newAction(t, e, u.ID, "Futura", computer, segs[0].ID, nil)
-	setActionDate(t, e, futura, "2026-12-09")
+	setActionDate(t, e, futura, dayStart(t, "2026-12-09"))
 	recordatorio := newAction(t, e, u.ID, "Recordatorio", computer, segs[0].ID, nil)
 	setReminder(t, e, recordatorio)
-	setActionDate(t, e, recordatorio, "2026-12-05")
+	setActionDate(t, e, recordatorio, dayStart(t, "2026-12-05"))
 	hecha := newAction(t, e, u.ID, "Hecha", computer, segs[0].ID, nil)
-	setActionDate(t, e, hecha, "2026-12-05")
+	setActionDate(t, e, hecha, dayStart(t, "2026-12-05"))
 	setDone(t, e, hecha)
 	ajena := newAction(t, e, other.ID, "Ajena", otherComputer, otherSegs[0].ID, nil)
-	setActionDate(t, e, ajena, "2026-12-05")
+	setActionDate(t, e, ajena, dayStart(t, "2026-12-05"))
 	newAction(t, e, u.ID, "Sin fecha", computer, segs[0].ID, nil)
 
 	type entry struct{ id, due string }
@@ -1651,7 +1676,7 @@ func TestKanbanToday(t *testing.T) {
 	})
 }
 
-// La fecha sale AAAA-MM-DD sin importar el DateStyle de la conexión: con SQL, DMY un ::text daría DD/MM/AAAA. El pool de prueba fuerza ese estilo en cada conexión.
+// La fecha vuelve igual sin importar el DateStyle de la conexión: action_date es timestamptz y el pool la lee y la escribe como instante, sin texto. El pool de prueba fuerza SQL, DMY en cada conexión.
 func TestKanbanActionDateIgnoresDateStyle(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -1670,14 +1695,15 @@ func TestKanbanActionDateIgnoresDateStyle(t *testing.T) {
 		t.Fatalf("DateStyle = %q (%v), want SQL, DMY", style, err)
 	}
 
-	const day = "2026-12-08"
-	want := func(t *testing.T, where string, got *string) {
+	day := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	before := day.AddDate(0, 0, 1)
+	want := func(t *testing.T, where string, got *time.Time) {
 		t.Helper()
 		if got == nil {
-			t.Fatalf("%s: action_date sin fecha, want %s", where, day)
+			t.Fatalf("%s: action_date sin fecha, want %v", where, day)
 		}
-		if *got != day {
-			t.Fatalf("%s: action_date = %q, want %s", where, *got, day)
+		if !got.Equal(day) {
+			t.Fatalf("%s: action_date = %v, want %v", where, *got, day)
 		}
 	}
 	u := e.newUser(identidad.RoleMember)
@@ -1699,7 +1725,7 @@ func TestKanbanActionDateIgnoresDateStyle(t *testing.T) {
 	for _, a := range open {
 		want(t, "OpenActions", a.ActionDate)
 	}
-	today, err := dmyRepo.TodayActions(ctx, u.ID, day)
+	today, err := dmyRepo.TodayActions(ctx, u.ID, before)
 	if err != nil || len(today) != 3 {
 		t.Fatalf("TodayActions: %d acciones, err %v, want 3", len(today), err)
 	}
@@ -1720,11 +1746,11 @@ func TestKanbanActionDateIgnoresDateStyle(t *testing.T) {
 	delegate := e.contextID(t, repo, u.ID, inbox.DelegateContextCode)
 	delegada := newAction(t, e, u.ID, "Delegada", delegate, segs[0].ID, nil)
 	setDelegation(t, e, delegada, inbox.Delegation{To: "Ana", FollowUp: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)})
-	due, err := dmyRepo.DelegatedDue(ctx, u.ID, day)
+	due, err := dmyRepo.DelegatedDue(ctx, u.ID, before)
 	if err != nil || len(due) != 1 {
 		t.Fatalf("DelegatedDue: %d acciones, err %v, want 1", len(due), err)
 	}
-	if got := due[0].Delegation.FollowUp.Format(time.DateOnly); got != day {
-		t.Fatalf("DelegatedDue: follow_up_date = %q, want %s", got, day)
+	if got := due[0].Delegation.FollowUp; !got.Equal(day) {
+		t.Fatalf("DelegatedDue: follow_up_date = %v, want %v", got, day)
 	}
 }

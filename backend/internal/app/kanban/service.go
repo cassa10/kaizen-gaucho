@@ -25,6 +25,9 @@ type Service struct {
 
 var _ inbound.Kanban = (*Service)(nil)
 
+// startOfDay es un seam para los tests: ninguna zona IANA dispara su error (±36 h), así que sin él esas ramas no se cubren.
+var startOfDay = kanban.StartOfDay
+
 func NewService(repo outbound.KanbanRepository, ids outbound.IDGenerator, clock outbound.Clock) *Service {
 	return &Service{repo: repo, ids: ids, clock: clock}
 }
@@ -92,7 +95,7 @@ func (s *Service) UpdateProjectStatus(ctx context.Context, userID string, projec
 	return p, nil
 }
 
-// CreateProject valida el pedido, comprueba que el segmento sea del usuario (RN-19) y guarda el proyecto. El estado por defecto es active (RN-30). Cada campo inválido suma su error (errors.Join) y, con alguno, no se mira el segmento.
+// CreateProject valida el pedido, comprueba que el segmento sea del usuario (RN-19) y guarda el proyecto. El estado por defecto es active (RN-30). La fecha objetivo se guarda al inicio de ese día en la zona del usuario (ADR-0014). Cada campo inválido suma su error (errors.Join) y, con alguno, no se mira el segmento.
 func (s *Service) CreateProject(ctx context.Context, userID string, cmd inbound.CreateProjectCommand) (inbox.Project, error) {
 	title, titleErr := kanban.ValidateProjectTitle(cmd.Title)
 	status, statusErr := inbox.ProjectActive, error(nil)
@@ -107,6 +110,17 @@ func (s *Service) CreateProject(ctx context.Context, userID string, cmd inbound.
 	}
 	if err := errors.Join(titleErr, statusErr, descErr, dateErr); err != nil {
 		return inbox.Project{}, err
+	}
+	if cmd.TargetDate != nil {
+		loc, err := s.userLocation(ctx, userID)
+		if err != nil {
+			return inbox.Project{}, err
+		}
+		start, err := startOfDay(*cmd.TargetDate, loc)
+		if err != nil {
+			return inbox.Project{}, fmt.Errorf("inicio de la fecha objetivo: %w", err)
+		}
+		targetDate = &start
 	}
 	seg, err := s.repo.FindSegment(ctx, userID, cmd.SegmentID)
 	if errors.Is(err, inbox.ErrNotFound) {
@@ -150,6 +164,9 @@ func (s *Service) CreateNextAction(ctx context.Context, userID string, cmd inbou
 	// Una acción nueva nunca es recordatorio: los campos de Delegar valen solo en el contexto Delegar (RN-37).
 	d, err := inbox.NewDelegation(c.Code, false, cmd.DelegatedTo, cmd.FollowUpDate)
 	if err != nil {
+		return inbox.NextAction{}, err
+	}
+	if err := s.followUpInUserZone(ctx, userID, d); err != nil {
 		return inbox.NextAction{}, err
 	}
 	id, err := s.ids.New()
@@ -211,6 +228,9 @@ func (s *Service) moveAction(ctx context.Context, userID, actionID, contextID st
 	if action.Done {
 		return kanban.ErrAlreadyDone
 	}
+	if err := s.followUpInUserZone(ctx, userID, d); err != nil {
+		return err
+	}
 	if err := s.repo.MoveAction(ctx, userID, actionID, contextID, d); err != nil {
 		return fmt.Errorf("mover acción: %w", err)
 	}
@@ -243,7 +263,7 @@ func (s *Service) UpdateNextAction(ctx context.Context, userID, actionID string,
 		}
 		return nil
 	}
-	var date *string
+	var date *time.Time
 	if *in.Today {
 		today, err := s.todayDate(ctx, userID)
 		if err != nil {
@@ -265,24 +285,29 @@ func (s *Service) Today(ctx context.Context, userID string) (kanban.TodayView, e
 	}
 	now := s.clock.Now()
 	today := kanban.LocalDate(now, loc)
-	actions, err := s.repo.TodayActions(ctx, userID, today)
+	// El corte es el inicio de mañana en la zona del usuario (ADR-0014): hoy incluido, mañana no.
+	before, err := startOfDay(kanban.LocalDate(now.In(loc).AddDate(0, 0, 1), loc), loc)
+	if err != nil {
+		return kanban.TodayView{}, fmt.Errorf("inicio del día siguiente: %w", err)
+	}
+	actions, err := s.repo.TodayActions(ctx, userID, before)
 	if err != nil {
 		return kanban.TodayView{}, fmt.Errorf("listar acciones de hoy: %w", err)
 	}
 	for i := range actions {
-		actions[i].DueStatus = kanban.DueStatus(actions[i].ActionDate, today)
+		actions[i].DueStatus = kanban.DueStatus(actions[i].ActionDate, today, loc)
 	}
-	waiting, err := s.waiting(ctx, userID, now, loc)
+	waiting, err := s.waiting(ctx, userID, now, loc, before)
 	if err != nil {
 		return kanban.TodayView{}, err
 	}
 	return kanban.TodayView{Date: today, Actions: actions, Waiting: waiting}, nil
 }
 
-// waiting arma En Espera (RN-38): las delegadas con seguimiento hasta hoy y los recordatorios próximos o vencidos (RN-36). La fecha clave es follow_up_date o la fecha local de reminder_at; SortWaiting ordena.
-func (s *Service) waiting(ctx context.Context, userID string, now time.Time, loc *time.Location) ([]kanban.WaitingItem, error) {
+// waiting arma En Espera (RN-38): las delegadas con seguimiento antes de before (el inicio de mañana) y los recordatorios próximos o vencidos (RN-36). La fecha clave es el inicio del día de follow_up_date o del día local de reminder_at (ADR-0014); SortWaiting ordena.
+func (s *Service) waiting(ctx context.Context, userID string, now time.Time, loc *time.Location, before time.Time) ([]kanban.WaitingItem, error) {
 	today := kanban.LocalDate(now, loc)
-	delegated, err := s.repo.DelegatedDue(ctx, userID, today)
+	delegated, err := s.repo.DelegatedDue(ctx, userID, before)
 	if err != nil {
 		return nil, fmt.Errorf("listar delegadas: %w", err)
 	}
@@ -296,16 +321,20 @@ func (s *Service) waiting(ctx context.Context, userID string, now time.Time, loc
 		if a.Delegation == nil {
 			continue
 		}
-		key := a.Delegation.FollowUp.Format(time.DateOnly)
+		key := a.Delegation.FollowUp
 		to := a.Delegation.To
-		ws = append(ws, kanban.WaitingItem{ID: a.ID, Title: a.Title, ContextID: a.ContextID, Kind: kanban.WaitingDelegated, DelegatedTo: &to, FollowUpDate: &key, DateKey: key, DueStatus: kanban.DueStatus(&key, today)})
+		ws = append(ws, kanban.WaitingItem{ID: a.ID, Title: a.Title, ContextID: a.ContextID, Kind: kanban.WaitingDelegated, DelegatedTo: &to, FollowUpDate: &key, DateKey: key, DueStatus: kanban.DueStatus(&key, today, loc)})
 	}
 	for _, r := range reminders {
 		due := kanban.ReminderDueStatus(now, r.ReminderAt, r.WarnBeforeHours)
 		if due == kanban.DueNone {
 			continue
 		}
-		ws = append(ws, kanban.WaitingItem{ID: r.ID, Title: r.Title, ContextID: r.ContextID, Kind: kanban.WaitingReminder, DateKey: kanban.LocalDate(r.ReminderAt, loc), At: r.ReminderAt, WarnBeforeHours: r.WarnBeforeHours, DueStatus: due})
+		key, err := startOfDay(kanban.LocalDate(r.ReminderAt, loc), loc)
+		if err != nil {
+			return nil, fmt.Errorf("inicio del día del recordatorio: %w", err)
+		}
+		ws = append(ws, kanban.WaitingItem{ID: r.ID, Title: r.Title, ContextID: r.ContextID, Kind: kanban.WaitingReminder, DateKey: key, At: r.ReminderAt, WarnBeforeHours: r.WarnBeforeHours, DueStatus: due})
 	}
 	kanban.SortWaiting(ws)
 	return ws, nil
@@ -341,13 +370,34 @@ func (s *Service) userLocation(ctx context.Context, userID string) (*time.Locati
 	return loc, nil
 }
 
-// todayDate es la fecha de hoy del usuario: el reloj en su zona.
-func (s *Service) todayDate(ctx context.Context, userID string) (string, error) {
+// todayDate es el inicio de hoy del usuario: el reloj en su zona, como instante (ADR-0014).
+func (s *Service) todayDate(ctx context.Context, userID string) (time.Time, error) {
 	loc, err := s.userLocation(ctx, userID)
 	if err != nil {
-		return "", err
+		return time.Time{}, err
 	}
-	return kanban.LocalDate(s.clock.Now(), loc), nil
+	start, err := startOfDay(kanban.LocalDate(s.clock.Now(), loc), loc)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("inicio de hoy: %w", err)
+	}
+	return start, nil
+}
+
+// followUpInUserZone pasa el seguimiento de Delegar, que el dominio parsea a medianoche UTC, al inicio de ese día en la zona del usuario (ADR-0014). Sin delegación no hace nada.
+func (s *Service) followUpInUserZone(ctx context.Context, userID string, d *inbox.Delegation) error {
+	if d == nil {
+		return nil
+	}
+	loc, err := s.userLocation(ctx, userID)
+	if err != nil {
+		return err
+	}
+	start, err := startOfDay(d.FollowUp.Format(time.DateOnly), loc)
+	if err != nil {
+		return fmt.Errorf("inicio del seguimiento: %w", err)
+	}
+	d.FollowUp = start
+	return nil
 }
 
 // BatchDone valida el lote y lo marca hecho con el instante del reloj. El repo decide la elegibilidad dentro de su transacción.

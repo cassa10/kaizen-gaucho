@@ -368,9 +368,9 @@ func (h *inboxHandler) today(w http.ResponseWriter, r *http.Request) {
 
 // toWaitingBody mapea un ítem de En Espera. reminder_at y warn_before_hours van solo en recordatorios: en una delegada son null.
 func toWaitingBody(w kanban.WaitingItem) waitingBody {
-	b := waitingBody{ID: w.ID, Title: w.Title, ContextID: w.ContextID, Kind: w.Kind, DelegatedTo: w.DelegatedTo, FollowUpDate: w.FollowUpDate, DueStatus: w.DueStatus}
+	b := waitingBody{ID: w.ID, Title: w.Title, ContextID: w.ContextID, Kind: w.Kind, DelegatedTo: w.DelegatedTo, FollowUpDate: rfc3339Ptr(w.FollowUpDate), DueStatus: w.DueStatus}
 	if w.Kind == kanban.WaitingReminder {
-		at, warn := w.At, w.WarnBeforeHours
+		at, warn := w.At.UTC(), w.WarnBeforeHours
 		b.ReminderAt, b.WarnBeforeHours = &at, &warn
 	}
 	return b
@@ -385,7 +385,7 @@ func (h *inboxHandler) reminders(w http.ResponseWriter, r *http.Request) {
 	}
 	body := listBody[reminderBody]{Items: make([]reminderBody, 0, len(rs))}
 	for _, rm := range rs {
-		body.Items = append(body.Items, reminderBody{ID: rm.ID, Title: rm.Title, ContextID: rm.ContextID, SegmentID: rm.SegmentID, ProjectID: rm.ProjectID, ReminderAt: rm.ReminderAt, WarnBeforeHours: rm.WarnBeforeHours, DueStatus: rm.DueStatus})
+		body.Items = append(body.Items, reminderBody{ID: rm.ID, Title: rm.Title, ContextID: rm.ContextID, SegmentID: rm.SegmentID, ProjectID: rm.ProjectID, ReminderAt: rm.ReminderAt.UTC(), WarnBeforeHours: rm.WarnBeforeHours, DueStatus: rm.DueStatus})
 	}
 	writeJSON(w, http.StatusOK, body)
 }
@@ -521,16 +521,20 @@ func toContextBody(c inbox.Context) contextBody {
 }
 
 func toNextActionBody(a inbox.NextAction) nextActionBody {
-	return nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done, IsReminder: a.IsReminder, ActionDate: a.ActionDate}
+	return nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done, IsReminder: a.IsReminder, ActionDate: rfc3339Ptr(a.ActionDate)}
 }
 
 func toProjectBody(p inbox.Project) projectBody {
-	b := projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone}
-	if p.TargetDate != nil {
-		d := p.TargetDate.Format(time.DateOnly)
-		b.TargetDate = &d
+	return projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, TargetDate: rfc3339Ptr(p.TargetDate), ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone}
+}
+
+// rfc3339Ptr devuelve el instante en UTC como RFC 3339, o nil. Las fechas de calendario salen así (ADR-0014, decisión 5): el frontend las formatea con la zona del usuario.
+func rfc3339Ptr(t *time.Time) *string {
+	if t == nil {
+		return nil
 	}
-	return b
+	s := t.UTC().Format(time.RFC3339)
+	return &s
 }
 
 // kanbanFieldError dice qué campo causó un error de validación del Kanban (422). Devuelve false si el error no es de validación.

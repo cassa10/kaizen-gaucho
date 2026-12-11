@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"testing"
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
@@ -29,7 +30,22 @@ type fakeAction struct {
 	code string
 }
 
-func datePtr(s string) *string { return &s }
+// ba es Buenos Aires: UTC-3 sin horario de verano desde 2009, así que un offset fijo alcanza.
+var ba = time.FixedZone("UTC-3", -3*60*60)
+
+// dayStart es el inicio del día day (AAAA-MM-DD) en Buenos Aires, en UTC: el instante que guarda la app (ADR-0014).
+func dayStart(day string) time.Time {
+	t, err := time.ParseInLocation(time.DateOnly, day, ba)
+	if err != nil {
+		panic(err)
+	}
+	return t.UTC()
+}
+
+func datePtr(day string) *time.Time {
+	t := dayStart(day)
+	return &t
+}
 
 // move es lo que el servicio le pide al repo para mover una acción; delegation es nil si no hay delegación (RN-37).
 type move struct {
@@ -92,7 +108,7 @@ type completeCall struct {
 // dateCall es lo que el servicio le pide al repo para fijar o quitar la fecha "para hoy" de una acción.
 type dateCall struct {
 	userID, actionID string
-	date             *string
+	date             *time.Time
 }
 
 func newFakeRepo() *fakeRepo {
@@ -331,14 +347,14 @@ func (f *fakeRepo) UserTimezone(_ context.Context, userID string) (string, error
 	return tz, nil
 }
 
-// TodayActions devuelve las abiertas del usuario que no son recordatorios ni del contexto Delegar, y tienen fecha hasta today (RN-37). Ordenar es cosa de la base.
-func (f *fakeRepo) TodayActions(_ context.Context, userID, today string) ([]kanban.TodayAction, error) {
+// TodayActions devuelve las abiertas del usuario que no son recordatorios ni del contexto Delegar, y tienen fecha antes de before (RN-37). Ordenar es cosa de la base.
+func (f *fakeRepo) TodayActions(_ context.Context, userID string, before time.Time) ([]kanban.TodayAction, error) {
 	if err := f.err("TodayActions"); err != nil {
 		return nil, err
 	}
 	var out []kanban.TodayAction
 	for _, a := range f.actions {
-		if a.na.UserID == userID && !a.done && !a.na.IsReminder && a.code != inbox.DelegateContextCode && a.na.ActionDate != nil && *a.na.ActionDate <= today {
+		if a.na.UserID == userID && !a.done && !a.na.IsReminder && a.code != inbox.DelegateContextCode && a.na.ActionDate != nil && a.na.ActionDate.Before(before) {
 			out = append(out, kanban.TodayAction{NextAction: a.na})
 		}
 	}
@@ -346,7 +362,7 @@ func (f *fakeRepo) TodayActions(_ context.Context, userID, today string) ([]kanb
 }
 
 // SetActionDate aplica el contrato del puerto: ajena o inexistente es kanban.ErrNotFound, hecha es kanban.ErrAlreadyDone y un recordatorio con fecha es kanban.ErrReminderNotTodayable (quitar la fecha siempre se permite). Guarda la llamada solo si escribe.
-func (f *fakeRepo) SetActionDate(_ context.Context, userID, actionID string, date *string) error {
+func (f *fakeRepo) SetActionDate(_ context.Context, userID, actionID string, date *time.Time) error {
 	if err := f.err("SetActionDate"); err != nil {
 		return err
 	}
@@ -380,14 +396,14 @@ func (f *fakeRepo) OpenReminders(_ context.Context, userID string) ([]kanban.Rem
 	return out, nil
 }
 
-// DelegatedDue devuelve las delegadas abiertas del usuario con follow_up_date hasta today, sin recordatorios. Ordenar es cosa de la base.
-func (f *fakeRepo) DelegatedDue(_ context.Context, userID, today string) ([]inbox.NextAction, error) {
+// DelegatedDue devuelve las delegadas abiertas del usuario con follow_up_date antes de before, sin recordatorios. Ordenar es cosa de la base.
+func (f *fakeRepo) DelegatedDue(_ context.Context, userID string, before time.Time) ([]inbox.NextAction, error) {
 	if err := f.err("DelegatedDue"); err != nil {
 		return nil, err
 	}
 	var out []inbox.NextAction
 	for _, a := range f.actions {
-		if a.na.UserID == userID && !a.done && !a.na.IsReminder && a.code == inbox.DelegateContextCode && a.na.Delegation != nil && a.na.Delegation.FollowUp.Format(time.DateOnly) <= today {
+		if a.na.UserID == userID && !a.done && !a.na.IsReminder && a.code == inbox.DelegateContextCode && a.na.Delegation != nil && a.na.Delegation.FollowUp.Before(before) {
 			out = append(out, a.na)
 		}
 	}
@@ -462,4 +478,17 @@ func (f *fakeIDs) New() (string, error) {
 func newService(f *fakeRepo) (*Service, *fakeIDs) {
 	ids := &fakeIDs{}
 	return NewService(f, ids, clock.Fake{T: now}), ids
+}
+
+// failStartOfDay hace que startOfDay falle con errBoom para el día day (AAAA-MM-DD) y responde igual que el original para los demás. Los tests que lo usan no van en paralelo: el seam es global. t.Cleanup lo restaura.
+func failStartOfDay(t *testing.T, day string) {
+	t.Helper()
+	orig := startOfDay
+	t.Cleanup(func() { startOfDay = orig })
+	startOfDay = func(d string, loc *time.Location) (time.Time, error) {
+		if d == day {
+			return time.Time{}, errBoom
+		}
+		return orig(d, loc)
+	}
 }

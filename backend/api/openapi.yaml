@@ -1052,8 +1052,8 @@ components:
           description: "Null: el proyecto no tiene descripción."
         target_date:
           type: [string, "null"]
-          format: date
-          description: "Fecha objetivo, sin hora. Null: sin fecha."
+          format: date-time
+          description: "Fecha objetivo en RFC 3339 UTC: inicio del día en la zona del usuario. Null: sin fecha."
         actions_total:
           type: integer
           minimum: 0
@@ -1148,8 +1148,8 @@ components:
           description: "Recordatorio (RN-35: no se puede elegir como Roca ni secundaria del plan del día)."
         action_date:
           type: [string, "null"]
-          format: date
-          description: "Fecha para hoy, AAAA-MM-DD. Null: la acción no está en Para hoy."
+          format: date-time
+          description: "Fecha para hoy en RFC 3339 UTC: inicio del día en la zona del usuario. Null: la acción no está en Para hoy."
     TodayView:
       type: object
       required: [date, actions, waiting]
@@ -1199,8 +1199,8 @@ components:
           description: "Persona a la que se delegó. Null en los recordatorios."
         follow_up_date:
           type: [string, "null"]
-          format: date
-          description: "Fecha de seguimiento, AAAA-MM-DD. Solo en delegadas; null en los recordatorios."
+          format: date-time
+          description: "Fecha de seguimiento en RFC 3339 UTC: inicio del día en la zona del usuario. Solo en delegadas; null en los recordatorios."
         reminder_at:
           type: [string, "null"]
           format: date-time
@@ -1319,8 +1319,8 @@ components:
       properties:
         date:
           type: string
-          format: date
-          description: "Fecha local del plan (AAAA-MM-DD)."
+          format: date-time
+          description: "Fecha local del plan en RFC 3339 UTC: inicio del día en la zona del usuario."
         rock:
           oneOf:
             - $ref: "#/components/schemas/DailyPlanItem"

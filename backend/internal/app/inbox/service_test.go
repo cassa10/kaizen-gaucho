@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
@@ -318,7 +319,7 @@ func fixtureDelegar() *fakeRepo {
 	return f
 }
 
-// RN-37: la Acción Siguiente en Delegar guarda la persona recortada y la fecha de seguimiento.
+// RN-37: la Acción Siguiente en Delegar guarda la persona recortada y la fecha de seguimiento, que es el inicio del día en la zona del usuario (ADR-0014): 03:00 UTC en Buenos Aires.
 func TestProcessDelegatesNextAction(t *testing.T) {
 	t.Parallel()
 	f := fixtureDelegar()
@@ -328,8 +329,107 @@ func TestProcessDelegatesNextAction(t *testing.T) {
 		t.Fatalf("Process: %v", err)
 	}
 	d := f.nexts[0].Delegation
-	if d == nil || d.To != "Ana Pérez" || !d.FollowUp.Equal(time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)) {
+	if d == nil || d.To != "Ana Pérez" || !d.FollowUp.Equal(time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)) {
 		t.Fatalf("delegación = %+v", d)
+	}
+}
+
+// ADR-0014: el día de seguimiento se guarda como inicio del día en la zona del usuario y vuelve a leerse como ese mismo día. Santiago no tiene medianoche el 6/9/2026: el día empieza a la 01:00 (04:00 UTC).
+func TestProcessDelegationFollowUpIsStartOfUserDay(t *testing.T) {
+	t.Parallel()
+	to := "Ana"
+	tests := []struct {
+		name string
+		zone string
+		day  string
+		want time.Time
+	}{
+		{name: "Buenos Aires (UTC-3)", zone: "America/Argentina/Buenos_Aires", day: "2026-12-20", want: time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)},
+		{name: "Kiritimati (UTC+14) empieza el día anterior en UTC", zone: "Pacific/Kiritimati", day: "2026-12-20", want: time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)},
+		{name: "UTC", zone: "UTC", day: "2026-12-20", want: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)},
+		{name: "Santiago sin medianoche", zone: "America/Santiago", day: "2026-09-06", want: time.Date(2026, 9, 6, 4, 0, 0, 0, time.UTC)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixtureDelegar()
+			f.timezones[userA] = tt.zone
+			svc, _ := newService(f)
+			fu := tt.day
+			if _, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-delegar", DelegatedTo: &to, FollowUpDate: &fu}); err != nil {
+				t.Fatalf("Process: %v", err)
+			}
+			loc, err := time.LoadLocation(tt.zone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := f.nexts[0].Delegation
+			if d == nil || !d.FollowUp.Equal(tt.want) || kanban.LocalDate(d.FollowUp, loc) != tt.day {
+				t.Fatalf("FollowUp = %+v, want %s (día local %s)", d, tt.want, tt.day)
+			}
+		})
+	}
+}
+
+// ADR-0014 regla 4: la zona del usuario es obligatoria. Lo que no carga, "" y "Local" son error y no se escribe nada.
+func TestProcessDelegationZoneErrors(t *testing.T) {
+	t.Parallel()
+	to, fu := "Ana", "2026-12-20"
+	tests := []struct {
+		name    string
+		setup   func(f *fakeRepo)
+		wantErr error // nil: basta con que haya error
+	}{
+		{name: "leer zona falla", setup: func(f *fakeRepo) { f.fail["UserTimezone"] = errBoom }, wantErr: errBoom},
+		{name: "usuario sin zona: ErrNotFound se propaga", setup: func(f *fakeRepo) { delete(f.timezones, userA) }, wantErr: inbox.ErrNotFound},
+		{name: "zona inválida", setup: func(f *fakeRepo) { f.timezones[userA] = "Mars/Olympus" }},
+		{name: "zona vacía no es UTC", setup: func(f *fakeRepo) { f.timezones[userA] = "" }},
+		{name: "zona Local no es el reloj del servidor", setup: func(f *fakeRepo) { f.timezones[userA] = "Local" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixtureDelegar()
+			tt.setup(f)
+			svc, _ := newService(f)
+			_, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-delegar", DelegatedTo: &to, FollowUpDate: &fu})
+			if err == nil || (tt.wantErr != nil && !errors.Is(err, tt.wantErr)) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.processed) != 0 || len(f.nexts) != 0 {
+				t.Fatalf("escribió aunque falló: processed=%d nexts=%d", len(f.processed), len(f.nexts))
+			}
+		})
+	}
+}
+
+// ADR-0014: el 31/12/9999 se ubica en Buenos Aires a las 03:00 UTC. Su ventana llega al año 10000, que no ordena igual como texto.
+func TestProcessDelegationFollowUpStartOfDay9999(t *testing.T) {
+	t.Parallel()
+	f := fixtureDelegar()
+	svc, _ := newService(f)
+	to, fu := "Ana", "9999-12-31"
+	if _, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-delegar", DelegatedTo: &to, FollowUpDate: &fu}); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	want := time.Date(9999, 12, 31, 3, 0, 0, 0, time.UTC)
+	if d := f.nexts[0].Delegation; d == nil || !d.FollowUp.Equal(want) {
+		t.Fatalf("FollowUp = %+v, want %s", d, want)
+	}
+}
+
+// ADR-0014 regla 3: si la zona del usuario salteó el día de seguimiento entero (Pacific/Apia, 30/12/2011), no hay inicio del día: error y no se escribe nada.
+func TestProcessDelegationFollowUpDaySkippedByZone(t *testing.T) {
+	t.Parallel()
+	f := fixtureDelegar()
+	f.timezones[userA] = "Pacific/Apia"
+	svc, _ := newService(f)
+	to, fu := "Ana", "2011-12-30"
+	if _, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo", ContextID: "ctx-delegar", DelegatedTo: &to, FollowUpDate: &fu}); err == nil {
+		t.Fatal("Process sin error")
+	}
+	if len(f.processed) != 0 || len(f.nexts) != 0 {
+		t.Fatalf("escribió aunque falló: processed=%d nexts=%d", len(f.processed), len(f.nexts))
 	}
 }
 

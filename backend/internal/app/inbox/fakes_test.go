@@ -34,6 +34,7 @@ type fakeRepo struct {
 	ctxOwner   map[string]string
 	ctxByUser  map[string][]inbox.Context
 	segsByUser map[string][]inbox.Segment
+	timezones  map[string]string
 }
 
 func newFakeRepo() *fakeRepo {
@@ -44,12 +45,14 @@ func newFakeRepo() *fakeRepo {
 		ctxOwner:   map[string]string{},
 		ctxByUser:  map[string][]inbox.Context{},
 		segsByUser: map[string][]inbox.Segment{},
+		timezones:  map[string]string{},
 	}
 }
 
 // fixture arma un usuario con segmentos, contextos e ítems, y un usuario ajeno con sus propios datos.
 func fixture() *fakeRepo {
 	f := newFakeRepo()
+	f.timezones[userA] = "America/Argentina/Buenos_Aires"
 	f.addItem(inbox.Item{ID: "item-1", UserID: userA, Title: "Llamar al banco", Status: inbox.StatusPending})
 	f.addItem(inbox.Item{ID: "item-2", UserID: userA, Title: "Ya hecho", Status: inbox.StatusProcessed, Outcome: inbox.OutcomeDoneNow})
 	f.addItem(inbox.Item{ID: "item-ajeno", UserID: userB, Title: "Del otro", Status: inbox.StatusPending})
@@ -165,6 +168,18 @@ func (f *fakeRepo) FindSegment(_ context.Context, userID, id string) (inbox.Segm
 		}
 	}
 	return inbox.Segment{}, inbox.ErrNotFound
+}
+
+// UserTimezone devuelve la zona horaria del usuario. Lo ajeno o inexistente es inbox.ErrNotFound.
+func (f *fakeRepo) UserTimezone(_ context.Context, userID string) (string, error) {
+	if err := f.err("UserTimezone"); err != nil {
+		return "", err
+	}
+	tz, ok := f.timezones[userID]
+	if !ok {
+		return "", inbox.ErrNotFound
+	}
+	return tz, nil
 }
 
 // fakeIDs genera ids predecibles: new-1, new-2...

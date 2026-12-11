@@ -492,8 +492,8 @@ export interface components {
             /** @description Null: el proyecto no tiene descripción. */
             description: string | null;
             /**
-             * Format: date
-             * @description Fecha objetivo, sin hora. Null: sin fecha.
+             * Format: date-time
+             * @description Fecha objetivo en RFC 3339 UTC: inicio del día en la zona del usuario. Null: sin fecha.
              */
             target_date: string | null;
             /** @description Acciones del proyecto, hechas o no. */
@@ -557,8 +557,8 @@ export interface components {
             /** @description Recordatorio (RN-35: no se puede elegir como Roca ni secundaria del plan del día). */
             is_reminder: boolean;
             /**
-             * Format: date
-             * @description Fecha para hoy, AAAA-MM-DD. Null: la acción no está en Para hoy.
+             * Format: date-time
+             * @description Fecha para hoy en RFC 3339 UTC: inicio del día en la zona del usuario. Null: la acción no está en Para hoy.
              */
             action_date?: string | null;
         };
@@ -594,8 +594,8 @@ export interface components {
             /** @description Persona a la que se delegó. Null en los recordatorios. */
             delegated_to: string | null;
             /**
-             * Format: date
-             * @description Fecha de seguimiento, AAAA-MM-DD. Solo en delegadas; null en los recordatorios.
+             * Format: date-time
+             * @description Fecha de seguimiento en RFC 3339 UTC: inicio del día en la zona del usuario. Solo en delegadas; null en los recordatorios.
              */
             follow_up_date: string | null;
             /**
@@ -680,8 +680,8 @@ export interface components {
         };
         DailyPlanView: {
             /**
-             * Format: date
-             * @description Fecha local del plan (AAAA-MM-DD).
+             * Format: date-time
+             * @description Fecha local del plan en RFC 3339 UTC: inicio del día en la zona del usuario.
              */
             date: string;
             /** @description La Roca del día. Null: sin Roca. */

@@ -22,7 +22,7 @@ type Ritual struct {
 // Plan es el plan guardado de un usuario para una fecha local. ID lo genera la app y el repo lo usa solo al crear: si ya hay plan de esa fecha, conserva el suyo.
 type Plan struct {
 	ID           string
-	Date         string // AAAA-MM-DD
+	Date         time.Time // inicio del día local del plan
 	RockID       *string
 	SecondaryIDs []string
 	Ritual       Ritual
@@ -38,7 +38,7 @@ type Item struct {
 
 // View es el plan con sus acciones: lo que devuelve el GET.
 type View struct {
-	Date      string
+	Date      time.Time
 	Rock      *Item
 	Secondary []Item
 	Ritual    Ritual
@@ -93,40 +93,41 @@ func (p Plan) CheckPlannable(saved Plan, found map[string]inbox.NextAction) erro
 	return nil
 }
 
-// NewView arma la vista del plan con las acciones de found. Una acción que no está en found se omite. Secondary nunca es nil. Una acción hecha no está vencida aunque su fecha sea anterior a today.
-func NewView(p Plan, found map[string]inbox.NextAction, today string) View {
+// NewView arma la vista del plan con las acciones de found. Una acción que no está en found se omite. Secondary nunca es nil. Una acción hecha no está vencida aunque su fecha sea anterior a today, la fecha local en loc.
+func NewView(p Plan, found map[string]inbox.NextAction, today string, loc *time.Location) View {
 	v := View{Date: p.Date, Secondary: []Item{}, Ritual: p.Ritual}
 	if p.RockID != nil {
 		if a, ok := found[*p.RockID]; ok {
-			rock := newItem(a, today)
+			rock := newItem(a, today, loc)
 			v.Rock = &rock
 		}
 	}
 	for _, id := range p.SecondaryIDs {
 		if a, ok := found[id]; ok {
-			v.Secondary = append(v.Secondary, newItem(a, today))
+			v.Secondary = append(v.Secondary, newItem(a, today, loc))
 		}
 	}
 	return v
 }
 
-func newItem(a inbox.NextAction, today string) Item {
+func newItem(a inbox.NextAction, today string, loc *time.Location) Item {
 	due := kanban.DueNone
 	if !a.Done {
-		due = kanban.DueStatus(a.ActionDate, today)
+		due = kanban.DueStatus(a.ActionDate, today, loc)
 	}
 	return Item{ID: a.ID, Title: a.Title, Done: a.Done, DueStatus: due}
 }
 
-// EditableDate exige que date sea hoy o mañana. local es el instante actual en la zona del usuario.
-func EditableDate(date string, local time.Time) error {
-	if date != local.Format(time.DateOnly) && date != local.AddDate(0, 0, 1).Format(time.DateOnly) {
+// EditableDate exige que el día local de date sea hoy o mañana en loc. now es el instante actual.
+func EditableDate(date, now time.Time, loc *time.Location) error {
+	d := kanban.LocalDate(date, loc)
+	if d != kanban.LocalDate(now, loc) && d != kanban.LocalDate(now.In(loc).AddDate(0, 0, 1), loc) {
 		return ErrDateNotEditable
 	}
 	return nil
 }
 
-// ValidateDate exige una fecha de calendario AAAA-MM-DD. El año 0000 lo lee Go pero PostgreSQL lo rechaza en date: se corta acá y no llega como error 500.
+// ValidateDate exige una fecha de calendario AAAA-MM-DD antes de StartOfDay. El año 0000 lo lee Go pero no es una fecha de calendario: se corta acá y no llega como error 500.
 func ValidateDate(raw string) error {
 	if t, err := time.Parse(time.DateOnly, raw); err != nil || t.Year() < 1 {
 		return ErrInvalidDate

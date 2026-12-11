@@ -1,6 +1,8 @@
 package kanban
 
 import (
+	"fmt"
+	"sort"
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
@@ -30,10 +32,40 @@ func LocalDate(now time.Time, loc *time.Location) string {
 	return now.In(loc).Format(time.DateOnly)
 }
 
-// DueStatus dice si una acción con fecha actionDate (nil si no tiene) está vencida respecto de today. Una fecha de hoy o futura no está vencida: none.
-func DueStatus(actionDate *string, today string) string {
-	if actionDate != nil && *actionDate < today {
+// DueStatus dice si una acción con fecha actionDate (nil si no tiene) está vencida respecto de today, la fecha local en loc. Una fecha de hoy o futura no está vencida: none.
+func DueStatus(actionDate *time.Time, today string, loc *time.Location) string {
+	if actionDate != nil && LocalDate(*actionDate, loc) < today {
 		return DueOverdue
 	}
 	return DueNone
+}
+
+// StartOfDay devuelve el instante más temprano cuya fecha local en loc es day (AAAA-MM-DD), o error si loc no tiene ese día. No usa time.Date: si la medianoche no existe o se repite por el horario de verano, time.Date no define cuál instante elegir.
+func StartOfDay(day string, loc *time.Location) (time.Time, error) {
+	midnight, err := time.Parse(time.DateOnly, day)
+	if err != nil {
+		return time.Time{}, err
+	}
+	want := dayKey(midnight.Date())
+	// Ventana de ±36 h: cubre cualquier offset real, así el día local queda adentro.
+	lo, hi := midnight.Add(-36*time.Hour), midnight.Add(36*time.Hour)
+	onOrAfter := func(t time.Time) bool { return dayKey(t.In(loc).Date()) >= want }
+	noDay := fmt.Errorf("kanban: la zona %s no incluye el día %s", loc, day)
+	if onOrAfter(lo) || !onOrAfter(hi) {
+		return time.Time{}, noDay
+	}
+	secs := sort.Search(int(hi.Sub(lo)/time.Second), func(i int) bool {
+		return onOrAfter(lo.Add(time.Duration(i) * time.Second))
+	})
+	start := lo.Add(time.Duration(secs) * time.Second)
+	// Si la zona salteó el día entero, el primer instante de después cae en otro día.
+	if dayKey(start.In(loc).Date()) != want {
+		return time.Time{}, noDay
+	}
+	return start, nil
+}
+
+// dayKey codifica una fecha de calendario como AAAAMMDD. Ordena bien cualquier año; el texto no (10000-01-01 sortea antes que 9999-12-31).
+func dayKey(y int, m time.Month, d int) int {
+	return y*10000 + int(m)*100 + d
 }
