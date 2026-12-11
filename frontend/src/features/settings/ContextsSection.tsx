@@ -85,6 +85,18 @@ function CustomContextRow({ context, onDeleted }: CustomContextRowProps) {
   const hint = !valid && name !== "" ? strings.settings.contexts.nameLength : "";
   const message = hint || failureText(rename.error, strings.settings.contexts.errors.save);
 
+  // mutateAsync y no mutate: el refetch de onSettled puede desmontar la fila antes de que corran onSuccess/onError. 404: aviso al lector de pantalla y foco al título.
+  async function submit() {
+    try {
+      await rename.mutateAsync({ id: context.id, name: trimmed });
+    } catch (error) {
+      if (error instanceof HttpError && error.code === "context-not-found") {
+        announce(strings.settings.contexts.errors.gone);
+        onDeleted();
+      }
+    }
+  }
+
   return (
     <li>
       <form
@@ -92,7 +104,7 @@ function CustomContextRow({ context, onDeleted }: CustomContextRowProps) {
         className="settings-segment-form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (valid && !rename.isPending) rename.mutate({ id: context.id, name: trimmed });
+          if (valid && !rename.isPending) void submit();
         }}
         onChange={() => {
           if (rename.isError) rename.reset();
