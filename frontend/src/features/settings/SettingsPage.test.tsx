@@ -351,7 +351,7 @@ describe("SettingsPage", () => {
       mockApi(NONE, ZONE, []);
       return Promise.resolve({ response: new Response(null, { status: 204 }) }) as never;
     });
-    put.mockResolvedValue(ok(NONE));
+    put.mockResolvedValueOnce(ok(NONE));
     renderPage();
     await segmentsLoaded();
 
@@ -360,10 +360,16 @@ describe("SettingsPage", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: strings.settings.segments.confirmDelete }));
 
-    // /settings y /segments se vuelven a pedir por separado: se guarda hasta que el default llegue en null.
+    // Tras el borrado el select queda en "" (sin el segmento): Guardar manda null, no el id borrado.
     await waitFor(() => {
-      fireEvent.click(saveIn(preferencesForm()));
-      expect(put).toHaveBeenLastCalledWith("/settings", {
+      expect(screen.getByLabelText(strings.settings.preferences.defaultSegment)).toHaveProperty(
+        "value",
+        "",
+      );
+    });
+    fireEvent.click(saveIn(preferencesForm()));
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith("/settings", {
         body: { default_segment_id: null, weekly_review: null, notebooklm_url: null },
       });
     });

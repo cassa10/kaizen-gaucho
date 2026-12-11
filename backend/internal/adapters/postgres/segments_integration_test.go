@@ -149,23 +149,26 @@ func TestSegmentsDeleteLast(t *testing.T) {
 	}
 }
 
-// Dos borrados a la vez de los dos únicos segmentos: solo uno pasa. El conteo del último va bloqueado (FOR UPDATE), así que el otro ve que es el último.
+// Dos borrados a la vez de los dos únicos segmentos: solo uno pasa. Los dos arrancan detrás de la misma barrera; el conteo del último va bloqueado (FOR UPDATE), así que el otro ve que es el último.
 func TestSegmentsDeleteConcurrentKeepsOne(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
-	for range 5 {
+	for range 50 {
 		u := e.newUser(identidad.RoleMember)
 		repo, segs := seededKanban(t, e, u.ID)
 
+		start := make(chan struct{})
 		errs := make([]error, len(segs))
 		var wg sync.WaitGroup
 		for i, s := range segs {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
+				<-start
 				errs[i] = repo.DeleteSegment(ctx, u.ID, s.ID)
 			}()
 		}
+		close(start)
 		wg.Wait()
 
 		var deleted, last int

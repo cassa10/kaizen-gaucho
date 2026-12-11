@@ -103,6 +103,8 @@ describe("SegmentsSection", () => {
     expect(post).toHaveBeenCalledWith("/segments", { body: { name: "Laboral" } });
     await screen.findByLabelText(strings.settings.segments.rowLabel("Laboral"));
     expect(get.mock.calls.filter(([p]) => p === "/segments")).toHaveLength(2);
+    // Tras crear, el foco vuelve al campo para seguir cargando.
+    expect(document.activeElement).toBe(screen.getByLabelText(strings.settings.segments.newLabel));
   });
 
   it("con 422 de nombre repetido, el motivo va al campo del alta", async () => {
@@ -123,6 +125,7 @@ describe("SegmentsSection", () => {
     const alert = await within(createForm()).findByText("Ya tenés un segmento con ese nombre.");
     expect(alert.getAttribute("role")).toBe("alert");
     expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(input);
   });
 
   it("no crea con un nombre vacío y lo dice", async () => {
@@ -199,6 +202,50 @@ describe("SegmentsSection", () => {
     expect(document.activeElement).toBe(
       screen.getByRole("heading", { name: strings.settings.segments.title }),
     );
+  });
+
+  it("con 422 de nombre al renombrar, el motivo va a su campo y el foco vuelve ahí", async () => {
+    patch.mockResolvedValueOnce(
+      problem(422, "validation-error", [
+        { field: "name", message: "Ya tenés un segmento con ese nombre." },
+      ]),
+    );
+    renderSection();
+    await screen.findByLabelText(strings.settings.segments.rowLabel("Trabajo"));
+
+    const input = inputOf("Trabajo");
+    fireEvent.change(input, { target: { value: "Personal" } });
+    fireEvent.click(within(rowOf("Trabajo")).getByRole("button", { name: strings.inbox.save }));
+
+    await within(rowOf("Trabajo")).findByText("Ya tenés un segmento con ese nombre.");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("al abrir el diálogo de borrado, el foco va a Cancelar", async () => {
+    renderSection();
+    await screen.findByLabelText(strings.settings.segments.rowLabel("Personal"));
+
+    fireEvent.click(deleteButtonOf("Personal"));
+
+    expect(document.activeElement).toBe(
+      within(dialogOf("Personal")).getByRole("button", { name: strings.inbox.cancel }),
+    );
+  });
+
+  it("con 404 al borrar, el aviso dice que ya no existe y el diálogo sigue", async () => {
+    del.mockResolvedValueOnce(problem(404, "segment-not-found"));
+    renderSection();
+    await screen.findByLabelText(strings.settings.segments.rowLabel("Personal"));
+
+    fireEvent.click(deleteButtonOf("Personal"));
+    const dialog = dialogOf("Personal");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: strings.settings.segments.confirmDelete }),
+    );
+
+    await within(dialog).findByText(strings.settings.segments.errors.gone);
+    expect(dialogOf("Personal")).toBe(dialog);
   });
 
   it.each([

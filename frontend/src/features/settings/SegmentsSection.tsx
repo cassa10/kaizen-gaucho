@@ -5,6 +5,7 @@ import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
 import { HttpError } from "../inbox/queries";
 import { useSegments } from "../kanban/queries";
+import { useFocusInvalid } from "./useFocusInvalid";
 import { useCreateSegment, useDeleteSegment, useRenameSegment } from "./queries";
 
 type Segment = components["schemas"]["Segment"];
@@ -79,7 +80,9 @@ function SegmentRow({ segment, onDeleted }: SegmentRowProps) {
   const [name, setName] = useState(segment.name);
   const [deleting, setDeleting] = useState(false);
   const deleteButton = useRef<HTMLButtonElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const rename = useRenameSegment();
+  useFocusInvalid(formRef, rename.error);
   const trimmed = name.trim();
   const valid = isValidName(trimmed);
   const hint = !valid && name !== "" ? strings.settings.segments.nameLength : "";
@@ -88,6 +91,7 @@ function SegmentRow({ segment, onDeleted }: SegmentRowProps) {
   return (
     <li className="settings-segment">
       <form
+        ref={formRef}
         className="settings-segment-form"
         onSubmit={(event) => {
           event.preventDefault();
@@ -165,6 +169,11 @@ function DeleteSegmentDialog({
   const id = useId();
   const remove = useDeleteSegment();
   const modal = useModalDialog({ returnFocusTo, onClose, pending: remove.isPending });
+  const cancel = useRef<HTMLButtonElement>(null);
+  // Después de abrirlo (el efecto de arriba va primero): el foco inicial es Cancelar, no lo destructivo.
+  useEffect(() => {
+    cancel.current?.focus();
+  }, []);
 
   return (
     <dialog
@@ -199,6 +208,7 @@ function DeleteSegmentDialog({
           {remove.isPending ? strings.inbox.saving : strings.settings.segments.confirmDelete}
         </button>
         <button
+          ref={cancel}
           type="button"
           className="settings-secondary"
           disabled={remove.isPending}
@@ -215,7 +225,10 @@ function DeleteSegmentDialog({
 function NewSegmentForm() {
   const id = useId();
   const [name, setName] = useState("");
+  const formRef = useRef<HTMLFormElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   const create = useCreateSegment();
+  useFocusInvalid(formRef, create.error);
   const trimmed = name.trim();
   const valid = isValidName(trimmed);
   const hint = !valid && name !== "" ? strings.settings.segments.nameLength : "";
@@ -223,6 +236,7 @@ function NewSegmentForm() {
 
   return (
     <form
+      ref={formRef}
       className="settings-segment-form"
       onSubmit={(event) => {
         event.preventDefault();
@@ -230,6 +244,7 @@ function NewSegmentForm() {
           create.mutate(trimmed, {
             onSuccess: () => {
               setName("");
+              input.current?.focus();
             },
           });
         }
@@ -241,6 +256,7 @@ function NewSegmentForm() {
       <div className="settings-field">
         <label htmlFor={`${id}-name`}>{strings.settings.segments.newLabel}</label>
         <input
+          ref={input}
           id={`${id}-name`}
           type="text"
           autoComplete="off"

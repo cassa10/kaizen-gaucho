@@ -496,11 +496,12 @@ func (r KanbanRepository) InsertContext(ctx context.Context, userID string, c in
 }
 
 // InsertSegment guarda un segmento propio al final de la lista: sort_order = máximo del usuario + 1, en el mismo INSERT, como InsertContext.
+// shortcut: dos altas concurrentes del mismo usuario pueden repetir sort_order (el orden sigue siendo determinístico por id), subir a bloquear al usuario si el orden exacto importa.
 func (r KanbanRepository) InsertSegment(ctx context.Context, userID string, s inbox.Segment) error {
 	_, err := r.pool.Exec(ctx,
 		`INSERT INTO segments (id, user_id, name, sort_order) VALUES ($1, $2, $3, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM segments WHERE user_id = $2))`,
 		s.ID, userID, s.Name)
-	if isUniqueViolation(err) {
+	if violates(err, pgUniqueViolation, segmentNameIndex) {
 		return kanban.ErrSegmentNameTaken
 	}
 	if err != nil {
@@ -522,7 +523,7 @@ func (r KanbanRepository) RenameSegment(ctx context.Context, userID, segmentID, 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return inbox.Segment{}, kanban.ErrNotFound
 	}
-	if isUniqueViolation(err) {
+	if violates(err, pgUniqueViolation, segmentNameIndex) {
 		return inbox.Segment{}, kanban.ErrSegmentNameTaken
 	}
 	if err != nil {
@@ -531,7 +532,7 @@ func (r KanbanRepository) RenameSegment(ctx context.Context, userID, segmentID, 
 	return s, nil
 }
 
-// DeleteSegment borra el segmento del usuario en una transacción que bloquea todos sus segmentos (FOR UPDATE): el conteo del último no se cruza con otro borrado. Un proyecto o una acción que lo usa hace fallar el DELETE con 23503 (FK sin ON DELETE): kanban.ErrSegmentInUse.
+// DeleteSegment borra el segmento del usuario en una transacción que bloquea primero su fila de preferencias (como Save y SaveFilters) y después todos sus segmentos (FOR UPDATE): el conteo del último no se cruza con otro borrado, y el SET NULL no invierte el orden de bloqueo. Un proyecto o una acción que lo usa hace fallar el DELETE con 23503 (FK sin ON DELETE): kanban.ErrSegmentInUse.
 func (r KanbanRepository) DeleteSegment(ctx context.Context, userID, segmentID string) error {
 	sid, ok := canonicalID(segmentID)
 	if !ok {
@@ -543,6 +544,10 @@ func (r KanbanRepository) DeleteSegment(ctx context.Context, userID, segmentID s
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
+	// Sin fila de preferencias no hay nada que bloquear: el orden de bloqueo igual vale.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM user_settings WHERE user_id = $1 FOR UPDATE`, userID); err != nil {
+		return fmt.Errorf("bloquear preferencias: %w", err)
+	}
 	rows, err := tx.Query(ctx, `SELECT id::text FROM segments WHERE user_id = $1 FOR UPDATE`, userID)
 	if err != nil {
 		return fmt.Errorf("bloquear segmentos: %w", err)
@@ -558,7 +563,7 @@ func (r KanbanRepository) DeleteSegment(ctx context.Context, userID, segmentID s
 		return kanban.ErrLastSegment
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM segments WHERE id = $2 AND user_id = $1`, userID, sid); err != nil {
-		if isForeignKeyViolation(err) {
+		if violates(err, pgForeignKeyViolation, projectSegmentFK, actionSegmentFK) {
 			return kanban.ErrSegmentInUse
 		}
 		return fmt.Errorf("borrar segmento: %w", err)
@@ -605,10 +610,17 @@ func isForeignKeyViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation
 }
 
-// isUniqueViolation indica que la base rechazó un índice único (23505): un nombre de segmento repetido.
-func isUniqueViolation(err error) bool {
+// Restricciones de segmentos que el repo traduce a errores de dominio (migraciones 00003 y 00015). Por nombre: otra restricción del mismo SQLSTATE sigue siendo error.
+const (
+	segmentNameIndex = "segments_user_name"
+	projectSegmentFK = "projects_segment_id_user_id_fkey"
+	actionSegmentFK  = "next_actions_segment_id_user_id_fkey"
+)
+
+// violates indica que la base rechazó err con ese SQLSTATE por una de esas restricciones, por nombre.
+func violates(err error, code string, constraints ...string) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation
+	return errors.As(err, &pgErr) && pgErr.Code == code && slices.Contains(constraints, pgErr.ConstraintName)
 }
 
 // scanNextAction lee las columnas de OpenActions y FindProjectDetail, en el mismo orden del SELECT.

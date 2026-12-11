@@ -57,8 +57,8 @@ export function useRenameSegment() {
       if (!data) throw problemError(response.status, error);
       return data;
     },
-    // El nombre sale en el Kanban, los proyectos y Para hoy: se vuelve a pedir todo.
-    onSuccess: () => queryClient.invalidateQueries(),
+    // El nombre sale en el Kanban, los proyectos y Para hoy: se vuelve a pedir todo, también tras un 404 (lista vieja).
+    onSettled: () => queryClient.invalidateQueries(),
   });
 }
 
@@ -69,8 +69,8 @@ export function useDeleteSegment() {
       const { error, response } = await api.DELETE("/segments/{id}", { params: { path: { id } } });
       if (!response.ok) throw problemError(response.status, error);
     },
-    // Borrarlo deja sin segmento la preferencia y el filtro del Kanban que lo usaban: se vuelve a pedir todo.
-    onSuccess: () => queryClient.invalidateQueries(),
+    // Borrarlo deja sin segmento la preferencia y el filtro del Kanban que lo usaban: se vuelve a pedir todo, también tras un 404.
+    onSettled: () => queryClient.invalidateQueries(),
   });
 }
 
