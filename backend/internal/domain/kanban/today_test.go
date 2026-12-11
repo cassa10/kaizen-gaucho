@@ -33,6 +33,31 @@ func TestLocalDateKeepsLocalMidnightDay(t *testing.T) {
 	}
 }
 
+// Mañana suma sobre la fecha de calendario: en Santiago el 6/9/2026 el reloj salta de 00:00 a 01:00 y sumarle un día a la hora local (AddDate) da las 00:30 del 6, que no existe, y cae en el 5.
+func TestTomorrow(t *testing.T) {
+	t.Parallel()
+	santiago := mustLoad(t, "America/Santiago")
+	buenosAires := mustLoad(t, "America/Argentina/Buenos_Aires")
+	tests := []struct {
+		name string
+		now  time.Time
+		loc  *time.Location
+		want string
+	}{
+		{name: "Santiago, 00:30 antes del salto", now: time.Date(2026, 9, 5, 0, 30, 0, 0, santiago), loc: santiago, want: "2026-09-06"},
+		{name: "Santiago, 23:30 antes del salto", now: time.Date(2026, 9, 5, 23, 30, 0, 0, santiago), loc: santiago, want: "2026-09-06"},
+		{name: "Buenos Aires cruza el año", now: time.Date(2026, 12, 31, 23, 0, 0, 0, buenosAires), loc: buenosAires, want: "2027-01-01"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := Tomorrow(tt.now, tt.loc); got != tt.want {
+				t.Fatalf("Tomorrow = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // Solo una fecha anterior a hoy está vencida. Sin fecha o con fecha de hoy o futura, none.
 func TestDueStatus(t *testing.T) {
 	t.Parallel()
