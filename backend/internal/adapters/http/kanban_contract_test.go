@@ -893,7 +893,7 @@ func TestKanbanReminderAtIsUTC(t *testing.T) {
 			ReminderAt string `json:"reminder_at"`
 		} `json:"items"`
 	}
-	if err := json.Unmarshal([]byte(rec.Body.String()), &got); err != nil {
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("body no decodifica: %v", err)
 	}
 	if len(got.Items) != 1 {
