@@ -904,6 +904,32 @@ func TestKanbanInsertProject(t *testing.T) {
 	}
 }
 
+// target_date es fecha de calendario: el día no cambia aunque time.Local sea otra zona horaria (issue #23).
+func TestKanbanTargetDateKeepsCalendarDay(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	loc, err := time.LoadLocation("America/Argentina/Buenos_Aires")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	orig := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = orig })
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	target := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	if err := repo.InsertProject(ctx, inbox.Project{ID: e.newID(), UserID: u.ID, SegmentID: segs[0].ID, Title: "Zona horaria", Status: inbox.ProjectActive, TargetDate: &target}); err != nil {
+		t.Fatalf("InsertProject: %v", err)
+	}
+	got, err := repo.ListProjects(ctx, u.ID, nil)
+	if err != nil || len(got) != 1 || got[0].TargetDate == nil {
+		t.Fatalf("ListProjects = %+v, %v; want el proyecto con fecha", got, err)
+	}
+	if d := got[0].TargetDate.Format(time.DateOnly); d != "2026-12-15" {
+		t.Fatalf("target_date = %q, want 2026-12-15", d)
+	}
+}
+
 // CheckFilter pasa sin filtro y con lo propio; un segmento o proyecto inexistente o ajeno es kanban.ErrNotFound (RN-19).
 func TestKanbanCheckFilter(t *testing.T) {
 	e := newTestEnv(t)
