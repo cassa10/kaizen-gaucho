@@ -546,7 +546,7 @@ export interface components {
             items: components["schemas"]["Context"][];
         };
         ContextNameRequest: {
-            /** @description Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 60 caracteres; si no, 422. */
+            /** @description Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 60 caracteres; si no, 422. Un NUL (\u0000) se rechaza con 422. */
             name: string;
         };
         Segment: {
@@ -558,7 +558,7 @@ export interface components {
             segments: components["schemas"]["Segment"][];
         };
         SegmentNameRequest: {
-            /** @description Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 60 caracteres; si no, 422. */
+            /** @description Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 60 caracteres; si no, 422. Un NUL (\u0000) se rechaza con 422. */
             name: string;
         };
         /** @enum {string} */
@@ -1232,7 +1232,7 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             413: components["responses"]["Problem"];
-            /** @description El nombre queda vacío o supera 60 caracteres tras recortar. */
+            /** @description El nombre queda vacío, supera 60 caracteres tras recortar o contiene NUL. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1386,7 +1386,7 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             413: components["responses"]["Problem"];
-            /** @description El nombre queda vacío o supera 60 caracteres tras recortar, o ya hay un segmento con ese nombre: code validation-error con errors[] y field name. */
+            /** @description El nombre queda vacío, supera 60 caracteres tras recortar o contiene NUL, o ya hay un segmento con ese nombre: code validation-error con errors[] y field name. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1474,7 +1474,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description El nombre queda vacío o supera 60 caracteres tras recortar, o ya hay un segmento con ese nombre: code validation-error con errors[] y field name. */
+            /** @description El nombre queda vacío, supera 60 caracteres tras recortar o contiene NUL, o ya hay un segmento con ese nombre: code validation-error con errors[] y field name. */
             422: {
                 headers: {
                     [name: string]: unknown;
