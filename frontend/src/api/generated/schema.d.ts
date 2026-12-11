@@ -1552,7 +1552,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description code validation-error con errors[]: un elemento por campo inválido. El título queda vacío o supera 200 caracteres tras recortar. El estado no es active ni future, o viene vacío. La descripción supera 5000 caracteres tras recortar o tiene caracteres NUL. target_date no es una fecha AAAA-MM-DD, o viene vacía. Con algún campo inválido no se revisa el segmento. */
+            /** @description code validation-error con errors[]: un elemento por campo inválido. El título queda vacío, supera 200 caracteres tras recortar o contiene NUL. El estado no es active ni future, o viene vacío. La descripción supera 5000 caracteres tras recortar o tiene caracteres NUL. target_date no es una fecha AAAA-MM-DD, o viene vacía. Con algún campo inválido no se revisa el segmento. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2004,7 +2004,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description El título queda vacío tras recortar o supera 200 caracteres. context_id o project_id no son uuid o faltan. Los campos de Delegar (RN-37) también responden 422 con code validation-error: sin persona en el contexto Delegar, en delegated_to; sin fecha de seguimiento, en follow_up_date; con otro contexto, en delegated_to. Una persona inválida va en delegated_to; una fecha de seguimiento mal formada, en follow_up_date. */
+            /** @description El título queda vacío tras recortar, supera 200 caracteres o contiene NUL. context_id o project_id no son uuid o faltan. Los campos de Delegar (RN-37) también responden 422 con code validation-error: sin persona en el contexto Delegar, en delegated_to; sin fecha de seguimiento, en follow_up_date; con otro contexto, en delegated_to. Una persona inválida va en delegated_to; una fecha de seguimiento mal formada, en follow_up_date. */
             422: {
                 headers: {
                     [name: string]: unknown;
