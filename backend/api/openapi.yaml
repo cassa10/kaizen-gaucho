@@ -145,6 +145,38 @@ paths:
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
+    patch:
+      operationId: updateMe
+      summary: Cambia la zona horaria del usuario (RN-34). Responde la cuenta entera, igual que GET /me. Exige Content-Type application/json.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMeRequest"
+      responses:
+        "200":
+          description: Cuenta con la zona nueva.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "413":
+          $ref: "#/components/responses/Problem"
+        "422":
+          description: "timezone no es una zona IANA que cargue (vacía o Local incluidas): code validation-error con errors[]."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /inbox-items:
     get:
       operationId: listInboxItems
@@ -618,6 +650,51 @@ paths:
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /settings:
+    get:
+      operationId: getSettings
+      summary: Preferencias del usuario (RN-39 y RN-40). Sin nada guardado, las tres en null.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Preferencias guardadas.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettings"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      operationId: updateSettings
+      summary: "Guarda las preferencias del usuario completas: reemplaza las anteriores (RN-39 y RN-40). Exige Content-Type application/json."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserSettings"
+      responses:
+        "200":
+          description: Preferencias guardadas.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettings"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "413":
+          $ref: "#/components/responses/Problem"
+        "422":
+          description: "code validation-error con errors[]: falta una de las tres preferencias; default_segment_id no es uuid o no es un segmento del usuario (un segmento ajeno responde igual que uno inexistente, RN-19); weekly_review trae un día fuera de 0 a 6 o una hora que no es HH:MM; notebooklm_url no es una URL https absoluta de hasta 2048 caracteres."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /next-actions:
     post:
       operationId: createNextAction
@@ -846,6 +923,46 @@ components:
           enum: [admin, member]
         timezone:
           type: string
+    UpdateMeRequest:
+      type: object
+      additionalProperties: false
+      required: [timezone]
+      properties:
+        timezone:
+          type: string
+          description: "Zona IANA que cargue, por ejemplo America/Argentina/Buenos_Aires. Vacía y Local no son IANA: 422."
+    WeeklyReview:
+      type: object
+      additionalProperties: false
+      required: [weekday, time]
+      properties:
+        weekday:
+          type: integer
+          minimum: 0
+          maximum: 6
+          description: "Día de la semana: 0 domingo a 6 sábado (como time.Weekday)."
+        time:
+          type: string
+          pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          description: "Hora local de 24 horas, HH:MM, en la zona de users.timezone."
+    UserSettings:
+      type: object
+      additionalProperties: false
+      required: [default_segment_id, weekly_review, notebooklm_url]
+      properties:
+        default_segment_id:
+          type: [string, "null"]
+          format: uuid
+          description: "Segmento por defecto. Null: sin segmento. Tiene que ser del usuario; uno ajeno o inexistente responde 422 (RN-19)."
+        weekly_review:
+          oneOf:
+            - $ref: "#/components/schemas/WeeklyReview"
+            - type: "null"
+          description: "Revisión semanal (RN-39). Null: sin revisión."
+        notebooklm_url:
+          type: [string, "null"]
+          maxLength: 2048
+          description: "Enlace https propio de NotebookLM (RN-40). Null o texto vacío: sin enlace."
     Health:
       type: object
       required: [status, version]

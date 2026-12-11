@@ -206,7 +206,7 @@ func TestContractDailyPlans(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, tt.fake)
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, tt.fake, &fakeSettings{})
 			ctype := ""
 			if tt.method == http.MethodPut {
 				ctype = validJSON
@@ -279,7 +279,7 @@ func TestDailyPlanFields(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{view: tt.view})
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{view: tt.view}, &fakeSettings{})
 			rec := do(h, http.MethodGet, planPath, "", "", nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
@@ -319,7 +319,7 @@ func TestDailyPlanRitualIncomplete(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeDailyPlans{}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, fake)
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, fake, &fakeSettings{})
 			body := `{"rock_id":null,"secondary_ids":[],"ritual":` + tt.ritual + `}`
 			rec := do(h, http.MethodPut, planPath, validJSON, body, nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != http.StatusUnprocessableEntity || problemCode(t, rec) != "validation-error" {
@@ -350,7 +350,7 @@ func TestDailyPlanRitualIncomplete(t *testing.T) {
 func TestDailyPlanCanonicalUUIDs(t *testing.T) {
 	t.Parallel()
 	fake := &fakeDailyPlans{}
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, fake)
+	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, fake, &fakeSettings{})
 	body := `{"rock_id":"{` + strings.ToUpper(nextActionID) + `}","secondary_ids":["urn:uuid:` + otherActionID + `"],"ritual":` + fullRitual + `}`
 	rec := do(h, http.MethodPut, planPath, validJSON, body, nil, map[string]string{"Authorization": bearerGood})
 	if rec.Code != http.StatusOK {
@@ -372,7 +372,7 @@ func TestDailyPlansRequireAuth(t *testing.T) {
 	for _, rt := range routes {
 		for _, hdr := range []map[string]string{nil, {"Authorization": "Bearer firma-mala"}} {
 			fake := &fakeDailyPlans{}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, fake)
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, fake, &fakeSettings{})
 			rec := do(h, rt.method, rt.path, validJSON, rt.body, nil, hdr)
 			if rec.Code != http.StatusUnauthorized {
 				t.Fatalf("%s %s sin token válido: status = %d, want 401", rt.method, rt.path, rec.Code)

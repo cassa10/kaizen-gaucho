@@ -18,11 +18,12 @@ type inboxHandler struct {
 	svc        inbound.Inbox
 	kanban     inbound.Kanban
 	dailyPlans inbound.DailyPlans
+	settings   inbound.Settings
 }
 
-// registerInbox monta las rutas del Inbox, del Kanban (E4) y del plan del día. Todas exigen JWT y no se guardan en caché: son datos del Usuario.
-func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans) {
-	h := &inboxHandler{logger: logger, svc: svc, kanban: kanbanSvc, dailyPlans: dailyPlanSvc}
+// registerInbox monta las rutas del Inbox, del Kanban (E4), del plan del día y de las preferencias. Todas exigen JWT y no se guardan en caché: son datos del Usuario.
+func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans, settingsSvc inbound.Settings) {
+	h := &inboxHandler{logger: logger, svc: svc, kanban: kanbanSvc, dailyPlans: dailyPlanSvc, settings: settingsSvc}
 	secured := func(next http.HandlerFunc) http.Handler {
 		return noStore(requireAuth(auth.Tokens, auth.Clock, next))
 	}
@@ -47,6 +48,8 @@ func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc i
 	mux.Handle("POST /api/v1/next-actions/batch-done", secured(h.batchDone))
 	mux.Handle("GET /api/v1/daily-plans/{date}", secured(h.getDailyPlan))
 	mux.Handle("PUT /api/v1/daily-plans/{date}", secured(h.putDailyPlan))
+	mux.Handle("GET /api/v1/settings", secured(h.getSettings))
+	mux.Handle("PUT /api/v1/settings", secured(h.putSettings))
 }
 
 type inboxItemBody struct {
@@ -180,6 +183,10 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	if field, ok := dailyPlanFieldError(err); ok {
+		writeValidation(w, r, []fieldError{field})
+		return
+	}
+	if field, ok := settingsFieldError(err); ok {
 		writeValidation(w, r, []fieldError{field})
 		return
 	}

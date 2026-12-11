@@ -73,7 +73,7 @@ func (f *fixture) seedToken(raw, userID, familyID string, expiresAt time.Time, r
 type fakeUsers struct {
 	byID                                              map[string]identidad.User
 	findByEmailErr, findByIDErr, existsErr, createErr error
-	lastLoginErr                                      error
+	lastLoginErr, updateTZErr                         error
 }
 
 func (f *fakeUsers) FindByEmail(_ context.Context, email string) (identidad.User, error) {
@@ -127,6 +127,19 @@ func (f *fakeUsers) UpdateLastLogin(_ context.Context, id string, at time.Time) 
 	u.LastLoginAt = &at
 	f.byID[id] = u
 	return nil
+}
+
+func (f *fakeUsers) UpdateTimezone(_ context.Context, id, timezone string) (identidad.User, error) {
+	if f.updateTZErr != nil {
+		return identidad.User{}, f.updateTZErr
+	}
+	u, ok := f.byID[id]
+	if !ok {
+		return identidad.User{}, identidad.ErrNotFound
+	}
+	u.Timezone = timezone
+	f.byID[id] = u
+	return u, nil
 }
 
 type fakeTokens struct {

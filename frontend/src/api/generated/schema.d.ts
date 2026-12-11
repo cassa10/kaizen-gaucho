@@ -86,7 +86,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** Cambia la zona horaria del usuario (RN-34). Responde la cuenta entera, igual que GET /me. Exige Content-Type application/json. */
+        patch: operations["updateMe"];
         trace?: never;
     };
     "/inbox-items": {
@@ -282,6 +283,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preferencias del usuario (RN-39 y RN-40). Sin nada guardado, las tres en null. */
+        get: operations["getSettings"];
+        /** Guarda las preferencias del usuario completas: reemplaza las anteriores (RN-39 y RN-40). Exige Content-Type application/json. */
+        put: operations["updateSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/next-actions": {
         parameters: {
             query?: never;
@@ -374,6 +393,27 @@ export interface components {
             /** @enum {string} */
             role: "admin" | "member";
             timezone: string;
+        };
+        UpdateMeRequest: {
+            /** @description Zona IANA que cargue, por ejemplo America/Argentina/Buenos_Aires. Vacía y Local no son IANA: 422. */
+            timezone: string;
+        };
+        WeeklyReview: {
+            /** @description Día de la semana: 0 domingo a 6 sábado (como time.Weekday). */
+            weekday: number;
+            /** @description Hora local de 24 horas, HH:MM, en la zona de users.timezone. */
+            time: string;
+        };
+        UserSettings: {
+            /**
+             * Format: uuid
+             * @description Segmento por defecto. Null: sin segmento. Tiene que ser del usuario; uno ajeno o inexistente responde 422 (RN-19).
+             */
+            default_segment_id: string | null;
+            /** @description Revisión semanal (RN-39). Null: sin revisión. */
+            weekly_review: components["schemas"]["WeeklyReview"] | null;
+            /** @description Enlace https propio de NotebookLM (RN-40). Null o texto vacío: sin enlace. */
+            notebooklm_url: string | null;
         };
         Health: {
             /** @enum {string} */
@@ -956,6 +996,43 @@ export interface operations {
                 };
             };
             401: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMeRequest"];
+            };
+        };
+        responses: {
+            /** @description Cuenta con la zona nueva. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            413: components["responses"]["Problem"];
+            /** @description timezone no es una zona IANA que cargue (vacía o Local incluidas): code validation-error con errors[]. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             default: components["responses"]["Problem"];
         };
     };
@@ -1551,6 +1628,63 @@ export interface operations {
             };
             413: components["responses"]["Problem"];
             /** @description code validation-error con errors[]: la fecha no es AAAA-MM-DD válida; falta rock_id, secondary_ids o ritual; algún id no es uuid; hay más de dos secundarias, repetidas o la Roca entre ellas; free_time sin calendar. code plan-date-not-editable: la fecha no es hoy ni mañana. code action-not-plannable: una acción nueva está hecha, es un recordatorio o es una delegada; una hecha que ya estaba en el plan se acepta aunque esté hecha. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Preferencias guardadas. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserSettings"];
+            };
+        };
+        responses: {
+            /** @description Preferencias guardadas. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSettings"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            413: components["responses"]["Problem"];
+            /** @description code validation-error con errors[]: falta una de las tres preferencias; default_segment_id no es uuid o no es un segmento del usuario (un segmento ajeno responde igual que uno inexistente, RN-19); weekly_review trae un día fuera de 0 a 6 o una hora que no es HH:MM; notebooklm_url no es una URL https absoluta de hasta 2048 caracteres. */
             422: {
                 headers: {
                     [name: string]: unknown;

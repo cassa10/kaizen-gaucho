@@ -83,7 +83,7 @@ func TestInboxRequiresAuth(t *testing.T) {
 	for _, rt := range inboxRoutes {
 		for _, hdr := range []map[string]string{nil, {"Authorization": "Bearer firma-mala"}} {
 			fake := &fakeInbox{}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{})
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{})
 			rec := do(h, rt.method, rt.path, validJSON, rt.body, nil, hdr)
 			if rec.Code != http.StatusUnauthorized {
 				t.Fatalf("%s %s sin token válido: status = %d, want 401", rt.method, rt.path, rec.Code)
@@ -102,7 +102,7 @@ func TestInboxRequiresAuth(t *testing.T) {
 func TestInboxUsesTokenOwner(t *testing.T) {
 	t.Parallel()
 	fake := &fakeInbox{}
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{})
+	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{})
 	rec := do(h, http.MethodGet, "/api/v1/inbox-items?user_id=user-1", "", "", nil, map[string]string{"Authorization": bearerAlt})
 	if rec.Code != http.StatusOK || fake.gotUser != "user-2" {
 		t.Fatalf("status = %d, user = %q; want 200 y user-2 (el del token)", rec.Code, fake.gotUser)
@@ -123,7 +123,7 @@ func TestInboxSuccessBodies(t *testing.T) {
 	t.Run("listar devuelve items y count", func(t *testing.T) {
 		t.Parallel()
 		fake := &fakeInbox{items: []inbox.Item{pending}}
-		rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}), http.MethodGet, "/api/v1/inbox-items", "", "", nil, map[string]string{"Authorization": bearerGood})
+		rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}), http.MethodGet, "/api/v1/inbox-items", "", "", nil, map[string]string{"Authorization": bearerGood})
 		var body inboxListBody
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, err = %v (%s)", rec.Code, err, rec.Body.String())
@@ -135,7 +135,7 @@ func TestInboxSuccessBodies(t *testing.T) {
 
 	t.Run("listar vacío devuelve array, no null", func(t *testing.T) {
 		t.Parallel()
-		rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}), http.MethodGet, "/api/v1/inbox-items", "", "", nil, map[string]string{"Authorization": bearerGood})
+		rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}), http.MethodGet, "/api/v1/inbox-items", "", "", nil, map[string]string{"Authorization": bearerGood})
 		if got := rec.Body.String(); got != `{"items":[],"count":0}`+"\n" {
 			t.Fatalf("body = %q", got)
 		}
@@ -144,7 +144,7 @@ func TestInboxSuccessBodies(t *testing.T) {
 	t.Run("capturar responde 201 con el ítem", func(t *testing.T) {
 		t.Parallel()
 		fake := &fakeInbox{item: pending}
-		rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}), http.MethodPost, "/api/v1/inbox-items", validJSON, `{"title":"  Pagar la luz  "}`, nil, map[string]string{"Authorization": bearerGood})
+		rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}), http.MethodPost, "/api/v1/inbox-items", validJSON, `{"title":"  Pagar la luz  "}`, nil, map[string]string{"Authorization": bearerGood})
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
 		}
@@ -160,7 +160,7 @@ func TestInboxSuccessBodies(t *testing.T) {
 	t.Run("procesar mapea los campos snake_case y responde processed_at", func(t *testing.T) {
 		t.Parallel()
 		fake := &fakeInbox{item: processed}
-		rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}), http.MethodPost, "/api/v1/inbox-items/"+itemID+"/process", validJSON,
+		rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}), http.MethodPost, "/api/v1/inbox-items/"+itemID+"/process", validJSON,
 			`{"outcome":"reminder","segment_id":"`+kanbanSegmentID+`","context_id":"`+contextID+`","project_status":"active","reminder_at":"2026-12-15T10:30:00-03:00"}`, nil, map[string]string{"Authorization": bearerGood})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
@@ -182,7 +182,7 @@ func TestInboxSuccessBodies(t *testing.T) {
 	t.Run("procesar pasa los campos de Delegar como punteros", func(t *testing.T) {
 		t.Parallel()
 		fake := &fakeInbox{item: processed}
-		rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}), http.MethodPost, "/api/v1/inbox-items/"+itemID+"/process", validJSON,
+		rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}), http.MethodPost, "/api/v1/inbox-items/"+itemID+"/process", validJSON,
 			`{"outcome":"next_action","segment_id":"`+kanbanSegmentID+`","context_id":"`+contextID+`","delegated_to":"  Ana  ","follow_up_date":"2026-12-20"}`, nil, map[string]string{"Authorization": bearerGood})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
@@ -207,7 +207,7 @@ func TestInboxSuccessBodies(t *testing.T) {
 			{name: "0 explícito", body: base + `,"warn_before_hours":0}`, want: &h0},
 		} {
 			fake := &fakeInbox{item: processed}
-			rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}), http.MethodPost, "/api/v1/inbox-items/"+itemID+"/process", validJSON, tt.body, nil, map[string]string{"Authorization": bearerGood})
+			rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}), http.MethodPost, "/api/v1/inbox-items/"+itemID+"/process", validJSON, tt.body, nil, map[string]string{"Authorization": bearerGood})
 			got := fake.gotCmd.WarnBeforeHours
 			if rec.Code != http.StatusOK || (got == nil) != (tt.want == nil) || (got != nil && *got != *tt.want) {
 				t.Fatalf("%s: status = %d, horas = %v; want 200 y %v (%s)", tt.name, rec.Code, got, tt.want, rec.Body.String())
@@ -218,7 +218,7 @@ func TestInboxSuccessBodies(t *testing.T) {
 	t.Run("contextos van en items", func(t *testing.T) {
 		t.Parallel()
 		fake := &fakeInbox{contexts: []inbox.Context{{ID: contextID, Code: "rock", Name: "Roca", IsSystem: true}}}
-		rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}), http.MethodGet, "/api/v1/contexts", "", "", nil, map[string]string{"Authorization": bearerGood})
+		rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}), http.MethodGet, "/api/v1/contexts", "", "", nil, map[string]string{"Authorization": bearerGood})
 		if got, want := rec.Body.String(), `{"items":[{"id":"`+contextID+`","code":"rock","name":"Roca","is_system":true}]}`+"\n"; got != want || rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, body = %q", rec.Code, got)
 		}
@@ -267,7 +267,7 @@ func TestInboxErrorMapping(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeInbox{err: tt.err}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{})
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{})
 			rec := do(h, http.MethodPost, "/api/v1/inbox-items/"+itemID+"/process", validJSON, `{"outcome":"done_now"}`, nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != tt.wantCode {
 				t.Fatalf("status = %d, want %d (%s)", rec.Code, tt.wantCode, rec.Body.String())
@@ -299,7 +299,7 @@ func TestInboxErrorMapping(t *testing.T) {
 func TestInboxRejectsBlankTitle(t *testing.T) {
 	t.Parallel()
 	svc := appinbox.NewService(noRepo{}, ids.Generator{}, clock.System{})
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), svc, &fakeKanban{}, &fakeDailyPlans{})
+	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), svc, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{})
 	for _, raw := range []string{"", "   ", "\t\n", "Pagar\x00luz"} {
 		body, err := json.Marshal(captureRequest{Title: raw})
 		if err != nil {
@@ -324,7 +324,7 @@ func TestInboxInternalErrorIsLogged(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
-	h := NewRouter(logger, fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{err: errBoom}, &fakeKanban{}, &fakeDailyPlans{})
+	h := NewRouter(logger, fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{err: errBoom}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{})
 	rec := do(h, http.MethodPost, "/api/v1/inbox-items", validJSON, `{"title":"Pagar la luz"}`, nil, map[string]string{"Authorization": bearerGood, headerRequestID: "req-9"})
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", rec.Code)
@@ -353,7 +353,7 @@ func TestInboxRequestErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeInbox{}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{})
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{})
 			rec := do(h, http.MethodPost, "/api/v1/inbox-items", tt.ctype, tt.body, nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d, want 400 (%s)", rec.Code, rec.Body.String())
@@ -369,7 +369,7 @@ func TestInboxRequestErrors(t *testing.T) {
 func TestInboxInternalErrorHidesDetail(t *testing.T) {
 	t.Parallel()
 	fake := &fakeInbox{err: errors.New("fallo con clave secreto-de-prueba")}
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{})
+	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{})
 	rec := do(h, http.MethodGet, "/api/v1/inbox-items", "", "", nil, map[string]string{"Authorization": bearerGood})
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", rec.Code)

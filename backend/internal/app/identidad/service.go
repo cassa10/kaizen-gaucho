@@ -157,6 +157,15 @@ func (s *Service) Me(ctx context.Context, userID string) (identidad.User, error)
 	return s.users.FindByID(ctx, userID)
 }
 
+// UpdateTimezone guarda la zona del usuario. Una zona que no es IANA no llega a la base: responde identidad.ErrInvalidTimezone.
+func (s *Service) UpdateTimezone(ctx context.Context, userID, rawTimezone string) (identidad.User, error) {
+	tz, err := identidad.NormalizeTimezone(rawTimezone)
+	if err != nil {
+		return identidad.User{}, err
+	}
+	return s.users.UpdateTimezone(ctx, userID, tz)
+}
+
 // newRefresh arma el refresh nuevo: el token en claro va a la cookie y solo su HMAC llega a la base.
 func (s *Service) newRefresh(userID, familyID string, expiresAt time.Time, userAgent string) (string, identidad.RefreshToken, error) {
 	raw, err := s.gen.New()
