@@ -104,7 +104,9 @@ function errorOf(control: HTMLElement): string {
 
 /** Espera a que lleguen los segmentos: sin opciones, el select no toma el valor. */
 async function segmentsLoaded() {
-  await screen.findByRole("option", { name: SEGMENT.name });
+  // Acotado al select: sobre toda la pantalla cada intento recorre las ~420 zonas horarias y, con CPU escasa, pasa el timeout.
+  const select = await screen.findByLabelText(strings.settings.preferences.defaultSegment);
+  await within(select).findByRole("option", { name: SEGMENT.name });
 }
 
 describe("SettingsPage", () => {
