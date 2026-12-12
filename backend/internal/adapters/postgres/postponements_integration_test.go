@@ -17,11 +17,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// countPostponements cuenta las filas del historial del proyecto, sin filtrar por usuario: las pruebas afirman que un pedido rechazado no escribió nada.
-func countPostponements(t *testing.T, e *testEnv, projectID string) int {
+// countPostponements cuenta las filas del historial del proyecto del usuario: las pruebas afirman que un pedido rechazado no escribió nada.
+func countPostponements(t *testing.T, e *testEnv, projectID, userID string) int {
 	t.Helper()
 	var n int
-	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM project_postponements WHERE project_id = $1`, projectID).Scan(&n); err != nil {
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM project_postponements WHERE project_id = $1 AND user_id = $2`, projectID, userID).Scan(&n); err != nil {
 		t.Fatalf("contar postergaciones: %v", err)
 	}
 	return n
@@ -158,7 +158,7 @@ func TestKanbanPostponeTargetDate(t *testing.T) {
 		case day != "" && (d.Project.TargetDate == nil || !d.Project.TargetDate.Equal(dayStart(t, day))):
 			t.Fatalf("fecha objetivo = %v, want %s sin cambios", d.Project.TargetDate, day)
 		}
-		if len(d.Postponements) != 0 || countPostponements(t, e, projectID) != 0 {
+		if len(d.Postponements) != 0 || countPostponements(t, e, projectID, userID) != 0 {
 			t.Fatalf("postergaciones = %+v, want ninguna", d.Postponements)
 		}
 	}
@@ -278,13 +278,13 @@ func TestKanbanPostponeTargetDate(t *testing.T) {
 	})
 
 	t.Run("borrar el proyecto borra su historial", func(t *testing.T) {
-		if n := countPostponements(t, e, proj); n != 2 {
+		if n := countPostponements(t, e, proj, u.ID); n != 2 {
 			t.Fatalf("postergaciones = %d, want 2 antes de borrar", n)
 		}
 		if _, err := e.pool.Exec(ctx, `DELETE FROM projects WHERE id = $1 AND user_id = $2`, proj, u.ID); err != nil {
 			t.Fatalf("borrar proyecto: %v", err)
 		}
-		if n := countPostponements(t, e, proj); n != 0 {
+		if n := countPostponements(t, e, proj, u.ID); n != 0 {
 			t.Fatalf("postergaciones = %d, want 0 tras borrar el proyecto", n)
 		}
 	})
@@ -318,7 +318,7 @@ func TestKanbanPostponeTargetDateSameDateConcurrent(t *testing.T) {
 	if wins != 1 {
 		t.Fatalf("postergaciones que pasaron = %d, want 1", wins)
 	}
-	if n := countPostponements(t, e, proj); n != 1 {
+	if n := countPostponements(t, e, proj, u.ID); n != 1 {
 		t.Fatalf("postergaciones = %d, want 1", n)
 	}
 	d, err := repo.FindProjectDetail(ctx, u.ID, proj)

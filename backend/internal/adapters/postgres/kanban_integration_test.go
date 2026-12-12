@@ -707,6 +707,68 @@ func TestKanbanFindProjectDetail(t *testing.T) {
 	})
 }
 
+// TestKanbanFindProjectDetailSnapshot afirma que el detalle sale de una misma foto (REPEATABLE READ): un UPDATE que commitea entre la consulta del proyecto y la de sus acciones no se ve. Con lecturas sueltas, la de las acciones vería el título nuevo.
+func TestKanbanFindProjectDetailSnapshot(t *testing.T) {
+	e := newTestEnv(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	proj := newProject(t, e, u.ID, segs[0].ID)
+	action := newAction(t, e, u.ID, "título anterior", computer, segs[0].ID, proj)
+
+	// La segunda consulta de FindProjectDetail hace JOIN con segments; la primera no la toca. Con segments bloqueada, la goroutine toma el snapshot con la primera y queda esperando la segunda.
+	holder, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("abrir transacción: %v", err)
+	}
+	t.Cleanup(func() { _ = holder.Rollback(context.Background()) }) // si el test corta antes, suelta el bloqueo: si no, el DELETE del usuario se colgaría
+	var holderPID int32
+	if err := holder.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&holderPID); err != nil {
+		t.Fatalf("leer pid: %v", err)
+	}
+	if _, err := holder.Exec(ctx, `LOCK TABLE segments IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatalf("bloquear segments: %v", err)
+	}
+
+	type detailRead struct {
+		d   inbox.ProjectDetail
+		err error
+	}
+	res := make(chan detailRead, 1)
+	go func() {
+		d, err := repo.FindProjectDetail(ctx, u.ID, proj)
+		res <- detailRead{d, err}
+	}()
+	waitBlockedBy(t, e, holderPID, 1)
+
+	// Desde otra conexión, en autocommit: cambia solo el título, así que no toma locks de FK sobre segments.
+	tag, err := e.pool.Exec(ctx, `UPDATE next_actions SET title = $3 WHERE id = $1 AND user_id = $2`, action, u.ID, "título nuevo")
+	if err != nil {
+		t.Fatalf("UPDATE de la acción: %v", err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("UPDATE tocó %d filas, want 1", tag.RowsAffected())
+	}
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatalf("soltar el bloqueo: %v", err)
+	}
+
+	var got detailRead
+	select {
+	case got = <-res:
+	case <-ctx.Done():
+		t.Fatalf("FindProjectDetail no terminó: %v", ctx.Err())
+	}
+	if got.err != nil {
+		t.Fatalf("FindProjectDetail: %v", got.err)
+	}
+	if len(got.d.Actions) != 1 || got.d.Actions[0].Title != "título anterior" {
+		t.Fatalf("acciones = %+v, want una con el título anterior (la foto de antes del UPDATE)", got.d.Actions)
+	}
+}
+
 // projectStatus lee el estado guardado del proyecto, para afirmar que un cambio no se aplicó.
 func projectStatus(t *testing.T, repo KanbanRepository, userID, projectID string) inbox.ProjectStatus {
 	t.Helper()
