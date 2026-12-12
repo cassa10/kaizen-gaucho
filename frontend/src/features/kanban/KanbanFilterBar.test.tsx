@@ -273,20 +273,46 @@ describe("KanbanFilterBar", () => {
         saved = resolve;
       }),
     );
-    mockLists({ ...NONE, project_id: PAUSADO.id }, [CONTRATO, PAUSADO]);
+    mockLists({ ...NONE, segment_id: LABORAL.id, project_id: PAUSADO.id }, [CONTRATO, PAUSADO]);
     renderBar();
 
     await waitFor(() => {
-      expect(put).toHaveBeenCalledWith("/kanban/filters", { body: NONE });
+      expect(put).toHaveBeenCalledWith("/kanban/filters", {
+        body: { ...NONE, segment_id: LABORAL.id },
+      });
     });
     await waitFor(() => {
       expect(segmentSelect()).toHaveProperty("disabled", true);
     });
-    saved({ data: NONE, response: new Response() });
+    saved({ data: { ...NONE, segment_id: LABORAL.id }, response: new Response() });
     await waitFor(() => {
       expect(segmentSelect()).toHaveProperty("disabled", false);
     });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it("apagar 'Mostrar pausados' con un proyecto En Pausa elegido guarda y luego lo limpia", async () => {
+    mockLists({ ...NONE, project_id: PAUSADO.id, show_paused: true }, [CONTRATO, PAUSADO]);
+    put.mockResolvedValueOnce({
+      data: { ...NONE, project_id: PAUSADO.id },
+      response: new Response(),
+    });
+    put.mockResolvedValueOnce({ data: NONE, response: new Response() });
+    renderBar();
+    await waitFor(() => {
+      expect(showPausedToggle()).toHaveProperty("checked", true);
+    });
+
+    fireEvent.click(showPausedToggle());
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(2);
+    });
+    expect(put).toHaveBeenNthCalledWith(1, "/kanban/filters", {
+      body: { ...NONE, project_id: PAUSADO.id },
+    });
+    expect(put).toHaveBeenNthCalledWith(2, "/kanban/filters", { body: NONE });
   });
 
   it("con 'Mostrar pausados' encendido, un proyecto En Pausa guardado no se limpia", async () => {
