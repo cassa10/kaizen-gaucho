@@ -39,7 +39,7 @@ Reglas para humanos y agentes que tocan este repo. Mínimas a propósito.
 
 - Al cerrar un issue con cambios de frontend, antes de abrir el PR: levantá el stack de dev (`docker compose -f deploy/compose.dev.yaml up -d`) y probá en el navegador los flujos afectados.
 - Si aparece un error: PR de fix si está dentro del scope del issue; issue nuevo si está fuera.
-- Dejá en el issue qué se probó.
+- Dejá la evidencia como comentario en el PR y en el issue: qué se probó en local, con qué commit, el resultado y, si hay error, su línea exacta.
 
 ## Idioma
 
