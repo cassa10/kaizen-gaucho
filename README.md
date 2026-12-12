@@ -42,6 +42,31 @@ printf '%s\n' "$KAIZEN_ADMIN_PW" | docker compose -f deploy/compose.dev.yaml run
 unset KAIZEN_ADMIN_PW
 ```
 
+## MCP de Codex para desarrollo local
+
+Abrí la raíz como proyecto de confianza después de revisar [la configuración](.codex/config.toml).
+Instalá la CLI de [CodeGraph](https://github.com/colbymchenry/codegraph) en el PATH
+(versión probada 1.6.2). En PowerShell, desde la raíz:
+
+```powershell
+$env:DO_NOT_TRACK = "1"
+codegraph init
+codegraph status
+docker compose -f deploy/compose.dev.yaml up -d
+docker compose -f deploy/compose.dev.yaml ps web
+codex mcp list
+```
+
+El índice queda en `.codegraph/` y se puede regenerar con `codegraph index`.
+No hace falta ejecutar `codegraph install` ni registrar servidores globales.
+
+[Playwright MCP](https://github.com/microsoft/playwright-mcp) usa Docker y Chromium con perfil
+efímero. Al abrir Codex, la web debe estar corriendo como `kaizen-gaucho-dev-web-1`.
+El navegador comparte su red y entra a `http://localhost:5173` sin publicar puertos
+adicionales. Si cambiaste el nombre de Compose, ajustá `container:` en el TOML.
+Si recreaste la web, reiniciá la sesión de Codex. Probá abrir el formulario de acceso
+con Playwright sin usar cuentas reales. Las pruebas E2E siguen siendo independientes.
+
 ## Tests
 
 ```bash
