@@ -87,7 +87,7 @@ function fail(status: number, code = "internal-error") {
   return { error: problem(code, status), response: new Response(null, { status }) };
 }
 
-const NO_FILTERS = { segment_id: null, project_id: null };
+const NO_FILTERS = { segment_id: null, project_id: null, show_paused: false };
 type Reply = ReturnType<typeof ok> | ReturnType<typeof fail>;
 
 /**
@@ -494,13 +494,48 @@ describe("KanbanPage: filtros guardados", () => {
   it("el tablero se pide con los filtros guardados", async () => {
     mockGets({
       board: [[group(BATCH, [CALL])]],
-      filters: [ok({ segment_id: SEGMENT_ID, project_id: null })],
+      filters: [ok({ ...NO_FILTERS, segment_id: SEGMENT_ID })],
     });
     renderKanban();
 
     await screen.findByRole("region", { name: BATCH.name });
     expect(get).toHaveBeenCalledWith("/kanban", {
-      params: { query: { segment_id: SEGMENT_ID } },
+      params: { query: { segment_id: SEGMENT_ID, show_paused: false } },
+    });
+  });
+
+  it("sin tocar nada, los pausados no se piden: show_paused va en false", async () => {
+    mockBoard([group(BATCH, [CALL])]);
+    renderKanban();
+
+    await screen.findByRole("region", { name: BATCH.name });
+    expect(get).toHaveBeenCalledWith("/kanban", { params: { query: { show_paused: false } } });
+    expect(screen.getByRole("switch", { name: strings.kanban.filters.showPaused })).toHaveProperty(
+      "checked",
+      false,
+    );
+  });
+
+  it("Mostrar pausados guarda el filtro y el tablero se vuelve a pedir con show_paused en true", async () => {
+    mockGets({ board: [[group(BATCH, [CALL])]] });
+    put.mockResolvedValueOnce({
+      data: { ...NO_FILTERS, show_paused: true },
+      response: new Response(),
+    });
+    renderKanban();
+    await screen.findByRole("region", { name: BATCH.name });
+    const toggle = screen.getByRole("switch", { name: strings.kanban.filters.showPaused });
+    await waitFor(() => {
+      expect(toggle).toHaveProperty("disabled", false);
+    });
+
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(get).toHaveBeenCalledWith("/kanban", { params: { query: { show_paused: true } } });
+    });
+    expect(put).toHaveBeenCalledWith("/kanban/filters", {
+      body: { segment_id: null, project_id: null, show_paused: true },
     });
   });
 
@@ -522,7 +557,7 @@ describe("KanbanPage: filtros guardados", () => {
   it("cambiar el segmento guarda el filtro y el tablero se vuelve a pedir con él", async () => {
     mockGets({ board: [[group(BATCH, [CALL])]] });
     put.mockResolvedValueOnce({
-      data: { segment_id: SEGMENT_ID, project_id: null },
+      data: { ...NO_FILTERS, segment_id: SEGMENT_ID },
       response: new Response(),
     });
     renderKanban();
@@ -537,11 +572,11 @@ describe("KanbanPage: filtros guardados", () => {
 
     await waitFor(() => {
       expect(get).toHaveBeenCalledWith("/kanban", {
-        params: { query: { segment_id: SEGMENT_ID } },
+        params: { query: { segment_id: SEGMENT_ID, show_paused: false } },
       });
     });
     expect(put).toHaveBeenCalledWith("/kanban/filters", {
-      body: { segment_id: SEGMENT_ID, project_id: null },
+      body: { ...NO_FILTERS, segment_id: SEGMENT_ID },
     });
   });
 });

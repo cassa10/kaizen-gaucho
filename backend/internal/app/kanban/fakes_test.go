@@ -60,6 +60,12 @@ type batchCall struct {
 	doneAt time.Time
 }
 
+// postponeCall es lo que el servicio le pide al repo para postergar la fecha objetivo de un proyecto.
+type postponeCall struct {
+	userID, projectID string
+	postponement      inbox.Postponement
+}
+
 // reorderCall es lo que el servicio le pide al repo para ordenar la Bolsa.
 type reorderCall struct {
 	userID string
@@ -93,6 +99,7 @@ type fakeRepo struct {
 	batches     []batchCall
 	reorders    []reorderCall
 	statusSets  []statusCall
+	postponed   []postponeCall
 	inserted    []inbox.NextAction
 	completed   []completeCall
 	timezones   map[string]string
@@ -232,6 +239,24 @@ func (f *fakeRepo) UpdateProjectStatus(_ context.Context, userID, projectID stri
 		}
 	}
 	return inbox.Project{}, kanban.ErrNotFound
+}
+
+// PostponeTargetDate guarda la llamada y cambia la fecha objetivo del proyecto del usuario; devuelve la postergación con la fecha que había. Que la nueva sea posterior (CheckPostponement) lo decide la base: aquí el error se inyecta con fail. Lo ajeno o inexistente es kanban.ErrNotFound.
+func (f *fakeRepo) PostponeTargetDate(_ context.Context, userID, projectID string, p inbox.Postponement) (inbox.Postponement, error) {
+	if err := f.err("PostponeTargetDate"); err != nil {
+		return inbox.Postponement{}, err
+	}
+	f.postponed = append(f.postponed, postponeCall{userID: userID, projectID: projectID, postponement: p})
+	for i, pr := range f.projects {
+		if pr.ID == projectID && pr.UserID == userID {
+			if pr.TargetDate != nil {
+				p.PreviousDate = *pr.TargetDate
+			}
+			f.projects[i].TargetDate = &p.NewDate
+			return p, nil
+		}
+	}
+	return inbox.Postponement{}, kanban.ErrNotFound
 }
 
 func (f *fakeRepo) FindSegment(_ context.Context, userID, id string) (inbox.Segment, error) {

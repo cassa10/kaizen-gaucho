@@ -95,6 +95,38 @@ func (s *Service) UpdateProjectStatus(ctx context.Context, userID string, projec
 	return p, nil
 }
 
+// PostponeTargetDate valida la nueva fecha y el motivo (cada campo inválido suma su error con errors.Join), pasa la fecha al inicio de ese día en la zona del usuario (ADR-0014) y deja que el repo, en su transacción, compruebe que sea posterior a la actual (RN-47) y guarde la postergación con el instante del reloj. Lo ajeno o inexistente es inbox.ErrProjectNotFound (RN-19); sin fecha objetivo o con una fecha que no es posterior, suben kanban.ErrNoTargetDate y kanban.ErrInvalidPostponementDate, envueltos.
+func (s *Service) PostponeTargetDate(ctx context.Context, userID, projectID, rawNewDate, rawReason string) (inbox.Postponement, error) {
+	_, dateErr := kanban.ParseTargetDate(rawNewDate)
+	if dateErr != nil {
+		dateErr = kanban.ErrInvalidNewDate
+	}
+	reason, reasonErr := kanban.ValidatePostponementReason(rawReason)
+	if err := errors.Join(dateErr, reasonErr); err != nil {
+		return inbox.Postponement{}, err
+	}
+	loc, err := s.userLocation(ctx, userID)
+	if err != nil {
+		return inbox.Postponement{}, err
+	}
+	newDate, err := startOfDay(rawNewDate, loc)
+	if err != nil {
+		return inbox.Postponement{}, fmt.Errorf("inicio de la nueva fecha objetivo: %w", err)
+	}
+	id, err := s.ids.New()
+	if err != nil {
+		return inbox.Postponement{}, fmt.Errorf("generar id: %w", err)
+	}
+	p, err := s.repo.PostponeTargetDate(ctx, userID, projectID, inbox.Postponement{ID: id, NewDate: newDate, Reason: reason, PostponedAt: s.clock.Now()})
+	if errors.Is(err, kanban.ErrNotFound) {
+		return inbox.Postponement{}, inbox.ErrProjectNotFound
+	}
+	if err != nil {
+		return inbox.Postponement{}, fmt.Errorf("postergar fecha objetivo: %w", err)
+	}
+	return p, nil
+}
+
 // ReorderFutureProjects guarda el orden de la Bolsa (RN-44). Que ids sea exactamente la Bolsa del usuario lo decide el repo dentro de su transacción, con kanban.CheckFutureOrder: sube tal cual, envuelto, como kanban.ErrInvalidFutureOrder.
 func (s *Service) ReorderFutureProjects(ctx context.Context, userID string, ids []string) error {
 	if err := s.repo.ReorderFutureProjects(ctx, userID, ids); err != nil {

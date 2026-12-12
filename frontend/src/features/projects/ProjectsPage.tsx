@@ -13,8 +13,8 @@ import {
 import { reorderIds, useSortableRow } from "./useRowDnd";
 import "./ProjectsPage.css";
 
-type Tab = "active" | "future";
-const TABS: Tab[] = ["active", "future"];
+type Tab = "active" | "future" | "paused";
+const TABS: Tab[] = ["active", "future", "paused"];
 // Más de 5 proyectos activos dispara el aviso de foco (RN-33). Solo avisa: nunca bloquea.
 const FOCUS_LIMIT = 5;
 

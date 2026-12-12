@@ -2,7 +2,7 @@ import { useId, type ReactNode } from "react";
 import { strings } from "../../shared/lib/i18n";
 import { useKanbanFilters, useProjects, useSaveKanbanFilters, useSegments } from "./queries";
 
-/** Filtros de segmento y proyecto del tablero. Se guardan en el servidor: el tablero los usa al cargar. */
+/** Filtros del tablero: segmento, proyecto y Mostrar pausados (RN-46). Se guardan en el servidor: el tablero los usa al cargar. */
 export function KanbanFilterBar() {
   const filters = useKanbanFilters();
   const segments = useSegments();
@@ -19,7 +19,11 @@ export function KanbanFilterBar() {
         value={current?.segment_id ?? ""}
         disabled={disabled}
         onChange={(value) => {
-          save.mutate({ segment_id: value || null, project_id: current?.project_id ?? null });
+          save.mutate({
+            segment_id: value || null,
+            project_id: current?.project_id ?? null,
+            show_paused: current?.show_paused ?? false,
+          });
         }}
       >
         <option value="">{strings.kanban.filters.allSegments}</option>
@@ -34,7 +38,11 @@ export function KanbanFilterBar() {
         value={current?.project_id ?? ""}
         disabled={disabled}
         onChange={(value) => {
-          save.mutate({ segment_id: current?.segment_id ?? null, project_id: value || null });
+          save.mutate({
+            segment_id: current?.segment_id ?? null,
+            project_id: value || null,
+            show_paused: current?.show_paused ?? false,
+          });
         }}
       >
         <option value="">{strings.kanban.filters.allProjects}</option>
@@ -44,6 +52,26 @@ export function KanbanFilterBar() {
           </option>
         ))}
       </FilterSelect>
+      <div className="kanban-filter kanban-filter-toggle">
+        {/* Interruptor y no casilla: se aplica y se guarda al tocarlo. */}
+        <label>
+          <input
+            type="checkbox"
+            role="switch"
+            className="kanban-check"
+            checked={current?.show_paused ?? false}
+            disabled={disabled}
+            onChange={(event) => {
+              save.mutate({
+                segment_id: current?.segment_id ?? null,
+                project_id: current?.project_id ?? null,
+                show_paused: event.target.checked,
+              });
+            }}
+          />
+          {strings.kanban.filters.showPaused}
+        </label>
+      </div>
       {save.isError && (
         <p role="alert" className="kanban-error">
           {strings.kanban.filters.saveError}

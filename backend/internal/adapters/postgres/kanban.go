@@ -30,11 +30,12 @@ func NewKanbanRepository(pool *pgxpool.Pool, ids outbound.IDGenerator) KanbanRep
 }
 
 // OpenActions devuelve las acciones abiertas del usuario que no son recordatorios ni Algún día (RN-45): el tablero no los muestra (tienen su lista). Los filtros se combinan con AND; un campo nil no filtra. Orden: created_at, id.
+// Las de un proyecto En Pausa (RN-46) solo salen con f.ShowPaused o con f.ProjectID: filtrar por un proyecto lo muestra aunque esté pausado, porque el Usuario lo pidió de forma explícita. Una acción sin proyecto o de un proyecto que no está pausado sale siempre.
 // El JOIN con segments trae el nombre del segmento y exige el mismo usuario (RN-19). segment_id es NOT NULL con FK compuesta: no pierde filas.
 func (r KanbanRepository) OpenActions(ctx context.Context, userID string, f kanban.Filter) ([]inbox.NextAction, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND NOT na.someday AND ($2::uuid IS NULL OR na.segment_id = $2) AND ($3::uuid IS NULL OR na.project_id = $3) ORDER BY na.created_at, na.id`,
-		userID, f.SegmentID, f.ProjectID)
+		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND NOT na.someday AND ($2::uuid IS NULL OR na.segment_id = $2) AND ($3::uuid IS NULL OR na.project_id = $3) AND ($4::bool OR $3::uuid IS NOT NULL OR NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = na.project_id AND p.user_id = na.user_id AND p.status = 'paused')) ORDER BY na.created_at, na.id`,
+		userID, f.SegmentID, f.ProjectID, f.ShowPaused)
 	if err != nil {
 		return nil, fmt.Errorf("listar acciones: %w", err)
 	}
@@ -64,7 +65,7 @@ func (r KanbanRepository) ListProjects(ctx context.Context, userID string, statu
 	return projs, nil
 }
 
-// FindProjectDetail devuelve el proyecto del usuario con sus acciones: abiertas primero, luego hechas, por id en cada grupo. Un id que no es uuid no existe (como FindItem). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+// FindProjectDetail devuelve el proyecto del usuario con sus acciones (abiertas primero, luego hechas, por id en cada grupo) y sus postergaciones (RN-47), por created_at e id. Un id que no es uuid no existe (como FindItem). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
 func (r KanbanRepository) FindProjectDetail(ctx context.Context, userID, projectID string) (inbox.ProjectDetail, error) {
 	cid, ok := canonicalID(projectID)
 	if !ok {
@@ -91,7 +92,57 @@ func (r KanbanRepository) FindProjectDetail(ctx context.Context, userID, project
 	if err != nil {
 		return inbox.ProjectDetail{}, fmt.Errorf("leer acciones del proyecto: %w", err)
 	}
-	return inbox.ProjectDetail{Project: p, Actions: actions}, nil
+	rows, err = r.pool.Query(ctx,
+		`SELECT id::text, previous_date, new_date, reason, created_at FROM project_postponements WHERE user_id = $1 AND project_id = $2 ORDER BY created_at, id`,
+		userID, cid)
+	if err != nil {
+		return inbox.ProjectDetail{}, fmt.Errorf("listar postergaciones: %w", err)
+	}
+	postponements, err := pgx.CollectRows(rows, scanPostponement)
+	if err != nil {
+		return inbox.ProjectDetail{}, fmt.Errorf("leer postergaciones: %w", err)
+	}
+	return inbox.ProjectDetail{Project: p, Actions: actions, Postponements: postponements}, nil
+}
+
+// PostponeTargetDate pospone la fecha objetivo en una transacción. El FOR UPDATE bloquea el proyecto: dos postergaciones a la vez se ordenan y la segunda compara contra la fecha que dejó la primera. kanban.CheckPostponement decide con la fecha bloqueada; si rechaza, el rollback no deja nada escrito (RN-47). Lo ajeno, inexistente o con id mal formado es kanban.ErrNotFound (RN-19).
+func (r KanbanRepository) PostponeTargetDate(ctx context.Context, userID, projectID string, p inbox.Postponement) (inbox.Postponement, error) {
+	cid, ok := canonicalID(projectID)
+	if !ok {
+		return inbox.Postponement{}, kanban.ErrNotFound
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return inbox.Postponement{}, fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	var current *time.Time
+	err = tx.QueryRow(ctx, `SELECT target_date FROM projects WHERE id = $2 AND user_id = $1 FOR UPDATE`, userID, cid).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return inbox.Postponement{}, kanban.ErrNotFound
+	}
+	if err != nil {
+		return inbox.Postponement{}, fmt.Errorf("bloquear proyecto: %w", err)
+	}
+	if err := kanban.CheckPostponement(current, p.NewDate); err != nil {
+		return inbox.Postponement{}, err
+	}
+	p.PreviousDate = *current
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO project_postponements (id, user_id, project_id, previous_date, new_date, reason, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		p.ID, userID, cid, p.PreviousDate, p.NewDate, p.Reason, p.PostponedAt); err != nil {
+		return inbox.Postponement{}, fmt.Errorf("insertar postergación: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE projects SET target_date = $3, updated_at = $4 WHERE id = $2 AND user_id = $1`,
+		userID, cid, p.NewDate, p.PostponedAt); err != nil {
+		return inbox.Postponement{}, fmt.Errorf("cambiar fecha objetivo: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return inbox.Postponement{}, fmt.Errorf("confirmar postergación: %w", err)
+	}
+	return p, nil
 }
 
 // UpdateProjectStatus cambia el estado en una transacción. El FOR UPDATE bloquea el proyecto: ninguna acción abierta aparece entre el conteo y el cierre. kanban.CheckClosure decide con el conteo leído; si bloquea, el rollback deja todo como estaba (RN-31). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
@@ -197,7 +248,7 @@ func (r KanbanRepository) ReorderFutureProjects(ctx context.Context, userID stri
 // nextActionSelect es la proyección de una Acción Siguiente con el nombre de su segmento, sin WHERE: cada consulta agrega el suyo.
 const nextActionSelect = `SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id`
 
-// InsertNextAction guarda la acción en una transacción. El FOR UPDATE bloquea el proyecto y su segmento es el que hereda la acción. El chequeo explícito del contexto da inbox.ErrContextNotFound: sin él, la violación de FK sería un 500. La fila que se devuelve se lee dentro de la transacción. Guarda también la delegación (RN-37): sin ella, los dos campos quedan NULL.
+// InsertNextAction guarda la acción en una transacción. El FOR UPDATE bloquea el proyecto y su segmento es el que hereda la acción. El chequeo explícito del contexto da inbox.ErrContextNotFound: sin él, la violación de FK sería un 500. La fila que se devuelve se lee dentro de la transacción. Guarda también la delegación (RN-37): sin ella, los dos campos quedan NULL. Si el proyecto estaba En Pausa, kanban.StatusAfterNewAction lo pasa a active en la misma transacción (RN-46).
 func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextAction) (inbox.NextAction, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -205,8 +256,8 @@ func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextActi
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
-	var segmentID string
-	err = tx.QueryRow(ctx, `SELECT segment_id::text FROM projects WHERE id = $2 AND user_id = $1 FOR UPDATE`, a.UserID, *a.ProjectID).Scan(&segmentID)
+	var segmentID, status string
+	err = tx.QueryRow(ctx, `SELECT segment_id::text, status FROM projects WHERE id = $2 AND user_id = $1 FOR UPDATE`, a.UserID, *a.ProjectID).Scan(&segmentID, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return inbox.NextAction{}, inbox.ErrProjectNotFound
 	}
@@ -231,6 +282,11 @@ func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextActi
 		`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, project_id, done, delegated_to, follow_up_date) VALUES ($1, $2, $3, $4, $5, $6, false, $7, $8)`,
 		a.ID, a.UserID, a.Title, a.ContextID, segmentID, *a.ProjectID, delegatedTo, followUp); err != nil {
 		return inbox.NextAction{}, fmt.Errorf("insertar acción: %w", err)
+	}
+	if next := kanban.StatusAfterNewAction(inbox.ProjectStatus(status)); string(next) != status {
+		if _, err := tx.Exec(ctx, `UPDATE projects SET status = $3, updated_at = now() WHERE id = $2 AND user_id = $1`, a.UserID, *a.ProjectID, string(next)); err != nil {
+			return inbox.NextAction{}, fmt.Errorf("reactivar proyecto: %w", err)
+		}
 	}
 	rows, err := tx.Query(ctx, nextActionSelect+` WHERE na.user_id = $1 AND na.id = $2`, a.UserID, a.ID)
 	if err != nil {
@@ -712,8 +768,8 @@ func (r KanbanRepository) DeleteSegment(ctx context.Context, userID, segmentID s
 func (r KanbanRepository) Filters(ctx context.Context, userID string) (kanban.Filter, error) {
 	var f kanban.Filter
 	err := r.pool.QueryRow(ctx,
-		`SELECT kanban_segment_id::text, kanban_project_id::text FROM user_settings WHERE user_id = $1`, userID).
-		Scan(&f.SegmentID, &f.ProjectID)
+		`SELECT kanban_segment_id::text, kanban_project_id::text, kanban_show_paused FROM user_settings WHERE user_id = $1`, userID).
+		Scan(&f.SegmentID, &f.ProjectID, &f.ShowPaused)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return kanban.Filter{}, nil
 	}
@@ -727,8 +783,8 @@ func (r KanbanRepository) Filters(ctx context.Context, userID string) (kanban.Fi
 // Un segmento o proyecto de otro usuario choca con la FK compuesta (23503): kanban.ErrNotFound (RN-19).
 func (r KanbanRepository) SaveFilters(ctx context.Context, userID string, f kanban.Filter) error {
 	_, err := r.pool.Exec(ctx,
-		`INSERT INTO user_settings (user_id, kanban_segment_id, kanban_project_id) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO UPDATE SET kanban_segment_id = EXCLUDED.kanban_segment_id, kanban_project_id = EXCLUDED.kanban_project_id, updated_at = now()`,
-		userID, f.SegmentID, f.ProjectID)
+		`INSERT INTO user_settings (user_id, kanban_segment_id, kanban_project_id, kanban_show_paused) VALUES ($1, $2, $3, $4) ON CONFLICT (user_id) DO UPDATE SET kanban_segment_id = EXCLUDED.kanban_segment_id, kanban_project_id = EXCLUDED.kanban_project_id, kanban_show_paused = EXCLUDED.kanban_show_paused, updated_at = now()`,
+		userID, f.SegmentID, f.ProjectID, f.ShowPaused)
 	if isForeignKeyViolation(err) {
 		return kanban.ErrNotFound
 	}
@@ -796,6 +852,13 @@ func scanProject(row pgx.CollectableRow) (inbox.Project, error) {
 	}
 	p.Status = inbox.ProjectStatus(status)
 	return p, nil
+}
+
+// scanPostponement lee las columnas de la consulta de postergaciones de FindProjectDetail, en el mismo orden del SELECT.
+func scanPostponement(row pgx.CollectableRow) (inbox.Postponement, error) {
+	var p inbox.Postponement
+	err := row.Scan(&p.ID, &p.PreviousDate, &p.NewDate, &p.Reason, &p.PostponedAt)
+	return p, err
 }
 
 func scanActionSnapshot(row pgx.CollectableRow) (kanban.ActionSnapshot, error) {

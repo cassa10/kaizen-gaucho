@@ -24,6 +24,11 @@ var (
 	ErrReminderNotTodayable      = errors.New("kanban: un recordatorio no va a hoy")      // 422
 	ErrNotAReminder              = errors.New("kanban: la acción no es un recordatorio")  // 422 not-a-reminder
 	ErrInvalidWarnBeforeHours    = errors.New("kanban: horas de aviso inválidas")         // 422 validation-error
+
+	ErrInvalidNewDate            = errors.New("kanban: nueva fecha objetivo inválida")              // 422 new_date
+	ErrInvalidPostponementDate   = errors.New("kanban: la nueva fecha no es posterior a la actual") // 422 new_date
+	ErrInvalidPostponementReason = errors.New("kanban: motivo de postergación inválido")            // 422 reason
+	ErrNoTargetDate              = errors.New("kanban: el proyecto no tiene fecha objetivo")        // 409 no-target-date
 )
 
 // OpenActionsError: cerrar un proyecto con acciones abiertas sin confirmar (RN-31). El handler la responde 409 con open_actions = Count.

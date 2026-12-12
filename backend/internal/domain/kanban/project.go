@@ -14,6 +14,9 @@ const maxProjectTitleRunes = 200
 // maxProjectDescriptionRunes es el largo máximo de la descripción de un proyecto, en puntos de código.
 const maxProjectDescriptionRunes = 5000
 
+// maxPostponementReasonRunes es el largo máximo del motivo de una postergación, en puntos de código.
+const maxPostponementReasonRunes = 500
+
 // ValidateProjectTitle quita los espacios de los extremos y exige entre 1 y 200 puntos de código. Rechaza el NUL: PostgreSQL no lo admite en text.
 func ValidateProjectTitle(raw string) (string, error) {
 	title := strings.TrimSpace(raw)
@@ -32,13 +35,21 @@ func ParseNewProjectStatus(raw string) (inbox.ProjectStatus, error) {
 	return s, nil
 }
 
-// ParseProjectStatusFilter acepta los cuatro estados de un proyecto para filtrar el listado.
+// ParseProjectStatusFilter acepta los cinco estados de un proyecto, En Pausa incluido (RN-46), para filtrar el listado y para cambiar el estado.
 func ParseProjectStatusFilter(raw string) (inbox.ProjectStatus, error) {
 	switch s := inbox.ProjectStatus(raw); s {
-	case inbox.ProjectActive, inbox.ProjectFuture, inbox.ProjectCompleted, inbox.ProjectArchived:
+	case inbox.ProjectActive, inbox.ProjectPaused, inbox.ProjectFuture, inbox.ProjectCompleted, inbox.ProjectArchived:
 		return s, nil
 	}
 	return "", ErrInvalidProjectStatus
+}
+
+// StatusAfterNewAction es el estado de un proyecto después de crearle una Acción Siguiente: un proyecto En Pausa vuelve a active (RN-46); cualquier otro conserva el suyo.
+func StatusAfterNewAction(status inbox.ProjectStatus) inbox.ProjectStatus {
+	if status == inbox.ProjectPaused {
+		return inbox.ProjectActive
+	}
+	return status
 }
 
 // IsClosing dice si el estado es de cierre (RN-30): completed y archived.
@@ -74,6 +85,26 @@ func ParseTargetDate(raw string) (*time.Time, error) {
 		return nil, ErrInvalidTargetDate
 	}
 	return &t, nil
+}
+
+// ValidatePostponementReason quita los espacios de los extremos y exige entre 1 y 500 puntos de código (RN-47). Rechaza el NUL: PostgreSQL no lo admite en text.
+func ValidatePostponementReason(raw string) (string, error) {
+	reason := strings.TrimSpace(raw)
+	if n := utf8.RuneCountInString(reason); n < 1 || n > maxPostponementReasonRunes || strings.ContainsRune(reason, 0) {
+		return "", ErrInvalidPostponementReason
+	}
+	return reason, nil
+}
+
+// CheckPostponement exige que el proyecto tenga fecha objetivo (current) y que la nueva (next) sea estrictamente posterior (RN-47). Sin fecha: ErrNoTargetDate; una fecha igual o anterior: ErrInvalidPostponementDate.
+func CheckPostponement(current *time.Time, next time.Time) error {
+	if current == nil {
+		return ErrNoTargetDate
+	}
+	if !next.After(*current) {
+		return ErrInvalidPostponementDate
+	}
+	return nil
 }
 
 // CheckFutureOrder exige que requested sea exactamente la Bolsa actual del usuario (current): los mismos proyectos, sin repetir ni faltar. El orden de requested es el pedido. Otra cosa es ErrInvalidFutureOrder.

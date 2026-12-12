@@ -37,13 +37,19 @@ export function problemError(status: number, error: Problem | undefined): HttpEr
 /** Tablero con esos filtros. Sin filtros leídos todavía no se pide: no se sabe qué mostrar. */
 export function useKanban(filters: KanbanFilters | undefined) {
   return useQuery({
-    queryKey: [...KANBAN_KEY, filters?.segment_id ?? null, filters?.project_id ?? null],
+    queryKey: [
+      ...KANBAN_KEY,
+      filters?.segment_id ?? null,
+      filters?.project_id ?? null,
+      filters?.show_paused ?? false,
+    ],
     queryFn: async () => {
       const { data, response } = await api.GET("/kanban", {
         params: {
           query: {
             segment_id: filters?.segment_id ?? undefined,
             project_id: filters?.project_id ?? undefined,
+            show_paused: filters?.show_paused,
           },
         },
       });

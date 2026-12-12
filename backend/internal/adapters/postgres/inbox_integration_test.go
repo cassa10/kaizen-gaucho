@@ -123,8 +123,8 @@ func TestInboxMigrationConstraints(t *testing.T) {
 			}
 		}
 	})
-	t.Run("proyecto con estado fuera de MVP", func(t *testing.T) {
-		_, err := e.pool.Exec(ctx, `INSERT INTO projects (id, user_id, segment_id, title, status) VALUES ($1, $2, $3, 'Pausado', 'paused')`,
+	t.Run("proyecto con estado desconocido", func(t *testing.T) {
+		_, err := e.pool.Exec(ctx, `INSERT INTO projects (id, user_id, segment_id, title, status) VALUES ($1, $2, $3, 'Desconocido', 'otro')`,
 			e.newID(), u.ID, e.segmentID(t, repo, u.ID))
 		requireSQLState(t, err, "23514")
 	})

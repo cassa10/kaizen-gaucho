@@ -506,7 +506,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProjectList"
         "422":
-          description: "status no es active, future, completed ni archived, viene vacío o está repetido."
+          description: "status no es active, paused, future, completed ni archived, viene vacío o está repetido."
           content:
             application/problem+json:
               schema:
@@ -636,7 +636,52 @@ paths:
               schema:
                 $ref: "#/components/schemas/OpenActionsProblem"
         "422":
-          description: "status no es active, future, completed ni archived."
+          description: "status no es active, paused, future, completed ni archived."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /projects/{id}/postponements:
+    post:
+      operationId: postponeProjectTargetDate
+      summary: Pospone la fecha objetivo del proyecto del usuario (RN-47). La nueva fecha tiene que ser posterior a la actual y el motivo es obligatorio. Guarda la postergación en el historial y cambia la fecha objetivo en la misma operación. Exige Content-Type application/json.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PostponeProjectRequest"
+      responses:
+        "201":
+          description: Postergación guardada. La fecha objetivo del proyecto ya es new_date.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Postponement"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          description: "Proyecto inexistente o ajeno (RN-19): code project-not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "El proyecto no tiene fecha objetivo: code no-target-date."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: "code validation-error con errors[]: un elemento por campo inválido. new_date no es una fecha AAAA-MM-DD, o no es posterior a la fecha objetivo actual. reason queda vacío tras recortar, supera 500 caracteres o tiene caracteres NUL."
           content:
             application/problem+json:
               schema:
@@ -648,7 +693,7 @@ paths:
   /kanban:
     get:
       operationId: getKanban
-      summary: Tablero Kanban del usuario. Un grupo por contexto, incluidos los vacíos, en el orden de los contextos. Cada grupo lista sus acciones no hechas, sin las de Algún día (RN-45). Sin query no filtra; los filtros guardados se leen con GET /kanban/filters.
+      summary: Tablero Kanban del usuario. Un grupo por contexto, incluidos los vacíos, en el orden de los contextos. Cada grupo lista sus acciones no hechas, sin las de Algún día (RN-45) ni, por defecto, las de proyectos En Pausa (RN-46). Sin query no filtra más; los filtros guardados se leen con GET /kanban/filters.
       security:
         - bearerAuth: []
       parameters:
@@ -662,10 +707,16 @@ paths:
         - name: project_id
           in: query
           required: false
-          description: Filtra las acciones por este proyecto. Un id ajeno o inexistente responde 404 (RN-19).
+          description: Filtra las acciones por este proyecto. Un id ajeno o inexistente responde 404 (RN-19). Con project_id se muestran las acciones del proyecto aunque esté En Pausa.
           schema:
             type: string
             format: uuid
+        - name: show_paused
+          in: query
+          required: false
+          description: Oculta por defecto las acciones de proyectos En Pausa (RN-46). Con true las muestra. Ausente es false.
+          schema:
+            type: boolean
       responses:
         "200":
           description: Tablero del usuario.
@@ -680,7 +731,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "422":
-          description: "segment_id o project_id no son uuid o están repetidos."
+          description: "segment_id o project_id no son uuid, o show_paused no es true ni false, o alguno está repetido."
           content:
             application/problem+json:
               schema:
@@ -727,7 +778,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "422":
-          description: "segment_id o project_id no son uuid."
+          description: "segment_id o project_id no son uuid, o show_paused falta o no es true ni false."
           content:
             application/problem+json:
               schema:
@@ -912,7 +963,7 @@ paths:
   /next-actions:
     post:
       operationId: createNextAction
-      summary: Crea una Acción Siguiente abierta en un proyecto del usuario; hereda el segmento del proyecto. Se puede crear en un proyecto completed o archived. Exige Content-Type application/json.
+      summary: Crea una Acción Siguiente abierta en un proyecto del usuario; hereda el segmento del proyecto. Se puede crear en un proyecto completed o archived. Crearla en un proyecto paused lo pasa a active en la misma operación (RN-46). Exige Content-Type application/json.
       security:
         - bearerAuth: []
       requestBody:
@@ -1388,7 +1439,8 @@ components:
           description: "Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 60 caracteres; si no, 422. Un NUL (\\u0000) se rechaza con 422."
     ProjectStatus:
       type: string
-      enum: [active, future, completed, archived]
+      enum: [active, paused, future, completed, archived]
+      description: "paused es En Pausa (RN-46): se pasa a él a mano y vuelve a active al crearle una acción o al pasarlo a active."
     Project:
       type: object
       required: [id, segment_id, title, status, description, target_date, actions_total, actions_done, actions_someday]
@@ -1439,7 +1491,7 @@ components:
         status:
           type: [string, "null"]
           enum: [active, future, null]
-          description: "Estado inicial. Ausente o null: active. Un string vacío responde 422. completed y archived no se crean (RN-30)."
+          description: "Estado inicial. Ausente o null: active. Un string vacío responde 422. paused, completed y archived no se crean (RN-30)."
         description:
           type: [string, "null"]
           maxLength: 5000
@@ -1458,7 +1510,42 @@ components:
         close_open_actions:
           type: boolean
           default: false
-          description: "Solo aplica a completed y archived: con true, las acciones abiertas pasan a hechas en la misma operación (RN-31). Con active o future se ignora."
+          description: "Solo aplica a completed y archived: con true, las acciones abiertas pasan a hechas en la misma operación (RN-31). Con active, paused o future se ignora."
+    PostponeProjectRequest:
+      type: object
+      additionalProperties: false
+      required: [new_date, reason]
+      properties:
+        new_date:
+          type: string
+          format: date
+          description: "Nueva fecha objetivo AAAA-MM-DD, en la zona del usuario. Tiene que ser posterior a la fecha objetivo actual: la misma fecha o una anterior responde 422 en new_date."
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: "Motivo de la postergación. Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 500 caracteres; si no, 422. Un NUL (\\u0000) se rechaza con 422."
+    Postponement:
+      type: object
+      required: [id, previous_date, new_date, reason, postponed_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        previous_date:
+          type: string
+          format: date-time
+          description: "Fecha objetivo que había antes, en RFC 3339 UTC: inicio del día en la zona del usuario."
+        new_date:
+          type: string
+          format: date-time
+          description: "Fecha objetivo nueva, en RFC 3339 UTC: inicio del día en la zona del usuario."
+        reason:
+          type: string
+        postponed_at:
+          type: string
+          format: date-time
+          description: "Cuándo se postergó, en RFC 3339 UTC."
     ReorderProjectsRequest:
       type: object
       additionalProperties: false
@@ -1483,13 +1570,18 @@ components:
       allOf:
         - $ref: "#/components/schemas/Project"
         - type: object
-          required: [actions]
+          required: [actions, postponements]
           properties:
             actions:
               type: array
               description: "Acciones del proyecto: abiertas primero, luego hechas. Dentro de cada grupo, por id."
               items:
                 $ref: "#/components/schemas/NextAction"
+            postponements:
+              type: array
+              description: "Postergaciones de la fecha objetivo (RN-47), de la más vieja a la más nueva (por postponed_at e id). Sin postergaciones, []."
+              items:
+                $ref: "#/components/schemas/Postponement"
     NextAction:
       type: object
       required: [id, title, context_id, segment_id, done, is_reminder, someday]
@@ -1746,7 +1838,7 @@ components:
     KanbanFilters:
       type: object
       additionalProperties: false
-      required: [segment_id, project_id]
+      required: [segment_id, project_id, show_paused]
       properties:
         segment_id:
           type: [string, "null"]
@@ -1756,6 +1848,9 @@ components:
           type: [string, "null"]
           format: uuid
           description: "Proyecto del filtro. Null: sin filtro."
+        show_paused:
+          type: boolean
+          description: "Mostrar pausados: false oculta las acciones de proyectos En Pausa (RN-46), true las muestra. Con project_id se muestran igual."
     CreateNextActionRequest:
       type: object
       additionalProperties: false

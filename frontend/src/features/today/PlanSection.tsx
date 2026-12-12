@@ -28,8 +28,8 @@ const RITUAL_STEPS: RitualStep[] = [
   "weekly_priorities",
   "next_actions",
 ];
-// Sin filtros: el listado ofrece todas las abiertas, no solo las del filtro guardado del tablero.
-const ALL_ACTIONS: KanbanFilters = { segment_id: null, project_id: null };
+// Sin filtros: el listado ofrece todas las abiertas, no solo las del filtro guardado del tablero. Las de proyectos En Pausa también (RN-46).
+const ALL_ACTIONS: KanbanFilters = { segment_id: null, project_id: null, show_paused: true };
 
 const copy = strings.today.plan;
 

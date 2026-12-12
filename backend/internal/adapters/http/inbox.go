@@ -44,6 +44,7 @@ func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc i
 	mux.Handle("PUT /api/v1/projects/future-order", secured(h.reorderFutureProjects))
 	mux.Handle("GET /api/v1/projects/{id}", secured(h.getProject))
 	mux.Handle("PATCH /api/v1/projects/{id}", secured(h.updateProject))
+	mux.Handle("POST /api/v1/projects/{id}/postponements", secured(h.postponeTargetDate))
 	mux.Handle("GET /api/v1/kanban", secured(h.board))
 	mux.Handle("GET /api/v1/kanban/filters", secured(h.filters))
 	mux.Handle("PUT /api/v1/kanban/filters", secured(h.saveFilters))
@@ -231,6 +232,8 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeProblem(w, r, http.StatusNotFound, "not-found", "El recurso no existe.")
 	case errors.Is(err, kanban.ErrAlreadyDone):
 		writeProblem(w, r, http.StatusConflict, "already-done", "La acción ya está hecha.")
+	case errors.Is(err, kanban.ErrNoTargetDate):
+		writeProblem(w, r, http.StatusConflict, "no-target-date", "El proyecto no tiene fecha objetivo: no hay nada que postergar.")
 	case errors.Is(err, kanban.ErrSegmentInUse):
 		writeProblem(w, r, http.StatusConflict, "segment-in-use", "El segmento lo usan proyectos o acciones.")
 	case errors.Is(err, kanban.ErrLastSegment):

@@ -119,6 +119,7 @@ func TestParseNewProjectStatus(t *testing.T) {
 		{in: "", wantErr: ErrInvalidProjectStatus},
 		{in: "active", want: inbox.ProjectActive},
 		{in: "future", want: inbox.ProjectFuture},
+		{in: "paused", wantErr: ErrInvalidProjectStatus},
 		{in: "completed", wantErr: ErrInvalidProjectStatus},
 		{in: "archived", wantErr: ErrInvalidProjectStatus},
 		{in: "otro", wantErr: ErrInvalidProjectStatus},
@@ -142,6 +143,7 @@ func TestParseProjectStatusFilter(t *testing.T) {
 		wantErr error
 	}{
 		{in: "active", want: inbox.ProjectActive},
+		{in: "paused", want: inbox.ProjectPaused},
 		{in: "future", want: inbox.ProjectFuture},
 		{in: "completed", want: inbox.ProjectCompleted},
 		{in: "archived", want: inbox.ProjectArchived},
@@ -167,6 +169,7 @@ func TestIsClosing(t *testing.T) {
 		want bool
 	}{
 		{in: inbox.ProjectActive, want: false},
+		{in: inbox.ProjectPaused, want: false},
 		{in: inbox.ProjectFuture, want: false},
 		{in: inbox.ProjectCompleted, want: true},
 		{in: inbox.ProjectArchived, want: true},
@@ -176,6 +179,29 @@ func TestIsClosing(t *testing.T) {
 			t.Parallel()
 			if got := IsClosing(tt.in); got != tt.want {
 				t.Fatalf("IsClosing(%q) = %v, want %v", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// Una acción nueva reactiva un proyecto En Pausa (RN-46); los demás estados no cambian.
+func TestStatusAfterNewAction(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in   inbox.ProjectStatus
+		want inbox.ProjectStatus
+	}{
+		{in: inbox.ProjectPaused, want: inbox.ProjectActive},
+		{in: inbox.ProjectActive, want: inbox.ProjectActive},
+		{in: inbox.ProjectFuture, want: inbox.ProjectFuture},
+		{in: inbox.ProjectCompleted, want: inbox.ProjectCompleted},
+		{in: inbox.ProjectArchived, want: inbox.ProjectArchived},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.in), func(t *testing.T) {
+			t.Parallel()
+			if got := StatusAfterNewAction(tt.in); got != tt.want {
+				t.Fatalf("StatusAfterNewAction(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
 	}
@@ -298,6 +324,62 @@ func TestParseTargetDateKeepsCalendarDay(t *testing.T) {
 	}
 	if _, err := ParseTargetDate("15/12/2026"); !errors.Is(err, ErrInvalidTargetDate) {
 		t.Fatalf("err = %v, want ErrInvalidTargetDate", err)
+	}
+}
+
+func TestValidatePostponementReason(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		in      string
+		want    string
+		wantErr error
+	}{
+		{name: "recorta espacios", in: "  Se movió la entrega  ", want: "Se movió la entrega"},
+		{name: "vacío", in: "", wantErr: ErrInvalidPostponementReason},
+		{name: "solo espacios", in: " \t\n ", wantErr: ErrInvalidPostponementReason},
+		{name: "NUL al final", in: "Motivo\x00", wantErr: ErrInvalidPostponementReason},
+		{name: "500 puntos de código se aceptan", in: strings.Repeat("ñ", 500), want: strings.Repeat("ñ", 500)},
+		{name: "501 puntos de código se rechazan", in: strings.Repeat("ñ", 501), wantErr: ErrInvalidPostponementReason},
+		{name: "los espacios de los extremos no cuentan", in: " " + strings.Repeat("a", 500) + " ", want: strings.Repeat("a", 500)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := ValidatePostponementReason(tt.in)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// Postergar exige fecha objetivo y una nueva estrictamente posterior (RN-47): la misma fecha o una anterior se rechaza.
+func TestCheckPostponement(t *testing.T) {
+	t.Parallel()
+	current := time.Date(2026, 12, 15, 3, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name    string
+		current *time.Time
+		next    time.Time
+		wantErr error
+	}{
+		{name: "sin fecha objetivo", current: nil, next: current.AddDate(0, 0, 1), wantErr: ErrNoTargetDate},
+		{name: "un día después", current: &current, next: current.AddDate(0, 0, 1)},
+		{name: "un segundo después", current: &current, next: current.Add(time.Second)},
+		{name: "la misma fecha", current: &current, next: current, wantErr: ErrInvalidPostponementDate},
+		{name: "una fecha anterior", current: &current, next: current.AddDate(0, 0, -1), wantErr: ErrInvalidPostponementDate},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if err := CheckPostponement(tt.current, tt.next); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
 	}
 }
 

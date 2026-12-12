@@ -39,7 +39,7 @@ const MUDANZA: Project = {
   actions_done: 0,
   actions_someday: 0,
 };
-const NONE: Filters = { segment_id: null, project_id: null };
+const NONE: Filters = { segment_id: null, project_id: null, show_paused: false };
 
 /** Filtros guardados y listas del usuario, cada una por su ruta. */
 function mockLists(saved: Filters) {
@@ -83,6 +83,10 @@ function projectSelect() {
   return screen.getByRole("combobox", { name: strings.kanban.filters.project });
 }
 
+function showPausedToggle() {
+  return screen.getByRole("switch", { name: strings.kanban.filters.showPaused });
+}
+
 function optionTexts(select: HTMLElement) {
   return within(select)
     .getAllByRole("option")
@@ -103,7 +107,7 @@ describe("KanbanFilterBar", () => {
   });
 
   it("ofrece 'todos' y las listas del usuario, y muestra el filtro guardado", async () => {
-    mockLists({ segment_id: PERSONAL.id, project_id: null });
+    mockLists({ ...NONE, segment_id: PERSONAL.id });
     renderBar();
     await screen.findByRole("option", { name: MUDANZA.title });
 
@@ -124,9 +128,9 @@ describe("KanbanFilterBar", () => {
   });
 
   it("elegir un segmento guarda el filtro y conserva el proyecto", async () => {
-    mockLists({ segment_id: null, project_id: MUDANZA.id });
+    mockLists({ ...NONE, project_id: MUDANZA.id });
     put.mockResolvedValueOnce({
-      data: { segment_id: LABORAL.id, project_id: MUDANZA.id },
+      data: { ...NONE, segment_id: LABORAL.id, project_id: MUDANZA.id },
       response: new Response(),
     });
     renderBar();
@@ -139,12 +143,12 @@ describe("KanbanFilterBar", () => {
       expect(segmentSelect()).toHaveProperty("value", LABORAL.id);
     });
     expect(put).toHaveBeenCalledWith("/kanban/filters", {
-      body: { segment_id: LABORAL.id, project_id: MUDANZA.id },
+      body: { ...NONE, segment_id: LABORAL.id, project_id: MUDANZA.id },
     });
   });
 
   it("'Todos' guarda el filtro sin segmento", async () => {
-    mockLists({ segment_id: LABORAL.id, project_id: null });
+    mockLists({ ...NONE, segment_id: LABORAL.id });
     put.mockResolvedValueOnce({ data: NONE, response: new Response() });
     renderBar();
     await waitFor(() => {
@@ -157,6 +161,55 @@ describe("KanbanFilterBar", () => {
       expect(segmentSelect()).toHaveProperty("value", "");
     });
     expect(put).toHaveBeenCalledWith("/kanban/filters", { body: NONE });
+  });
+
+  it("'Mostrar pausados' viene apagado y muestra el valor guardado", async () => {
+    mockLists({ ...NONE, show_paused: true });
+    renderBar();
+
+    await waitFor(() => {
+      expect(showPausedToggle()).toHaveProperty("checked", true);
+    });
+  });
+
+  it("'Mostrar pausados' guarda el filtro y conserva el segmento y el proyecto", async () => {
+    mockLists({ ...NONE, segment_id: LABORAL.id, project_id: MUDANZA.id });
+    put.mockResolvedValueOnce({
+      data: { segment_id: LABORAL.id, project_id: MUDANZA.id, show_paused: true },
+      response: new Response(),
+    });
+    renderBar();
+    await screen.findByRole("option", { name: LABORAL.name });
+    await waitForFilters();
+    expect(showPausedToggle()).toHaveProperty("checked", false);
+
+    fireEvent.click(showPausedToggle());
+
+    await waitFor(() => {
+      expect(showPausedToggle()).toHaveProperty("checked", true);
+    });
+    expect(put).toHaveBeenCalledWith("/kanban/filters", {
+      body: { segment_id: LABORAL.id, project_id: MUDANZA.id, show_paused: true },
+    });
+  });
+
+  it("elegir un segmento conserva 'Mostrar pausados'", async () => {
+    mockLists({ ...NONE, show_paused: true });
+    put.mockResolvedValueOnce({
+      data: { ...NONE, segment_id: LABORAL.id, show_paused: true },
+      response: new Response(),
+    });
+    renderBar();
+    await screen.findByRole("option", { name: LABORAL.name });
+    await waitForFilters();
+
+    fireEvent.change(segmentSelect(), { target: { value: LABORAL.id } });
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith("/kanban/filters", {
+        body: { segment_id: LABORAL.id, project_id: null, show_paused: true },
+      });
+    });
   });
 
   it("si guardar falla avisa, y el filtro sigue como estaba", async () => {
