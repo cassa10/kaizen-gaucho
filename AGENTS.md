@@ -23,7 +23,7 @@ Reglas para humanos y agentes que tocan este repo. Mínimas a propósito.
 - Dependencias en `backend/`: `adapters` → `ports` / `app` → `domain`. `domain` y `app` con 100 % de cobertura.
 - Ownership: toda consulta filtra por `user_id` (RN-19).
 - Versiones: solo LTS o stable con soporte activo, verificadas contra la fuente oficial. Nunca beta, RC ni EOL.
-- Sin secretos en el repo: solo variables de entorno y `.env.example` con placeholders.
+- Sin secretos en el repo: solo variables de entorno y `.env.example` con placeholders. Excepción: las contraseñas de los roles de prueba del ambiente local (Docker, CI y e2e) pueden ir en texto plano; solo valen en ese ambiente.
 
 ## Git y PRs
 
