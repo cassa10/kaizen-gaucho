@@ -95,7 +95,7 @@ func (s *Service) UpdateProjectStatus(ctx context.Context, userID string, projec
 	return p, nil
 }
 
-// PostponeTargetDate valida la nueva fecha y el motivo (cada campo inválido suma su error con errors.Join), pasa la fecha al inicio de ese día en la zona del usuario (ADR-0014) y deja que el repo, en su transacción, compruebe que sea posterior a la actual (RN-47) y guarde la postergación con el instante del reloj. Lo ajeno o inexistente es inbox.ErrProjectNotFound (RN-19); sin fecha objetivo o con una fecha que no es posterior, suben kanban.ErrNoTargetDate y kanban.ErrInvalidPostponementDate, envueltos.
+// PostponeTargetDate valida la nueva fecha y el motivo (cada campo inválido suma su error con errors.Join), pasa la fecha al inicio de ese día en la zona del usuario (ADR-0014) y deja que el repo, en su transacción, compruebe que sea posterior a la actual (RN-47) y guarde la postergación con el instante que sella la base. Lo ajeno o inexistente es inbox.ErrProjectNotFound (RN-19); sin fecha objetivo o con una fecha que no es posterior, suben kanban.ErrNoTargetDate y kanban.ErrInvalidPostponementDate, envueltos.
 func (s *Service) PostponeTargetDate(ctx context.Context, userID, projectID, rawNewDate, rawReason string) (inbox.Postponement, error) {
 	_, dateErr := kanban.ParseTargetDate(rawNewDate)
 	if dateErr != nil {
@@ -111,13 +111,13 @@ func (s *Service) PostponeTargetDate(ctx context.Context, userID, projectID, raw
 	}
 	newDate, err := startOfDay(rawNewDate, loc)
 	if err != nil {
-		return inbox.Postponement{}, fmt.Errorf("inicio de la nueva fecha objetivo: %w", err)
+		return inbox.Postponement{}, fmt.Errorf("%w: %w", kanban.ErrInvalidNewDate, err)
 	}
 	id, err := s.ids.New()
 	if err != nil {
 		return inbox.Postponement{}, fmt.Errorf("generar id: %w", err)
 	}
-	p, err := s.repo.PostponeTargetDate(ctx, userID, projectID, inbox.Postponement{ID: id, NewDate: newDate, Reason: reason, PostponedAt: s.clock.Now()})
+	p, err := s.repo.PostponeTargetDate(ctx, userID, projectID, inbox.Postponement{ID: id, NewDate: newDate, Reason: reason})
 	if errors.Is(err, kanban.ErrNotFound) {
 		return inbox.Postponement{}, inbox.ErrProjectNotFound
 	}
@@ -158,7 +158,7 @@ func (s *Service) CreateProject(ctx context.Context, userID string, cmd inbound.
 		}
 		start, err := startOfDay(*cmd.TargetDate, loc)
 		if err != nil {
-			return inbox.Project{}, fmt.Errorf("inicio de la fecha objetivo: %w", err)
+			return inbox.Project{}, fmt.Errorf("%w: %w", kanban.ErrInvalidTargetDate, err)
 		}
 		targetDate = &start
 	}

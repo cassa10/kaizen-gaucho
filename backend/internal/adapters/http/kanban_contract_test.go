@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -826,6 +827,8 @@ func TestContractKanban(t *testing.T) {
 		{name: "postergar 422 fecha que no es posterior", method: http.MethodPost, path: postponePath, ctype: validJSON, body: postponeBody, fake: &fakeKanban{err: kanban.ErrInvalidPostponementDate}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("new_date", 1)},
 		// El spec ya rechaza una fecha que no existe en el calendario; el servidor también (ErrInvalidNewDate) y la marca en new_date, no en target_date.
 		{name: "postergar 422 fecha inválida", method: http.MethodPost, path: postponePath, ctype: validJSON, body: `{"new_date":"2027-02-30","reason":"Motivo"}`, fake: &fakeKanban{err: kanban.ErrInvalidNewDate}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("new_date", 1)},
+		// startOfDay falla con su causa: el caso de uso envuelve el sentinel con la causa (%w: %w) y el adaptador sigue respondiendo 422 en new_date.
+		{name: "postergar 422 fecha inválida con causa envuelta", method: http.MethodPost, path: postponePath, ctype: validJSON, body: `{"new_date":"2027-02-30","reason":"Motivo"}`, fake: &fakeKanban{err: fmt.Errorf("%w: %w", kanban.ErrInvalidNewDate, errors.New("causa"))}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("new_date", 1)},
 		// Un motivo de solo espacios cumple el spec (minLength 1 cuenta los espacios): lo rechaza el caso de uso tras recortar.
 		{name: "postergar 422 motivo en blanco", method: http.MethodPost, path: postponePath, ctype: validJSON, body: `{"new_date":"2027-03-31","reason":"   "}`, fake: &fakeKanban{err: kanban.ErrInvalidPostponementReason}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("reason", 1)},
 		{name: "postergar 422 motivo vacío", method: http.MethodPost, path: postponePath, ctype: validJSON, body: `{"new_date":"2027-03-31","reason":""}`, fake: &fakeKanban{err: kanban.ErrInvalidPostponementReason}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("reason", 1)},
@@ -865,6 +868,8 @@ func TestContractKanban(t *testing.T) {
 		{name: "crear proyecto 422 descripción con NUL", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `","description":"a\u0000"}`, fake: &fakeKanban{err: kanban.ErrInvalidProjectDescription}, wantProb: "validation-error", wantStatus: 422, check: checkDescriptionFieldError},
 		{name: "crear proyecto 422 estado completed", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `","status":"completed"}`, fake: &fakeKanban{err: kanban.ErrInvalidProjectStatus}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
 		{name: "crear proyecto 422 fecha inválida", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `","target_date":"2027-02-30"}`, fake: &fakeKanban{err: kanban.ErrInvalidTargetDate}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
+		// Con la causa envuelta (%w: %w) el adaptador sigue respondiendo 422 en target_date.
+		{name: "crear proyecto 422 fecha inválida con causa envuelta", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `","target_date":"2027-02-30"}`, fake: &fakeKanban{err: fmt.Errorf("%w: %w", kanban.ErrInvalidTargetDate, errors.New("causa"))}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("target_date", 1)},
 		// Un segment_id ausente o malformado llega al caso de uso tal cual y responde 404, como en /process.
 		{name: "crear proyecto 404 falta segment_id", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto"}`, fake: &fakeKanban{err: inbox.ErrSegmentNotFound}, invalidReq: true, wantProb: "segment-not-found", wantStatus: 404},
 		{name: "crear proyecto 404 segment_id no es uuid", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"abc"}`, fake: &fakeKanban{err: inbox.ErrSegmentNotFound}, wantProb: "segment-not-found", wantStatus: 404, check: func(t *testing.T, f *fakeKanban, _ string) {

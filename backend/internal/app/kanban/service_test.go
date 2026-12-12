@@ -858,7 +858,7 @@ func postponeFixture() *fakeRepo {
 	return f
 }
 
-// La nueva fecha se guarda al inicio de ese día en la zona del usuario (ADR-0014), el motivo recortado y el instante del reloj; vuelve con la fecha que había (RN-47).
+// La nueva fecha se guarda al inicio de ese día en la zona del usuario (ADR-0014), el motivo recortado y el instante que sella el repo; vuelve con la fecha que había (RN-47).
 func TestPostponeTargetDateStoresPostponement(t *testing.T) {
 	t.Parallel()
 	f := postponeFixture()
@@ -873,8 +873,8 @@ func TestPostponeTargetDateStoresPostponement(t *testing.T) {
 	if len(f.postponed) != 1 || f.postponed[0].userID != userA || f.postponed[0].projectID != "proj-1" {
 		t.Fatalf("llamadas al repo = %+v, want una de A en proj-1", f.postponed)
 	}
-	if c := f.postponed[0].postponement; c.ID != "new-1" || !c.NewDate.Equal(dayStart("2026-12-31")) || c.Reason != "Se retrasó el proveedor" || !c.PostponedAt.Equal(now) {
-		t.Fatalf("pedido al repo = %+v, want id, nueva fecha, motivo recortado y now", c)
+	if c := f.postponed[0].postponement; c.ID != "new-1" || !c.NewDate.Equal(dayStart("2026-12-31")) || c.Reason != "Se retrasó el proveedor" || !c.PostponedAt.IsZero() {
+		t.Fatalf("pedido al repo = %+v, want id, nueva fecha y motivo recortado, sin PostponedAt (lo sella el repo)", c)
 	}
 }
 
@@ -974,13 +974,13 @@ func TestPostponeTargetDateSetupErrors(t *testing.T) {
 	}
 }
 
-// Un fallo al calcular el inicio de la nueva fecha sube como error y no guarda nada. No va en paralelo: el seam es global.
+// Un fallo al calcular el inicio de la nueva fecha sube como kanban.ErrInvalidNewDate (422) con la causa envuelta, y no guarda nada. No va en paralelo: el seam es global.
 func TestPostponeTargetDateStartOfDayError(t *testing.T) {
 	failStartOfDay(t, "2026-12-31")
 	f := postponeFixture()
 	svc, _ := newService(f)
-	if _, err := svc.PostponeTargetDate(context.Background(), userA, "proj-1", "2026-12-31", "Motivo"); !errors.Is(err, errBoom) {
-		t.Fatalf("err = %v, want errBoom", err)
+	if _, err := svc.PostponeTargetDate(context.Background(), userA, "proj-1", "2026-12-31", "Motivo"); !errors.Is(err, kanban.ErrInvalidNewDate) || !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want kanban.ErrInvalidNewDate y errBoom (la causa)", err)
 	}
 	if len(f.postponed) != 0 {
 		t.Fatalf("guardó %+v", f.postponed)
@@ -1203,12 +1203,12 @@ func TestCreateProjectTargetDateNeedsUserZone(t *testing.T) {
 	}
 }
 
-// Un fallo al calcular el inicio de la fecha objetivo sube como error (ADR-0014). No va en paralelo: el seam es global.
+// Un fallo al calcular el inicio de la fecha objetivo sube como kanban.ErrInvalidTargetDate (422, ADR-0014) con la causa envuelta. No va en paralelo: el seam es global.
 func TestCreateProjectTargetDateStartOfDayError(t *testing.T) {
 	failStartOfDay(t, "2027-03-15")
 	svc, _ := newService(fixture())
-	if _, err := svc.CreateProject(context.Background(), userA, inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", TargetDate: strPtr("2027-03-15")}); !errors.Is(err, errBoom) {
-		t.Fatalf("err = %v, want errBoom", err)
+	if _, err := svc.CreateProject(context.Background(), userA, inbound.CreateProjectCommand{Title: "Proyecto", SegmentID: "seg-trabajo", TargetDate: strPtr("2027-03-15")}); !errors.Is(err, kanban.ErrInvalidTargetDate) || !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want kanban.ErrInvalidTargetDate y errBoom (la causa)", err)
 	}
 }
 

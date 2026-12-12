@@ -241,7 +241,7 @@ func (f *fakeRepo) UpdateProjectStatus(_ context.Context, userID, projectID stri
 	return inbox.Project{}, kanban.ErrNotFound
 }
 
-// PostponeTargetDate guarda la llamada y cambia la fecha objetivo del proyecto del usuario; devuelve la postergación con la fecha que había. Que la nueva sea posterior (CheckPostponement) lo decide la base: aquí el error se inyecta con fail. Lo ajeno o inexistente es kanban.ErrNotFound.
+// PostponeTargetDate guarda la llamada y cambia la fecha objetivo del proyecto del usuario; devuelve la postergación con la fecha que había y sellada con now, como la base con su reloj. Que la nueva sea posterior (CheckPostponement) lo decide la base: aquí el error se inyecta con fail. Lo ajeno o inexistente es kanban.ErrNotFound.
 func (f *fakeRepo) PostponeTargetDate(_ context.Context, userID, projectID string, p inbox.Postponement) (inbox.Postponement, error) {
 	if err := f.err("PostponeTargetDate"); err != nil {
 		return inbox.Postponement{}, err
@@ -252,6 +252,7 @@ func (f *fakeRepo) PostponeTargetDate(_ context.Context, userID, projectID strin
 			if pr.TargetDate != nil {
 				p.PreviousDate = *pr.TargetDate
 			}
+			p.PostponedAt = now
 			f.projects[i].TargetDate = &p.NewDate
 			return p, nil
 		}
