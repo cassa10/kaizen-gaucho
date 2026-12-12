@@ -98,6 +98,8 @@ type fakeRepo struct {
 	timezones   map[string]string
 	dateSets    []dateCall
 	reschedules []rescheduleCall
+	somedaySets []somedayCall
+	todayCalls  int
 }
 
 // rescheduleCall es lo que el servicio le pide al repo para reprogramar un recordatorio.
@@ -357,12 +359,16 @@ func (f *fakeRepo) UserTimezone(_ context.Context, userID string) (string, error
 
 // TodayActions devuelve las abiertas del usuario que no son recordatorios ni del contexto Delegar, y tienen fecha antes de before (RN-37). Ordenar es cosa de la base.
 func (f *fakeRepo) TodayActions(_ context.Context, userID string, before time.Time) ([]kanban.TodayAction, error) {
+	f.todayCalls++
+	if err := f.err(fmt.Sprintf("TodayActions#%d", f.todayCalls)); err != nil { // falla solo la n-ésima llamada: Today consulta dos veces
+		return nil, err
+	}
 	if err := f.err("TodayActions"); err != nil {
 		return nil, err
 	}
 	var out []kanban.TodayAction
 	for _, a := range f.actions {
-		if a.na.UserID == userID && !a.done && !a.na.IsReminder && a.code != inbox.DelegateContextCode && a.na.ActionDate != nil && a.na.ActionDate.Before(before) {
+		if a.na.UserID == userID && !a.done && !a.na.IsReminder && !a.na.Someday && a.code != inbox.DelegateContextCode && a.na.ActionDate != nil && a.na.ActionDate.Before(before) {
 			out = append(out, kanban.TodayAction{NextAction: a.na})
 		}
 	}
@@ -397,7 +403,7 @@ func (f *fakeRepo) OpenReminders(_ context.Context, userID string) ([]kanban.Rem
 	}
 	var out []kanban.ReminderView
 	for _, a := range f.actions {
-		if a.na.UserID == userID && !a.done && a.na.IsReminder {
+		if a.na.UserID == userID && !a.done && a.na.IsReminder && !a.na.Someday {
 			out = append(out, kanban.ReminderView{ID: a.na.ID, Title: a.na.Title, ContextID: a.na.ContextID, SegmentID: a.na.SegmentID, ProjectID: a.na.ProjectID, ReminderAt: *a.na.ReminderAt, WarnBeforeHours: a.na.WarnBeforeHours})
 		}
 	}
@@ -411,7 +417,7 @@ func (f *fakeRepo) DelegatedDue(_ context.Context, userID string, before time.Ti
 	}
 	var out []inbox.NextAction
 	for _, a := range f.actions {
-		if a.na.UserID == userID && !a.done && !a.na.IsReminder && a.code == inbox.DelegateContextCode && a.na.Delegation != nil && a.na.Delegation.FollowUp.Before(before) {
+		if a.na.UserID == userID && !a.done && !a.na.IsReminder && !a.na.Someday && a.code == inbox.DelegateContextCode && a.na.Delegation != nil && a.na.Delegation.FollowUp.Before(before) {
 			out = append(out, a.na)
 		}
 	}
@@ -604,4 +610,42 @@ func failStartOfDay(t *testing.T, day string) {
 		}
 		return orig(d, loc)
 	}
+}
+
+// somedayCall es lo que el servicio le pide al repo para marcar o reactivar una acción como Algún día.
+type somedayCall struct {
+	userID, actionID string
+	someday          bool
+}
+
+// SetSomeday aplica el contrato del puerto: ajena o inexistente es kanban.ErrNotFound y hecha es kanban.ErrAlreadyDone. Guarda la llamada solo si escribe.
+func (f *fakeRepo) SetSomeday(_ context.Context, userID, actionID string, someday bool) error {
+	if err := f.err("SetSomeday"); err != nil {
+		return err
+	}
+	for i, a := range f.actions {
+		if a.na.ID == actionID && a.na.UserID == userID {
+			if a.done {
+				return kanban.ErrAlreadyDone
+			}
+			f.somedaySets = append(f.somedaySets, somedayCall{userID: userID, actionID: actionID, someday: someday})
+			f.actions[i].na.Someday = someday
+			return nil
+		}
+	}
+	return kanban.ErrNotFound
+}
+
+// OpenSomeday devuelve las abiertas del usuario en Algún día, en el orden del fixture. Ordenar es cosa de la base.
+func (f *fakeRepo) OpenSomeday(_ context.Context, userID string) ([]inbox.NextAction, error) {
+	if err := f.err("OpenSomeday"); err != nil {
+		return nil, err
+	}
+	var out []inbox.NextAction
+	for _, a := range f.actions {
+		if a.na.UserID == userID && !a.done && a.na.Someday {
+			out = append(out, a.na)
+		}
+	}
+	return out, nil
 }

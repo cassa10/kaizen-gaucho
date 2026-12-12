@@ -24,8 +24,8 @@ func NewDailyPlanRepository(pool *pgxpool.Pool, ids outbound.IDGenerator) DailyP
 	return DailyPlanRepository{KanbanRepository: NewKanbanRepository(pool, ids)}
 }
 
-// planActionSelect es la proyección de las acciones del plan: lo que necesitan la vista y las reglas de elegibilidad (hecha, recordatorio, delegada, fecha). Sin JOIN: el plan no muestra el segmento. Filtra por usuario ($1) y por ids ($2).
-const planActionSelect = `SELECT na.id::text, na.title, na.done, na.is_reminder, na.action_date, na.delegated_to, na.follow_up_date FROM next_actions na WHERE na.user_id = $1 AND na.id = ANY($2::uuid[])`
+// planActionSelect es la proyección de las acciones del plan: lo que necesitan la vista y las reglas de elegibilidad (hecha, recordatorio, delegada, Algún día, fecha). Sin JOIN: el plan no muestra el segmento. Filtra por usuario ($1) y por ids ($2).
+const planActionSelect = `SELECT na.id::text, na.title, na.done, na.is_reminder, na.action_date, na.delegated_to, na.follow_up_date, na.someday FROM next_actions na WHERE na.user_id = $1 AND na.id = ANY($2::uuid[])`
 
 // querier es lo que comparten el pool y una transacción para leer.
 type querier interface {
@@ -66,7 +66,7 @@ func (r DailyPlanRepository) PlanActions(ctx context.Context, userID string, ids
 }
 
 // SavePlan crea o reemplaza el plan de p.Date en una transacción: upsert del plan (conserva el id que ya tenía; p.ID se usa solo al crear) y reemplazo de sus ítems.
-// Las acciones se revalidan adentro, con FOR UPDATE: una acción que se hace o se borra a la vez espera al commit, así que no hay ventana entre revisar y guardar. Una ajena o inexistente es kanban.ErrNotFound (RN-19); un recordatorio o una delegada, siempre; una hecha, si no estaba ya en el plan guardado: dailyplan.ErrActionNotPlannable.
+// Las acciones se revalidan adentro, con FOR UPDATE: una acción que se hace o se borra a la vez espera al commit, así que no hay ventana entre revisar y guardar. Una ajena o inexistente es kanban.ErrNotFound (RN-19); un recordatorio o una delegada, siempre; una hecha o en Algún día (RN-45), si no estaba ya en el plan guardado: dailyplan.ErrActionNotPlannable.
 func (r DailyPlanRepository) SavePlan(ctx context.Context, userID string, p dailyplan.Plan) error {
 	p, ok := canonicalActions(p)
 	if !ok {
@@ -191,7 +191,7 @@ func scanPlanAction(row pgx.CollectableRow) (inbox.NextAction, error) {
 	var a inbox.NextAction
 	var to *string
 	var followUp *time.Time
-	err := row.Scan(&a.ID, &a.Title, &a.Done, &a.IsReminder, &a.ActionDate, &to, &followUp)
+	err := row.Scan(&a.ID, &a.Title, &a.Done, &a.IsReminder, &a.ActionDate, &to, &followUp, &a.Someday)
 	if to != nil && followUp != nil {
 		a.Delegation = &inbox.Delegation{To: *to, FollowUp: *followUp}
 	}

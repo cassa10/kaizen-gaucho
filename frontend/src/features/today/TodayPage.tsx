@@ -10,6 +10,8 @@ import { RescheduleDelegationDialog } from "./RescheduleDelegationDialog";
 import {
   isWaitingDelegation,
   isWaitingReminder,
+  isWaitingStale,
+  isWaitingWeek,
   useSetToday,
   useToday,
   type WaitingDelegation,
@@ -127,7 +129,7 @@ interface WaitingSectionProps {
   items: WaitingItem[];
 }
 
-/** En Espera: delegadas con seguimiento y recordatorios próximos o vencidos, en el orden que manda el servidor (RN-36, RN-37). */
+/** En Espera: delegadas con seguimiento, recordatorios próximos o vencidos y acciones de la semana o estancadas, en el orden que manda el servidor (RN-36, RN-37, RN-38). */
 function WaitingSection({ items }: WaitingSectionProps) {
   const me = useMe();
   const complete = useCompleteNextAction();
@@ -195,6 +197,39 @@ function WaitingSection({ items }: WaitingSectionProps) {
                 />
               );
             }
+            // week y stale no se reprograman (RN-38): solo Completar.
+            if (isWaitingWeek(item)) {
+              return (
+                <WaitingRow
+                  key={item.id}
+                  item={item}
+                  meta={
+                    timeZone === undefined ? null : (
+                      <time dateTime={item.action_date}>
+                        {formatInstantDay(item.action_date, timeZone)}
+                      </time>
+                    )
+                  }
+                  completing={completingId === item.id}
+                  onComplete={() => {
+                    complete.mutate(item.id);
+                  }}
+                />
+              );
+            }
+            if (isWaitingStale(item)) {
+              return (
+                <WaitingRow
+                  key={item.id}
+                  item={item}
+                  meta={strings.today.waiting.pendingSince(item.days_pending)}
+                  completing={completingId === item.id}
+                  onComplete={() => {
+                    complete.mutate(item.id);
+                  }}
+                />
+              );
+            }
             return null;
           })}
         </ul>
@@ -233,9 +268,10 @@ function WaitingSection({ items }: WaitingSectionProps) {
 interface WaitingRowProps {
   item: WaitingItem;
   meta: ReactNode;
-  rescheduleDisabled: boolean;
+  // Sin onReschedule no hay botón Reprogramar: week y stale solo se completan.
+  rescheduleDisabled?: boolean;
   completing: boolean;
-  onReschedule: (event: MouseEvent<HTMLButtonElement>) => void;
+  onReschedule?: (event: MouseEvent<HTMLButtonElement>) => void;
   onComplete: () => void;
 }
 
@@ -253,15 +289,17 @@ function WaitingRow({
         <p className="today-row-title">{item.title}</p>
         <span className="today-row-meta">{meta}</span>
       </div>
-      <button
-        type="button"
-        className="today-button"
-        disabled={rescheduleDisabled}
-        aria-label={strings.today.waiting.rescheduleFor(item.title)}
-        onClick={onReschedule}
-      >
-        {strings.today.waiting.reschedule}
-      </button>
+      {onReschedule && (
+        <button
+          type="button"
+          className="today-button"
+          disabled={rescheduleDisabled}
+          aria-label={strings.today.waiting.rescheduleFor(item.title)}
+          onClick={onReschedule}
+        >
+          {strings.today.waiting.reschedule}
+        </button>
+      )}
       <button
         type="button"
         className="today-button"

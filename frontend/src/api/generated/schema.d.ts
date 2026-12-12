@@ -257,7 +257,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Tablero Kanban del usuario. Un grupo por contexto, incluidos los vacíos, en el orden de los contextos. Cada grupo lista sus acciones no hechas. Sin query no filtra; los filtros guardados se leen con GET /kanban/filters. */
+        /** Tablero Kanban del usuario. Un grupo por contexto, incluidos los vacíos, en el orden de los contextos. Cada grupo lista sus acciones no hechas, sin las de Algún día (RN-45). Sin query no filtra; los filtros guardados se leen con GET /kanban/filters. */
         get: operations["getKanban"];
         put?: never;
         post?: never;
@@ -292,7 +292,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Para hoy del usuario: sus Acciones Siguientes abiertas, que no son recordatorios, con action_date hasta la fecha de hoy en su zona horaria (ADR-0011). Las de fecha anterior salen overdue. */
+        /** Para hoy del usuario: sus Acciones Siguientes abiertas, que no son recordatorios ni Algún día, con action_date hasta la fecha de hoy en su zona horaria (ADR-0011). Las de fecha anterior salen overdue. waiting suma, además de delegadas y recordatorios, las acciones con fecha de esta semana (week) y las estancadas hace 3 días o más (stale). */
         get: operations["getToday"];
         put?: never;
         post?: never;
@@ -309,8 +309,25 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Recordatorios abiertos del usuario con su vencimiento (ADR-0011). Orden: vencidos, próximos y el resto; dentro de cada grupo, por reminder_at. */
+        /** Recordatorios abiertos del usuario, sin los de Algún día (RN-45), con su vencimiento (ADR-0011). Orden: vencidos, próximos y el resto; dentro de cada grupo, por reminder_at. */
         get: operations["listReminders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/someday": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Acciones Siguientes abiertas del usuario en Algún día/Tal vez (RN-45), por created_at e id. Incluye las que tienen proyecto y los recordatorios marcados. */
+        get: operations["listSomeday"];
         put?: never;
         post?: never;
         delete?: never;
@@ -402,7 +419,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Mueve una Acción Siguiente a otro contexto del usuario, la fija/quita de Para hoy o reprograma un recordatorio. Exige Content-Type application/json. */
+        /** Mueve una Acción Siguiente a otro contexto del usuario, la fija/quita de Para hoy, reprograma un recordatorio o la manda a Algún día o la reactiva. Exige Content-Type application/json. */
         patch: operations["updateNextAction"];
         trace?: never;
     };
@@ -598,6 +615,8 @@ export interface components {
             actions_total: number;
             /** @description Acciones del proyecto ya hechas. El progreso es actions_done / actions_total; con 0 acciones es 0 % (RN-32). */
             actions_done: number;
+            /** @description Acciones abiertas del proyecto en Algún día (RN-45). No cuentan como próxima acción: un proyecto cuyas únicas acciones abiertas son de Algún día está sin próxima acción (RN-43). */
+            actions_someday: number;
         };
         CreateProjectRequest: {
             /** @description Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 200 caracteres; si no, 422. Un NUL (\u0000) se rechaza con 422. */
@@ -663,6 +682,8 @@ export interface components {
              * @description Fecha para hoy en RFC 3339 UTC: inicio del día en la zona del usuario. Null: la acción no está en Para hoy.
              */
             action_date?: string | null;
+            /** @description Algún día/Tal vez (RN-45): la acción espera un mejor momento y queda fuera del tablero, de Para hoy y de En Espera. Se ve en GET /someday y en el detalle del proyecto. */
+            someday: boolean;
         };
         TodayView: {
             /**
@@ -672,7 +693,7 @@ export interface components {
             date: string;
             /** @description Acciones para hoy, por action_date, created_at e id. Sin acciones, []. */
             actions: components["schemas"]["TodayAction"][];
-            /** @description En Espera: delegadas con seguimiento hasta hoy y recordatorios próximos o vencidos, ya ordenada (vencidos primero). Sin ítems, []. */
+            /** @description En Espera: delegadas con seguimiento hasta hoy, recordatorios próximos o vencidos, acciones con fecha de esta semana (lunes a domingo, en la zona del usuario) y acciones estancadas (fecha local 3 días o más antes de hoy), ya ordenada (vencidos primero). Una acción es de un solo tipo: stale gana sobre week. Las de Algún día no entran. Sin ítems, []. */
             waiting: components["schemas"]["WaitingItem"][];
         };
         TodayAction: components["schemas"]["NextAction"] & {
@@ -689,26 +710,33 @@ export interface components {
             /** Format: uuid */
             context_id: string;
             /**
-             * @description delegated: Acción Siguiente en Delegar con seguimiento hasta hoy. reminder: recordatorio próximo o vencido.
+             * @description delegated: Acción Siguiente en Delegar con seguimiento hasta hoy. reminder: recordatorio próximo o vencido. week: Acción Siguiente con action_date en la semana en curso (lunes a domingo del usuario). stale: Acción Siguiente con action_date 3 días de calendario o más antes de hoy.
              * @enum {string}
              */
-            kind: "delegated" | "reminder";
-            /** @description Persona a la que se delegó. Null en los recordatorios. */
+            kind: "delegated" | "reminder" | "week" | "stale";
+            /** @description Persona a la que se delegó. Solo en delegadas; null en el resto. */
             delegated_to: string | null;
             /**
              * Format: date-time
-             * @description Fecha de seguimiento en RFC 3339 UTC: inicio del día en la zona del usuario. Solo en delegadas; null en los recordatorios.
+             * @description Fecha de seguimiento en RFC 3339 UTC: inicio del día en la zona del usuario. Solo en delegadas; null en el resto.
              */
             follow_up_date: string | null;
             /**
              * Format: date-time
-             * @description Fecha y hora del recordatorio, en RFC 3339. Solo en recordatorios; null en las delegadas.
+             * @description Fecha y hora del recordatorio, en RFC 3339. Solo en recordatorios; null en el resto.
              */
             reminder_at: string | null;
-            /** @description Horas de aviso del recordatorio. Solo en recordatorios; null en las delegadas. */
+            /** @description Horas de aviso del recordatorio. Solo en recordatorios; null en el resto. */
             warn_before_hours: number | null;
             /**
-             * @description delegated: overdue si follow_up_date es anterior a hoy; none si es hoy. reminder: upcoming u overdue (RN-36).
+             * Format: date-time
+             * @description Fecha de la acción en RFC 3339 UTC: inicio del día en la zona del usuario. Solo en week y stale; null en el resto.
+             */
+            action_date: string | null;
+            /** @description Días de calendario entre action_date y hoy, en la zona del usuario. Solo en stale; null en el resto. */
+            days_pending: number | null;
+            /**
+             * @description delegated: overdue si follow_up_date es anterior a hoy; none si es hoy. reminder: upcoming u overdue (RN-36). week y stale: overdue si action_date es anterior a hoy; none si es hoy o posterior.
              * @enum {string}
              */
             due_status: "none" | "upcoming" | "overdue";
@@ -742,6 +770,10 @@ export interface components {
         ReminderList: {
             /** @description Recordatorios abiertos: vencidos, próximos y el resto; dentro de cada grupo, por reminder_at. Sin recordatorios, []. */
             items: components["schemas"]["ReminderView"][];
+        };
+        SomedayList: {
+            /** @description Acciones abiertas en Algún día, por created_at e id. Sin acciones, []. */
+            items: components["schemas"]["NextAction"][];
         };
         /** @description Los seis pasos del ritual de la mañana. true: el paso está hecho. */
         DailyPlanRitual: {
@@ -833,7 +865,7 @@ export interface components {
              */
             follow_up_date?: string;
         };
-        /** @description Hay que mandar exactamente uno de context_id, today y reminder. Ninguno o más de uno responden 422. delegated_to y follow_up_date van solo con context_id (RN-37). */
+        /** @description Hay que mandar exactamente uno de context_id, today, reminder y someday. Ninguno o más de uno responden 422. delegated_to y follow_up_date van solo con context_id (RN-37). */
         UpdateNextActionRequest: {
             /**
              * Format: uuid
@@ -842,6 +874,8 @@ export interface components {
             context_id?: string;
             /** @description true: la acción va a Para hoy con la fecha de hoy del usuario. false: la quita. Un recordatorio no va a hoy: 422 (reminder-not-todayable). */
             today?: boolean;
+            /** @description true: la acción va a Algún día/Tal vez (RN-45) y sale del tablero, de Para hoy y de En Espera. false: la reactiva. Solo cambia la marca: action_date, contexto y recordatorio quedan como estaban. Sirve con y sin proyecto. */
+            someday?: boolean;
             reminder?: components["schemas"]["ReminderSchedule"];
             /** @description Solo con context_id en el contexto Delegar, donde es obligatoria junto con follow_up_date (RN-37): la persona a la que se delega. Con otro contexto o en un recordatorio responde 422 en delegated_to. Se recortan los espacios de los extremos. El límite de 200 caracteres se aplica al texto enviado, antes de recortar. Tras recortar no puede quedar vacío ni tener caracteres NUL. */
             delegated_to?: string;
@@ -1871,6 +1905,28 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    listSomeday: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lista de acciones en Algún día. items va en [] si no hay. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SomedayList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
     getDailyPlan: {
         parameters: {
             query?: never;
@@ -1949,7 +2005,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description code validation-error con errors[]: la fecha no es AAAA-MM-DD válida; falta rock_id, secondary_ids o ritual; algún id no es uuid; hay más de dos secundarias, repetidas o la Roca entre ellas; free_time sin calendar. code plan-date-not-editable: la fecha no es hoy ni mañana. code action-not-plannable: una acción nueva está hecha, es un recordatorio o es una delegada; una hecha que ya estaba en el plan se acepta aunque esté hecha. */
+            /** @description code validation-error con errors[]: la fecha no es AAAA-MM-DD válida; falta rock_id, secondary_ids o ritual; algún id no es uuid; hay más de dos secundarias, repetidas o la Roca entre ellas; free_time sin calendar. code plan-date-not-editable: la fecha no es hoy ni mañana. code action-not-plannable: una acción nueva está hecha, es un recordatorio, es una delegada o está en Algún día (RN-45); una hecha o en Algún día que ya estaba en el plan se acepta. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2158,7 +2214,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description El id de la ruta o context_id no son uuid; o no viene exactamente uno de context_id, today y reminder (ninguno o más de uno), o viene delegated_to o follow_up_date sin context_id: code validation-error con errors[]. En reminder, reminder_at ausente o sin RFC 3339 con offset, o warn_before_hours ausente o fuera de 0..720: code validation-error, campos reminder.reminder_at y reminder.warn_before_hours en errors[]. Un recordatorio con today true: code reminder-not-todayable, campo today en errors[]. Reprogramar una acción que no es recordatorio: code not-a-reminder. Mover a Delegar (RN-37) sin persona: code validation-error, campo delegated_to en errors[]; sin fecha de seguimiento: campo follow_up_date. Con los campos fuera de Delegar, o un recordatorio a Delegar: code validation-error, campo delegated_to en errors[]. Una persona inválida también va en delegated_to; una fecha de seguimiento mal formada, en follow_up_date. */
+            /** @description El id de la ruta o context_id no son uuid; o no viene exactamente uno de context_id, today, reminder y someday (ninguno o más de uno), o viene delegated_to o follow_up_date sin context_id: code validation-error con errors[]. En reminder, reminder_at ausente o sin RFC 3339 con offset, o warn_before_hours ausente o fuera de 0..720: code validation-error, campos reminder.reminder_at y reminder.warn_before_hours en errors[]. Un recordatorio con today true: code reminder-not-todayable, campo today en errors[]. Reprogramar una acción que no es recordatorio: code not-a-reminder. Mover a Delegar (RN-37) sin persona: code validation-error, campo delegated_to en errors[]; sin fecha de seguimiento: campo follow_up_date. Con los campos fuera de Delegar, o un recordatorio a Delegar: code validation-error, campo delegated_to en errors[]. Una persona inválida también va en delegated_to; una fecha de seguimiento mal formada, en follow_up_date. */
             422: {
                 headers: {
                     [name: string]: unknown;

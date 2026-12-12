@@ -132,6 +132,7 @@ type NextAction struct {
 	ProjectID       *string
 	Done            bool
 	IsReminder      bool
+	Someday         bool // Algún día/Tal vez (RN-45): fuera de todo lo activo
 	ReminderAt      *time.Time
 	WarnBeforeHours int        // horas de aviso antes de ReminderAt; solo se usa en recordatorios (el resto guarda el defecto)
 	ActionDate      *time.Time // inicio del día local de la fecha "para hoy". Nil sin fecha. La escribe el Kanban, no el procesamiento.

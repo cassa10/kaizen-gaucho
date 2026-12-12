@@ -76,7 +76,7 @@ func (p Plan) ActionIDs() []string {
 	return append([]string{*p.RockID}, p.SecondaryIDs...)
 }
 
-// CheckPlannable revisa las acciones del plan contra found, las acciones del usuario entre las pedidas (lo ajeno o inexistente no está, RN-19). Primero exige que todas se encuentren (kanban.ErrNotFound) y después que ninguna sea un recordatorio, una delegada ni esté hecha (ErrActionNotPlannable). Una hecha que ya estaba en el plan guardado se acepta; una delegada no, guardada o no.
+// CheckPlannable revisa las acciones del plan contra found, las acciones del usuario entre las pedidas (lo ajeno o inexistente no está, RN-19). Primero exige que todas se encuentren (kanban.ErrNotFound) y después que ninguna sea un recordatorio, una delegada ni esté hecha o en Algún día (ErrActionNotPlannable, RN-45). Una hecha o en Algún día que ya estaba en el plan guardado se acepta; una delegada no, guardada o no.
 func (p Plan) CheckPlannable(saved Plan, found map[string]inbox.NextAction) error {
 	ids := p.ActionIDs()
 	for _, id := range ids {
@@ -86,7 +86,7 @@ func (p Plan) CheckPlannable(saved Plan, found map[string]inbox.NextAction) erro
 	}
 	savedIDs := saved.ActionIDs()
 	for _, id := range ids {
-		if a := found[id]; a.IsReminder || a.Delegation != nil || (a.Done && !slices.Contains(savedIDs, id)) {
+		if a := found[id]; a.IsReminder || a.Delegation != nil || ((a.Done || a.Someday) && !slices.Contains(savedIDs, id)) {
 			return ErrActionNotPlannable
 		}
 	}

@@ -1549,7 +1549,9 @@ func TestTodayBoundaryIsStartOfTomorrowInUserZone(t *testing.T) {
 		actions = append(actions, a.ID)
 	}
 	for _, w := range view.Waiting {
-		waiting = append(waiting, w.ID)
+		if w.Kind == kanban.WaitingDelegated { // las acciones de la semana (week) también están en En Espera: acá se mira el corte de las delegadas
+			waiting = append(waiting, w.ID)
+		}
 	}
 	if strings.Join(actions, ",") != "act-hoy" || strings.Join(waiting, ",") != "del-hoy" {
 		t.Fatalf("para hoy = %v, en espera = %v; want act-hoy y del-hoy", actions, waiting)
@@ -1983,5 +1985,218 @@ func TestUpdateNextActionDelegationNeedsContextID(t *testing.T) {
 				t.Fatalf("rechazado pero escribió: moves = %+v, dateSets = %+v, reschedules = %+v", f.moves, f.dateSets, f.reschedules)
 			}
 		})
+	}
+}
+
+// Marcar Algún día (RN-45) y reactivar solo cambian la marca: la fecha de la acción queda como estaba.
+func TestUpdateNextActionSomeday(t *testing.T) {
+	t.Parallel()
+	for _, value := range []bool{true, false} {
+		f := dueFixture()
+		svc, _ := newService(f)
+		if err := svc.UpdateNextAction(context.Background(), userA, "act-hoy", inbound.UpdateInput{Someday: &value}); err != nil {
+			t.Fatalf("UpdateNextAction someday=%v: %v", value, err)
+		}
+		if want := []somedayCall{{userID: userA, actionID: "act-hoy", someday: value}}; !reflect.DeepEqual(f.somedaySets, want) {
+			t.Fatalf("llamadas = %+v, want %+v", f.somedaySets, want)
+		}
+		if len(f.dateSets) != 0 || len(f.moves) != 0 {
+			t.Fatalf("tocó fecha o contexto: %+v %+v", f.dateSets, f.moves)
+		}
+		for _, a := range f.actions {
+			if a.na.ID == "act-hoy" && (a.na.Someday != value || a.na.ActionDate == nil) {
+				t.Fatalf("act-hoy = %+v, want someday=%v y fecha intacta", a.na, value)
+			}
+		}
+	}
+}
+
+// Lo ajeno o inexistente es ErrNotFound (RN-19), lo hecho ErrAlreadyDone, y un error del repo sube envuelto.
+func TestUpdateNextActionSomedayErrors(t *testing.T) {
+	t.Parallel()
+	yes := true
+	tests := []struct {
+		name    string
+		id      string
+		fail    error
+		wantErr error
+	}{
+		{name: "inexistente", id: "no-existe", wantErr: kanban.ErrNotFound},
+		{name: "de otro usuario", id: "act-ajena", wantErr: kanban.ErrNotFound},
+		{name: "hecha", id: "act-2", wantErr: kanban.ErrAlreadyDone},
+		{name: "el repo falla", id: "act-1", fail: errBoom, wantErr: errBoom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			if tt.fail != nil {
+				f.fail["SetSomeday"] = tt.fail
+			}
+			svc, _ := newService(f)
+			if err := svc.UpdateNextAction(context.Background(), userA, tt.id, inbound.UpdateInput{Someday: &yes}); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.somedaySets) != 0 {
+				t.Fatalf("rechazado pero escribió: %+v", f.somedaySets)
+			}
+		})
+	}
+}
+
+// someday es exclusivo: junto con otro campo, o con la delegación sola, responde validación antes de tocar el repo.
+func TestUpdateNextActionSomedayIsExclusive(t *testing.T) {
+	t.Parallel()
+	yes, ctxID, to := true, "ctx-rock", "Ana"
+	rem := &inbound.ReminderInput{ReminderAt: now, WarnBeforeHours: 24}
+	tests := []struct {
+		name string
+		in   inbound.UpdateInput
+	}{
+		{name: "con contexto", in: inbound.UpdateInput{Someday: &yes, ContextID: &ctxID}},
+		{name: "con hoy", in: inbound.UpdateInput{Someday: &yes, Today: &yes}},
+		{name: "con recordatorio", in: inbound.UpdateInput{Someday: &yes, Reminder: rem}},
+		{name: "con persona de Delegar", in: inbound.UpdateInput{Someday: &yes, DelegatedTo: &to}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			f.fail["SetSomeday"] = errBoom // si se llamara, el error sería otro
+			svc, _ := newService(f)
+			if err := svc.UpdateNextAction(context.Background(), userA, "act-1", tt.in); !errors.Is(err, kanban.ErrInvalidUpdate) {
+				t.Fatalf("err = %v, want ErrInvalidUpdate", err)
+			}
+		})
+	}
+}
+
+// Someday lista solo las abiertas del usuario en Algún día.
+func TestSomeday(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-algun-dia", UserID: userA, Title: "Piano", ContextID: "ctx-compu", Someday: true}, code: "computer"})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-algun-dia-hecha", UserID: userA, Title: "Hecha", ContextID: "ctx-compu", Someday: true}, done: true, code: "computer"})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-algun-dia-ajena", UserID: userB, Title: "Ajena", ContextID: "ctx-ajeno", Someday: true}, code: "computer"})
+	svc, _ := newService(f)
+	got, err := svc.Someday(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Someday: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != "act-algun-dia" {
+		t.Fatalf("Someday = %+v, want solo act-algun-dia", got)
+	}
+}
+
+func TestSomedayError(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["OpenSomeday"] = errBoom
+	svc, _ := newService(f)
+	if _, err := svc.Someday(context.Background(), userA); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
+	}
+}
+
+// addFechada suma a f una acción abierta de userA con fecha día day (AAAA-MM-DD) en Buenos Aires, en el contexto code.
+func addFechada(f *fakeRepo, id, day, code string) {
+	f.addAction(fakeAction{na: inbox.NextAction{ID: id, UserID: userA, Title: id, ContextID: "ctx-" + code, ActionDate: datePtr(day)}, code: code})
+}
+
+// scheduledFixture arma las acciones con fecha de En Espera para hoy martes 2026-12-08 (semana del 7 al 13): estancadas del 1 y del 5 (3 días), el domingo 6 (2 días, de la semana pasada: no entra), el lunes 7 (vencida de esta semana), hoy, el domingo 13 y el lunes 14 (semana siguiente: no entra).
+func scheduledFixture() *fakeRepo {
+	f := fixture()
+	for id, day := range map[string]string{"est-1": "2026-12-01", "est-5": "2026-12-05", "dom-6": "2026-12-06", "sem-lun-7": "2026-12-07", "sem-hoy-8": "2026-12-08", "sem-dom-13": "2026-12-13", "lun-14": "2026-12-14"} {
+		addFechada(f, id, day, "computer")
+	}
+	return f
+}
+
+// En Espera suma las acciones de esta semana (lunes a domingo) y las estancadas hace 3 días o más (RN-38). Estancada gana; el domingo anterior, con 2 días, no entra; el lunes siguiente queda fuera del corte. Orden: vencidos primero, después por fecha.
+func TestTodayWaitingWeekAndStale(t *testing.T) {
+	t.Parallel()
+	svc, _ := newService(scheduledFixture())
+	view, err := svc.Today(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Today: %v", err)
+	}
+	var got []string
+	for _, w := range view.Waiting {
+		got = append(got, fmt.Sprintf("%s:%s:%s:%d:%s", w.ID, w.Kind, kanban.LocalDate(w.DateKey, ba), w.DaysPending, w.DueStatus))
+		if w.ActionDate == nil || !w.ActionDate.Equal(w.DateKey) || w.DelegatedTo != nil || w.FollowUpDate != nil {
+			t.Fatalf("ítem %+v: action_date debe ser la fecha clave y lo demás, vacío", w)
+		}
+	}
+	want := "est-1:stale:2026-12-01:7:overdue,est-5:stale:2026-12-05:3:overdue,sem-lun-7:week:2026-12-07:0:overdue,sem-hoy-8:week:2026-12-08:0:none,sem-dom-13:week:2026-12-13:0:none"
+	if strings.Join(got, ",") != want {
+		t.Fatalf("en espera = %v, want %s", got, want)
+	}
+}
+
+// Quedan fuera de las de esta semana y las estancadas: las de Algún día, las delegadas, los recordatorios, las hechas, las ajenas y las sin fecha (RN-45, RN-38).
+func TestTodayWaitingScheduledExclusions(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.addContext(userA, inbox.Context{ID: "ctx-delegate", Code: inbox.DelegateContextCode, Name: "Delegar", IsSystem: true})
+	addFechada(f, "algun-dia", "2026-12-01", "computer")
+	addFechada(f, "algun-dia-semana", "2026-12-08", "computer")
+	for i := range f.actions {
+		if strings.HasPrefix(f.actions[i].na.ID, "algun-dia") {
+			f.actions[i].na.Someday = true
+		}
+	}
+	addFechada(f, "delegada", "2026-12-01", inbox.DelegateContextCode)
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "hecha", UserID: userA, ContextID: "ctx-compu", ActionDate: datePtr("2026-12-01")}, done: true, code: "computer"})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "ajena", UserID: userB, ContextID: "ctx-ajeno", ActionDate: datePtr("2026-12-01")}, code: "computer"})
+	svc, _ := newService(f)
+	view, err := svc.Today(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Today: %v", err)
+	}
+	if len(view.Waiting) != 0 {
+		t.Fatalf("en espera = %+v, want vacío", view.Waiting)
+	}
+	if len(view.Actions) != 0 {
+		t.Fatalf("acciones = %+v, want vacío (Algún día no va a Para hoy)", view.Actions)
+	}
+}
+
+// sinFechaRepo suma a TodayActions una fila sin ActionDate. La base no la devuelve (filtra action_date < corte): es el caso que cubre el guard de waiting.
+type sinFechaRepo struct{ *fakeRepo }
+
+func (r sinFechaRepo) TodayActions(ctx context.Context, userID string, before time.Time) ([]kanban.TodayAction, error) {
+	rows, err := r.fakeRepo.TodayActions(ctx, userID, before)
+	return append([]kanban.TodayAction{{NextAction: inbox.NextAction{ID: "sin-fecha", UserID: userID, Title: "Sin fecha", ContextID: "ctx-compu"}}}, rows...), err
+}
+
+// Una acción sin ActionDate no entra a En Espera y no tumba Today: sin fecha no hay semana ni atraso que medir.
+func TestTodayWaitingSkipsActionWithoutDate(t *testing.T) {
+	t.Parallel()
+	svc := NewService(sinFechaRepo{scheduledFixture()}, &fakeIDs{}, clock.Fake{T: now})
+	view, err := svc.Today(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("Today: %v", err)
+	}
+	var got []string
+	for _, w := range view.Waiting {
+		got = append(got, w.ID)
+	}
+	if want := "est-1,est-5,sem-lun-7,sem-hoy-8,sem-dom-13"; strings.Join(got, ",") != want {
+		t.Fatalf("en espera = %v, want %s", got, want)
+	}
+}
+
+// Si la consulta de las acciones con fecha o el inicio de la semana siguiente fallan, Today sube el error. No va en paralelo: el seam es global.
+func TestTodayWaitingScheduledErrors(t *testing.T) {
+	f := fixture()
+	f.fail["TodayActions#2"] = errBoom
+	svc, _ := newService(f)
+	if _, err := svc.Today(context.Background(), userA); !errors.Is(err, errBoom) {
+		t.Fatalf("listar con fecha: err = %v, want errBoom", err)
+	}
+	failStartOfDay(t, "2026-12-14")
+	svc, _ = newService(fixture())
+	if _, err := svc.Today(context.Background(), userA); !errors.Is(err, errBoom) {
+		t.Fatalf("inicio de la semana siguiente: err = %v, want errBoom", err)
 	}
 }

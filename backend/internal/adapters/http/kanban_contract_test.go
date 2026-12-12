@@ -41,6 +41,7 @@ type fakeKanban struct {
 	seg     inbox.Segment
 
 	reminders []kanban.ReminderView
+	someday   []inbox.NextAction
 
 	calls        int
 	gotUser      string
@@ -138,6 +139,12 @@ func (f *fakeKanban) Reminders(_ context.Context, userID string) ([]kanban.Remin
 	f.calls++
 	f.gotUser = userID
 	return f.reminders, f.err
+}
+
+func (f *fakeKanban) Someday(_ context.Context, userID string) ([]inbox.NextAction, error) {
+	f.calls++
+	f.gotUser = userID
+	return f.someday, f.err
 }
 
 func (f *fakeKanban) BatchDone(_ context.Context, userID string, ids []string) error {
@@ -336,10 +343,14 @@ func checkTodayBody(t *testing.T, f *fakeKanban, body string) {
 	// En Espera: la delegada trae persona y fecha de seguimiento; el recordatorio, su hora y sus horas de aviso. Lo de la otra clase va en null.
 	wantWaiting := make([]waitingBody, 0, len(f.today.Waiting))
 	for _, w := range f.today.Waiting {
-		b := waitingBody{ID: w.ID, Title: w.Title, ContextID: w.ContextID, Kind: w.Kind, DelegatedTo: w.DelegatedTo, FollowUpDate: rfc3339Ptr(w.FollowUpDate), DueStatus: w.DueStatus}
+		b := waitingBody{ID: w.ID, Title: w.Title, ContextID: w.ContextID, Kind: w.Kind, DelegatedTo: w.DelegatedTo, FollowUpDate: rfc3339Ptr(w.FollowUpDate), ActionDate: rfc3339Ptr(w.ActionDate), DueStatus: w.DueStatus}
 		if w.Kind == kanban.WaitingReminder {
 			at, warn := w.At, w.WarnBeforeHours
 			b.ReminderAt, b.WarnBeforeHours = &at, &warn
+		}
+		if w.Kind == kanban.WaitingStale {
+			days := w.DaysPending
+			b.DaysPending = &days
 		}
 		wantWaiting = append(wantWaiting, b)
 	}
@@ -353,6 +364,8 @@ func checkTodayBody(t *testing.T, f *fakeKanban, body string) {
 			DelegatedTo  json.RawMessage `json:"delegated_to"`
 			FollowUpDate json.RawMessage `json:"follow_up_date"`
 			ReminderAt   json.RawMessage `json:"reminder_at"`
+			ActionDate   json.RawMessage `json:"action_date"`
+			DaysPending  json.RawMessage `json:"days_pending"`
 		} `json:"waiting"`
 	}
 	if err := json.Unmarshal([]byte(body), &raw); err != nil {
@@ -367,6 +380,14 @@ func checkTodayBody(t *testing.T, f *fakeKanban, body string) {
 		case "reminder":
 			if string(w.DelegatedTo) != "null" || string(w.FollowUpDate) != "null" {
 				t.Fatalf("recordatorio delegated_to = %s, follow_up_date = %s, want null", w.DelegatedTo, w.FollowUpDate)
+			}
+		case "week":
+			if string(w.ReminderAt) != "null" || string(w.DelegatedTo) != "null" || string(w.DaysPending) != "null" || string(w.ActionDate) == "null" {
+				t.Fatalf("week reminder_at = %s, delegated_to = %s, days_pending = %s, action_date = %s, want null salvo action_date", w.ReminderAt, w.DelegatedTo, w.DaysPending, w.ActionDate)
+			}
+		case "stale":
+			if string(w.ReminderAt) != "null" || string(w.DelegatedTo) != "null" || string(w.DaysPending) == "null" || string(w.ActionDate) == "null" {
+				t.Fatalf("stale reminder_at = %s, delegated_to = %s, days_pending = %s, action_date = %s, want null salvo days_pending y action_date", w.ReminderAt, w.DelegatedTo, w.DaysPending, w.ActionDate)
 			}
 		}
 	}
@@ -432,7 +453,7 @@ func checkDelegationUpdateMessage(t *testing.T, _ *fakeKanban, body string) {
 	}
 }
 
-// checkContextFieldError exige que el 422 de un PATCH sin campos señale context_id, que es el campo que el mensaje nombra primero, y que el mensaje también nombre reminder.
+// checkContextFieldError exige que el 422 de un PATCH sin campos señale context_id, que es el campo que el mensaje nombra primero, y que el mensaje también nombre reminder y someday.
 func checkContextFieldError(t *testing.T, _ *fakeKanban, body string) {
 	t.Helper()
 	var got struct {
@@ -441,8 +462,8 @@ func checkContextFieldError(t *testing.T, _ *fakeKanban, body string) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatalf("body no decodifica: %v", err)
 	}
-	if len(got.Errors) != 1 || got.Errors[0].Field != "context_id" || !strings.Contains(got.Errors[0].Message, "reminder") {
-		t.Fatalf("errors = %+v, want un error en context_id que nombre reminder", got.Errors)
+	if len(got.Errors) != 1 || got.Errors[0].Field != "context_id" || !strings.Contains(got.Errors[0].Message, "reminder") || !strings.Contains(got.Errors[0].Message, "someday") {
+		t.Fatalf("errors = %+v, want un error en context_id que nombre reminder y someday", got.Errors)
 	}
 }
 
@@ -467,6 +488,38 @@ func checkRemindersBody(t *testing.T, f *fakeKanban, body string) {
 	}
 	if !reflect.DeepEqual(got.Items, want) {
 		t.Fatalf("recordatorios = %+v, want %+v", got.Items, want)
+	}
+}
+
+// checkSomedayBody compara la lista de la respuesta con la del fake. Un null en items falla: el spec exige array.
+func checkSomedayBody(t *testing.T, f *fakeKanban, body string) {
+	t.Helper()
+	var got listBody[nextActionBody]
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	want := make([]nextActionBody, 0, len(f.someday))
+	for _, a := range f.someday {
+		want = append(want, toNextActionBody(a))
+	}
+	if !reflect.DeepEqual(got.Items, want) {
+		t.Fatalf("algún día = %+v, want %+v", got.Items, want)
+	}
+	for _, a := range got.Items {
+		if !a.Someday {
+			t.Fatalf("acción %s sin someday en la lista de Algún día", a.ID)
+		}
+	}
+}
+
+// wantsSomedayInput exige que el caso de uso reciba solo someday, con ese valor.
+func wantsSomedayInput(value bool) func(*testing.T, *fakeKanban, string) {
+	return func(t *testing.T, f *fakeKanban, _ string) {
+		t.Helper()
+		in := f.gotInput
+		if in.ContextID != nil || in.Today != nil || in.Reminder != nil || in.Someday == nil || *in.Someday != value {
+			t.Fatalf("entrada = %+v, want solo someday=%v", in, value)
+		}
 	}
 }
 
@@ -543,6 +596,8 @@ func TestContractKanban(t *testing.T) {
 	waiting := []kanban.WaitingItem{
 		{ID: nextActionID, Title: "Pedir el informe", ContextID: contextID, Kind: kanban.WaitingDelegated, DelegatedTo: &delegatedTo, FollowUpDate: &overdueAt, DateKey: overdueAt, DueStatus: kanban.DueOverdue},
 		{ID: otherActionID, Title: "Pagar el alquiler", ContextID: contextID, Kind: kanban.WaitingReminder, DateKey: time.Date(2026, 12, 15, 3, 0, 0, 0, time.UTC), At: remindAt, WarnBeforeHours: 48, DueStatus: kanban.DueUpcoming},
+		{ID: nextActionID, Title: "Llamar al plomero", ContextID: contextID, Kind: kanban.WaitingWeek, ActionDate: &todayAt, DateKey: todayAt, DueStatus: kanban.DueNone},
+		{ID: otherActionID, Title: "Mandar el presupuesto", ContextID: contextID, Kind: kanban.WaitingStale, ActionDate: &overdueAt, DaysPending: 3, DateKey: overdueAt, DueStatus: kanban.DueOverdue},
 	}
 	const (
 		remindBody  = `{"reminder":{"reminder_at":"2026-12-15T10:30:00-03:00","warn_before_hours":48}}`
@@ -601,6 +656,21 @@ func TestContractKanban(t *testing.T) {
 		{name: "recordatorios 200", method: http.MethodGet, path: "/api/v1/reminders", fake: &fakeKanban{reminders: reminders}, wantStatus: 200, check: checkRemindersBody},
 		// Sin recordatorios, items va en []: el spec no admite null.
 		{name: "recordatorios 200 vacío", method: http.MethodGet, path: "/api/v1/reminders", fake: &fakeKanban{}, wantStatus: 200, check: checkRemindersBody},
+		{name: "algún día 200", method: http.MethodGet, path: "/api/v1/someday", fake: &fakeKanban{someday: []inbox.NextAction{{ID: nextActionID, Title: "Aprender a tocar el piano", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Personal", ProjectID: &proj, Someday: true}}}, wantStatus: 200, check: checkSomedayBody},
+		// Sin acciones en Algún día, items va en []: el spec no admite null.
+		{name: "algún día 200 vacío", method: http.MethodGet, path: "/api/v1/someday", fake: &fakeKanban{}, wantStatus: 200, check: checkSomedayBody},
+		{name: "algún día 500", method: http.MethodGet, path: "/api/v1/someday", fake: &fakeKanban{err: errBoom}, wantProb: "internal-error", wantStatus: 500},
+		{name: "marcar algún día 204", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"someday":true}`, fake: &fakeKanban{}, wantStatus: 204, check: wantsSomedayInput(true)},
+		{name: "reactivar 204", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"someday":false}`, fake: &fakeKanban{}, wantStatus: 204, check: wantsSomedayInput(false)},
+		{name: "algún día 404 acción ajena o inexistente", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"someday":true}`, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
+		{name: "algún día 409 acción ya hecha", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"someday":true}`, fake: &fakeKanban{err: kanban.ErrAlreadyDone}, wantProb: "already-done", wantStatus: 409},
+		// someday y today a la vez: el spec no lo rechaza, el caso de uso responde ErrInvalidUpdate. El check exige que el adaptador pase los dos campos.
+		{name: "actualizar 422 someday y today a la vez", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"someday":true,"today":true}`, fake: &fakeKanban{err: kanban.ErrInvalidUpdate}, wantProb: "validation-error", wantStatus: 422, check: func(t *testing.T, f *fakeKanban, _ string) {
+			t.Helper()
+			if f.gotInput.Someday == nil || f.gotInput.Today == nil {
+				t.Fatalf("entrada = %+v, want someday y today", f.gotInput)
+			}
+		}},
 		{name: "reprogramar 204", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: remindBody, fake: &fakeKanban{}, wantStatus: 204, check: wantsReminderInput(remindAt, 48)},
 		// warn_before_hours 0 es un valor válido, no una ausencia; una fecha pasada también se acepta (RN-36).
 		{name: "reprogramar 204 aviso 0 y fecha pasada", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"reminder":{"reminder_at":"2020-01-01T00:00:00Z","warn_before_hours":0}}`, fake: &fakeKanban{}, wantStatus: 204, check: wantsReminderInput(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), 0)},
@@ -886,6 +956,7 @@ func TestKanbanRequiresAuth(t *testing.T) {
 		{http.MethodGet, "/api/v1/kanban/filters", ""},
 		{http.MethodGet, "/api/v1/today", ""},
 		{http.MethodGet, "/api/v1/reminders", ""},
+		{http.MethodGet, "/api/v1/someday", ""},
 		{http.MethodPut, "/api/v1/kanban/filters", `{"segment_id":null,"project_id":null}`},
 		{http.MethodPatch, "/api/v1/next-actions/" + nextActionID, `{"context_id":"` + contextID + `"}`},
 		{http.MethodPost, "/api/v1/next-actions/batch-done", `{"ids":["` + nextActionID + `","` + otherActionID + `"]}`},
@@ -932,6 +1003,8 @@ func TestKanbanActionFields(t *testing.T) {
 		{name: "con proyecto", action: inbox.NextAction{ID: nextActionID, Title: "Llamar", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj}, want: `"project_id":"` + kanbanProjectID + `","segment_name":"Trabajo"`},
 		{name: "acción normal", action: inbox.NextAction{ID: nextActionID, Title: "Llamar", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo"}, want: `"done":false,"is_reminder":false`},
 		{name: "recordatorio", action: inbox.NextAction{ID: nextActionID, Title: "Renovar el seguro", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", IsReminder: true}, want: `"done":false,"is_reminder":true`},
+		{name: "algún día", action: inbox.NextAction{ID: nextActionID, Title: "Aprender piano", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", Someday: true}, want: `"is_reminder":false,"action_date":null,"someday":true`},
+		{name: "no es algún día", action: inbox.NextAction{ID: nextActionID, Title: "Llamar", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo"}, want: `"action_date":null,"someday":false`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -958,8 +1031,8 @@ func TestKanbanProjectFields(t *testing.T) {
 		project inbox.Project
 		want    string
 	}{
-		{name: "sin descripción ni fecha", project: inbox.Project{ID: kanbanProjectID, Status: inbox.ProjectActive}, want: `"description":null,"target_date":null,"actions_total":0,"actions_done":0`},
-		{name: "con descripción y fecha", project: inbox.Project{ID: kanbanProjectID, Status: inbox.ProjectActive, Description: &desc, TargetDate: &target, ActionsTotal: 5, ActionsDone: 2}, want: `"description":"Reservar en marzo","target_date":"2027-03-15T03:00:00Z","actions_total":5,"actions_done":2`},
+		{name: "sin descripción ni fecha", project: inbox.Project{ID: kanbanProjectID, Status: inbox.ProjectActive}, want: `"description":null,"target_date":null,"actions_total":0,"actions_done":0,"actions_someday":0`},
+		{name: "con descripción y fecha", project: inbox.Project{ID: kanbanProjectID, Status: inbox.ProjectActive, Description: &desc, TargetDate: &target, ActionsTotal: 5, ActionsDone: 2, ActionsSomeday: 1}, want: `"description":"Reservar en marzo","target_date":"2027-03-15T03:00:00Z","actions_total":5,"actions_done":2,"actions_someday":1`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

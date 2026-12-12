@@ -39,15 +39,16 @@ func ParseProjectStatus(raw string) (ProjectStatus, error) {
 // Project es un proyecto creado desde el Inbox (RN-01, CA-16) o desde el alta de proyectos. El Kanban lee proyectos desde E4.
 // ActionsTotal y ActionsDone los llena solo el listado (RN-32); el procesamiento y el alta los dejan en cero.
 type Project struct {
-	ID           string
-	UserID       string
-	SegmentID    string
-	Title        string
-	Status       ProjectStatus
-	Description  *string    // nil: sin descripción
-	TargetDate   *time.Time // fecha de calendario guardada como instante del inicio del día local (ADR-0014); nil: sin fecha objetivo. La app aplica la zona
-	ActionsTotal int
-	ActionsDone  int
+	ID             string
+	UserID         string
+	SegmentID      string
+	Title          string
+	Status         ProjectStatus
+	Description    *string    // nil: sin descripción
+	TargetDate     *time.Time // fecha de calendario guardada como instante del inicio del día local (ADR-0014); nil: sin fecha objetivo. La app aplica la zona
+	ActionsTotal   int
+	ActionsDone    int
+	ActionsSomeday int // acciones abiertas en Algún día (RN-45): no cuentan como próxima acción
 }
 
 // ProjectDetail es un Proyecto con sus Acciones Siguientes: abiertas primero, luego hechas.

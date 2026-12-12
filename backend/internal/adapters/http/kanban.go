@@ -35,6 +35,7 @@ type nextActionBody struct {
 	Done        bool    `json:"done"`
 	IsReminder  bool    `json:"is_reminder"`
 	ActionDate  *string `json:"action_date"`
+	Someday     bool    `json:"someday"`
 }
 
 type segmentBody struct {
@@ -47,14 +48,15 @@ type segmentListBody struct {
 }
 
 type projectBody struct {
-	ID           string  `json:"id"`
-	SegmentID    string  `json:"segment_id"`
-	Title        string  `json:"title"`
-	Status       string  `json:"status"`
-	Description  *string `json:"description"`
-	TargetDate   *string `json:"target_date"`
-	ActionsTotal int     `json:"actions_total"`
-	ActionsDone  int     `json:"actions_done"`
+	ID             string  `json:"id"`
+	SegmentID      string  `json:"segment_id"`
+	Title          string  `json:"title"`
+	Status         string  `json:"status"`
+	Description    *string `json:"description"`
+	TargetDate     *string `json:"target_date"`
+	ActionsTotal   int     `json:"actions_total"`
+	ActionsDone    int     `json:"actions_done"`
+	ActionsSomeday int     `json:"actions_someday"`
 }
 
 type projectListBody struct {
@@ -78,11 +80,12 @@ type kanbanFiltersRequest struct {
 	ProjectID json.RawMessage `json:"project_id"`
 }
 
-// updateNextActionRequest: los tres campos son opcionales, y delegated_to y follow_up_date van solo con context_id (RN-37). Ausente y null llegan nil; que venga exactamente uno lo decide el caso de uso (kanban.ErrInvalidUpdate).
+// updateNextActionRequest: los cuatro campos son opcionales, y delegated_to y follow_up_date van solo con context_id (RN-37). Ausente y null llegan nil; que venga exactamente uno lo decide el caso de uso (kanban.ErrInvalidUpdate).
 type updateNextActionRequest struct {
 	ContextID    *string          `json:"context_id"`
 	Today        *bool            `json:"today"`
 	Reminder     *reminderRequest `json:"reminder"`
+	Someday      *bool            `json:"someday"`
 	DelegatedTo  *string          `json:"delegated_to"`
 	FollowUpDate *string          `json:"follow_up_date"`
 }
@@ -118,7 +121,7 @@ type todayActionBody struct {
 	DueStatus string `json:"due_status"`
 }
 
-// waitingBody es un ítem de En Espera. Lo de la otra clase va en null: persona y fecha de seguimiento solo en delegadas; hora y horas de aviso solo en recordatorios.
+// waitingBody es un ítem de En Espera. Lo de la otra clase va en null: persona y fecha de seguimiento solo en delegadas; hora y horas de aviso solo en recordatorios; action_date en week y stale; days_pending solo en stale.
 type waitingBody struct {
 	ID              string     `json:"id"`
 	Title           string     `json:"title"`
@@ -128,6 +131,8 @@ type waitingBody struct {
 	FollowUpDate    *string    `json:"follow_up_date"`
 	ReminderAt      *time.Time `json:"reminder_at"`
 	WarnBeforeHours *int       `json:"warn_before_hours"`
+	ActionDate      *string    `json:"action_date"`
+	DaysPending     *int       `json:"days_pending"`
 	DueStatus       string     `json:"due_status"`
 }
 
@@ -403,12 +408,16 @@ func (h *inboxHandler) today(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
-// toWaitingBody mapea un ítem de En Espera. reminder_at y warn_before_hours van solo en recordatorios: en una delegada son null.
+// toWaitingBody mapea un ítem de En Espera. reminder_at y warn_before_hours van solo en recordatorios y days_pending solo en stale: en el resto son null.
 func toWaitingBody(w kanban.WaitingItem) waitingBody {
-	b := waitingBody{ID: w.ID, Title: w.Title, ContextID: w.ContextID, Kind: w.Kind, DelegatedTo: w.DelegatedTo, FollowUpDate: rfc3339Ptr(w.FollowUpDate), DueStatus: w.DueStatus}
+	b := waitingBody{ID: w.ID, Title: w.Title, ContextID: w.ContextID, Kind: w.Kind, DelegatedTo: w.DelegatedTo, FollowUpDate: rfc3339Ptr(w.FollowUpDate), ActionDate: rfc3339Ptr(w.ActionDate), DueStatus: w.DueStatus}
 	if w.Kind == kanban.WaitingReminder {
 		at, warn := w.At.UTC(), w.WarnBeforeHours
 		b.ReminderAt, b.WarnBeforeHours = &at, &warn
+	}
+	if w.Kind == kanban.WaitingStale {
+		days := w.DaysPending
+		b.DaysPending = &days
 	}
 	return b
 }
@@ -427,7 +436,21 @@ func (h *inboxHandler) reminders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
-// updateNextAction cambia el contexto, fija/quita la acción de "Para hoy" o reprograma un recordatorio. Lo que llega va al caso de uso tal cual, la delegación incluida; que venga exactamente uno lo decide él (kanban.ErrInvalidUpdate). En reminder, la fecha y las horas de aviso son obligatorias: un faltante o una fecha mal formada responden 422 acá.
+// someday devuelve las acciones abiertas en Algún día (RN-45), en el orden que dio el caso de uso. Sin acciones, items va en [] (el spec no admite null).
+func (h *inboxHandler) someday(w http.ResponseWriter, r *http.Request) {
+	as, err := h.kanban.Someday(r.Context(), userIDFrom(r.Context()))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	body := listBody[nextActionBody]{Items: make([]nextActionBody, 0, len(as))}
+	for _, a := range as {
+		body.Items = append(body.Items, toNextActionBody(a))
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+// updateNextAction cambia el contexto, fija/quita la acción de "Para hoy", reprograma un recordatorio o la manda a Algún día o la reactiva. Lo que llega va al caso de uso tal cual, la delegación incluida; que venga exactamente uno lo decide él (kanban.ErrInvalidUpdate). En reminder, la fecha y las horas de aviso son obligatorias: un faltante o una fecha mal formada responden 422 acá.
 func (h *inboxHandler) updateNextAction(w http.ResponseWriter, r *http.Request) {
 	var body updateNextActionRequest
 	if !readJSONBody(w, r, &body) {
@@ -438,7 +461,7 @@ func (h *inboxHandler) updateNextAction(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		errs = append(errs, uuidFieldError("id"))
 	}
-	in := inbound.UpdateInput{Today: body.Today, DelegatedTo: body.DelegatedTo, FollowUpDate: body.FollowUpDate}
+	in := inbound.UpdateInput{Today: body.Today, Someday: body.Someday, DelegatedTo: body.DelegatedTo, FollowUpDate: body.FollowUpDate}
 	if body.ContextID != nil {
 		ctxID, ok := canonicalUUID(*body.ContextID)
 		if !ok {
@@ -613,11 +636,11 @@ func toContextBody(c inbox.Context) contextBody {
 }
 
 func toNextActionBody(a inbox.NextAction) nextActionBody {
-	return nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done, IsReminder: a.IsReminder, ActionDate: rfc3339Ptr(a.ActionDate)}
+	return nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done, IsReminder: a.IsReminder, ActionDate: rfc3339Ptr(a.ActionDate), Someday: a.Someday}
 }
 
 func toProjectBody(p inbox.Project) projectBody {
-	return projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, TargetDate: rfc3339Ptr(p.TargetDate), ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone}
+	return projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, TargetDate: rfc3339Ptr(p.TargetDate), ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone, ActionsSomeday: p.ActionsSomeday}
 }
 
 // rfc3339Ptr devuelve el instante en UTC como RFC 3339, o nil. Las fechas de calendario salen así (ADR-0014, decisión 5): el frontend las formatea con la zona del usuario.
@@ -651,7 +674,7 @@ func kanbanFieldError(err error) (fieldError, bool) {
 	case errors.Is(err, kanban.ErrInvalidTargetDate):
 		return fieldError{Field: "target_date", Message: "La fecha tiene que ser AAAA-MM-DD, por ejemplo 2026-12-15."}, true
 	case errors.Is(err, kanban.ErrInvalidUpdate):
-		return fieldError{Field: "context_id", Message: "Enviá context_id, today o reminder, uno solo. La persona y la fecha de Delegar van solo con context_id y no cuentan como campo."}, true
+		return fieldError{Field: "context_id", Message: "Enviá context_id, today, reminder o someday, uno solo. La persona y la fecha de Delegar van solo con context_id y no cuentan como campo."}, true
 	case errors.Is(err, kanban.ErrInvalidWarnBeforeHours):
 		return fieldError{Field: "reminder.warn_before_hours", Message: warnBeforeHoursMessage}, true
 	}

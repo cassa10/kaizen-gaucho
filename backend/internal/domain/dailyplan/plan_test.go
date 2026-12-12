@@ -140,12 +140,13 @@ func TestValidateDate(t *testing.T) {
 	}
 }
 
-// Para cada acción del plan: ajena o inexistente es ErrNotFound; cerrada, recordatorio o delegada, ErrActionNotPlannable; una que ya estaba en el plan guardado se acepta aunque esté hecha.
+// Para cada acción del plan: ajena o inexistente es ErrNotFound; cerrada, en Algún día (RN-45), recordatorio o delegada, ErrActionNotPlannable; una que ya estaba en el plan guardado se acepta aunque esté hecha o en Algún día.
 func TestCheckPlannable(t *testing.T) {
 	t.Parallel()
 	found := map[string]inbox.NextAction{
 		"open":     {ID: "open"},
 		"done":     {ID: "done", Done: true},
+		"someday":  {ID: "someday", Someday: true},
 		"reminder": {ID: "reminder", IsReminder: true},
 		"delegada": {ID: "delegada", Delegation: &inbox.Delegation{To: "Ana", FollowUp: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)}},
 	}
@@ -160,6 +161,10 @@ func TestCheckPlannable(t *testing.T) {
 		{name: "ausente del mapa", plan: Plan{RockID: ptr("ajena")}, want: kanban.ErrNotFound},
 		{name: "secundaria ausente", plan: Plan{SecondaryIDs: []string{"open", "ajena"}}, want: kanban.ErrNotFound},
 		{name: "hecha", plan: Plan{RockID: ptr("done")}, want: ErrActionNotPlannable},
+		{name: "Algún día como Roca", plan: Plan{RockID: ptr("someday")}, want: ErrActionNotPlannable},
+		{name: "Algún día como secundaria", plan: Plan{SecondaryIDs: []string{"open", "someday"}}, want: ErrActionNotPlannable},
+		{name: "Algún día ya guardada como Roca", plan: Plan{RockID: ptr("someday")}, saved: Plan{RockID: ptr("someday")}},
+		{name: "Algún día ya guardada como secundaria", plan: Plan{SecondaryIDs: []string{"someday"}}, saved: Plan{SecondaryIDs: []string{"someday"}}},
 		{name: "recordatorio", plan: Plan{SecondaryIDs: []string{"reminder"}}, want: ErrActionNotPlannable},
 		{name: "delegada", plan: Plan{SecondaryIDs: []string{"delegada"}}, want: ErrActionNotPlannable},
 		{name: "una delegada nunca se acepta, ni ya guardada", plan: Plan{RockID: ptr("delegada")}, saved: Plan{RockID: ptr("delegada")}, want: ErrActionNotPlannable},

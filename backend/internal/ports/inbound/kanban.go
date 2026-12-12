@@ -27,11 +27,12 @@ type CreateNextActionCommand struct {
 	FollowUpDate *string
 }
 
-// UpdateInput es el pedido de actualizar una Acción Siguiente tal como llega del cliente. Exactamente uno de los tres campos viene; nil es ausente. Today true la pone para hoy y false la quita. Reminder reprograma un recordatorio.
+// UpdateInput es el pedido de actualizar una Acción Siguiente tal como llega del cliente. Exactamente uno de los cuatro campos viene; nil es ausente. Today true la pone para hoy y false la quita. Reminder reprograma un recordatorio. Someday true la manda a Algún día y false la reactiva (RN-45).
 type UpdateInput struct {
 	ContextID *string
 	Today     *bool
 	Reminder  *ReminderInput
+	Someday   *bool
 	// DelegatedTo y FollowUpDate son la persona y la fecha de Delegar (RN-37). Solo viajan con ContextID; no cuentan como el campo principal.
 	DelegatedTo  *string
 	FollowUpDate *string
@@ -62,12 +63,14 @@ type Kanban interface {
 	CompleteNextAction(ctx context.Context, userID string, actionID string) (inbox.NextAction, error)
 	Filters(ctx context.Context, userID string) (kanban.Filter, error)
 	SaveFilters(ctx context.Context, userID string, f kanban.Filter) error
-	// UpdateNextAction cambia el contexto, fija/quita la acción de hoy o reprograma un recordatorio. Exige exactamente un campo (kanban.ErrInvalidUpdate). Lo ajeno o inexistente responde kanban.ErrNotFound; la hecha, kanban.ErrAlreadyDone; un recordatorio no va a hoy, kanban.ErrReminderNotTodayable; reprogramar lo que no es recordatorio, kanban.ErrNotAReminder; horas de aviso fuera de 0..720, kanban.ErrInvalidWarnBeforeHours.
+	// UpdateNextAction cambia el contexto, fija/quita la acción de hoy, reprograma un recordatorio o marca/desmarca Algún día. Exige exactamente un campo (kanban.ErrInvalidUpdate). Lo ajeno o inexistente responde kanban.ErrNotFound; la hecha, kanban.ErrAlreadyDone; un recordatorio no va a hoy, kanban.ErrReminderNotTodayable; reprogramar lo que no es recordatorio, kanban.ErrNotAReminder; horas de aviso fuera de 0..720, kanban.ErrInvalidWarnBeforeHours.
 	UpdateNextAction(ctx context.Context, userID, actionID string, input UpdateInput) error
 	// Today devuelve la vista "Para hoy" del usuario, con la fecha de hoy en su zona horaria.
 	Today(ctx context.Context, userID string) (kanban.TodayView, error)
 	// Reminders devuelve los recordatorios abiertos del usuario con su vencimiento: vencidos, próximos y el resto; dentro de cada grupo, por reminder_at.
 	Reminders(ctx context.Context, userID string) ([]kanban.ReminderView, error)
+	// Someday devuelve las acciones abiertas del usuario en Algún día (RN-45), por created_at e id.
+	Someday(ctx context.Context, userID string) ([]inbox.NextAction, error)
 	BatchDone(ctx context.Context, userID string, ids []string) error
 	CreateContext(ctx context.Context, userID, name string) (inbox.Context, error)
 	// RenameContext cambia el nombre de un contexto propio; el código no cambia y una acción que lo use no lo bloquea (RN-42). Un nombre inválido responde kanban.ErrInvalidContextName; lo ajeno o inexistente, inbox.ErrContextNotFound (RN-19); un predefinido, kanban.ErrSystemContext.

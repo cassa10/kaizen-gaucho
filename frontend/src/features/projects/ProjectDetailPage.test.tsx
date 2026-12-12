@@ -45,6 +45,7 @@ function action(n: number, overrides: Partial<NextAction> = {}): NextAction {
     project_id: PROJECT_ID,
     done: false,
     is_reminder: false,
+    someday: false,
     ...overrides,
   };
 }
@@ -62,6 +63,7 @@ function detail(overrides: Partial<ProjectDetail> = {}): ProjectDetail {
     target_date: null,
     actions_total: 2,
     actions_done: 1,
+    actions_someday: 0,
     actions: [PENDING, DONE],
     ...overrides,
   };

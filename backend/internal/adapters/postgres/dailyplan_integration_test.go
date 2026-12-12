@@ -363,6 +363,36 @@ func TestDailyPlanKeepsSavedDoneAction(t *testing.T) {
 	requirePlan(t, p.get(t, planDate), next)
 }
 
+// Una acción en Algún día (RN-45) no entra al plan como Roca ni como secundaria; una que ya estaba en el plan guardado se mantiene aunque se mande a Algún día después.
+func TestDailyPlanSomeday(t *testing.T) {
+	p := newPlanEnv(t, newTestEnv(t))
+	ctx := context.Background()
+	open, saved, later := p.action(t, "abierta"), p.action(t, "guardada"), p.action(t, "después")
+	setSomeday(t, p.e, later)
+	planID := p.e.newID()
+	first := dailyplan.Plan{ID: planID, Date: planDate, RockID: &saved}
+	p.save(t, first)
+	setSomeday(t, p.e, saved)
+
+	for name, plan := range map[string]dailyplan.Plan{
+		"Roca en Algún día":        {ID: p.e.newID(), Date: planDate, RockID: &later},
+		"secundaria en Algún día":  {ID: p.e.newID(), Date: planDate, RockID: &saved, SecondaryIDs: []string{later}},
+		"otra fecha, Roca":         {ID: p.e.newID(), Date: planDate2, RockID: &saved},
+		"otra fecha, secundaria":   {ID: p.e.newID(), Date: planDate2, SecondaryIDs: []string{saved}},
+		"Algún día entre abiertas": {ID: p.e.newID(), Date: planDate, RockID: &open, SecondaryIDs: []string{later}},
+	} {
+		if err := p.repo.SavePlan(ctx, p.user.ID, plan); !errors.Is(err, dailyplan.ErrActionNotPlannable) {
+			t.Fatalf("%s: SavePlan = %v, want dailyplan.ErrActionNotPlannable", name, err)
+		}
+	}
+	requirePlan(t, p.get(t, planDate), first)
+
+	next := dailyplan.Plan{ID: p.e.newID(), Date: planDate, RockID: &saved, SecondaryIDs: []string{open}, Ritual: dailyplan.Ritual{Calendar: true}}
+	p.save(t, next)
+	next.ID = planID
+	requirePlan(t, p.get(t, planDate), next)
+}
+
 // Cada usuario ve solo su plan: la misma fecha en otro usuario es otro plan, y no se pisan.
 func TestDailyPlanUserIsolation(t *testing.T) {
 	e := newTestEnv(t)

@@ -4,11 +4,13 @@ import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
+import { useSetSomeday } from "../projects/queries";
 import { DelegateDialog } from "./DelegateDialog";
 import type { MoveRequest } from "./dnd";
 import { KanbanCard } from "./KanbanCard";
 import { KanbanFilterBar } from "./KanbanFilterBar";
 import { NewContextForm } from "./NewContextForm";
+import { SomedayList } from "./SomedayList";
 import {
   batchFailure,
   isInColumn,
@@ -40,6 +42,7 @@ export function KanbanPage() {
   const board = useKanban(filters.data);
   const batch = useBatchDone();
   const move = useMoveNextAction();
+  const setSomeday = useSetSomeday();
   const [creating, setCreating] = useState(false);
   // Movimiento a Delegar en espera: el diálogo pide persona y fecha antes de mandarlo.
   const [delegating, setDelegating] = useState<MoveRequest | null>(null);
@@ -57,6 +60,7 @@ export function KanbanPage() {
     newContextRef.current?.focus();
   }, [creating]);
 
+  const pendingSomedayId = setSomeday.isPending ? setSomeday.variables.id : null;
   const groups = board.data;
   const contexts = groups?.map((group) => group.context) ?? [];
   // Solo cuentan las tarjetas que siguen en el lote: un refresco puede haber sacado alguna.
@@ -135,6 +139,19 @@ export function KanbanPage() {
     );
   }
 
+  // La tarjeta o el ítem sale de su lista al pasar de un lado al otro: el foco va al encabezado.
+  function changeSomeday(id: string, someday: boolean) {
+    setSomeday.mutate(
+      { id, someday },
+      {
+        onSuccess: () => {
+          announce(someday ? strings.kanban.someday.sent : strings.kanban.someday.reactivated);
+          headingRef.current?.focus();
+        },
+      },
+    );
+  }
+
   return (
     <div className="kanban">
       <div className="kanban-head">
@@ -183,6 +200,11 @@ export function KanbanPage() {
           {batchFailure(batch.error)}
         </p>
       )}
+      {setSomeday.isError && (
+        <p role="alert" className="kanban-error">
+          {strings.kanban.someday.error}
+        </p>
+      )}
       {groups && (
         <div className="kanban-board">
           {groups.map(({ context, actions }) => (
@@ -201,7 +223,10 @@ export function KanbanPage() {
                       key={action.id}
                       action={action}
                       columns={contexts}
-                      moving={move.isPending && move.variables.id === action.id}
+                      moving={
+                        (move.isPending && move.variables.id === action.id) ||
+                        pendingSomedayId === action.id
+                      }
                       selection={
                         context.code === BATCH_CODE
                           ? {
@@ -219,6 +244,9 @@ export function KanbanPage() {
                         setFocusTarget(null);
                       }}
                       onMove={moveAction}
+                      onSomeday={() => {
+                        changeSomeday(action.id, true);
+                      }}
                     />
                   ))}
                 </ul>
@@ -227,6 +255,12 @@ export function KanbanPage() {
           ))}
         </div>
       )}
+      <SomedayList
+        pendingId={pendingSomedayId}
+        onReactivate={(id) => {
+          changeSomeday(id, false);
+        }}
+      />
       {delegating && (
         <DelegateDialog
           request={delegating}

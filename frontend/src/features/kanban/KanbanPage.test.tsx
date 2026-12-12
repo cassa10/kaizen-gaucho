@@ -67,6 +67,7 @@ function action(n: number, title: string, context: Context = BATCH): Action {
     segment_id: SEGMENT_ID,
     done: false,
     is_reminder: false,
+    someday: false,
   };
 }
 
@@ -96,13 +97,22 @@ type Reply = ReturnType<typeof ok> | ReturnType<typeof fail>;
 function mockGets({
   board,
   filters = [ok(NO_FILTERS)],
+  someday = [[]],
 }: {
   board: (Group[] | Reply)[];
   filters?: Reply[];
+  // Cada GET /someday responde el siguiente turno; el último se repite.
+  someday?: (Action[] | Reply)[];
 }) {
   let boardCall = 0;
   let filtersCall = 0;
+  let somedayCall = 0;
   get.mockImplementation((path: string) => {
+    if (path === "/someday") {
+      const reply = someday[Math.min(somedayCall, someday.length - 1)];
+      somedayCall += 1;
+      return Promise.resolve(Array.isArray(reply) ? ok({ items: reply }) : reply);
+    }
     if (path === "/kanban") {
       const reply = board[Math.min(boardCall, board.length - 1)];
       boardCall += 1;
@@ -174,8 +184,14 @@ describe("KanbanPage: tablero", () => {
     mockBoard([group(BATCH, [CALL]), group(CASA)]);
     renderKanban();
 
-    const headings = await screen.findAllByRole("heading", { level: 2 });
-    expect(headings.map((heading) => heading.textContent)).toEqual(["Menos de 10 min", "Casa"]);
+    await screen.findByRole("region", { name: "Casa" });
+    const headings = screen.getAllByRole("heading", { level: 2 });
+    // Algún día/Tal vez va aparte, debajo del tablero.
+    expect(headings.map((heading) => heading.textContent)).toEqual([
+      "Menos de 10 min",
+      "Casa",
+      strings.kanban.someday.title,
+    ]);
     const batchColumn = screen.getByRole("region", { name: "Menos de 10 min" });
     expect(within(batchColumn).getByText("Llamar al contador")).toBeTruthy();
     expect(within(batchColumn).getByText("1")).toBeTruthy();
@@ -964,6 +980,170 @@ describe("KanbanPage: Para hoy", () => {
       "textContent",
       strings.today.errors.reminderNotTodayable,
     );
+  });
+});
+
+describe("KanbanPage: Algún día/Tal vez", () => {
+  const PARKED = { ...action(7, "Aprender a tejer", CASA), someday: true };
+
+  beforeEach(() => {
+    get.mockReset();
+    patch.mockReset();
+    vi.mocked(announce).mockReset();
+  });
+
+  it("Pasar a Algún día llama PATCH con someday true, vuelve a pedir lo que cambia y anuncia", async () => {
+    mockGets({
+      board: [
+        [group(BATCH, [CALL, BUY]), group(CASA)],
+        [group(BATCH, [BUY]), group(CASA)],
+      ],
+      someday: [[], [{ ...CALL, someday: true }]],
+    });
+    patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    const { queryClient } = renderKanban();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: strings.kanban.someday.sendFor(CALL.title) }),
+    );
+
+    await waitFor(() => {
+      expect(patch).toHaveBeenCalledTimes(1);
+    });
+    expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+      params: { path: { id: CALL.id } },
+      body: { someday: true },
+    });
+    await waitFor(() => {
+      expect(announce).toHaveBeenCalledWith(strings.kanban.someday.sent);
+    });
+    // Tablero, Para hoy, proyectos (acciones sin próxima acción), recordatorios y la propia lista.
+    const keys = invalidate.mock.calls.map(([filters]) => filters?.queryKey);
+    for (const key of [["kanban"], ["today"], ["projects"], ["reminders"], ["someday"]]) {
+      expect(keys).toContainEqual(key);
+    }
+    // La tarjeta sale del tablero y entra a la lista de abajo.
+    const list = screen.getByRole("region", { name: strings.kanban.someday.title });
+    await waitFor(() => {
+      expect(within(list).getByText(CALL.title)).toBeTruthy();
+    });
+    expect(
+      screen.queryByRole("button", { name: strings.kanban.someday.sendFor(CALL.title) }),
+    ).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  });
+
+  it("cada tarjeta del tablero ofrece Pasar a Algún día, también las de Delegar", async () => {
+    const delegated = action(8, "Esperar al plomero", TRABAJO);
+    mockBoard([group(BATCH, [CALL]), group({ ...TRABAJO, code: "delegate" }, [delegated])]);
+    renderKanban();
+
+    expect(
+      await screen.findByRole("button", { name: strings.kanban.someday.sendFor(CALL.title) }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: strings.kanban.someday.sendFor(delegated.title) }),
+    ).toBeTruthy();
+  });
+
+  it("si falla Pasar a Algún día, muestra el aviso y la tarjeta sigue en el tablero", async () => {
+    mockBoard([group(BATCH, [CALL])]);
+    patch.mockResolvedValueOnce(fail(500));
+    renderKanban();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: strings.kanban.someday.sendFor(CALL.title) }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.kanban.someday.error,
+    );
+    expect(screen.getByText(CALL.title)).toBeTruthy();
+  });
+
+  it("la lista muestra las acciones de Algún día con su cantidad", async () => {
+    mockGets({ board: [[group(BATCH, [CALL])]], someday: [[PARKED]] });
+    renderKanban();
+
+    const list = await screen.findByRole("region", { name: strings.kanban.someday.title });
+    expect(await within(list).findByText(PARKED.title)).toBeTruthy();
+    expect(within(list).getByText("1")).toBeTruthy();
+    expect(within(list).queryByText(strings.kanban.someday.empty)).toBeNull();
+  });
+
+  it("sin acciones en Algún día lo dice", async () => {
+    mockBoard([group(BATCH, [CALL])]);
+    renderKanban();
+
+    expect(await screen.findByText(strings.kanban.someday.empty)).toBeTruthy();
+  });
+
+  it("si falla la lista muestra el aviso y el tablero sigue", async () => {
+    mockGets({ board: [[group(BATCH, [CALL])]], someday: [fail(500)] });
+    renderKanban();
+
+    expect(await screen.findByText(CALL.title)).toBeTruthy();
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.kanban.someday.loadError,
+    );
+  });
+
+  it("Reactivar llama PATCH con someday false y la acción sale de la lista", async () => {
+    mockGets({
+      board: [
+        [group(BATCH, [CALL]), group(CASA)],
+        [group(BATCH, [CALL]), group(CASA, [{ ...PARKED, someday: false }])],
+      ],
+      someday: [[PARKED], []],
+    });
+    patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    renderKanban();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: strings.kanban.someday.reactivateFor(PARKED.title),
+      }),
+    );
+
+    await waitFor(() => {
+      expect(patch).toHaveBeenCalledTimes(1);
+    });
+    expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+      params: { path: { id: PARKED.id } },
+      body: { someday: false },
+    });
+    await waitFor(() => {
+      expect(announce).toHaveBeenCalledWith(strings.kanban.someday.reactivated);
+    });
+    const list = screen.getByRole("region", { name: strings.kanban.someday.title });
+    await waitFor(() => {
+      expect(within(list).getByText(strings.kanban.someday.empty)).toBeTruthy();
+    });
+    // Vuelve al tablero, en su columna.
+    expect(
+      within(screen.getByRole("region", { name: CASA.name })).getByText(PARKED.title),
+    ).toBeTruthy();
+  });
+
+  it("si falla Reactivar muestra el aviso y la acción sigue en la lista", async () => {
+    mockGets({ board: [[group(BATCH)]], someday: [[PARKED]] });
+    patch.mockResolvedValueOnce(fail(409, "already-done"));
+    renderKanban();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: strings.kanban.someday.reactivateFor(PARKED.title),
+      }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.kanban.someday.error,
+    );
+    expect(screen.getByText(PARKED.title)).toBeTruthy();
   });
 });
 
