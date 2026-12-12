@@ -95,6 +95,14 @@ func (s *Service) UpdateProjectStatus(ctx context.Context, userID string, projec
 	return p, nil
 }
 
+// ReorderFutureProjects guarda el orden de la Bolsa (RN-44). Que ids sea exactamente la Bolsa del usuario lo decide el repo dentro de su transacción, con kanban.CheckFutureOrder: sube tal cual, envuelto, como kanban.ErrInvalidFutureOrder.
+func (s *Service) ReorderFutureProjects(ctx context.Context, userID string, ids []string) error {
+	if err := s.repo.ReorderFutureProjects(ctx, userID, ids); err != nil {
+		return fmt.Errorf("ordenar la Bolsa: %w", err)
+	}
+	return nil
+}
+
 // CreateProject valida el pedido, comprueba que el segmento sea del usuario (RN-19) y guarda el proyecto. El estado por defecto es active (RN-30). La fecha objetivo se guarda al inicio de ese día en la zona del usuario (ADR-0014). Cada campo inválido suma su error (errors.Join) y, con alguno, no se mira el segmento.
 func (s *Service) CreateProject(ctx context.Context, userID string, cmd inbound.CreateProjectCommand) (inbox.Project, error) {
 	title, titleErr := kanban.ValidateProjectTitle(cmd.Title)

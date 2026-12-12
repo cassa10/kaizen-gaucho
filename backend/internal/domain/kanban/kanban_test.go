@@ -359,6 +359,34 @@ func TestCheckBatch(t *testing.T) {
 	}
 }
 
+// El orden pedido tiene que ser la Bolsa actual completa: el orden de los ids no importa para validar, sí que no sobre, falte ni se repita ninguno (RN-44).
+func TestCheckFutureOrder(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		requested []string
+		current   []string
+		wantErr   error
+	}{
+		{name: "mismo conjunto en otro orden", requested: []string{"c", "a", "b"}, current: []string{"a", "b", "c"}},
+		{name: "mismo orden", requested: []string{"a", "b"}, current: []string{"a", "b"}},
+		{name: "Bolsa vacía", requested: nil, current: nil},
+		{name: "falta uno", requested: []string{"a"}, current: []string{"a", "b"}, wantErr: ErrInvalidFutureOrder},
+		{name: "sobra uno", requested: []string{"a", "b", "c"}, current: []string{"a", "b"}, wantErr: ErrInvalidFutureOrder},
+		{name: "uno ajeno", requested: []string{"a", "x"}, current: []string{"a", "b"}, wantErr: ErrInvalidFutureOrder},
+		{name: "repetido con el largo de la Bolsa", requested: []string{"a", "a"}, current: []string{"a", "b"}, wantErr: ErrInvalidFutureOrder},
+		{name: "pedido vacío con Bolsa", requested: nil, current: []string{"a"}, wantErr: ErrInvalidFutureOrder},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if err := CheckFutureOrder(tt.requested, tt.current); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 // Una columna por contexto, en el orden dado; una acción cuyo contexto no está en la lista se descarta.
 func TestGroupByContext(t *testing.T) {
 	t.Parallel()

@@ -75,3 +75,22 @@ func ParseTargetDate(raw string) (*time.Time, error) {
 	}
 	return &t, nil
 }
+
+// CheckFutureOrder exige que requested sea exactamente la Bolsa actual del usuario (current): los mismos proyectos, sin repetir ni faltar. El orden de requested es el pedido. Otra cosa es ErrInvalidFutureOrder.
+func CheckFutureOrder(requested, current []string) error {
+	if len(requested) != len(current) {
+		return ErrInvalidFutureOrder
+	}
+	pending := make(map[string]struct{}, len(current))
+	for _, id := range current {
+		pending[id] = struct{}{}
+	}
+	for _, id := range requested {
+		// Con el mismo largo, un id repetido deja a otro sin tachar: la segunda aparición ya no está pendiente.
+		if _, ok := pending[id]; !ok {
+			return ErrInvalidFutureOrder
+		}
+		delete(pending, id)
+	}
+	return nil
+}

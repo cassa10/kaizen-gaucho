@@ -837,6 +837,45 @@ func TestUpdateProjectStatusError(t *testing.T) {
 	}
 }
 
+// El orden llega al repo con el usuario del token y los ids tal como vinieron (RN-44).
+func TestReorderFutureProjectsPassesOrderToRepo(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	if err := svc.ReorderFutureProjects(context.Background(), userA, []string{"proj-b", "proj-a"}); err != nil {
+		t.Fatalf("ReorderFutureProjects: %v", err)
+	}
+	if len(f.reorders) != 1 {
+		t.Fatalf("llamadas al repo = %+v, want una", f.reorders)
+	}
+	if c := f.reorders[0]; c.userID != userA || strings.Join(c.ids, ",") != "proj-b,proj-a" {
+		t.Fatalf("llamada = %+v, want usuario A y proj-b, proj-a", c)
+	}
+}
+
+// El orden inválido (422) y un error del repo suben envueltos, sin confundirse.
+func TestReorderFutureProjectsErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "orden inválido (422)", err: kanban.ErrInvalidFutureOrder},
+		{name: "otro error", err: errBoom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			f.fail["ReorderFutureProjects"] = tt.err
+			svc, _ := newService(f)
+			if err := svc.ReorderFutureProjects(context.Background(), userA, []string{"proj-futuro"}); !errors.Is(err, tt.err) {
+				t.Fatalf("err = %v, want %v", err, tt.err)
+			}
+		})
+	}
+}
+
 // withSegments da a A los segmentos sembrados, para que CreateProject encuentre el suyo.
 func withSegments(f *fakeRepo) *fakeRepo {
 	f.segsByUser[userA] = []inbox.Segment{{ID: "seg-trabajo", Name: "Trabajo", SortOrder: 1}}

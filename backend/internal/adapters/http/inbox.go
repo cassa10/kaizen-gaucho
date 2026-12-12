@@ -41,6 +41,7 @@ func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc i
 	mux.Handle("DELETE /api/v1/segments/{id}", secured(h.deleteSegment))
 	mux.Handle("GET /api/v1/projects", secured(h.projects))
 	mux.Handle("POST /api/v1/projects", secured(h.createProject))
+	mux.Handle("PUT /api/v1/projects/future-order", secured(h.reorderFutureProjects))
 	mux.Handle("GET /api/v1/projects/{id}", secured(h.getProject))
 	mux.Handle("PATCH /api/v1/projects/{id}", secured(h.updateProject))
 	mux.Handle("GET /api/v1/kanban", secured(h.board))

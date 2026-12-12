@@ -146,7 +146,7 @@ func (r InboxRepository) Process(ctx context.Context, it inbox.Item, next *inbox
 	}
 	if proj != nil {
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO projects (id, user_id, segment_id, title, status) VALUES ($1, $2, $3, $4, $5)`,
+			`INSERT INTO projects (id, user_id, segment_id, title, status, position) VALUES ($1, $2, $3, $4, $5, `+newProjectPosition+`)`,
 			proj.ID, proj.UserID, proj.SegmentID, proj.Title, string(proj.Status)); err != nil {
 			return fmt.Errorf("insertar proyecto: %w", processFKError(err))
 		}

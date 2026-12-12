@@ -23,6 +23,7 @@ const (
 	otherActionID   = "0190a5d4-0000-7000-8000-000000000004"
 	kanbanSegmentID = "0190a5d4-0000-7000-8000-000000000005"
 	kanbanProjectID = "0190a5d4-0000-7000-8000-000000000006"
+	otherProjectID  = "0190a5d4-0000-7000-8000-000000000008"
 )
 
 // fakeKanban graba lo que recibe y devuelve lo configurado.
@@ -140,6 +141,12 @@ func (f *fakeKanban) Reminders(_ context.Context, userID string) ([]kanban.Remin
 }
 
 func (f *fakeKanban) BatchDone(_ context.Context, userID string, ids []string) error {
+	f.calls++
+	f.gotUser, f.gotIDs = userID, ids
+	return f.err
+}
+
+func (f *fakeKanban) ReorderFutureProjects(_ context.Context, userID string, ids []string) error {
 	f.calls++
 	f.gotUser, f.gotIDs = userID, ids
 	return f.err
@@ -505,8 +512,9 @@ func TestContractKanban(t *testing.T) {
 		Actions: []inbox.NextAction{{ID: nextActionID, Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj}},
 	}
 	const (
-		actionPath = "/api/v1/next-actions/" + nextActionID
-		batchBody  = `{"ids":["` + nextActionID + `","` + otherActionID + `"]}`
+		actionPath      = "/api/v1/next-actions/" + nextActionID
+		batchBody       = `{"ids":["` + nextActionID + `","` + otherActionID + `"]}`
+		futureOrderBody = `{"ids":["` + otherProjectID + `","` + kanbanProjectID + `"]}`
 	)
 	// Un contexto propio con nombre de 61 caracteres: el spec no marca el largo, el servidor responde 422 (tras recortar).
 	longName := `{"name":"` + strings.Repeat("a", 61) + `"}`
@@ -671,6 +679,15 @@ func TestContractKanban(t *testing.T) {
 		{name: "actualizar proyecto 422 estado vacío", method: http.MethodPatch, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"status":""}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
 		{name: "actualizar proyecto 422 sin estado", method: http.MethodPatch, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
 		{name: "actualizar proyecto 200 destino que no cierra con confirmación", method: http.MethodPatch, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"status":"active","close_open_actions":true}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Viaje a Mendoza", Status: inbox.ProjectActive, ActionsTotal: 1}}, wantStatus: 200, check: checkUpdatedProjectBody},
+		{name: "ordenar Bolsa 204", method: http.MethodPut, path: "/api/v1/projects/future-order", ctype: validJSON, body: futureOrderBody, fake: &fakeKanban{}, wantStatus: 204},
+		{name: "ordenar Bolsa 204 vacía", method: http.MethodPut, path: "/api/v1/projects/future-order", ctype: validJSON, body: `{"ids":[]}`, fake: &fakeKanban{}, wantStatus: 204},
+		// El spec pide ids únicos y el servidor también: el repo decide que repetir un id (o dejar uno afuera) no es la Bolsa.
+		{name: "ordenar Bolsa 422 ids repetidos", method: http.MethodPut, path: "/api/v1/projects/future-order", ctype: validJSON, body: `{"ids":["` + kanbanProjectID + `","` + kanbanProjectID + `"]}`, fake: &fakeKanban{err: kanban.ErrInvalidFutureOrder}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("ids", 1)},
+		{name: "ordenar Bolsa 422 no es la Bolsa completa", method: http.MethodPut, path: "/api/v1/projects/future-order", ctype: validJSON, body: futureOrderBody, fake: &fakeKanban{err: kanban.ErrInvalidFutureOrder}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("ids", 1)},
+		{name: "ordenar Bolsa 422 id no es uuid", method: http.MethodPut, path: "/api/v1/projects/future-order", ctype: validJSON, body: `{"ids":["` + kanbanProjectID + `","abc"]}`, fake: &fakeKanban{}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("ids", 0)},
+		{name: "ordenar Bolsa 422 falta ids", method: http.MethodPut, path: "/api/v1/projects/future-order", ctype: validJSON, body: `{}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("ids", 0)},
+		{name: "ordenar Bolsa 422 ids null", method: http.MethodPut, path: "/api/v1/projects/future-order", ctype: validJSON, body: `{"ids":null}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("ids", 0)},
+		{name: "ordenar Bolsa 400 JSON malformado",method: http.MethodPut, path: "/api/v1/projects/future-order", ctype: validJSON, body: `{"ids":`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
 		{name: "crear proyecto 201 mínimo", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `"}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Armar el huerto", Status: inbox.ProjectActive}}, wantStatus: 201},
 		{name: "crear proyecto 201 completo", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Viaje a Mendoza","segment_id":"` + kanbanSegmentID + `","status":"future","description":"Reservar en marzo","target_date":"2027-03-15"}`, fake: &fakeKanban{project: fullProject}, wantStatus: 201},
 		{name: "crear proyecto 201 con null en los opcionales", method: http.MethodPost, path: "/api/v1/projects", ctype: validJSON, body: `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `","description":null,"target_date":null}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Armar el huerto", Status: inbox.ProjectActive}}, wantStatus: 201},
@@ -818,6 +835,14 @@ func TestKanbanCanonicalUUIDs(t *testing.T) {
 			},
 		},
 		{
+			name: "ordenar Bolsa canoniza los ids y los pasa en orden", method: http.MethodPut, path: "/api/v1/projects/future-order", ctype: validJSON, body: `{"ids":["{` + strings.ToUpper(otherProjectID) + `}","` + strings.ToUpper(kanbanProjectID) + `"]}`, wantStatus: 204,
+			check: func(t *testing.T, f *fakeKanban, _ string) {
+				if want := []string{otherProjectID, kanbanProjectID}; !reflect.DeepEqual(f.gotIDs, want) || f.gotUser != "user-1" {
+					t.Fatalf("ids = %v, user = %q; want %v y user-1", f.gotIDs, f.gotUser, want)
+				}
+			},
+		},
+		{
 			name: "tablero canoniza segment_id en mayúsculas", method: http.MethodGet, path: "/api/v1/kanban?segment_id=" + strings.ToUpper(kanbanSegmentID), wantStatus: 200,
 			check: func(t *testing.T, f *fakeKanban, _ string) {
 				if want := (kanban.Filter{SegmentID: &seg}); !reflect.DeepEqual(f.gotFilter, want) {
@@ -857,6 +882,7 @@ func TestKanbanRequiresAuth(t *testing.T) {
 		{http.MethodGet, "/api/v1/projects", ""},
 		{http.MethodGet, "/api/v1/projects/" + kanbanProjectID, ""},
 		{http.MethodPatch, "/api/v1/projects/" + kanbanProjectID, `{"status":"completed"}`},
+		{http.MethodPut, "/api/v1/projects/future-order", `{"ids":["` + kanbanProjectID + `"]}`},
 		{http.MethodGet, "/api/v1/kanban/filters", ""},
 		{http.MethodGet, "/api/v1/today", ""},
 		{http.MethodGet, "/api/v1/reminders", ""},

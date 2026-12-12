@@ -60,6 +60,12 @@ type batchCall struct {
 	doneAt time.Time
 }
 
+// reorderCall es lo que el servicio le pide al repo para ordenar la Bolsa.
+type reorderCall struct {
+	userID string
+	ids    []string
+}
+
 // statusCall es lo que el servicio le pide al repo para cambiar el estado de un proyecto.
 type statusCall struct {
 	userID, projectID string
@@ -85,6 +91,7 @@ type fakeRepo struct {
 	opened      int
 	moves       []move
 	batches     []batchCall
+	reorders    []reorderCall
 	statusSets  []statusCall
 	inserted    []inbox.NextAction
 	completed   []completeCall
@@ -436,6 +443,15 @@ func (f *fakeRepo) BatchDone(_ context.Context, userID string, ids []string, don
 		return err
 	}
 	f.batches = append(f.batches, batchCall{userID: userID, ids: ids, doneAt: doneAt})
+	return nil
+}
+
+// ReorderFutureProjects guarda la llamada. Que ids sea la Bolsa completa del usuario lo decide la base: aquí el error se inyecta con fail.
+func (f *fakeRepo) ReorderFutureProjects(_ context.Context, userID string, ids []string) error {
+	if err := f.err("ReorderFutureProjects"); err != nil {
+		return err
+	}
+	f.reorders = append(f.reorders, reorderCall{userID: userID, ids: ids})
 	return nil
 }
 

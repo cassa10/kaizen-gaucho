@@ -52,6 +52,45 @@ export function useCreateProject(onCreated: (body: CreateProjectBody) => void) {
   });
 }
 
+const FUTURE_KEY = [...PROJECTS_KEY, "future"];
+
+/** Ordena la Bolsa. La lista cambia antes de que responda el servidor; si falla, vuelve al orden anterior. */
+export function useReorderFutureProjects() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (ids: string[]) => {
+      // 204 no trae cuerpo: el éxito se ve por el status, no por data.
+      const { error, response } = await api.PUT("/projects/future-order", { body: { ids } });
+      if (!response.ok) throw problemError(response.status, error);
+    },
+    onMutate: async (ids) => {
+      // Un refresco en vuelo pisaría el orden nuevo con el viejo.
+      await queryClient.cancelQueries({ queryKey: FUTURE_KEY });
+      const previous = queryClient.getQueryData<Project[]>(FUTURE_KEY);
+      queryClient.setQueryData<Project[]>(
+        FUTURE_KEY,
+        (list) => list && ids.flatMap((id) => list.find((project) => project.id === id) ?? []),
+      );
+      return { previous };
+    },
+    onError: (_error, _ids, context) => {
+      queryClient.setQueryData(FUTURE_KEY, context?.previous);
+    },
+    // También tras un error: un 422 significa que la Bolsa que se ve está vieja.
+    // Sin esperar el refresco: devolver la promesa demoraría el error (y sus reintentos) hasta que termine.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: FUTURE_KEY });
+    },
+  });
+}
+
+/** Aviso de un orden que no se pudo guardar. Un 422 dice que la Bolsa cambió: otra pestaña la tocó. */
+export function reorderFailure(error: unknown): string {
+  return error instanceof HttpError && error.status === 422
+    ? strings.projects.errors.reorderStale
+    : strings.projects.errors.reorder;
+}
+
 /** Aviso de un proyecto que no se pudo crear: segmento borrado y 422 con motivo tienen su propio texto. */
 export function projectFailure(error: unknown): string {
   if (error instanceof HttpError) {

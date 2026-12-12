@@ -49,10 +49,10 @@ func (r KanbanRepository) OpenActions(ctx context.Context, userID string, f kanb
 // ListProjects y FindProjectDetail la comparten para que el conteo sea el mismo. El agregado filtra por user_id igual que projects (RN-19).
 const projectsSelect = `SELECT p.id::text, p.segment_id::text, p.title, p.status, p.description, p.target_date, COALESCE(a.total, 0), COALESCE(a.done, 0) FROM projects p LEFT JOIN (SELECT project_id, count(*) AS total, count(*) FILTER (WHERE done) AS done FROM next_actions WHERE user_id = $1 AND project_id IS NOT NULL GROUP BY project_id) a ON a.project_id = p.id`
 
-// ListProjects devuelve los proyectos del usuario, por título, con el conteo de sus acciones (RN-32). Un status nil no filtra.
+// ListProjects devuelve los proyectos del usuario con el conteo de sus acciones (RN-32). Con status future van por position (RN-44); con cualquier otro filtro, o sin filtro, por título. Un status nil no filtra.
 func (r KanbanRepository) ListProjects(ctx context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error) {
 	rows, err := r.pool.Query(ctx,
-		projectsSelect+` WHERE p.user_id = $1 AND ($2::text IS NULL OR p.status = $2) ORDER BY lower(p.title), p.id`,
+		projectsSelect+` WHERE p.user_id = $1 AND ($2::text IS NULL OR p.status = $2) ORDER BY CASE WHEN $2::text = 'future' THEN p.position END NULLS LAST, lower(p.title), p.id`,
 		userID, status)
 	if err != nil {
 		return nil, fmt.Errorf("listar proyectos: %w", err)
@@ -126,7 +126,10 @@ func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, proje
 			return inbox.Project{}, fmt.Errorf("cerrar acciones abiertas: %w", err)
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE projects SET status = $3, updated_at = $4 WHERE id = $2 AND user_id = $1`, userID, cid, string(status), at); err != nil {
+	// Entrar a la Bolsa (RN-44) manda el proyecto al final, con el shortcut de newProjectPosition. Si ya estaba en future, conserva su lugar. Salir no toca position.
+	if _, err := tx.Exec(ctx,
+		`UPDATE projects SET status = $3, position = CASE WHEN $3 = 'future' AND status <> 'future' THEN (SELECT COALESCE(MAX(position), 0) + 1 FROM projects WHERE user_id = $1 AND status = 'future') ELSE position END, updated_at = $4 WHERE id = $2 AND user_id = $1`,
+		userID, cid, string(status), at); err != nil {
 		return inbox.Project{}, fmt.Errorf("cambiar estado: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -143,16 +146,50 @@ func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, proje
 	return p, nil
 }
 
+// newProjectPosition es el position de un proyecto que se inserta: al final de la Bolsa si entra como future (RN-44) y NULL si no. Lo comparten los INSERT de InsertProject y de Process: $2 es el user_id y $5 el status.
+// shortcut: dos proyectos que entran a la Bolsa a la vez pueden repetir position (el orden sigue siendo determinístico por título e id), subir a bloquear al usuario si el orden exacto importa.
+const newProjectPosition = `CASE WHEN $5::text = 'future' THEN (SELECT COALESCE(MAX(position), 0) + 1 FROM projects WHERE user_id = $2 AND status = 'future') END`
+
 // InsertProject guarda el proyecto con su user_id. Un segmento de otro usuario choca con la FK compuesta (23503): kanban.ErrNotFound (RN-19).
 func (r KanbanRepository) InsertProject(ctx context.Context, p inbox.Project) error {
 	_, err := r.pool.Exec(ctx,
-		`INSERT INTO projects (id, user_id, segment_id, title, status, description, target_date) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		`INSERT INTO projects (id, user_id, segment_id, title, status, description, target_date, position) VALUES ($1, $2, $3, $4, $5, $6, $7, `+newProjectPosition+`)`,
 		p.ID, p.UserID, p.SegmentID, p.Title, string(p.Status), p.Description, p.TargetDate)
 	if isForeignKeyViolation(err) {
 		return kanban.ErrNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("insertar proyecto: %w", err)
+	}
+	return nil
+}
+
+// ReorderFutureProjects guarda el orden de la Bolsa en una transacción. Bloquea los proyectos future del usuario (FOR UPDATE): un cambio de estado concurrente de alguno espera al commit. kanban.CheckFutureOrder compara ids con lo bloqueado; si no coincide (también ante un id ajeno, que no se ve) el rollback no deja nada escrito. position es el lugar en ids, desde 1 (RN-44).
+func (r KanbanRepository) ReorderFutureProjects(ctx context.Context, userID string, ids []string) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	rows, err := tx.Query(ctx, `SELECT id::text FROM projects WHERE user_id = $1 AND status = 'future' ORDER BY id FOR UPDATE`, userID)
+	if err != nil {
+		return fmt.Errorf("bloquear la Bolsa: %w", err)
+	}
+	current, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("leer la Bolsa: %w", err)
+	}
+	if err := kanban.CheckFutureOrder(ids, current); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE projects p SET position = o.ord FROM unnest($2::uuid[]) WITH ORDINALITY AS o(id, ord) WHERE p.user_id = $1 AND p.id = o.id`,
+		userID, ids); err != nil {
+		return fmt.Errorf("guardar orden: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("confirmar orden: %w", err)
 	}
 	return nil
 }

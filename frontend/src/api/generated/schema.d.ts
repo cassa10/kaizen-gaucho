@@ -204,11 +204,28 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Proyectos del usuario, ordenados por título, con el conteo de sus acciones. Sin status devuelve todos los estados. */
+        /** Proyectos del usuario con el conteo de sus acciones. Con status=future van ordenados por la posición que eligió el usuario (RN-44); en cualquier otro caso, por título. Sin status devuelve todos los estados. */
         get: operations["listProjects"];
         put?: never;
         /** Crea un proyecto del usuario en un segmento propio. Exige Content-Type application/json. */
         post: operations["createProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/future-order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Guarda el orden de la Bolsa de Proyectos del usuario (RN-44). ids tiene que ser todos sus proyectos future, una sola vez cada uno, en el orden pedido. Exige Content-Type application/json. */
+        put: operations["reorderFutureProjects"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -610,6 +627,10 @@ export interface components {
              * @default false
              */
             close_open_actions: boolean;
+        };
+        ReorderProjectsRequest: {
+            /** @description La Bolsa completa del usuario (proyectos future), en el orden deseado: el primero queda arriba. */
+            ids: string[];
         };
         ProjectList: {
             projects: components["schemas"]["Project"][];
@@ -1553,6 +1574,41 @@ export interface operations {
             };
             413: components["responses"]["Problem"];
             /** @description code validation-error con errors[]: un elemento por campo inválido. El título queda vacío, supera 200 caracteres tras recortar o contiene NUL. El estado no es active ni future, o viene vacío. La descripción supera 5000 caracteres tras recortar o tiene caracteres NUL. target_date no es una fecha AAAA-MM-DD, o viene vacía. Con algún campo inválido no se revisa el segmento. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    reorderFutureProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderProjectsRequest"];
+            };
+        };
+        responses: {
+            /** @description Orden guardado. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            413: components["responses"]["Problem"];
+            /** @description code validation-error con errors[] y field ids: algún id no es uuid, hay ids repetidos, falta algún proyecto de la Bolsa o sobra uno que no está en ella (también uno de otro usuario, o uno que otra pestaña acaba de mover). */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -171,11 +171,19 @@ export const strings = {
     create: "Crear proyecto",
     cancel: "Cancelar",
     created: (title: string) => `Proyecto creado: ${title}`,
+    moveUp: "Subir",
+    moveDown: "Bajar",
+    moveUpFor: (title: string) => `Subir "${title}"`,
+    moveDownFor: (title: string) => `Bajar "${title}"`,
+    reordered: (title: string, position: number, total: number) =>
+      `"${title}" quedó en el lugar ${String(position)} de ${String(total)}`,
     errors: {
       save: "No pudimos crear el proyecto. Probá de nuevo.",
       invalid: "Revisá los datos y probá de nuevo.",
       unprocessable: (reason: string) => `No se pudo crear el proyecto: ${reason}`,
       segmentGone: "Ese segmento ya no existe. Elegí otro.",
+      reorder: "No pudimos guardar el nuevo orden. Probá de nuevo.",
+      reorderStale: "La Bolsa cambió mientras la ordenabas. Ya la actualizamos: probá de nuevo.",
     },
   },
   projectDetail: {

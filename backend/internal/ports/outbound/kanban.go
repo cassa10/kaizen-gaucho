@@ -15,7 +15,7 @@ type KanbanRepository interface {
 	CheckFilter(ctx context.Context, userID string, f kanban.Filter) error
 	// OpenActions devuelve las Acciones Siguientes abiertas del usuario que cumplen el filtro.
 	OpenActions(ctx context.Context, userID string, f kanban.Filter) ([]inbox.NextAction, error)
-	// ListProjects devuelve los proyectos del usuario, ordenados por título, con el conteo de sus acciones (RN-32). Un status nil no filtra.
+	// ListProjects devuelve los proyectos del usuario con el conteo de sus acciones (RN-32): con status future, en el orden de la Bolsa (RN-44); si no, por título. Un status nil no filtra.
 	ListProjects(ctx context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error)
 	// InsertProject guarda un proyecto del usuario p.UserID. Devuelve kanban.ErrNotFound si el segmento no es suyo (RN-19).
 	InsertProject(ctx context.Context, p inbox.Project) error
@@ -27,6 +27,8 @@ type KanbanRepository interface {
 	FindProjectDetail(ctx context.Context, userID string, projectID string) (inbox.ProjectDetail, error)
 	// UpdateProjectStatus cambia el estado del proyecto del usuario en una transacción que bloquea su fila y aplica la regla de cierre (RN-31). Devuelve kanban.OpenActionsError si cierra con acciones abiertas sin confirmar, y kanban.ErrNotFound si no existe o es de otro usuario.
 	UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, at time.Time) (inbox.Project, error)
+	// ReorderFutureProjects guarda el orden de la Bolsa del usuario en una transacción que bloquea sus proyectos future y llama a kanban.CheckFutureOrder: ids tiene que ser exactamente esos proyectos. Si no, devuelve kanban.ErrInvalidFutureOrder y no escribe.
+	ReorderFutureProjects(ctx context.Context, userID string, ids []string) error
 	// FindAction devuelve kanban.ErrNotFound si la acción no existe o es de otro usuario.
 	FindAction(ctx context.Context, userID, id string) (kanban.ActionSnapshot, error)
 	// MoveAction cambia el contexto de la acción y su delegación: con d nil, los campos de Delegar quedan NULL (RN-37). Devuelve kanban.ErrAlreadyDone si la acción ya estaba hecha al escribir.

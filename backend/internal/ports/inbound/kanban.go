@@ -54,6 +54,8 @@ type Kanban interface {
 	ProjectDetail(ctx context.Context, userID string, projectID string) (inbox.ProjectDetail, error)
 	// UpdateProjectStatus cambia el estado de un proyecto. Cerrar con acciones abiertas exige closeOpen (RN-31); lo ajeno o inexistente responde inbox.ErrProjectNotFound.
 	UpdateProjectStatus(ctx context.Context, userID string, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error)
+	// ReorderFutureProjects guarda el orden de la Bolsa (RN-44): ids tiene que ser exactamente los proyectos future del usuario, sin repetir, en el orden pedido. Otra cosa, un id ajeno incluido, responde kanban.ErrInvalidFutureOrder.
+	ReorderFutureProjects(ctx context.Context, userID string, ids []string) error
 	// CreateNextAction crea una Acción Siguiente abierta en un proyecto del usuario y hereda su segmento. Lo ajeno o inexistente, proyecto o contexto, responde inbox.ErrProjectNotFound o inbox.ErrContextNotFound (RN-19). Con el contexto Delegar exige persona y fecha; fuera de Delegar no las admite (RN-37).
 	CreateNextAction(ctx context.Context, userID string, cmd CreateNextActionCommand) (inbox.NextAction, error)
 	// CompleteNextAction marca hecha una Acción Siguiente del usuario; si ya estaba hecha, la devuelve sin cambios. Lo ajeno o inexistente responde inbox.ErrNextActionNotFound (RN-19).
