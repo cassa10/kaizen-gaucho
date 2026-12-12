@@ -516,6 +516,32 @@ describe("ProjectDetailPage: detalle y acciones", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("con un proyecto En Pausa, el selector no ofrece Activo y sí las otras cuatro (RN-46)", async () => {
+    serve(detail({ status: "paused" }));
+    await loadDetail();
+
+    const options = within(statusSelect())
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(options).toEqual([
+      strings.projects.status.paused,
+      strings.projects.status.future,
+      strings.projects.status.completed,
+      strings.projects.status.archived,
+    ]);
+  });
+
+  it("con un proyecto Activo, el selector lista Activo entre los cinco estados", async () => {
+    serve(detail());
+    await loadDetail();
+
+    const options = within(statusSelect())
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(options).toContain(strings.projects.status.active);
+    expect(options).toHaveLength(5);
+  });
+
   it("agregar una acción a un proyecto En Pausa vuelve a pedirlo y lo muestra Activo (RN-46)", async () => {
     // El servidor lo reactiva al crear la acción: el detalle tiene que leer ese estado nuevo.
     let stored = detail({ status: "paused" });
