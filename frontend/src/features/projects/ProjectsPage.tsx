@@ -21,10 +21,20 @@ function progress({ actions_done, actions_total }: Project): string {
   );
 }
 
+// RN-43: hay próxima acción si quedan pendientes; las delegadas no hechas cuentan.
+function hasNextAction({ actions_done, actions_total }: Project): boolean {
+  return actions_done < actions_total;
+}
+
 export function ProjectsPage() {
   const [tab, setTab] = useState<Tab>("active");
+  const [onlyNoNextAction, setOnlyNoNextAction] = useState(false);
   const [creating, setCreating] = useState(false);
   const projects = useProjectsByStatus(tab);
+  const visible =
+    tab === "active" && onlyNoNextAction
+      ? projects.data?.filter((p) => !hasNextAction(p))
+      : projects.data;
   const segments = useSegments();
   const newRef = useRef<HTMLButtonElement>(null);
 
@@ -58,6 +68,18 @@ export function ProjectsPage() {
           </button>
         ))}
       </div>
+      {tab === "active" && (
+        <button
+          type="button"
+          className="projects-tab"
+          aria-pressed={onlyNoNextAction}
+          onClick={() => {
+            setOnlyNoNextAction(!onlyNoNextAction);
+          }}
+        >
+          {strings.projects.onlyNoNextAction}
+        </button>
+      )}
       {projects.isPending && <p role="status">{strings.projects.loading}</p>}
       {projects.isError && (
         <>
@@ -83,9 +105,12 @@ export function ProjectsPage() {
       {projects.data?.length === 0 && (
         <p className="projects-empty">{strings.projects.empty[tab]}</p>
       )}
-      {projects.data && projects.data.length > 0 && (
+      {projects.data && projects.data.length > 0 && visible?.length === 0 && (
+        <p className="projects-empty">{strings.projects.emptyNoNextAction}</p>
+      )}
+      {visible && visible.length > 0 && (
         <ul className="projects-list">
-          {projects.data.map((project) => (
+          {visible.map((project) => (
             <li key={project.id} className="projects-row">
               <Link to={`/proyectos/${project.id}`} className="projects-row-title">
                 {project.title}
@@ -95,6 +120,9 @@ export function ProjectsPage() {
                   strings.projects.segmentUnknown}
               </span>
               <span className="projects-row-meta">{progress(project)}</span>
+              {tab === "active" && !hasNextAction(project) && (
+                <span className="projects-row-flag">{strings.projects.noNextAction}</span>
+              )}
             </li>
           ))}
         </ul>

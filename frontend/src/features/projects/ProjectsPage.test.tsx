@@ -321,6 +321,146 @@ describe("ProjectsPage: listado", () => {
   });
 });
 
+describe("ProjectsPage: próxima acción", () => {
+  beforeEach(() => {
+    get.mockReset();
+    post.mockReset();
+    vi.mocked(announce).mockReset();
+  });
+
+  it("marca los activos sin acciones pendientes, incluido uno sin acciones", async () => {
+    mockGets({
+      active: [
+        project(1, { title: "Sin acciones" }),
+        project(2, { title: "Todo hecho", actions_total: 2, actions_done: 2 }),
+        project(3, { title: "Con pendientes", actions_total: 3, actions_done: 1 }),
+      ],
+    });
+    renderProjects();
+
+    const sinAcciones = (await screen.findByText("Sin acciones")).closest("li") as HTMLElement;
+    const todoHecho = screen.getByText("Todo hecho").closest("li") as HTMLElement;
+    const pendientes = screen.getByText("Con pendientes").closest("li") as HTMLElement;
+    expect(within(sinAcciones).getByText(strings.projects.noNextAction)).toBeTruthy();
+    expect(within(todoHecho).getByText(strings.projects.noNextAction)).toBeTruthy();
+    expect(within(pendientes).queryByText(strings.projects.noNextAction)).toBeNull();
+  });
+
+  it("en la Bolsa no marca proyectos ni muestra el filtro", async () => {
+    mockGets({ future: [project(1, { title: "Aprender carpintería", status: "future" })] });
+    renderProjects();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.tabs.future }));
+
+    expect(await screen.findByText("Aprender carpintería")).toBeTruthy();
+    expect(screen.queryByText(strings.projects.noNextAction)).toBeNull();
+    expect(screen.queryByRole("button", { name: strings.projects.onlyNoNextAction })).toBeNull();
+  });
+
+  it("el filtro deja solo los activos sin próxima acción y al apagarlo vuelven todos", async () => {
+    mockGets({
+      active: [
+        project(1, { title: "Sin acciones" }),
+        project(2, { title: "Con pendientes", actions_total: 3, actions_done: 1 }),
+        project(3, { title: "Todo hecho", actions_total: 2, actions_done: 2 }),
+      ],
+    });
+    renderProjects();
+    await screen.findByText("Sin acciones");
+    const toggle = screen.getByRole("button", { name: strings.projects.onlyNoNextAction });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(toggle);
+
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.queryByText("Con pendientes")).toBeNull();
+
+    fireEvent.click(toggle);
+
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.getByText("Con pendientes")).toBeTruthy();
+  });
+
+  it("con el filtro y ningún proyecto sin próxima acción, lo dice", async () => {
+    mockGets({
+      active: [project(1, { title: "Con pendientes", actions_total: 3, actions_done: 1 })],
+    });
+    renderProjects();
+    await screen.findByText("Con pendientes");
+
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.onlyNoNextAction }));
+
+    expect(screen.getByText(strings.projects.emptyNoNextAction)).toBeTruthy();
+    expect(screen.queryByRole("list")).toBeNull();
+  });
+
+  it("con el filtro puesto, Bolsa muestra todo sin marcas y al volver a Activos sigue filtrado", async () => {
+    mockGets({
+      active: [
+        project(1, { title: "Sin acciones" }),
+        project(2, { title: "Con pendientes", actions_total: 3, actions_done: 1 }),
+      ],
+      future: [
+        project(3, { title: "Aprender carpintería", status: "future" }),
+        project(4, { title: "Aprender cocina", status: "future", actions_total: 2 }),
+      ],
+    });
+    renderProjects();
+    await screen.findByText("Sin acciones");
+    const toggle = screen.getByRole("button", { name: strings.projects.onlyNoNextAction });
+    fireEvent.click(toggle);
+    expect(screen.queryByText("Con pendientes")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.tabs.future }));
+
+    expect(await screen.findByText("Aprender carpintería")).toBeTruthy();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.queryByText(strings.projects.noNextAction)).toBeNull();
+    expect(screen.queryByRole("button", { name: strings.projects.onlyNoNextAction })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.tabs.active }));
+
+    expect(await screen.findByText("Sin acciones")).toBeTruthy();
+    expect(screen.queryByText("Con pendientes")).toBeNull();
+    expect(
+      screen
+        .getByRole("button", { name: strings.projects.onlyNoNextAction })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
+
+  it("con el filtro puesto y sin proyectos activos, solo dice que no hay activos", async () => {
+    mockGets({});
+    renderProjects();
+    expect(await screen.findByText(strings.projects.empty.active)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.onlyNoNextAction }));
+
+    expect(screen.getByText(strings.projects.empty.active)).toBeTruthy();
+    expect(screen.queryByText(strings.projects.emptyNoNextAction)).toBeNull();
+  });
+
+  it("con más de 5 activos, el filtro no cambia el aviso de foco", async () => {
+    mockGets({
+      active: [
+        ...many(3),
+        project(4, { actions_total: 2 }),
+        project(5, { actions_total: 2 }),
+        project(6, { actions_total: 2 }),
+      ],
+    });
+    renderProjects();
+    await screen.findByText(strings.projects.focusNote(6));
+
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.onlyNoNextAction }));
+
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.getByText(strings.projects.focusNote(6))).toBeTruthy();
+  });
+});
+
 describe("ProjectsPage: nuevo proyecto", () => {
   beforeEach(() => {
     get.mockReset();
