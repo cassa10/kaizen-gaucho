@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, type ReactNode } from "react";
 import { strings } from "../../shared/lib/i18n";
 import { useKanbanFilters, useProjects, useSaveKanbanFilters, useSegments } from "./queries";
 
@@ -8,9 +8,25 @@ export function KanbanFilterBar() {
   const segments = useSegments();
   const projects = useProjects();
   const save = useSaveKanbanFilters();
+  // mutate es estable; save cambia en cada render y, como dependencia del efecto, lo haría repetir el PUT en bucle.
+  const { mutate: saveFilters } = save;
   const current = filters.data;
   // Sin filtros leídos no hay valor que mostrar. Mientras se guarda, no se cambia otra vez.
   const disabled = current === undefined || save.isPending;
+  const showPaused = current?.show_paused ?? false;
+  // Con Mostrar pausados apagado, el filtro guardado de un proyecto En Pausa se limpia (RN-46).
+  const savedProject = projects.data?.find((project) => project.id === current?.project_id);
+  const clearPausedProject = !showPaused && savedProject?.status === "paused";
+  // Tras guardar, project_id queda null: la condición ya no se cumple y el efecto no vuelve a disparar.
+  useEffect(() => {
+    if (clearPausedProject) {
+      saveFilters({
+        segment_id: current?.segment_id ?? null,
+        project_id: null,
+        show_paused: false,
+      });
+    }
+  }, [clearPausedProject, current?.segment_id, saveFilters]);
 
   return (
     <div className="kanban-filters">
@@ -46,11 +62,13 @@ export function KanbanFilterBar() {
         }}
       >
         <option value="">{strings.kanban.filters.allProjects}</option>
-        {projects.data?.map((project) => (
-          <option key={project.id} value={project.id}>
-            {project.title}
-          </option>
-        ))}
+        {projects.data
+          ?.filter((project) => showPaused || project.status !== "paused")
+          .map((project) => (
+            <option key={project.id} value={project.id}>
+              {project.title}
+            </option>
+          ))}
       </FilterSelect>
       <div className="kanban-filter kanban-filter-toggle">
         {/* Interruptor y no casilla: se aplica y se guarda al tocarlo. */}

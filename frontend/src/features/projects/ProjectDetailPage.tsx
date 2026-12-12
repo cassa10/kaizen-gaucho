@@ -152,11 +152,14 @@ export function ProjectDetailPage() {
                 changeTo(event.target.value as ProjectStatus);
               }}
             >
-              {STATUSES.map((status) => (
-                <option key={status} value={status}>
-                  {strings.projects.status[status]}
-                </option>
-              ))}
+              {/* RN-46: un proyecto En Pausa no vuelve a Activo a mano; se reactiva al crearle una acción. */}
+              {STATUSES.filter((status) => status !== "active" || detail.status !== "paused").map(
+                (status) => (
+                  <option key={status} value={status}>
+                    {strings.projects.status[status]}
+                  </option>
+                ),
+              )}
             </select>
             {statusFailed && (
               <p role="alert" className="projects-error">
