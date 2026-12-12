@@ -71,7 +71,14 @@ func (r KanbanRepository) FindProjectDetail(ctx context.Context, userID, project
 	if !ok {
 		return inbox.ProjectDetail{}, kanban.ErrNotFound
 	}
-	rows, err := r.pool.Query(ctx, projectsSelect+` WHERE p.user_id = $1 AND p.id = $2`, userID, cid)
+	// Las tres consultas van en una transacción REPEATABLE READ de solo lectura: el detalle sale de una misma foto de la base.
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return inbox.ProjectDetail{}, fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // cierra la lectura: no hay nada que confirmar
+
+	rows, err := tx.Query(ctx, projectsSelect+` WHERE p.user_id = $1 AND p.id = $2`, userID, cid)
 	if err != nil {
 		return inbox.ProjectDetail{}, fmt.Errorf("buscar proyecto: %w", err)
 	}
@@ -82,7 +89,7 @@ func (r KanbanRepository) FindProjectDetail(ctx context.Context, userID, project
 	if err != nil {
 		return inbox.ProjectDetail{}, fmt.Errorf("leer proyecto: %w", err)
 	}
-	rows, err = r.pool.Query(ctx,
+	rows, err = tx.Query(ctx,
 		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND na.project_id = $2 ORDER BY na.done, na.id`,
 		userID, cid)
 	if err != nil {
@@ -92,7 +99,7 @@ func (r KanbanRepository) FindProjectDetail(ctx context.Context, userID, project
 	if err != nil {
 		return inbox.ProjectDetail{}, fmt.Errorf("leer acciones del proyecto: %w", err)
 	}
-	rows, err = r.pool.Query(ctx,
+	rows, err = tx.Query(ctx,
 		`SELECT id::text, previous_date, new_date, reason, created_at FROM project_postponements WHERE user_id = $1 AND project_id = $2 ORDER BY created_at, id`,
 		userID, cid)
 	if err != nil {
@@ -129,9 +136,10 @@ func (r KanbanRepository) PostponeTargetDate(ctx context.Context, userID, projec
 		return inbox.Postponement{}, err
 	}
 	p.PreviousDate = *current
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO project_postponements (id, user_id, project_id, previous_date, new_date, reason, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		p.ID, userID, cid, p.PreviousDate, p.NewDate, p.Reason, p.PostponedAt); err != nil {
+	// El instante lo sella la base después del bloqueo, con clock_timestamp() y no now() (es el inicio de la transacción). Historial y updated_at usan ese mismo valor.
+	if err := tx.QueryRow(ctx,
+		`INSERT INTO project_postponements (id, user_id, project_id, previous_date, new_date, reason, created_at) VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp()) RETURNING created_at`,
+		p.ID, userID, cid, p.PreviousDate, p.NewDate, p.Reason).Scan(&p.PostponedAt); err != nil {
 		return inbox.Postponement{}, fmt.Errorf("insertar postergación: %w", err)
 	}
 	if _, err := tx.Exec(ctx,
