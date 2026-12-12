@@ -18,6 +18,7 @@ var (
 	ErrInvalidProjectTitle       = errors.New("kanban: título de proyecto inválido")      // 422
 	ErrInvalidProjectStatus      = errors.New("kanban: estado de proyecto inválido")      // 422
 	ErrInvalidProjectDescription = errors.New("kanban: descripción de proyecto inválida") // 422
+	ErrInvalidFutureOrder        = errors.New("kanban: orden de la Bolsa inválido")       // 422
 	ErrInvalidTargetDate         = errors.New("kanban: fecha objetivo inválida")          // 422
 	ErrInvalidUpdate             = errors.New("kanban: enviá exactamente un campo")       // 422
 	ErrReminderNotTodayable      = errors.New("kanban: un recordatorio no va a hoy")      // 422

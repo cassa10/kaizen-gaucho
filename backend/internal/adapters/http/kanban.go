@@ -139,6 +139,10 @@ type batchDoneBody struct {
 	DoneIDs []string `json:"done_ids"`
 }
 
+type reorderProjectsRequest struct {
+	IDs []string `json:"ids"`
+}
+
 // contextRequest es el nombre de un contexto propio: lo usan el alta y el renombrado.
 type contextRequest struct {
 	Name string `json:"name"`
@@ -286,6 +290,33 @@ func (h *inboxHandler) createProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, toProjectBody(p))
+}
+
+// reorderFutureProjects guarda el orden de la Bolsa (RN-44). Un id que no es uuid responde 422 antes del caso de uso; que ids sea exactamente la Bolsa del usuario lo decide el caso de uso (kanban.ErrInvalidFutureOrder, 422).
+func (h *inboxHandler) reorderFutureProjects(w http.ResponseWriter, r *http.Request) {
+	var body reorderProjectsRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	// ids ausente o null llega nil; [] (Bolsa vacía) no.
+	if body.IDs == nil {
+		writeValidation(w, r, []fieldError{{Field: "ids", Message: "Mandá ids, con todos los proyectos de la Bolsa."}})
+		return
+	}
+	ids := make([]string, 0, len(body.IDs))
+	for _, raw := range body.IDs {
+		id, ok := canonicalUUID(raw)
+		if !ok {
+			writeValidation(w, r, []fieldError{uuidFieldError("ids")})
+			return
+		}
+		ids = append(ids, id)
+	}
+	if err := h.kanban.ReorderFutureProjects(r.Context(), userIDFrom(r.Context()), ids); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // createNextAction crea la acción en un proyecto del usuario. Los ids malformados responden 422 antes del caso de uso; el título y la delegación los valida el caso de uso.
@@ -609,6 +640,8 @@ func kanbanFieldError(err error) (fieldError, bool) {
 		return fieldError{Field: "ids", Message: "Elegí de 2 a 10 acciones, sin repetir."}, true
 	case errors.Is(err, kanban.ErrBatchNotEligible):
 		return fieldError{Field: "ids", Message: "Solo podés marcar como hechas acciones pendientes del contexto Menos de 10 min."}, true
+	case errors.Is(err, kanban.ErrInvalidFutureOrder):
+		return fieldError{Field: "ids", Message: "Mandá todos los proyectos de la Bolsa, una sola vez cada uno."}, true
 	case errors.Is(err, kanban.ErrInvalidProjectTitle):
 		return fieldError{Field: "title", Message: "Escribí entre 1 y 200 caracteres."}, true
 	case errors.Is(err, kanban.ErrInvalidProjectStatus):

@@ -488,7 +488,7 @@ paths:
   /projects:
     get:
       operationId: listProjects
-      summary: Proyectos del usuario, ordenados por título, con el conteo de sus acciones. Sin status devuelve todos los estados.
+      summary: Proyectos del usuario con el conteo de sus acciones. Con status=future van ordenados por la posición que eligió el usuario (RN-44); en cualquier otro caso, por título. Sin status devuelve todos los estados.
       security:
         - bearerAuth: []
       parameters:
@@ -547,6 +547,35 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "413":
           $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /projects/future-order:
+    put:
+      operationId: reorderFutureProjects
+      summary: Guarda el orden de la Bolsa de Proyectos del usuario (RN-44). ids tiene que ser todos sus proyectos future, una sola vez cada uno, en el orden pedido. Exige Content-Type application/json.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReorderProjectsRequest"
+      responses:
+        "204":
+          description: Orden guardado.
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "413":
+          $ref: "#/components/responses/Problem"
+        "422":
+          description: "code validation-error con errors[] y field ids: algún id no es uuid, hay ids repetidos, falta algún proyecto de la Bolsa o sobra uno que no está en ella (también uno de otro usuario, o uno que otra pestaña acaba de mover)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
   /projects/{id}:
@@ -1409,6 +1438,18 @@ components:
           type: boolean
           default: false
           description: "Solo aplica a completed y archived: con true, las acciones abiertas pasan a hechas en la misma operación (RN-31). Con active o future se ignora."
+    ReorderProjectsRequest:
+      type: object
+      additionalProperties: false
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          uniqueItems: true
+          description: "La Bolsa completa del usuario (proyectos future), en el orden deseado: el primero queda arriba."
+          items:
+            type: string
+            format: uuid
     ProjectList:
       type: object
       required: [projects]

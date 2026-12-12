@@ -1,6 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
+import {
+  draggable,
+  dropTargetForElements,
+} from "@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { MemoryRouter } from "react-router";
 import { api } from "../../api/client";
@@ -9,11 +13,17 @@ import { ProjectsPage } from "./ProjectsPage";
 import type { Project } from "./queries";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
-vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
+vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn(), PUT: vi.fn() } }));
 // El anuncio va a un nodo en body con retardo: se verifica el texto, no el nodo.
 vi.mock("@atlaskit/pragmatic-drag-and-drop-live-region", () => ({
   announce: vi.fn(),
   cleanup: vi.fn(),
+}));
+// Los registros de pdnd se mockean: los tests capturan sus callbacks y los disparan a mano.
+const pdnd = vi.hoisted(() => ({ unregister: vi.fn() }));
+vi.mock("@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter", () => ({
+  draggable: vi.fn(() => pdnd.unregister),
+  dropTargetForElements: vi.fn(() => pdnd.unregister),
 }));
 
 // openapi-fetch tipa GET genérico: con /projects/{id} en el spec, mock.calls quedaba never. La forma de la llamada se tipa a mano.
@@ -21,6 +31,7 @@ const get = vi.mocked(api.GET) as unknown as Mock<
   (path: string, ...rest: unknown[]) => Promise<unknown>
 >;
 const post = vi.mocked(api.POST);
+const put = vi.mocked(api.PUT);
 
 const LABORAL = { id: "50000000-0000-4000-8000-000000000001", name: "Laboral" };
 const PERSONAL = { id: "50000000-0000-4000-8000-000000000002", name: "Personal" };
@@ -867,5 +878,287 @@ describe("ProjectsPage: nuevo proyecto", () => {
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
+  });
+});
+
+const CARPINTERIA = project(1, { title: "Aprender carpintería", status: "future" });
+const COCINA = project(2, { title: "Aprender cocina", status: "future" });
+const HUERTO = project(3, { title: "Armar el huerto", status: "future" });
+const REORDER_PATH = "/projects/future-order";
+
+/** Abre la Bolsa con esos proyectos, en ese orden. */
+async function openBolsa(byStatus: Record<string, Project[]>) {
+  mockGets(byStatus);
+  renderProjects();
+  fireEvent.click(screen.getByRole("button", { name: strings.projects.tabs.future }));
+  await screen.findByText(CARPINTERIA.title);
+}
+
+function titles() {
+  return screen.getAllByRole("listitem").map((row) => within(row).getByRole("link").textContent);
+}
+
+function futureCalls() {
+  return get.mock.calls.filter(
+    ([path, init]) =>
+      path === "/projects" &&
+      (init as { params: { query: { status: string } } }).params.query.status === "future",
+  );
+}
+
+function saved() {
+  return { data: undefined, response: new Response(null, { status: 204 }) };
+}
+
+function moveUp(title: string) {
+  return screen.getByRole("button", { name: strings.projects.moveUpFor(title) });
+}
+
+function moveDown(title: string) {
+  return screen.getByRole("button", { name: strings.projects.moveDownFor(title) });
+}
+
+function row(title: string) {
+  return screen.getByText(title).closest("li") as HTMLLIElement;
+}
+
+/** Suelta una fila sobre otra, como lo haría pdnd: el puntero cae en la mitad de arriba o de abajo del destino. */
+function dropRow(source: string, target: string, half: "top" | "bottom") {
+  const sourceRow = row(source);
+  const targetRow = row(target);
+  // La última registración es la vigente: el efecto se vuelve a correr al terminar cada guardado.
+  const drag = vi
+    .mocked(draggable)
+    .mock.calls.filter(([args]) => args.element === sourceRow)
+    .at(-1)?.[0];
+  const drop = vi
+    .mocked(dropTargetForElements)
+    .mock.calls.filter(([args]) => args.element === targetRow)
+    .at(-1)?.[0];
+  const data = drag?.getInitialData?.({} as never);
+  if (!data || !drop?.onDrop) throw new Error(`sin registro de arrastre para "${source}"`);
+  vi.spyOn(targetRow, "getBoundingClientRect").mockReturnValue({ top: 100, height: 40 } as DOMRect);
+  const clientY = half === "top" ? 110 : 130;
+  act(() => {
+    // pdnd manda más campos; el handler solo lee source, self.element y la posición del puntero.
+    drop.onDrop?.({
+      source: { data },
+      self: { element: targetRow },
+      location: { current: { input: { clientY } } },
+    } as never);
+  });
+}
+
+describe("ProjectsPage: orden de la Bolsa", () => {
+  beforeEach(() => {
+    get.mockReset();
+    post.mockReset();
+    put.mockReset();
+    vi.mocked(announce).mockReset();
+    vi.mocked(draggable).mockClear();
+    vi.mocked(dropTargetForElements).mockClear();
+    pdnd.unregister.mockClear();
+  });
+
+  it("la Bolsa lista los proyectos en el orden del servidor", async () => {
+    await openBolsa({ future: [HUERTO, CARPINTERIA, COCINA] });
+
+    expect(titles()).toEqual([HUERTO.title, CARPINTERIA.title, COCINA.title]);
+  });
+
+  it("Subir pasa el proyecto un lugar arriba, manda el orden completo y lo anuncia", async () => {
+    await openBolsa({ future: [CARPINTERIA, COCINA, HUERTO] });
+    put.mockResolvedValueOnce(saved());
+
+    fireEvent.click(moveUp(HUERTO.title));
+
+    await waitFor(() => {
+      expect(announce).toHaveBeenCalledWith(strings.projects.reordered(HUERTO.title, 2, 3));
+    });
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(put).toHaveBeenCalledWith(REORDER_PATH, {
+      body: { ids: [CARPINTERIA.id, HUERTO.id, COCINA.id] },
+    });
+  });
+
+  it("Bajar pasa el proyecto un lugar abajo y manda el orden completo", async () => {
+    await openBolsa({ future: [CARPINTERIA, COCINA, HUERTO] });
+    put.mockResolvedValueOnce(saved());
+
+    fireEvent.click(moveDown(CARPINTERIA.title));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith(REORDER_PATH, {
+        body: { ids: [COCINA.id, CARPINTERIA.id, HUERTO.id] },
+      });
+    });
+  });
+
+  it("el primero no puede subir y el último no puede bajar", async () => {
+    await openBolsa({ future: [CARPINTERIA, COCINA, HUERTO] });
+
+    expect(moveUp(CARPINTERIA.title)).toHaveProperty("disabled", true);
+    expect(moveDown(CARPINTERIA.title)).toHaveProperty("disabled", false);
+    expect(moveUp(COCINA.title)).toHaveProperty("disabled", false);
+    expect(moveDown(COCINA.title)).toHaveProperty("disabled", false);
+    expect(moveUp(HUERTO.title)).toHaveProperty("disabled", false);
+    expect(moveDown(HUERTO.title)).toHaveProperty("disabled", true);
+  });
+
+  it("la lista cambia antes de que responda el servidor y mientras tanto no deja mover otra vez", async () => {
+    await openBolsa({ future: [CARPINTERIA, COCINA, HUERTO] });
+    put.mockReturnValueOnce(new Promise<never>(() => undefined));
+
+    fireEvent.click(moveDown(CARPINTERIA.title));
+
+    await waitFor(() => {
+      expect(titles()).toEqual([COCINA.title, CARPINTERIA.title, HUERTO.title]);
+    });
+    expect(moveUp(HUERTO.title)).toHaveProperty("disabled", true);
+    expect(moveDown(COCINA.title)).toHaveProperty("disabled", true);
+    // Las 3 filas se desregistran como asa y como destino.
+    expect(pdnd.unregister).toHaveBeenCalledTimes(6);
+    fireEvent.click(moveUp(HUERTO.title));
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it("al guardar, vuelve a pedir la Bolsa y muestra el orden del servidor", async () => {
+    const byStatus = { future: [CARPINTERIA, COCINA, HUERTO] };
+    await openBolsa(byStatus);
+    put.mockImplementationOnce(() => {
+      byStatus.future = [COCINA, CARPINTERIA, HUERTO];
+      return Promise.resolve(saved());
+    });
+
+    fireEvent.click(moveDown(CARPINTERIA.title));
+
+    await waitFor(() => {
+      expect(futureCalls()).toHaveLength(2);
+    });
+    expect(titles()).toEqual([COCINA.title, CARPINTERIA.title, HUERTO.title]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("tras mover, el foco va a la fila movida", async () => {
+    await openBolsa({ future: [CARPINTERIA, COCINA, HUERTO] });
+    put.mockResolvedValueOnce(saved());
+
+    fireEvent.click(moveDown(CARPINTERIA.title));
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(row(CARPINTERIA.title));
+    });
+  });
+
+  it("si falla, vuelve al orden anterior y avisa", async () => {
+    mockGets({ future: [CARPINTERIA, COCINA, HUERTO] });
+    const server = get.getMockImplementation() as (...args: unknown[]) => Promise<unknown>;
+    let releaseRefetch = () => {};
+    get.mockImplementation((path: string, init?: unknown) => {
+      // La segunda lectura de la Bolsa (la de después del error) queda en espera hasta que el test la suelta.
+      if (futureCalls().length === 2 && path === "/projects") {
+        return new Promise((resolve) => {
+          releaseRefetch = () => {
+            resolve(server(path, init));
+          };
+        });
+      }
+      return server(path, init);
+    });
+    renderProjects();
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.tabs.future }));
+    await screen.findByText(CARPINTERIA.title);
+    put.mockResolvedValueOnce(fail(500, "internal-error"));
+
+    fireEvent.click(moveDown(CARPINTERIA.title));
+
+    // La lista vuelve al orden anterior sin esperar la lectura nueva.
+    await waitFor(() => {
+      expect(futureCalls()).toHaveLength(2);
+    });
+    expect(titles()).toEqual([CARPINTERIA.title, COCINA.title, HUERTO.title]);
+    // El aviso sale con la lectura nueva todavía en espera: no depende de que termine.
+    expect((await screen.findByRole("alert")).textContent).toBe(strings.projects.errors.reorder);
+    expect(announce).not.toHaveBeenCalled();
+    releaseRefetch();
+  });
+
+  it("al volver a la Bolsa, el aviso de un orden fallido ya no está", async () => {
+    await openBolsa({ future: [CARPINTERIA, COCINA, HUERTO] });
+    put.mockResolvedValueOnce(fail(500, "internal-error"));
+    fireEvent.click(moveDown(CARPINTERIA.title));
+    await screen.findByRole("alert");
+
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.tabs.active }));
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.tabs.future }));
+
+    await screen.findByText(CARPINTERIA.title);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("si el servidor responde 422, vuelve a pedir la Bolsa y avisa que cambió", async () => {
+    const byStatus = { future: [CARPINTERIA, COCINA, HUERTO] };
+    await openBolsa(byStatus);
+    put.mockImplementationOnce(() => {
+      // Otra pestaña sacó un proyecto de la Bolsa.
+      byStatus.future = [COCINA, CARPINTERIA];
+      return Promise.resolve(
+        fail(422, "validation-error", [{ field: "ids", message: "La Bolsa cambió." }]),
+      );
+    });
+
+    fireEvent.click(moveDown(CARPINTERIA.title));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      strings.projects.errors.reorderStale,
+    );
+    expect(titles()).toEqual([COCINA.title, CARPINTERIA.title]);
+    expect(futureCalls()).toHaveLength(2);
+  });
+
+  it("soltar una fila en la mitad de abajo de otra la deja después", async () => {
+    await openBolsa({ future: [CARPINTERIA, COCINA, HUERTO] });
+    put.mockResolvedValueOnce(saved());
+
+    dropRow(CARPINTERIA.title, COCINA.title, "bottom");
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith(REORDER_PATH, {
+        body: { ids: [COCINA.id, CARPINTERIA.id, HUERTO.id] },
+      });
+    });
+  });
+
+  it("soltar una fila en la mitad de arriba de otra la deja antes", async () => {
+    await openBolsa({ future: [CARPINTERIA, COCINA, HUERTO] });
+    put.mockResolvedValueOnce(saved());
+
+    dropRow(HUERTO.title, CARPINTERIA.title, "top");
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith(REORDER_PATH, {
+        body: { ids: [HUERTO.id, CARPINTERIA.id, COCINA.id] },
+      });
+    });
+  });
+
+  it("soltar una fila donde ya está no pide ningún guardado", async () => {
+    await openBolsa({ future: [CARPINTERIA, COCINA, HUERTO] });
+
+    dropRow(COCINA.title, COCINA.title, "bottom");
+    dropRow(CARPINTERIA.title, COCINA.title, "top");
+
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("Activos no tiene Subir, Bajar ni arrastre", async () => {
+    mockGets({ active: [project(1, { title: "Armar el huerto" })] });
+    renderProjects();
+
+    await screen.findByText("Armar el huerto");
+
+    expect(screen.queryByRole("button", { name: /^(Subir|Bajar)/ })).toBeNull();
+    expect(draggable).not.toHaveBeenCalled();
+    expect(dropTargetForElements).not.toHaveBeenCalled();
   });
 });
