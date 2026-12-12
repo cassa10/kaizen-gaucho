@@ -14,6 +14,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
+	"github.com/jackc/pgx/v5"
 )
 
 // countPostponements cuenta las filas del historial del proyecto, sin filtrar por usuario: las pruebas afirman que un pedido rechazado no escribió nada.
@@ -26,27 +27,124 @@ func countPostponements(t *testing.T, e *testEnv, projectID string) int {
 	return n
 }
 
+// newDatedProject inserta un proyecto del usuario con fecha objetivo: el inicio de ese día en su zona (ADR-0014).
+func newDatedProject(t *testing.T, e *testEnv, repo KanbanRepository, userID, segmentID, day string) string {
+	t.Helper()
+	id, target := e.newID(), dayStart(t, day)
+	if err := repo.InsertProject(context.Background(), inbox.Project{ID: id, UserID: userID, SegmentID: segmentID, Title: "Con fecha", Status: inbox.ProjectActive, TargetDate: &target}); err != nil {
+		t.Fatalf("InsertProject: %v", err)
+	}
+	return id
+}
+
+// lockProject toma el FOR UPDATE del proyecto del usuario en una transacción que queda abierta hasta que el test la cierre. Devuelve la transacción y el pid de su sesión, para contar a las sesiones que esperan por ella.
+func lockProject(t *testing.T, e *testEnv, userID, projectID string) (pgx.Tx, int32) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("abrir transacción: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(ctx) }) // si el test corta antes, suelta el bloqueo: si no, el DELETE del usuario se colgaría
+	var pid int32
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatalf("leer pid: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM projects WHERE id = $1 AND user_id = $2 FOR UPDATE`, projectID, userID); err != nil {
+		t.Fatalf("bloquear proyecto: %v", err)
+	}
+	return tx, pid
+}
+
+// waitBlockedBy espera a que n sesiones esperen un lock de la sesión holderPID, mirando pg_stat_activity. Cuenta también la cola: la segunda en esperar tiene de bloqueador a la primera, no al holder, así que el conteo es recursivo. Sin sleep: cada vuelta es una consulta, y el deadline del contexto corta la espera.
+func waitBlockedBy(t *testing.T, e *testEnv, holderPID int32, n int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for {
+		var waiting int
+		if err := e.pool.QueryRow(ctx,
+			`WITH RECURSIVE queue AS (SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid)) UNION SELECT a.pid FROM pg_stat_activity a JOIN queue q ON q.pid = ANY(pg_blocking_pids(a.pid)) WHERE a.wait_event_type = 'Lock') SELECT count(*) FROM queue`, holderPID).Scan(&waiting); err != nil {
+			t.Fatalf("contar sesiones bloqueadas: %v", err)
+		}
+		if waiting >= n {
+			return
+		}
+	}
+}
+
+// runQueued corre cada llamada en su goroutine con el proyecto del usuario bloqueado por una transacción abierta. Entra a la cola del FOR UPDATE en el orden de los argumentos: cada llamada arranca cuando waitBlockedBy ve esperando a las anteriores, así que el orden no depende del scheduler. Después lee con clock_timestamp() el instante del bloqueo, suelta el lock y devuelve el error de cada llamada (en el orden de los pedidos) y ese instante. Un deadline acota la espera: un colgado falla el test en vez de colgarlo.
+func runQueued(t *testing.T, e *testEnv, userID, projectID string, calls ...func(context.Context) error) ([]error, time.Time) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	holder, holderPID := lockProject(t, e, userID, projectID)
+	errs := make([]error, len(calls))
+	done := make(chan struct{}, len(calls))
+	for i, call := range calls {
+		go func() {
+			errs[i] = call(ctx)
+			done <- struct{}{}
+		}()
+		waitBlockedBy(t, e, holderPID, i+1)
+	}
+	var releasedAt time.Time
+	if err := holder.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&releasedAt); err != nil {
+		t.Fatalf("leer clock_timestamp: %v", err)
+	}
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatalf("soltar el bloqueo: %v", err)
+	}
+	for range calls {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			t.Fatalf("una llamada no terminó: %v", ctx.Err())
+		}
+	}
+	return errs, releasedAt
+}
+
+// requireNil afirma que ninguna llamada de runQueued falló.
+func requireNil(t *testing.T, errs []error) {
+	t.Helper()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("llamada %d: %v", i, err)
+		}
+	}
+}
+
+// requireSealedAfter afirma que cada postergación se selló después de soltar el bloqueo, no al abrir la transacción, y que updated_at del proyecto quedó con el instante de la última.
+func requireSealedAfter(t *testing.T, e *testEnv, userID, projectID string, ps []inbox.Postponement, releasedAt time.Time) {
+	t.Helper()
+	if len(ps) == 0 {
+		t.Fatalf("sin postergaciones para mirar el sellado")
+	}
+	for _, p := range ps {
+		if p.PostponedAt.IsZero() || !p.PostponedAt.After(releasedAt) {
+			t.Fatalf("postergación %s sellada en %v, want después de soltar el bloqueo (%v)", p.ID, p.PostponedAt, releasedAt)
+		}
+	}
+	var updatedAt time.Time
+	if err := e.pool.QueryRow(context.Background(), `SELECT updated_at FROM projects WHERE id = $1 AND user_id = $2`, projectID, userID).Scan(&updatedAt); err != nil {
+		t.Fatalf("leer updated_at: %v", err)
+	}
+	if last := ps[len(ps)-1]; !updatedAt.Equal(last.PostponedAt) {
+		t.Fatalf("updated_at = %v, want %v (el sellado de la última postergación)", updatedAt, last.PostponedAt)
+	}
+}
+
 // Postergar la fecha objetivo (RN-47) guarda la postergación y cambia target_date en una transacción: el detalle la lista por created_at; un rechazo no escribe nada; lo ajeno responde 404 (RN-19).
 func TestKanbanPostponeTargetDate(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
-	first := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
-	second := first.Add(time.Hour)
 	u := e.newUser(identidad.RoleMember)
 	other := e.newUser(identidad.RoleMember)
 	repo, segs := seededKanban(t, e, u.ID)
 	_, otherSegs := seededKanban(t, e, other.ID)
-	svcFirst := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: first})
-	svcSecond := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: second})
-	// datedProject crea un proyecto con fecha objetivo: el inicio de ese día local, como lo guarda el app (ADR-0014).
-	datedProject := func(t *testing.T, userID, segmentID, day string) string {
-		t.Helper()
-		id, target := e.newID(), dayStart(t, day)
-		if err := repo.InsertProject(ctx, inbox.Project{ID: id, UserID: userID, SegmentID: segmentID, Title: "Con fecha", Status: inbox.ProjectActive, TargetDate: &target}); err != nil {
-			t.Fatalf("InsertProject: %v", err)
-		}
-		return id
-	}
+	// El instante de la postergación lo sella la base (#112): el reloj del servicio no interviene.
+	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)})
 	// requireUntouched afirma que el proyecto sigue con esa fecha objetivo (vacía: sin fecha) y sin postergaciones.
 	requireUntouched := func(t *testing.T, userID, projectID, day string) {
 		t.Helper()
@@ -65,17 +163,17 @@ func TestKanbanPostponeTargetDate(t *testing.T) {
 		}
 	}
 
-	proj := datedProject(t, u.ID, segs[0].ID, "2026-12-20")
+	proj := newDatedProject(t, e, repo, u.ID, segs[0].ID, "2026-12-20")
 	var firstID, secondID string
 
 	t.Run("guarda la postergación, cambia la fecha objetivo y la devuelve con la fecha anterior", func(t *testing.T) {
-		got, err := svcFirst.PostponeTargetDate(ctx, u.ID, proj, "2026-12-31", "  Se retrasó el proveedor  ")
+		got, err := svc.PostponeTargetDate(ctx, u.ID, proj, "2026-12-31", "  Se retrasó el proveedor  ")
 		if err != nil {
 			t.Fatalf("PostponeTargetDate: %v", err)
 		}
 		firstID = got.ID
-		if got.ID == "" || !got.PreviousDate.Equal(dayStart(t, "2026-12-20")) || !got.NewDate.Equal(dayStart(t, "2026-12-31")) || got.Reason != "Se retrasó el proveedor" || !got.PostponedAt.Equal(first) {
-			t.Fatalf("postergación = %+v, want de 2026-12-20 a 2026-12-31, motivo recortado y %v", got, first)
+		if got.ID == "" || !got.PreviousDate.Equal(dayStart(t, "2026-12-20")) || !got.NewDate.Equal(dayStart(t, "2026-12-31")) || got.Reason != "Se retrasó el proveedor" || got.PostponedAt.IsZero() {
+			t.Fatalf("postergación = %+v, want de 2026-12-20 a 2026-12-31, motivo recortado y PostponedAt sellado", got)
 		}
 		d, err := repo.FindProjectDetail(ctx, u.ID, proj)
 		if err != nil {
@@ -88,13 +186,13 @@ func TestKanbanPostponeTargetDate(t *testing.T) {
 			t.Fatalf("postergaciones = %+v, want una", d.Postponements)
 		}
 		p := d.Postponements[0]
-		if p.ID != got.ID || !p.PreviousDate.Equal(got.PreviousDate) || !p.NewDate.Equal(got.NewDate) || p.Reason != got.Reason || !p.PostponedAt.Equal(first) {
+		if p.ID != got.ID || !p.PreviousDate.Equal(got.PreviousDate) || !p.NewDate.Equal(got.NewDate) || p.Reason != got.Reason || !p.PostponedAt.Equal(got.PostponedAt) {
 			t.Fatalf("postergación leída = %+v, want %+v", p, got)
 		}
 	})
 
 	t.Run("la segunda parte de la fecha que dejó la primera y el detalle las lista de la más vieja a la más nueva", func(t *testing.T) {
-		got, err := svcSecond.PostponeTargetDate(ctx, u.ID, proj, "2027-01-15", "Faltó presupuesto")
+		got, err := svc.PostponeTargetDate(ctx, u.ID, proj, "2027-01-15", "Faltó presupuesto")
 		if err != nil {
 			t.Fatalf("PostponeTargetDate: %v", err)
 		}
@@ -115,9 +213,9 @@ func TestKanbanPostponeTargetDate(t *testing.T) {
 	})
 
 	t.Run("la misma fecha o una anterior: ErrInvalidPostponementDate y no escribe nada", func(t *testing.T) {
-		p := datedProject(t, u.ID, segs[0].ID, "2026-12-20")
+		p := newDatedProject(t, e, repo, u.ID, segs[0].ID, "2026-12-20")
 		for _, day := range []string{"2026-12-20", "2026-12-19"} {
-			if _, err := svcFirst.PostponeTargetDate(ctx, u.ID, p, day, "Motivo"); !errors.Is(err, kanban.ErrInvalidPostponementDate) {
+			if _, err := svc.PostponeTargetDate(ctx, u.ID, p, day, "Motivo"); !errors.Is(err, kanban.ErrInvalidPostponementDate) {
 				t.Fatalf("fecha %s: err = %v, want kanban.ErrInvalidPostponementDate", day, err)
 			}
 		}
@@ -126,21 +224,21 @@ func TestKanbanPostponeTargetDate(t *testing.T) {
 
 	t.Run("sin fecha objetivo: ErrNoTargetDate y no escribe nada", func(t *testing.T) {
 		p := newProject(t, e, u.ID, segs[0].ID)
-		if _, err := svcFirst.PostponeTargetDate(ctx, u.ID, p, "2026-12-31", "Motivo"); !errors.Is(err, kanban.ErrNoTargetDate) {
+		if _, err := svc.PostponeTargetDate(ctx, u.ID, p, "2026-12-31", "Motivo"); !errors.Is(err, kanban.ErrNoTargetDate) {
 			t.Fatalf("err = %v, want kanban.ErrNoTargetDate", err)
 		}
 		requireUntouched(t, u.ID, p, "")
 	})
 
 	t.Run("proyecto ajeno, inexistente o id que no es uuid: ErrProjectNotFound y no cambia nada (RN-19)", func(t *testing.T) {
-		mine := datedProject(t, u.ID, segs[0].ID, "2026-12-20")
-		theirs := datedProject(t, other.ID, otherSegs[0].ID, "2026-12-20")
+		mine := newDatedProject(t, e, repo, u.ID, segs[0].ID, "2026-12-20")
+		theirs := newDatedProject(t, e, repo, other.ID, otherSegs[0].ID, "2026-12-20")
 		// El otro usuario pide sobre mi proyecto, y yo sobre el suyo.
-		if _, err := svcFirst.PostponeTargetDate(ctx, other.ID, mine, "2026-12-31", "Motivo"); !errors.Is(err, inbox.ErrProjectNotFound) {
+		if _, err := svc.PostponeTargetDate(ctx, other.ID, mine, "2026-12-31", "Motivo"); !errors.Is(err, inbox.ErrProjectNotFound) {
 			t.Fatalf("proyecto ajeno (mío visto por el otro): err = %v, want inbox.ErrProjectNotFound", err)
 		}
 		for _, id := range []string{theirs, e.newID(), "no-es-un-uuid"} {
-			if _, err := svcFirst.PostponeTargetDate(ctx, u.ID, id, "2026-12-31", "Motivo"); !errors.Is(err, inbox.ErrProjectNotFound) {
+			if _, err := svc.PostponeTargetDate(ctx, u.ID, id, "2026-12-31", "Motivo"); !errors.Is(err, inbox.ErrProjectNotFound) {
 				t.Fatalf("proyecto %q: err = %v, want inbox.ErrProjectNotFound", id, err)
 			}
 		}
@@ -155,7 +253,7 @@ func TestKanbanPostponeTargetDate(t *testing.T) {
 	})
 
 	t.Run("la base exige un motivo con texto, una fecha nueva posterior y un proyecto del mismo usuario", func(t *testing.T) {
-		p := datedProject(t, u.ID, segs[0].ID, "2026-12-20")
+		p := newDatedProject(t, e, repo, u.ID, segs[0].ID, "2026-12-20")
 		// insert guarda la fecha nueva a days días de la anterior (now()).
 		insert := func(userID, reason string, days int) error {
 			_, err := e.pool.Exec(ctx,
@@ -190,4 +288,83 @@ func TestKanbanPostponeTargetDate(t *testing.T) {
 			t.Fatalf("postergaciones = %d, want 0 tras borrar el proyecto", n)
 		}
 	})
+}
+
+// Dos postergaciones con la misma nueva fecha, a la vez (RN-47): entran a la cola del FOR UPDATE en orden; la primera guarda y la segunda compara con la fecha que dejó la primera y responde ErrInvalidPostponementDate. Queda una sola fila en el historial.
+func TestKanbanPostponeTargetDateSameDateConcurrent(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)})
+	proj := newDatedProject(t, e, repo, u.ID, segs[0].ID, "2026-12-20")
+	post := func(reason string) func(context.Context) error {
+		return func(c context.Context) error {
+			_, err := svc.PostponeTargetDate(c, u.ID, proj, "2027-01-10", reason)
+			return err
+		}
+	}
+
+	errs, releasedAt := runQueued(t, e, u.ID, proj, post("Motivo uno"), post("Motivo dos"))
+	wins := 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			wins++
+		case !errors.Is(err, kanban.ErrInvalidPostponementDate):
+			t.Fatalf("err = %v, want nil o kanban.ErrInvalidPostponementDate", err)
+		}
+	}
+	if wins != 1 {
+		t.Fatalf("postergaciones que pasaron = %d, want 1", wins)
+	}
+	if n := countPostponements(t, e, proj); n != 1 {
+		t.Fatalf("postergaciones = %d, want 1", n)
+	}
+	d, err := repo.FindProjectDetail(ctx, u.ID, proj)
+	if err != nil {
+		t.Fatalf("FindProjectDetail: %v", err)
+	}
+	if d.Project.TargetDate == nil || !d.Project.TargetDate.Equal(dayStart(t, "2027-01-10")) {
+		t.Fatalf("fecha objetivo = %v, want 2027-01-10", d.Project.TargetDate)
+	}
+	requireSealedAfter(t, e, u.ID, proj, d.Postponements, releasedAt)
+}
+
+// Dos postergaciones crecientes, a la vez (RN-47): la de fecha menor entra primero a la cola y la mayor la sigue, así que las dos pasan. Lo guardado, ordenado por created_at, queda ordenado por new_date, y target_date es la mayor.
+func TestKanbanPostponeTargetDateOrderConcurrent(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)})
+	proj := newDatedProject(t, e, repo, u.ID, segs[0].ID, "2026-12-20")
+	days := []string{"2027-01-10", "2027-01-20"}
+	post := func(day string) func(context.Context) error {
+		return func(c context.Context) error {
+			_, err := svc.PostponeTargetDate(c, u.ID, proj, day, "Motivo")
+			return err
+		}
+	}
+
+	errs, releasedAt := runQueued(t, e, u.ID, proj, post(days[0]), post(days[1]))
+	requireNil(t, errs)
+	d, err := repo.FindProjectDetail(ctx, u.ID, proj)
+	if err != nil {
+		t.Fatalf("FindProjectDetail: %v", err)
+	}
+	if len(d.Postponements) != len(days) {
+		t.Fatalf("postergaciones guardadas = %d, want %d", len(d.Postponements), len(days))
+	}
+	// El detalle sale por created_at: cada postergación tiene que ser posterior en fecha y en instante a la anterior.
+	for i := 1; i < len(d.Postponements); i++ {
+		prev, cur := d.Postponements[i-1], d.Postponements[i]
+		if !cur.PostponedAt.After(prev.PostponedAt) || !cur.NewDate.After(prev.NewDate) {
+			t.Fatalf("historial fuera de orden: %+v antes que %+v; want created_at y new_date crecientes", prev, cur)
+		}
+	}
+	if d.Project.TargetDate == nil || !d.Project.TargetDate.Equal(dayStart(t, days[1])) {
+		t.Fatalf("fecha objetivo = %v, want %s, la mayor", d.Project.TargetDate, days[1])
+	}
+	requireSealedAfter(t, e, u.ID, proj, d.Postponements, releasedAt)
 }

@@ -257,3 +257,67 @@ func TestKanbanFiltersShowPaused(t *testing.T) {
 		t.Fatalf("Filters tras quitar = %+v, %v; want ShowPaused false", f, err)
 	}
 }
+
+// Crear una acción y pausar el proyecto (RN-46), en los dos órdenes del lock. Cada subtest arranca las llamadas en un orden fijo (runQueued), así que el resultado no depende del scheduler. Pausar pone updated_at = at y reactivar lo pone en now(): si la pausa va primero, la acción nueva deja el proyecto active; si va después, queda En Pausa.
+func TestKanbanPausedConcurrentReactivation(t *testing.T) {
+	e := newTestEnv(t)
+	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: at})
+	computer := e.contextID(t, repo, u.ID, "computer")
+	pause := func(proj string) func(context.Context) error {
+		return func(c context.Context) error {
+			_, err := svc.UpdateProjectStatus(c, u.ID, proj, inbox.ProjectPaused, false)
+			return err
+		}
+	}
+	insert := func(proj string) func(context.Context) error {
+		cmd := inbound.CreateNextActionCommand{Title: "Llamar al banco", ContextID: computer, ProjectID: proj}
+		return func(c context.Context) error {
+			_, err := svc.CreateNextAction(c, u.ID, cmd)
+			return err
+		}
+	}
+
+	t.Run("pausa primero, acción nueva después: el proyecto queda active", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, segs[0].ID)
+		errs, _ := runQueued(t, e, u.ID, proj, pause(proj), insert(proj))
+		requireNil(t, errs)
+		status, updatedAt, actions := projectState(t, e, repo, u.ID, proj)
+		if actions != 1 {
+			t.Fatalf("acciones = %d, want 1", actions)
+		}
+		if status != inbox.ProjectActive || updatedAt.Equal(at) {
+			t.Fatalf("estado = %q, updated_at = %v: la acción nueva tendría que reactivar el proyecto (RN-46) y dejar updated_at distinto de la pausa", status, updatedAt)
+		}
+	})
+
+	t.Run("acción nueva primero, pausa después: el proyecto queda En Pausa", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, segs[0].ID)
+		errs, _ := runQueued(t, e, u.ID, proj, insert(proj), pause(proj))
+		requireNil(t, errs)
+		status, updatedAt, actions := projectState(t, e, repo, u.ID, proj)
+		if actions != 1 {
+			t.Fatalf("acciones = %d, want 1", actions)
+		}
+		if status != inbox.ProjectPaused || !updatedAt.Equal(at) {
+			t.Fatalf("estado = %q, updated_at = %v, want paused con updated_at = at: la pausa fue lo último", status, updatedAt)
+		}
+	})
+}
+
+// projectState lee el estado del proyecto del usuario, su updated_at y cuántas acciones tiene.
+func projectState(t *testing.T, e *testEnv, repo KanbanRepository, userID, projectID string) (inbox.ProjectStatus, time.Time, int) {
+	t.Helper()
+	ctx := context.Background()
+	d, err := repo.FindProjectDetail(ctx, userID, projectID)
+	if err != nil {
+		t.Fatalf("FindProjectDetail: %v", err)
+	}
+	var updatedAt time.Time
+	if err := e.pool.QueryRow(ctx, `SELECT updated_at FROM projects WHERE id = $1 AND user_id = $2`, projectID, userID).Scan(&updatedAt); err != nil {
+		t.Fatalf("leer updated_at: %v", err)
+	}
+	return d.Project.Status, updatedAt, len(d.Actions)
+}
