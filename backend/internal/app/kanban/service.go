@@ -245,10 +245,10 @@ func (s *Service) moveAction(ctx context.Context, userID, actionID, contextID st
 	return nil
 }
 
-// UpdateNextAction cambia el contexto, fija/quita la acción de "Para hoy" o reprograma un recordatorio. Exige exactamente un campo: ninguno o más de uno responde kanban.ErrInvalidUpdate antes de tocar el repo. La persona y la fecha de Delegar no cuentan como campo: van solo con context_id. Fijar para hoy usa la fecha local del usuario.
+// UpdateNextAction cambia el contexto, fija/quita la acción de "Para hoy", reprograma un recordatorio o la manda a Algún día o la reactiva (RN-45). Exige exactamente un campo: ninguno o más de uno responde kanban.ErrInvalidUpdate antes de tocar el repo. La persona y la fecha de Delegar no cuentan como campo: van solo con context_id. Fijar para hoy usa la fecha local del usuario.
 func (s *Service) UpdateNextAction(ctx context.Context, userID, actionID string, in inbound.UpdateInput) error {
 	set := 0
-	for _, present := range []bool{in.ContextID != nil, in.Today != nil, in.Reminder != nil} {
+	for _, present := range []bool{in.ContextID != nil, in.Today != nil, in.Reminder != nil, in.Someday != nil} {
 		if present {
 			set++
 		}
@@ -268,6 +268,12 @@ func (s *Service) UpdateNextAction(ctx context.Context, userID, actionID string,
 		}
 		if err := s.repo.RescheduleReminder(ctx, userID, actionID, r.ReminderAt, r.WarnBeforeHours); err != nil {
 			return fmt.Errorf("reprogramar recordatorio: %w", err)
+		}
+		return nil
+	}
+	if in.Someday != nil {
+		if err := s.repo.SetSomeday(ctx, userID, actionID, *in.Someday); err != nil {
+			return fmt.Errorf("marcar Algún día: %w", err)
 		}
 		return nil
 	}
@@ -312,7 +318,7 @@ func (s *Service) Today(ctx context.Context, userID string) (kanban.TodayView, e
 	return kanban.TodayView{Date: today, Actions: actions, Waiting: waiting}, nil
 }
 
-// waiting arma En Espera (RN-38): las delegadas con seguimiento antes de before (el inicio de mañana) y los recordatorios próximos o vencidos (RN-36). La fecha clave es el inicio del día de follow_up_date o del día local de reminder_at (ADR-0014); SortWaiting ordena.
+// waiting arma En Espera (RN-38): las delegadas con seguimiento antes de before (el inicio de mañana), los recordatorios próximos o vencidos (RN-36) y las acciones con fecha de esta semana (lunes a domingo) o estancadas (3 días o más). La fecha clave es el inicio del día de follow_up_date, del día local de reminder_at o action_date (ADR-0014); SortWaiting ordena.
 func (s *Service) waiting(ctx context.Context, userID string, now time.Time, loc *time.Location, before time.Time) ([]kanban.WaitingItem, error) {
 	today := kanban.LocalDate(now, loc)
 	delegated, err := s.repo.DelegatedDue(ctx, userID, before)
@@ -344,6 +350,25 @@ func (s *Service) waiting(ctx context.Context, userID string, now time.Time, loc
 		}
 		ws = append(ws, kanban.WaitingItem{ID: r.ID, Title: r.Title, ContextID: r.ContextID, Kind: kanban.WaitingReminder, DateKey: key, At: r.ReminderAt, WarnBeforeHours: r.WarnBeforeHours, DueStatus: due})
 	}
+	// Las acciones con fecha de esta semana o estancadas: el corte es el inicio del próximo lunes (exclusivo). TodayActions trae todo lo anterior, incluidas las más viejas que el lunes, y ScheduledKind separa estancadas y de la semana (una estancada puede ser de esta semana) y descarta el resto.
+	weekEnd, err := startOfDay(kanban.NextWeekStart(today), loc)
+	if err != nil {
+		return nil, fmt.Errorf("inicio de la semana siguiente: %w", err)
+	}
+	scheduled, err := s.repo.TodayActions(ctx, userID, weekEnd)
+	if err != nil {
+		return nil, fmt.Errorf("listar acciones con fecha: %w", err)
+	}
+	for _, a := range scheduled {
+		if a.ActionDate == nil { // la base filtra action_date < corte, así que no llega; sin fecha no hay semana ni atraso que medir
+			continue
+		}
+		kind, days := kanban.ScheduledKind(kanban.LocalDate(*a.ActionDate, loc), today)
+		if kind == "" {
+			continue
+		}
+		ws = append(ws, kanban.WaitingItem{ID: a.ID, Title: a.Title, ContextID: a.ContextID, Kind: kind, ActionDate: a.ActionDate, DaysPending: days, DateKey: *a.ActionDate, DueStatus: kanban.DueStatus(a.ActionDate, today, loc)})
+	}
 	kanban.SortWaiting(ws)
 	return ws, nil
 }
@@ -360,6 +385,15 @@ func (s *Service) Reminders(ctx context.Context, userID string) ([]kanban.Remind
 	}
 	kanban.SortReminders(rs)
 	return rs, nil
+}
+
+// Someday lista las acciones abiertas del usuario en Algún día (RN-45), por created_at e id.
+func (s *Service) Someday(ctx context.Context, userID string) ([]inbox.NextAction, error) {
+	as, err := s.repo.OpenSomeday(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("listar Algún día: %w", err)
+	}
+	return as, nil
 }
 
 // userLocation es la zona horaria de users.timezone (ADR-0011). Una zona que no carga es error, no se pasa a UTC. "" y "Local" no son IANA: LoadLocation las da por UTC o por el reloj del servidor, así que se rechazan antes.

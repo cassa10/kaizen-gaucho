@@ -52,6 +52,7 @@ func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc i
 	mux.Handle("PATCH /api/v1/next-actions/{id}", secured(h.updateNextAction))
 	mux.Handle("GET /api/v1/today", secured(h.today))
 	mux.Handle("GET /api/v1/reminders", secured(h.reminders))
+	mux.Handle("GET /api/v1/someday", secured(h.someday))
 	mux.Handle("POST /api/v1/next-actions/batch-done", secured(h.batchDone))
 	mux.Handle("GET /api/v1/daily-plans/{date}", secured(h.getDailyPlan))
 	mux.Handle("PUT /api/v1/daily-plans/{date}", secured(h.putDailyPlan))

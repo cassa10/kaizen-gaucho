@@ -130,6 +130,18 @@ export const strings = {
     moved: (column: string) => `Acción movida a ${column}`,
     delegateDialogTitle: "Delegar acción",
     delegateConfirm: "Delegar",
+    someday: {
+      title: "Algún día/Tal vez",
+      send: "Pasar a Algún día/Tal vez",
+      sendFor: (title: string) => `Pasar a Algún día/Tal vez "${title}"`,
+      sent: "Acción pasada a Algún día/Tal vez",
+      reactivate: "Reactivar",
+      reactivateFor: (title: string) => `Reactivar "${title}"`,
+      reactivated: "Acción reactivada",
+      empty: "No tenés acciones en Algún día/Tal vez.",
+      loadError: "No pudimos cargar Algún día/Tal vez por ahora. Volvé a intentarlo en un momento.",
+      error: "No pudimos cambiar la acción. Probá de nuevo.",
+    },
     errors: {
       batch: "No pudimos marcar las acciones. Probá de nuevo.",
       batchInvalid:
@@ -267,6 +279,8 @@ export const strings = {
       title: "En Espera",
       delegatedTo: (person: string, followUp: string) =>
         `Delegado a ${person} · seguimiento ${followUp}`,
+      // stale arranca en 3 días: nunca hay singular.
+      pendingSince: (days: number) => `Pendiente desde hace ${String(days)} días`,
       reschedule: "Reprogramar",
       rescheduleFor: (title: string) => `Reprogramar "${title}"`,
       complete: "Completar",

@@ -42,6 +42,7 @@ function action(
     segment_name: "Laboral",
     done: false,
     is_reminder: false,
+    someday: false,
     action_date: dueStatus === "overdue" ? "2026-12-07" : TODAY_DATE,
     due_status: dueStatus,
   };
@@ -62,6 +63,8 @@ function delegated(n: number, title: string, dueStatus: "none" | "overdue" = "no
     follow_up_date: dueStatus === "overdue" ? "2026-12-07T03:00:00Z" : `${TODAY_DATE}T03:00:00Z`,
     reminder_at: null,
     warn_before_hours: null,
+    action_date: null,
+    days_pending: null,
     due_status: dueStatus,
   };
 }
@@ -81,6 +84,8 @@ function reminder(
     follow_up_date: null,
     reminder_at: "2026-12-12T17:00:00-03:00",
     warn_before_hours: 24,
+    action_date: null,
+    days_pending: null,
     due_status: dueStatus,
     ...overrides,
   };
@@ -93,6 +98,36 @@ const QUOTE = delegated(2, "Esperar el presupuesto");
 const CALL_BACK = reminder(3, "Llamar al proveedor");
 const RENEW = reminder(4, "Renovar la póliza", "overdue", {
   reminder_at: "2026-12-07T08:00:00-03:00",
+});
+
+/** Acción de la semana (week) o estancada (stale): sin persona ni recordatorio, con action_date. */
+function dated(
+  n: number,
+  title: string,
+  kind: "week" | "stale",
+  overrides: Partial<WaitingItem> = {},
+): WaitingItem {
+  return {
+    id: waitingId(n),
+    title,
+    context_id: CONTEXT_ID,
+    kind,
+    delegated_to: null,
+    follow_up_date: null,
+    reminder_at: null,
+    warn_before_hours: null,
+    // Inicio del día en Buenos Aires (03:00 UTC), como lo manda la API (ADR-0014).
+    action_date: "2026-12-08T03:00:00Z",
+    days_pending: null,
+    due_status: "overdue",
+    ...overrides,
+  };
+}
+
+const WEEKLY = dated(5, "Armar el presupuesto", "week");
+const STUCK = dated(6, "Renovar el seguro", "stale", {
+  action_date: "2026-12-04T03:00:00Z",
+  days_pending: 5,
 });
 
 function ok(data: unknown) {
@@ -373,6 +408,56 @@ describe("TodayPage", () => {
 
       await screen.findByRole("region", { name: strings.today.waiting.title });
       expect(await within(rowOf(CALL_BACK.title)).findByText(/12.*dic.*2026, 17:00/)).toBeTruthy();
+    });
+
+    it("una de la semana muestra su fecha y una estancada, los días pendientes", async () => {
+      mockToday(todayReply([], [STUCK, WEEKLY]));
+      renderToday();
+
+      await screen.findByRole("region", { name: strings.today.waiting.title });
+      // La fecha espera la zona de la cuenta: llega con /me.
+      expect(await within(rowOf(WEEKLY.title)).findByText("8 dic 2026")).toBeTruthy();
+      expect(within(rowOf(WEEKLY.title)).queryByText(/Pendiente desde/)).toBeNull();
+      expect(within(rowOf(STUCK.title)).getByText("Pendiente desde hace 5 días")).toBeTruthy();
+    });
+
+    it("una de la semana y una estancada se completan pero no se reprograman", async () => {
+      mockToday(todayReply([], [STUCK, WEEKLY]));
+      renderToday();
+
+      await screen.findByRole("region", { name: strings.today.waiting.title });
+      for (const item of [STUCK, WEEKLY]) {
+        expect(
+          within(rowOf(item.title)).getByRole("button", {
+            name: strings.today.waiting.completeFor(item.title),
+          }),
+        ).toBeTruthy();
+        expect(
+          screen.queryByRole("button", { name: strings.today.waiting.rescheduleFor(item.title) }),
+        ).toBeNull();
+      }
+    });
+
+    it("mezcla los cuatro tipos en el orden que llega del servidor", async () => {
+      const items = [REPORT, STUCK, CALL_BACK, WEEKLY];
+      mockToday(todayReply([], items));
+      renderToday();
+
+      await screen.findByRole("region", { name: strings.today.waiting.title });
+      const rows = within(waitingSection()).getAllByRole("listitem");
+      expect(rows).toHaveLength(4);
+      items.forEach((item, index) => {
+        expect(rows[index].textContent).toContain(item.title);
+      });
+    });
+
+    it("una estancada sin days_pending no se muestra", async () => {
+      mockToday(todayReply([], [{ ...STUCK, days_pending: null }, WEEKLY]));
+      renderToday();
+
+      await screen.findByRole("region", { name: strings.today.waiting.title });
+      expect(within(waitingSection()).getAllByRole("listitem")).toHaveLength(1);
+      expect(screen.queryByText(STUCK.title)).toBeNull();
     });
 
     describe("Reprogramar delegada", () => {

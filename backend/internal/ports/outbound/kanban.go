@@ -13,7 +13,7 @@ type KanbanRepository interface {
 	InboxRepository
 	// CheckFilter devuelve kanban.ErrNotFound si el segmento o el proyecto del filtro no existen o son de otro usuario. Un campo nil no se revisa.
 	CheckFilter(ctx context.Context, userID string, f kanban.Filter) error
-	// OpenActions devuelve las Acciones Siguientes abiertas del usuario que cumplen el filtro.
+	// OpenActions devuelve las Acciones Siguientes abiertas del usuario que cumplen el filtro, sin los recordatorios ni Algún día (RN-45).
 	OpenActions(ctx context.Context, userID string, f kanban.Filter) ([]inbox.NextAction, error)
 	// ListProjects devuelve los proyectos del usuario con el conteo de sus acciones (RN-32): con status future, en el orden de la Bolsa (RN-44); si no, por título. Un status nil no filtra.
 	ListProjects(ctx context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error)
@@ -35,13 +35,17 @@ type KanbanRepository interface {
 	MoveAction(ctx context.Context, userID, actionID, contextID string, d *inbox.Delegation) error
 	// UserTimezone devuelve la zona horaria IANA del usuario (users.timezone). Lo ajeno o inexistente responde kanban.ErrNotFound.
 	UserTimezone(ctx context.Context, userID string) (string, error)
-	// TodayActions devuelve las Acciones Siguientes abiertas del usuario que no son recordatorios ni del contexto Delegar, y tienen action_date < before, en orden de action_date, created_at e id. before es el inicio del día siguiente en la zona del usuario (ADR-0014).
+	// TodayActions devuelve las Acciones Siguientes abiertas del usuario que no son recordatorios, Algún día (RN-45) ni del contexto Delegar, y tienen action_date < before, en orden de action_date, created_at e id. before es el corte exclusivo: el inicio de mañana en la zona del usuario (Para hoy) o el del próximo lunes (En Espera) (ADR-0014).
 	TodayActions(ctx context.Context, userID string, before time.Time) ([]kanban.TodayAction, error)
 	// SetActionDate fija la fecha "para hoy" (action_date) de la acción del usuario, o la quita si date es nil. Devuelve kanban.ErrNotFound si no existe o es de otro usuario, kanban.ErrAlreadyDone si ya está hecha y kanban.ErrReminderNotTodayable si es un recordatorio.
 	SetActionDate(ctx context.Context, userID, actionID string, date *time.Time) error
-	// OpenReminders devuelve los recordatorios abiertos (is_reminder y no hechos) del usuario. El vencimiento y el orden los pone el app.
+	// OpenReminders devuelve los recordatorios abiertos (is_reminder y no hechos) del usuario que no son de Algún día (RN-45). El vencimiento y el orden los pone el app.
 	OpenReminders(ctx context.Context, userID string) ([]kanban.ReminderView, error)
-	// DelegatedDue devuelve las delegadas abiertas del usuario (contexto Delegar, RN-37) que no son recordatorios y tienen follow_up_date < before, en orden de follow_up_date e id. before es el inicio del día siguiente en la zona del usuario (ADR-0014). Trae id, título, contexto y delegación. El vencimiento lo pone el app.
+	// SetSomeday marca (true) o reactiva (false) la acción del usuario como Algún día (RN-45). Solo cambia la marca. Devuelve kanban.ErrNotFound si no existe o es de otro usuario y kanban.ErrAlreadyDone si ya está hecha.
+	SetSomeday(ctx context.Context, userID, actionID string, someday bool) error
+	// OpenSomeday devuelve las acciones abiertas del usuario en Algún día (RN-45), por created_at e id.
+	OpenSomeday(ctx context.Context, userID string) ([]inbox.NextAction, error)
+	// DelegatedDue devuelve las delegadas abiertas del usuario (contexto Delegar, RN-37) que no son recordatorios ni Algún día (RN-45) y tienen follow_up_date < before, en orden de follow_up_date e id. before es el inicio del día siguiente en la zona del usuario (ADR-0014). Trae id, título, contexto y delegación. El vencimiento lo pone el app.
 	DelegatedDue(ctx context.Context, userID string, before time.Time) ([]inbox.NextAction, error)
 	// RescheduleReminder cambia reminder_at y warn_before_hours del recordatorio del usuario. Devuelve kanban.ErrNotFound si no existe o es de otro usuario, kanban.ErrAlreadyDone si ya está hecho y kanban.ErrNotAReminder si no es un recordatorio.
 	RescheduleReminder(ctx context.Context, userID, actionID string, reminderAt time.Time, warnBeforeHours int) error

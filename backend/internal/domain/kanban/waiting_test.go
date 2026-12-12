@@ -25,6 +25,11 @@ func TestSortWaiting(t *testing.T) {
 	recordatorio := func(id string, at time.Time, warnHours int) WaitingItem {
 		return WaitingItem{ID: id, DateKey: startOf(LocalDate(at, ba)), At: at, DueStatus: ReminderDueStatus(now, at, warnHours)}
 	}
+	// programada es una week o una stale: lleva la fecha de la acción como clave y, como la delegada, At en cero.
+	programada := func(id, kind, day string) WaitingItem {
+		key := startOf(day)
+		return WaitingItem{ID: id, Kind: kind, DateKey: key, ActionDate: &key, DueStatus: DueStatus(&key, "2026-12-10", ba)}
+	}
 	tests := []struct {
 		name string
 		in   []WaitingItem
@@ -77,6 +82,23 @@ func TestSortWaiting(t *testing.T) {
 			},
 			want: "x-misma-hora,y-misma-hora",
 		},
+		{
+			name: "week y stale empatan con la delegada en la misma fecha (At en cero): por id, no por tipo",
+			in: []WaitingItem{
+				delegada("m-delegada", "2026-12-07"),
+				programada("z-week", WaitingWeek, "2026-12-07"),
+				programada("a-stale", WaitingStale, "2026-12-07"),
+			},
+			want: "a-stale,m-delegada,z-week",
+		},
+		{
+			name: "la week (At en cero) va antes que el recordatorio de la misma fecha, aunque su id vaya después",
+			in: []WaitingItem{
+				recordatorio("a-ayer", when(-27), 0),
+				programada("z-week", WaitingWeek, "2026-12-09"),
+			},
+			want: "z-week,a-ayer",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -96,7 +118,7 @@ func TestSortWaiting(t *testing.T) {
 // Los tipos de En Espera son los valores de kind en la API (WaitingItem en openapi.yaml).
 func TestWaitingKinds(t *testing.T) {
 	t.Parallel()
-	if WaitingDelegated != "delegated" || WaitingReminder != "reminder" {
-		t.Fatalf("tipos = %q, %q; want delegated, reminder", WaitingDelegated, WaitingReminder)
+	if WaitingDelegated != "delegated" || WaitingReminder != "reminder" || WaitingWeek != "week" || WaitingStale != "stale" {
+		t.Fatalf("tipos = %q, %q, %q, %q; want delegated, reminder, week, stale", WaitingDelegated, WaitingReminder, WaitingWeek, WaitingStale)
 	}
 }

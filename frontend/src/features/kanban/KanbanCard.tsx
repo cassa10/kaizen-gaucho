@@ -21,6 +21,7 @@ interface KanbanCardProps {
   focused: boolean;
   onFocused: () => void;
   onMove: (request: MoveRequest) => void;
+  onSomeday: () => void;
 }
 
 /** Tarjeta de una acción. Se arrastra desde su asa; el menú "Mover a columna…" es la vía de teclado. */
@@ -32,6 +33,7 @@ export function KanbanCard({
   focused,
   onFocused,
   onMove,
+  onSomeday,
 }: KanbanCardProps) {
   const cardRef = useRef<HTMLLIElement>(null);
   const handleRef = useRef<HTMLSpanElement>(null);
@@ -99,6 +101,15 @@ export function KanbanCard({
               {inToday ? strings.today.marked : strings.today.label}
             </button>
           )}
+          <button
+            type="button"
+            className="kanban-move"
+            disabled={moving}
+            aria-label={strings.kanban.someday.sendFor(action.title)}
+            onClick={onSomeday}
+          >
+            {strings.kanban.someday.send}
+          </button>
         </div>
         {setToday.isError && (
           <p role="alert" className="kanban-error">

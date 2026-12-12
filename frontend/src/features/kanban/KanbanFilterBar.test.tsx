@@ -26,6 +26,7 @@ const CONTRATO: Project = {
   target_date: null,
   actions_total: 0,
   actions_done: 0,
+  actions_someday: 0,
 };
 const MUDANZA: Project = {
   id: "9a000000-0000-4000-8000-000000000002",
@@ -36,6 +37,7 @@ const MUDANZA: Project = {
   target_date: null,
   actions_total: 0,
   actions_done: 0,
+  actions_someday: 0,
 };
 const NONE: Filters = { segment_id: null, project_id: null };
 

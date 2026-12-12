@@ -75,3 +75,41 @@ func StartOfDay(day string, loc *time.Location) (time.Time, error) {
 func dayKey(y int, m time.Month, d int) int {
 	return y*10000 + int(m)*100 + d
 }
+
+// StaleDays es desde cuántos días de atraso una acción con fecha pasa a "estancada" en En Espera (RN-38).
+const StaleDays = 3
+
+// weekDay parsea una fecha AAAA-MM-DD en UTC. Las fechas salen de LocalDate, siempre válidas, así que no hay error que manejar.
+func weekDay(day string) time.Time {
+	t, _ := time.Parse(time.DateOnly, day)
+	return t
+}
+
+// WeekStart devuelve el lunes de la semana de day (AAAA-MM-DD). La semana va de lunes a domingo (RN-38).
+func WeekStart(day string) string {
+	t := weekDay(day)
+	sinceMonday := (int(t.Weekday()) + 6) % 7 // domingo (0) es el 6
+	return t.AddDate(0, 0, -sinceMonday).Format(time.DateOnly)
+}
+
+// NextWeekStart devuelve el lunes siguiente al de la semana de day: el corte, exclusivo, de la semana en curso.
+func NextWeekStart(day string) string {
+	return weekDay(WeekStart(day)).AddDate(0, 0, 7).Format(time.DateOnly)
+}
+
+// DaysBetween cuenta los días de calendario de from a to (AAAA-MM-DD). Se calcula sobre fechas en UTC, no sobre instantes: el cambio horario no mueve la cuenta.
+func DaysBetween(from, to string) int {
+	return int(weekDay(to).Sub(weekDay(from)) / (24 * time.Hour))
+}
+
+// ScheduledKind clasifica una acción con fecha local actionDay en En Espera respecto de today: WaitingStale con 3 días o más de atraso (y los días pendientes), WaitingWeek si cae en la semana en curso y no está estancada; si no, "". Estancada gana.
+func ScheduledKind(actionDay, today string) (kind string, daysPending int) {
+	days := DaysBetween(actionDay, today)
+	if days >= StaleDays {
+		return WaitingStale, days
+	}
+	if actionDay >= WeekStart(today) && actionDay < NextWeekStart(today) {
+		return WaitingWeek, 0
+	}
+	return "", 0
+}

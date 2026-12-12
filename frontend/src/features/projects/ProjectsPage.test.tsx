@@ -46,6 +46,7 @@ function project(n: number, overrides: Partial<Project> = {}): Project {
     target_date: null,
     actions_total: 0,
     actions_done: 0,
+    actions_someday: 0,
     ...overrides,
   };
 }
@@ -355,6 +356,36 @@ describe("ProjectsPage: próxima acción", () => {
     expect(within(sinAcciones).getByText(strings.projects.noNextAction)).toBeTruthy();
     expect(within(todoHecho).getByText(strings.projects.noNextAction)).toBeTruthy();
     expect(within(pendientes).queryByText(strings.projects.noNextAction)).toBeNull();
+  });
+
+  it("las acciones de Algún día no cuentan como próxima acción (RN-43)", async () => {
+    mockGets({
+      active: [
+        project(1, {
+          title: "Solo Algún día",
+          actions_total: 3,
+          actions_done: 1,
+          actions_someday: 2,
+        }),
+        project(2, {
+          title: "Con una activa",
+          actions_total: 3,
+          actions_done: 1,
+          actions_someday: 1,
+        }),
+      ],
+    });
+    renderProjects();
+
+    const soloAlgunDia = (await screen.findByText("Solo Algún día")).closest("li") as HTMLElement;
+    const conActiva = screen.getByText("Con una activa").closest("li") as HTMLElement;
+    expect(within(soloAlgunDia).getByText(strings.projects.noNextAction)).toBeTruthy();
+    expect(within(conActiva).queryByText(strings.projects.noNextAction)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.onlyNoNextAction }));
+
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByText("Solo Algún día")).toBeTruthy();
   });
 
   it("en la Bolsa no marca proyectos ni muestra el filtro", async () => {

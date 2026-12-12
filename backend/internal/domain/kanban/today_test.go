@@ -213,3 +213,127 @@ func mustLoad(t *testing.T, name string) *time.Location {
 	}
 	return loc
 }
+
+// La semana va de lunes a domingo: el domingo pertenece a la semana que termina, no a la que empieza.
+func TestWeekStartAndNextWeekStart(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		day, start, next string
+	}{
+		{day: "2026-12-07", start: "2026-12-07", next: "2026-12-14"}, // lunes
+		{day: "2026-12-08", start: "2026-12-07", next: "2026-12-14"}, // martes
+		{day: "2026-12-13", start: "2026-12-07", next: "2026-12-14"}, // domingo
+		{day: "2026-12-14", start: "2026-12-14", next: "2026-12-21"}, // el lunes siguiente abre otra semana
+		{day: "2026-12-31", start: "2026-12-28", next: "2027-01-04"}, // cruza el año
+	}
+	for _, tt := range tests {
+		t.Run(tt.day, func(t *testing.T) {
+			t.Parallel()
+			if got := WeekStart(tt.day); got != tt.start {
+				t.Fatalf("WeekStart = %q, want %q", got, tt.start)
+			}
+			if got := NextWeekStart(tt.day); got != tt.next {
+				t.Fatalf("NextWeekStart = %q, want %q", got, tt.next)
+			}
+		})
+	}
+}
+
+// DaysBetween cuenta días de calendario: el cambio de horario (Santiago, 6/9/2026, y Madrid, 25/10/2026) no suma ni resta, y cruzar un año o un febrero bisiesto tampoco.
+func TestDaysBetween(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		from, to string
+		want     int
+	}{
+		{from: "2026-12-08", to: "2026-12-08", want: 0},
+		{from: "2026-12-05", to: "2026-12-08", want: 3},
+		{from: "2026-09-05", to: "2026-09-06", want: 1}, // Santiago salta de 00:00 a 01:00
+		{from: "2026-10-24", to: "2026-10-26", want: 2}, // Madrid atrasa una hora el 25
+		{from: "2026-12-30", to: "2027-01-02", want: 3},
+		{from: "2028-02-28", to: "2028-03-01", want: 2}, // bisiesto
+	}
+	for _, tt := range tests {
+		t.Run(tt.from+"→"+tt.to, func(t *testing.T) {
+			t.Parallel()
+			if got := DaysBetween(tt.from, tt.to); got != tt.want {
+				t.Fatalf("DaysBetween = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+// Madrid adelanta una hora el 29/3/2026: entre el inicio del 27 y el del 30 pasan 71 horas, no 72. Los días se cuentan sobre la fecha local, así que siguen siendo 3 (stale) y no 2.
+func TestDaysBetweenSpringForwardMadrid(t *testing.T) {
+	t.Parallel()
+	loc := mustLoad(t, "Europe/Madrid")
+	from, to := time.Date(2026, 3, 27, 0, 0, 0, 0, loc), time.Date(2026, 3, 30, 0, 0, 0, 0, loc)
+	if got := to.Sub(from); got != 71*time.Hour {
+		t.Fatalf("entre los dos inicios de día hay %v, want 71h (el cambio de horario del 29/3)", got)
+	}
+	actionDay, today := LocalDate(from, loc), LocalDate(to, loc)
+	if got := DaysBetween(actionDay, today); got != 3 {
+		t.Fatalf("DaysBetween(%s, %s) = %d, want 3", actionDay, today, got)
+	}
+	if kind, days := ScheduledKind(actionDay, today); kind != WaitingStale || days != 3 {
+		t.Fatalf("ScheduledKind = %q, %d; want %q, 3", kind, days, WaitingStale)
+	}
+}
+
+// ScheduledKind con hoy martes 2026-12-08 (semana del 7 al 13): 3 días de atraso es stale; 2 días, del domingo anterior, no es de esta semana ni stale; de lunes a domingo es week; el lunes siguiente queda fuera. Estancada gana aunque sea de esta semana (hoy domingo, con acción del lunes: 6 días).
+func TestScheduledKind(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, day, today string
+		wantKind         string
+		wantDays         int
+	}{
+		{name: "3 días es stale", day: "2026-12-05", today: "2026-12-08", wantKind: WaitingStale, wantDays: 3},
+		{name: "muy vieja es stale", day: "2026-11-01", today: "2026-12-08", wantKind: WaitingStale, wantDays: 37},
+		{name: "2 días del domingo anterior no entra", day: "2026-12-06", today: "2026-12-08", wantKind: ""},
+		{name: "lunes de esta semana, vencida, es week", day: "2026-12-07", today: "2026-12-08", wantKind: WaitingWeek},
+		{name: "hoy es week", day: "2026-12-08", today: "2026-12-08", wantKind: WaitingWeek},
+		{name: "domingo de esta semana es week", day: "2026-12-13", today: "2026-12-08", wantKind: WaitingWeek},
+		{name: "lunes siguiente no entra", day: "2026-12-14", today: "2026-12-08", wantKind: ""},
+		{name: "hoy domingo, el lunes anterior de la misma semana es stale", day: "2026-12-07", today: "2026-12-13", wantKind: WaitingStale, wantDays: 6},
+		{name: "hoy domingo, el sábado es week", day: "2026-12-12", today: "2026-12-13", wantKind: WaitingWeek},
+		{name: "hoy lunes, el domingo anterior (1 día) no entra", day: "2026-12-06", today: "2026-12-07", wantKind: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			kind, days := ScheduledKind(tt.day, tt.today)
+			if kind != tt.wantKind || days != tt.wantDays {
+				t.Fatalf("ScheduledKind = %q, %d; want %q, %d", kind, days, tt.wantKind, tt.wantDays)
+			}
+		})
+	}
+}
+
+// Los días se cuentan sobre la fecha local, no sobre el instante UTC. En Buenos Aires la medianoche local del 5 es el 5 a las 03:00 UTC y el 8 a las 23:00 locales ya es el 9 en UTC: contar con UTC daría 4 días, no 3. En Santiago (horario de verano desde el 6/9) y en Madrid (cambio de horario el 25/10) la cuenta tampoco se mueve.
+func TestScheduledKindUsesLocalDates(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		zone       string
+		actionDate time.Time // instante guardado: inicio del día local (ADR-0014)
+		now        time.Time
+		wantKind   string
+		wantDays   int
+	}{
+		{name: "Buenos Aires, 23:00 local ya es el día siguiente en UTC", zone: "America/Argentina/Buenos_Aires", actionDate: time.Date(2026, 12, 5, 3, 0, 0, 0, time.UTC), now: time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC), wantKind: WaitingStale, wantDays: 3},
+		{name: "Buenos Aires, un día menos: 2 días no es stale ni de la semana", zone: "America/Argentina/Buenos_Aires", actionDate: time.Date(2026, 12, 6, 3, 0, 0, 0, time.UTC), now: time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC), wantKind: ""},
+		{name: "Santiago, cruza el salto del 6/9", zone: "America/Santiago", actionDate: time.Date(2026, 9, 4, 4, 0, 0, 0, time.UTC), now: time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC), wantKind: WaitingStale, wantDays: 3},
+		{name: "Madrid, cruza el atraso de hora del 25/10", zone: "Europe/Madrid", actionDate: time.Date(2026, 10, 22, 22, 0, 0, 0, time.UTC), now: time.Date(2026, 10, 26, 10, 0, 0, 0, time.UTC), wantKind: WaitingStale, wantDays: 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			loc := mustLoad(t, tt.zone)
+			kind, days := ScheduledKind(LocalDate(tt.actionDate, loc), LocalDate(tt.now, loc))
+			if kind != tt.wantKind || days != tt.wantDays {
+				t.Fatalf("ScheduledKind = %q, %d; want %q, %d (acción %s, hoy %s)", kind, days, tt.wantKind, tt.wantDays, LocalDate(tt.actionDate, loc), LocalDate(tt.now, loc))
+			}
+		})
+	}
+}

@@ -28,9 +28,9 @@ function progress({ actions_done, actions_total }: Project): string {
   );
 }
 
-// RN-43: hay próxima acción si quedan pendientes; las delegadas no hechas cuentan.
-function hasNextAction({ actions_done, actions_total }: Project): boolean {
-  return actions_done < actions_total;
+// RN-43: hay próxima acción si quedan pendientes; las delegadas no hechas cuentan y las de Algún día no.
+function hasNextAction({ actions_done, actions_total, actions_someday }: Project): boolean {
+  return actions_done + actions_someday < actions_total;
 }
 
 // Orden de la Bolsa: botones y arrastre pasan por las mismas callbacks. null: no hay hacia dónde mover.

@@ -16,6 +16,7 @@ export const SEGMENTS_KEY = ["segments"];
 export const PROJECTS_KEY = ["projects"];
 // Junto a las otras claves: tablero y proyectos la invalidan sin importar features/today (sin ciclo de imports).
 export const TODAY_KEY = ["today"];
+export const SOMEDAY_KEY = ["someday"];
 type KanbanGroups = components["schemas"]["KanbanBoard"]["groups"];
 type KanbanFilters = components["schemas"]["KanbanFilters"];
 type Problem = components["schemas"]["Problem"];
@@ -52,6 +53,18 @@ export function useKanban(filters: KanbanFilters | undefined) {
     enabled: filters !== undefined,
     // Al cambiar un filtro, el tablero anterior queda hasta que llega el nuevo: no parpadea.
     placeholderData: keepPreviousData,
+  });
+}
+
+/** Acciones abiertas en Algún día/Tal vez (RN-45), en el orden del servidor. */
+export function useSomeday() {
+  return useQuery({
+    queryKey: SOMEDAY_KEY,
+    queryFn: async () => {
+      const { data, response } = await api.GET("/someday");
+      if (!data) throw new HttpError(response.status);
+      return data.items;
+    },
   });
 }
 

@@ -3,7 +3,14 @@ import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { HttpError } from "../inbox/queries";
-import { KANBAN_KEY, PROJECTS_KEY, SEGMENTS_KEY, TODAY_KEY, problemError } from "../kanban/queries";
+import {
+  KANBAN_KEY,
+  PROJECTS_KEY,
+  SEGMENTS_KEY,
+  SOMEDAY_KEY,
+  TODAY_KEY,
+  problemError,
+} from "../kanban/queries";
 import { REMINDERS_KEY } from "../reminders/queries";
 
 export type Project = components["schemas"]["Project"];
@@ -133,14 +140,32 @@ export function useProject(id: string) {
   });
 }
 
-/** Cambia acciones (marcar, agregar o cerrar): el progreso del proyecto (detalle y listado), el tablero, Para hoy y los recordatorios (completarlos usa este mismo hook). */
+/** Cambia acciones (marcar, agregar, cerrar o pasar a Algún día): el progreso del proyecto (detalle y listado), el tablero, Para hoy, los recordatorios (completarlos usa este mismo hook) y Algún día. */
 function invalidateActions(queryClient: QueryClient) {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: PROJECTS_KEY }),
     queryClient.invalidateQueries({ queryKey: KANBAN_KEY }),
     queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
     queryClient.invalidateQueries({ queryKey: REMINDERS_KEY }),
+    queryClient.invalidateQueries({ queryKey: SOMEDAY_KEY }),
   ]);
+}
+
+/** Manda una acción a Algún día/Tal vez o la reactiva (RN-45): solo cambia la marca. */
+export function useSetSomeday() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, someday }: { id: string; someday: boolean }) => {
+      // 204 no trae cuerpo: el éxito se ve por el status, no por data.
+      const { error, response } = await api.PATCH("/next-actions/{id}", {
+        params: { path: { id } },
+        body: { someday },
+      });
+      if (!response.ok) throw new HttpError(response.status, error?.type, error?.code);
+    },
+    // También tras un error: se vuelve a pedir todo para ver el estado real.
+    onSettled: () => invalidateActions(queryClient),
+  });
 }
 
 export function useUpdateProjectStatus(id: string) {
