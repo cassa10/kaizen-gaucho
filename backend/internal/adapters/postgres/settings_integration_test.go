@@ -128,7 +128,7 @@ func TestSettingsKeepKanbanFilters(t *testing.T) {
 	u := e.newUser(identidad.RoleMember)
 	krepo, segs := seededKanban(t, e, u.ID)
 	repo := NewSettingsRepository(e.pool)
-	if err := krepo.SaveFilters(ctx, u.ID, kanban.Filter{SegmentID: &segs[0].ID}); err != nil {
+	if err := krepo.SaveFilters(ctx, u.ID, kanban.Filter{SegmentID: &segs[0].ID, ShowPaused: true}); err != nil {
 		t.Fatalf("SaveFilters: %v", err)
 	}
 
@@ -136,8 +136,8 @@ func TestSettingsKeepKanbanFilters(t *testing.T) {
 		t.Fatalf("Save: %v", err)
 	}
 	f, err := krepo.Filters(ctx, u.ID)
-	if err != nil || f.SegmentID == nil || *f.SegmentID != segs[0].ID {
-		t.Fatalf("Filters tras Save = %+v, %v; want el segmento del filtro", f, err)
+	if err != nil || f.SegmentID == nil || *f.SegmentID != segs[0].ID || !f.ShowPaused {
+		t.Fatalf("Filters tras Save = %+v, %v; want el segmento y show_paused del filtro", f, err)
 	}
 
 	if err := krepo.SaveFilters(ctx, u.ID, kanban.Filter{}); err != nil {

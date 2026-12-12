@@ -122,6 +122,7 @@ export const strings = {
       project: "Proyecto",
       allSegments: "Todos los segmentos",
       allProjects: "Todos los proyectos",
+      showPaused: "Mostrar pausados",
       saveError: "No pudimos guardar el filtro. Probá de nuevo.",
     },
     move: "Mover a columna…",
@@ -156,11 +157,15 @@ export const strings = {
   },
   projects: {
     views: "Ver proyectos",
-    tabs: { active: "Activos", future: "Bolsa" },
+    tabs: { active: "Activos", future: "Bolsa", paused: "En Pausa" },
     loading: "Cargando tus proyectos…",
     loadError: "No pudimos cargar los proyectos por ahora. Volvé a intentarlo en un momento.",
     retry: "Reintentar",
-    empty: { active: "No tenés proyectos activos.", future: "Tu Bolsa está vacía." },
+    empty: {
+      active: "No tenés proyectos activos.",
+      future: "Tu Bolsa está vacía.",
+      paused: "No tenés proyectos en pausa.",
+    },
     progress: (pct: number, total: number) =>
       `${String(pct)} % · ${total === 1 ? "1 acción" : `${String(total)} acciones`}`,
     focusNote: (n: number) =>
@@ -179,7 +184,13 @@ export const strings = {
     targetDateLabel: "Fecha objetivo (opcional)",
     statusLabel: "Estado",
     segmentUnknown: "—",
-    status: { active: "Activo", future: "Bolsa", completed: "Completado", archived: "Archivado" },
+    status: {
+      active: "Activo",
+      paused: "En Pausa",
+      future: "Bolsa",
+      completed: "Completado",
+      archived: "Archivado",
+    },
     create: "Crear proyecto",
     cancel: "Cancelar",
     created: (title: string) => `Proyecto creado: ${title}`,
@@ -218,6 +229,21 @@ export const strings = {
     actionTitleLabel: "Título de la acción",
     actionContextLabel: "Contexto",
     actionSave: "Agregar",
+    postpone: {
+      title: "Fecha objetivo",
+      current: (date: string) => `Fecha objetivo: ${date}`,
+      noTargetDate: "Este proyecto no tiene fecha objetivo.",
+      newDateLabel: "Nueva fecha objetivo",
+      reasonLabel: "Motivo",
+      submit: "Postergar",
+      saved: "Fecha objetivo postergada.",
+      error: "No pudimos postergar la fecha. Probá de nuevo.",
+      historyTitle: "Postergaciones",
+      entry: (from: string, to: string) => `Del ${from} al ${to}`,
+      postponedOn: (day: string) => `Postergada el ${day}`,
+      notice: (n: number) =>
+        `Ya postergaste esta fecha ${String(n)} veces. Quizás convenga revisar el alcance del proyecto o partirlo en pasos más chicos.`,
+    },
     closeDialog: {
       title: "Cerrar proyecto",
       question: (open: number) =>

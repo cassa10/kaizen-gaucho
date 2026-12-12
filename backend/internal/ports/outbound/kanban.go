@@ -13,18 +13,20 @@ type KanbanRepository interface {
 	InboxRepository
 	// CheckFilter devuelve kanban.ErrNotFound si el segmento o el proyecto del filtro no existen o son de otro usuario. Un campo nil no se revisa.
 	CheckFilter(ctx context.Context, userID string, f kanban.Filter) error
-	// OpenActions devuelve las Acciones Siguientes abiertas del usuario que cumplen el filtro, sin los recordatorios ni Algún día (RN-45).
+	// OpenActions devuelve las Acciones Siguientes abiertas del usuario que cumplen el filtro, sin los recordatorios ni Algún día (RN-45). Las de proyectos En Pausa solo salen con f.ShowPaused o con f.ProjectID (RN-46).
 	OpenActions(ctx context.Context, userID string, f kanban.Filter) ([]inbox.NextAction, error)
 	// ListProjects devuelve los proyectos del usuario con el conteo de sus acciones (RN-32): con status future, en el orden de la Bolsa (RN-44); si no, por título. Un status nil no filtra.
 	ListProjects(ctx context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error)
 	// InsertProject guarda un proyecto del usuario p.UserID. Devuelve kanban.ErrNotFound si el segmento no es suyo (RN-19).
 	InsertProject(ctx context.Context, p inbox.Project) error
-	// InsertNextAction guarda una Acción Siguiente abierta del usuario en su proyecto, en una transacción que bloquea la fila del proyecto y hereda su segmento. Guarda su delegación (RN-37), si tiene. Devuelve inbox.ErrProjectNotFound o inbox.ErrContextNotFound si el proyecto o el contexto no existen o son de otro usuario (RN-19).
+	// InsertNextAction guarda una Acción Siguiente abierta del usuario en su proyecto, en una transacción que bloquea la fila del proyecto y hereda su segmento. Guarda su delegación (RN-37), si tiene. Si el proyecto está En Pausa, lo pasa a active en la misma transacción (RN-46, kanban.StatusAfterNewAction). Devuelve inbox.ErrProjectNotFound o inbox.ErrContextNotFound si el proyecto o el contexto no existen o son de otro usuario (RN-19).
 	InsertNextAction(ctx context.Context, a inbox.NextAction) (inbox.NextAction, error)
 	// CompleteNextAction marca hecha la acción del usuario con at, salvo que ya lo esté: entonces la devuelve sin cambios (idempotente). Devuelve kanban.ErrNotFound si no existe o es de otro usuario.
 	CompleteNextAction(ctx context.Context, userID, actionID string, at time.Time) (inbox.NextAction, error)
-	// FindProjectDetail devuelve el proyecto del usuario con sus acciones (abiertas primero). Devuelve kanban.ErrNotFound si no existe o es de otro usuario.
+	// FindProjectDetail devuelve el proyecto del usuario con sus acciones (abiertas primero) y sus postergaciones (por created_at e id). Devuelve kanban.ErrNotFound si no existe o es de otro usuario.
 	FindProjectDetail(ctx context.Context, userID string, projectID string) (inbox.ProjectDetail, error)
+	// PostponeTargetDate pospone la fecha objetivo del proyecto del usuario en una transacción que bloquea su fila: llama a kanban.CheckPostponement con la fecha bloqueada, guarda p en el historial (ID, NewDate, Reason y PostponedAt vienen en p) y cambia target_date a p.NewDate. Devuelve p con PreviousDate, la fecha que había. Devuelve kanban.ErrNotFound si el proyecto no existe o es de otro usuario, kanban.ErrNoTargetDate si no tiene fecha objetivo y kanban.ErrInvalidPostponementDate si la nueva no es posterior. Ningún error escribe.
+	PostponeTargetDate(ctx context.Context, userID, projectID string, p inbox.Postponement) (inbox.Postponement, error)
 	// UpdateProjectStatus cambia el estado del proyecto del usuario en una transacción que bloquea su fila y aplica la regla de cierre (RN-31). Devuelve kanban.OpenActionsError si cierra con acciones abiertas sin confirmar, y kanban.ErrNotFound si no existe o es de otro usuario.
 	UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, at time.Time) (inbox.Project, error)
 	// ReorderFutureProjects guarda el orden de la Bolsa del usuario en una transacción que bloquea sus proyectos future y llama a kanban.CheckFutureOrder: ids tiene que ser exactamente esos proyectos. Si no, devuelve kanban.ErrInvalidFutureOrder y no escribe.

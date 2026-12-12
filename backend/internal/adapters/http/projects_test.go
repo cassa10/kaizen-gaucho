@@ -64,6 +64,7 @@ func TestUpdateProjectPassesCommand(t *testing.T) {
 		{name: "cierre confirmado", body: `{"status":"completed","close_open_actions":true}`, wantTarget: inbox.ProjectCompleted, wantCloseOpen: true},
 		{name: "cierre sin confirmación", body: `{"status":"completed"}`, wantTarget: inbox.ProjectCompleted, wantCloseOpen: false},
 		{name: "destino que no cierra con confirmación", body: `{"status":"active","close_open_actions":true}`, wantTarget: inbox.ProjectActive, wantCloseOpen: true},
+		{name: "pausar", body: `{"status":"paused"}`, wantTarget: inbox.ProjectPaused, wantCloseOpen: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -115,7 +116,7 @@ func TestUpdateProjectOpenActionsIsConflict(t *testing.T) {
 	}
 }
 
-// Un estado fuera de active, future, completed y archived, vacío o ausente es 422 y no llega al caso de uso.
+// Un estado fuera de active, paused, future, completed y archived, vacío o ausente es 422 y no llega al caso de uso.
 func TestUpdateProjectInvalidStatusIs422(t *testing.T) {
 	t.Parallel()
 	tests := []struct{ name, body string }{

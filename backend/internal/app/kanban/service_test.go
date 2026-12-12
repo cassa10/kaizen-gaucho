@@ -43,11 +43,11 @@ func TestBoardPassesFilterToRepo(t *testing.T) {
 	f := fixture()
 	svc, _ := newService(f)
 	seg := "seg-trabajo"
-	if _, err := svc.Board(context.Background(), userA, kanban.Filter{SegmentID: &seg}); err != nil {
+	if _, err := svc.Board(context.Background(), userA, kanban.Filter{SegmentID: &seg, ShowPaused: true}); err != nil {
 		t.Fatalf("Board: %v", err)
 	}
-	if f.gotFilter.SegmentID == nil || *f.gotFilter.SegmentID != seg || f.gotFilter.ProjectID != nil {
-		t.Fatalf("filtro recibido = %+v, want solo segmento %q", f.gotFilter, seg)
+	if f.gotFilter.SegmentID == nil || *f.gotFilter.SegmentID != seg || f.gotFilter.ProjectID != nil || !f.gotFilter.ShowPaused {
+		t.Fatalf("filtro recibido = %+v, want segmento %q y ShowPaused", f.gotFilter, seg)
 	}
 }
 
@@ -92,15 +92,15 @@ func TestFiltersAreSavedPerUser(t *testing.T) {
 	svc, _ := newService(f)
 	ctx := context.Background()
 	seg, proj := "seg-trabajo", "proj-1"
-	if err := svc.SaveFilters(ctx, userA, kanban.Filter{SegmentID: &seg, ProjectID: &proj}); err != nil {
+	if err := svc.SaveFilters(ctx, userA, kanban.Filter{SegmentID: &seg, ProjectID: &proj, ShowPaused: true}); err != nil {
 		t.Fatalf("SaveFilters: %v", err)
 	}
 	got, err := svc.Filters(ctx, userA)
-	if err != nil || got.SegmentID == nil || *got.SegmentID != seg || got.ProjectID == nil || *got.ProjectID != proj {
+	if err != nil || got.SegmentID == nil || *got.SegmentID != seg || got.ProjectID == nil || *got.ProjectID != proj || !got.ShowPaused {
 		t.Fatalf("Filters = %+v, %v; want los guardados", got, err)
 	}
 	other, err := svc.Filters(ctx, userB)
-	if err != nil || other.SegmentID != nil || other.ProjectID != nil {
+	if err != nil || other.SegmentID != nil || other.ProjectID != nil || other.ShowPaused {
 		t.Fatalf("Filters de otro usuario = %+v, %v; want vacío", other, err)
 	}
 }
@@ -834,6 +834,156 @@ func TestUpdateProjectStatusError(t *testing.T) {
 	_, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectActive, false)
 	if !errors.Is(err, errBoom) || errors.Is(err, inbox.ErrProjectNotFound) {
 		t.Fatalf("err = %v, want errBoom y no ErrProjectNotFound", err)
+	}
+}
+
+// Pausar es un cambio de estado como los demás: el app lo pasa al repo sin cierre ni confirmación (RN-46).
+func TestUpdateProjectStatusPaused(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	p, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectPaused, false)
+	if err != nil || p.Status != inbox.ProjectPaused {
+		t.Fatalf("got %+v, %v; want proj-1 paused", p, err)
+	}
+	if len(f.statusSets) != 1 || f.statusSets[0].status != inbox.ProjectPaused || f.statusSets[0].closeOpen {
+		t.Fatalf("llamadas al repo = %+v, want una a paused sin confirmación", f.statusSets)
+	}
+}
+
+// postponeFixture es el fixture con la fecha objetivo del proyecto activo de A: 2026-12-20.
+func postponeFixture() *fakeRepo {
+	f := fixture()
+	f.projects[0].TargetDate = datePtr("2026-12-20")
+	return f
+}
+
+// La nueva fecha se guarda al inicio de ese día en la zona del usuario (ADR-0014), el motivo recortado y el instante del reloj; vuelve con la fecha que había (RN-47).
+func TestPostponeTargetDateStoresPostponement(t *testing.T) {
+	t.Parallel()
+	f := postponeFixture()
+	svc, _ := newService(f)
+	got, err := svc.PostponeTargetDate(context.Background(), userA, "proj-1", "2026-12-31", "  Se retrasó el proveedor  ")
+	if err != nil {
+		t.Fatalf("PostponeTargetDate: %v", err)
+	}
+	if got.ID != "new-1" || !got.PreviousDate.Equal(dayStart("2026-12-20")) || !got.NewDate.Equal(dayStart("2026-12-31")) || got.Reason != "Se retrasó el proveedor" || !got.PostponedAt.Equal(now) {
+		t.Fatalf("postergación = %+v, want new-1, de 2026-12-20 a 2026-12-31, motivo recortado y now", got)
+	}
+	if len(f.postponed) != 1 || f.postponed[0].userID != userA || f.postponed[0].projectID != "proj-1" {
+		t.Fatalf("llamadas al repo = %+v, want una de A en proj-1", f.postponed)
+	}
+	if c := f.postponed[0].postponement; c.ID != "new-1" || !c.NewDate.Equal(dayStart("2026-12-31")) || c.Reason != "Se retrasó el proveedor" || !c.PostponedAt.Equal(now) {
+		t.Fatalf("pedido al repo = %+v, want id, nueva fecha, motivo recortado y now", c)
+	}
+}
+
+// Cada campo inválido suma su error y, con alguno, no se toca el repo. Una fecha mal escrita es kanban.ErrInvalidNewDate (campo new_date), no la de la fecha objetivo.
+func TestPostponeTargetDateValidatesBeforeTouchingRepo(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		date, why  string
+		wantErrors []error
+	}{
+		{name: "fecha mal escrita", date: "31/12/2026", why: "Motivo", wantErrors: []error{kanban.ErrInvalidNewDate}},
+		{name: "fecha vacía", date: "", why: "Motivo", wantErrors: []error{kanban.ErrInvalidNewDate}},
+		{name: "motivo vacío", date: "2026-12-31", why: "  ", wantErrors: []error{kanban.ErrInvalidPostponementReason}},
+		{name: "motivo de 501 caracteres", date: "2026-12-31", why: strings.Repeat("a", 501), wantErrors: []error{kanban.ErrInvalidPostponementReason}},
+		{name: "los dos", date: "x", why: "", wantErrors: []error{kanban.ErrInvalidNewDate, kanban.ErrInvalidPostponementReason}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := postponeFixture()
+			f.fail["PostponeTargetDate"] = errBoom // si se llamara, el error sería otro
+			svc, ids := newService(f)
+			_, err := svc.PostponeTargetDate(context.Background(), userA, "proj-1", tt.date, tt.why)
+			for _, want := range tt.wantErrors {
+				if !errors.Is(err, want) {
+					t.Fatalf("err = %v, want %v", err, want)
+				}
+			}
+			if errors.Is(err, errBoom) || errors.Is(err, kanban.ErrInvalidTargetDate) || ids.n != 0 {
+				t.Fatalf("err = %v, ids = %d; want solo los errores de validación y ningún id generado", err, ids.n)
+			}
+		})
+	}
+}
+
+// Un proyecto ajeno o inexistente es inbox.ErrProjectNotFound (RN-19) y no cambia nada.
+func TestPostponeTargetDateNotFound(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"proj-ajeno", "proj-inexistente"} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			f := postponeFixture()
+			svc, _ := newService(f)
+			if _, err := svc.PostponeTargetDate(context.Background(), userA, id, "2026-12-31", "Motivo"); !errors.Is(err, inbox.ErrProjectNotFound) {
+				t.Fatalf("err = %v, want inbox.ErrProjectNotFound", err)
+			}
+			if f.projects[0].TargetDate == nil || !f.projects[0].TargetDate.Equal(dayStart("2026-12-20")) {
+				t.Fatalf("fecha objetivo = %v, want 2026-12-20 sin cambios", f.projects[0].TargetDate)
+			}
+		})
+	}
+}
+
+// Lo que decide el repo (sin fecha objetivo, fecha no posterior) y cualquier otro error suben envueltos, sin confundirse con ErrProjectNotFound.
+func TestPostponeTargetDateRepoErrors(t *testing.T) {
+	t.Parallel()
+	for _, repoErr := range []error{kanban.ErrNoTargetDate, kanban.ErrInvalidPostponementDate, errBoom} {
+		t.Run(repoErr.Error(), func(t *testing.T) {
+			t.Parallel()
+			f := postponeFixture()
+			f.fail["PostponeTargetDate"] = repoErr
+			svc, _ := newService(f)
+			if _, err := svc.PostponeTargetDate(context.Background(), userA, "proj-1", "2026-12-31", "Motivo"); !errors.Is(err, repoErr) || errors.Is(err, inbox.ErrProjectNotFound) {
+				t.Fatalf("err = %v, want %v y no ErrProjectNotFound", err, repoErr)
+			}
+		})
+	}
+}
+
+// Sin la zona del usuario, o sin id, no se guarda nada (ADR-0014).
+func TestPostponeTargetDateSetupErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		setup   func(f *fakeRepo, ids *fakeIDs)
+		wantErr error // nil: basta con que haya error
+	}{
+		{name: "leer zona falla", setup: func(f *fakeRepo, _ *fakeIDs) { f.fail["UserTimezone"] = errBoom }, wantErr: errBoom},
+		{name: "zona inválida", setup: func(f *fakeRepo, _ *fakeIDs) { f.timezones[userA] = "Mars/Olympus" }},
+		{name: "generar id falla", setup: func(_ *fakeRepo, ids *fakeIDs) { ids.err = errBoom }, wantErr: errBoom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := postponeFixture()
+			svc, ids := newService(f)
+			tt.setup(f, ids)
+			_, err := svc.PostponeTargetDate(context.Background(), userA, "proj-1", "2026-12-31", "Motivo")
+			if err == nil || (tt.wantErr != nil && !errors.Is(err, tt.wantErr)) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.postponed) != 0 {
+				t.Fatalf("sin zona o id guardó %+v", f.postponed)
+			}
+		})
+	}
+}
+
+// Un fallo al calcular el inicio de la nueva fecha sube como error y no guarda nada. No va en paralelo: el seam es global.
+func TestPostponeTargetDateStartOfDayError(t *testing.T) {
+	failStartOfDay(t, "2026-12-31")
+	f := postponeFixture()
+	svc, _ := newService(f)
+	if _, err := svc.PostponeTargetDate(context.Background(), userA, "proj-1", "2026-12-31", "Motivo"); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
+	}
+	if len(f.postponed) != 0 {
+		t.Fatalf("guardó %+v", f.postponed)
 	}
 }
 

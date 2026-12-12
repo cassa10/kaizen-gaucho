@@ -399,6 +399,32 @@ describe("ProjectsPage: próxima acción", () => {
     expect(screen.queryByRole("button", { name: strings.projects.onlyNoNextAction })).toBeNull();
   });
 
+  it("En Pausa lista los pausados sin marca ni filtro, y no están en Activos (RN-46)", async () => {
+    // Sin acciones pendientes: en Activos tendría la marca; En Pausa no se la pone.
+    const paused = project(2, { title: "Aprender carpintería", status: "paused" });
+    mockGets({ active: [project(1, { title: "Armar el huerto" })], paused: [paused] });
+    renderProjects();
+    await screen.findByText("Armar el huerto");
+    expect(screen.queryByText(paused.title)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.tabs.paused }));
+
+    expect(await screen.findByText(paused.title)).toBeTruthy();
+    expect(screen.queryByText("Armar el huerto")).toBeNull();
+    expect(get).toHaveBeenCalledWith("/projects", { params: { query: { status: "paused" } } });
+    expect(screen.queryByText(strings.projects.noNextAction)).toBeNull();
+    expect(screen.queryByRole("button", { name: strings.projects.onlyNoNextAction })).toBeNull();
+  });
+
+  it("En Pausa sin proyectos lo dice", async () => {
+    mockGets({});
+    renderProjects();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.tabs.paused }));
+
+    expect(await screen.findByText(strings.projects.empty.paused)).toBeTruthy();
+  });
+
   it("el filtro deja solo los activos sin próxima acción y al apagarlo vuelven todos", async () => {
     mockGets({
       active: [

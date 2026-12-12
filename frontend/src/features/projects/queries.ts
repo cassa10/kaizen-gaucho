@@ -17,10 +17,12 @@ export type Project = components["schemas"]["Project"];
 export type ProjectStatus = components["schemas"]["ProjectStatus"];
 export type CreateProjectBody = components["schemas"]["CreateProjectRequest"];
 export type CreateNextActionBody = components["schemas"]["CreateNextActionRequest"];
+export type PostponeProjectBody = components["schemas"]["PostponeProjectRequest"];
 type UpdateProjectBody = components["schemas"]["UpdateProjectRequest"];
 type OpenActionsProblem = components["schemas"]["OpenActionsProblem"];
 
 const SEGMENT_NOT_FOUND_CODE = "segment-not-found";
+const NO_TARGET_DATE_CODE = "no-target-date";
 
 /** Proyectos de un estado. La clave cuelga de ["projects"]: crear uno refresca todas las vistas. */
 export function useProjectsByStatus(status: ProjectStatus) {
@@ -186,6 +188,30 @@ export function useUpdateProjectStatus(id: string) {
     // Tras cualquier resultado. Un cierre con acciones abiertas las pasa a hechas: cambia el tablero.
     onSettled: () => invalidateActions(queryClient),
   });
+}
+
+/** Pospone la fecha objetivo (RN-47). La fecha y el historial salen del detalle: se vuelve a pedir, y el listado lleva target_date. */
+export function usePostponeProject(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: PostponeProjectBody) => {
+      const { data, error, response } = await api.POST("/projects/{id}/postponements", {
+        params: { path: { id } },
+        body,
+      });
+      if (!data) throw problemError(response.status, error);
+      return data;
+    },
+    // También tras un error: un 409 o un 404 significan que el proyecto que se ve está viejo.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: PROJECTS_KEY }),
+  });
+}
+
+/** Aviso de una postergación que no se pudo guardar. Los motivos de un 422 van junto a su campo (error.fields). */
+export function postponeFailure(error: unknown): string {
+  return error instanceof HttpError && error.code === NO_TARGET_DATE_CODE
+    ? strings.projectDetail.postpone.noTargetDate
+    : strings.projectDetail.postpone.error;
 }
 
 export function useCreateNextAction() {

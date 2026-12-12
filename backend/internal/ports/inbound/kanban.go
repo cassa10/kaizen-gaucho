@@ -53,6 +53,8 @@ type Kanban interface {
 	CreateProject(ctx context.Context, userID string, cmd CreateProjectCommand) (inbox.Project, error)
 	// ProjectDetail devuelve un proyecto con sus acciones; lo ajeno o inexistente responde inbox.ErrProjectNotFound.
 	ProjectDetail(ctx context.Context, userID string, projectID string) (inbox.ProjectDetail, error)
+	// PostponeTargetDate pospone la fecha objetivo de un proyecto a newDate (AAAA-MM-DD) con un motivo obligatorio (RN-47). Una fecha o un motivo inválidos responden kanban.ErrInvalidNewDate y kanban.ErrInvalidPostponementReason, juntos si son los dos (errors.Join); una fecha que no es posterior a la actual, kanban.ErrInvalidPostponementDate; un proyecto sin fecha objetivo, kanban.ErrNoTargetDate; lo ajeno o inexistente, inbox.ErrProjectNotFound (RN-19).
+	PostponeTargetDate(ctx context.Context, userID, projectID, newDate, reason string) (inbox.Postponement, error)
 	// UpdateProjectStatus cambia el estado de un proyecto. Cerrar con acciones abiertas exige closeOpen (RN-31); lo ajeno o inexistente responde inbox.ErrProjectNotFound.
 	UpdateProjectStatus(ctx context.Context, userID string, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error)
 	// ReorderFutureProjects guarda el orden de la Bolsa (RN-44): ids tiene que ser exactamente los proyectos future del usuario, sin repetir, en el orden pedido. Otra cosa, un id ajeno incluido, responde kanban.ErrInvalidFutureOrder.

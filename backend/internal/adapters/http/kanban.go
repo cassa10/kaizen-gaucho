@@ -63,21 +63,33 @@ type projectListBody struct {
 	Projects []projectBody `json:"projects"`
 }
 
-// projectDetailBody suma las acciones a los campos de projectBody (embebido: el mapeo JSON es el mismo).
+// postponementBody es una postergación de la fecha objetivo (RN-47). Las tres fechas salen en RFC 3339 UTC, como target_date.
+type postponementBody struct {
+	ID           string `json:"id"`
+	PreviousDate string `json:"previous_date"`
+	NewDate      string `json:"new_date"`
+	Reason       string `json:"reason"`
+	PostponedAt  string `json:"postponed_at"`
+}
+
+// projectDetailBody suma las acciones y las postergaciones a los campos de projectBody (embebido: el mapeo JSON es el mismo).
 type projectDetailBody struct {
 	projectBody
-	Actions []nextActionBody `json:"actions"`
+	Actions       []nextActionBody   `json:"actions"`
+	Postponements []postponementBody `json:"postponements"`
 }
 
 type kanbanFiltersBody struct {
-	SegmentID *string `json:"segment_id"`
-	ProjectID *string `json:"project_id"`
+	SegmentID  *string `json:"segment_id"`
+	ProjectID  *string `json:"project_id"`
+	ShowPaused bool    `json:"show_paused"`
 }
 
-// kanbanFiltersRequest: los dos campos son obligatorios; RawMessage distingue ausente de null.
+// kanbanFiltersRequest: los tres campos son obligatorios; RawMessage distingue ausente de null. show_paused solo admite true o false.
 type kanbanFiltersRequest struct {
-	SegmentID json.RawMessage `json:"segment_id"`
-	ProjectID json.RawMessage `json:"project_id"`
+	SegmentID  json.RawMessage `json:"segment_id"`
+	ProjectID  json.RawMessage `json:"project_id"`
+	ShowPaused json.RawMessage `json:"show_paused"`
 }
 
 // updateNextActionRequest: los cuatro campos son opcionales, y delegated_to y follow_up_date van solo con context_id (RN-37). Ausente y null llegan nil; que venga exactamente uno lo decide el caso de uso (kanban.ErrInvalidUpdate).
@@ -164,6 +176,12 @@ type updateProjectRequest struct {
 	CloseOpenActions bool   `json:"close_open_actions"`
 }
 
+// postponeRequest: los dos campos son obligatorios. Ausentes llegan vacíos y el caso de uso los rechaza (422).
+type postponeRequest struct {
+	NewDate string `json:"new_date"`
+	Reason  string `json:"reason"`
+}
+
 // createNextActionRequest: los tres campos son obligatorios; un id ausente no es uuid y responde 422. delegated_to y follow_up_date van solo con el contexto Delegar (RN-37); ausente llega nil.
 type createNextActionRequest struct {
 	Title        string  `json:"title"`
@@ -188,6 +206,7 @@ func (h *inboxHandler) board(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f.SegmentID, errs = optionalUUIDQuery(errs, q, "segment_id")
 	f.ProjectID, errs = optionalUUIDQuery(errs, q, "project_id")
+	f.ShowPaused, errs = optionalBoolQuery(errs, q, "show_paused")
 	if len(errs) > 0 {
 		writeValidation(w, r, errs)
 		return
@@ -256,10 +275,28 @@ func (h *inboxHandler) getProject(w http.ResponseWriter, r *http.Request) {
 	for _, a := range d.Actions {
 		actions = append(actions, toNextActionBody(a))
 	}
-	writeJSON(w, http.StatusOK, projectDetailBody{projectBody: toProjectBody(d.Project), Actions: actions})
+	postponements := make([]postponementBody, 0, len(d.Postponements))
+	for _, p := range d.Postponements {
+		postponements = append(postponements, toPostponementBody(p))
+	}
+	writeJSON(w, http.StatusOK, projectDetailBody{projectBody: toProjectBody(d.Project), Actions: actions, Postponements: postponements})
 }
 
-// updateProject cambia el estado del proyecto. Acepta los cuatro estados, como el filtro del listado (el alta solo admite active y future).
+// postponeTargetDate pospone la fecha objetivo del proyecto con un motivo (RN-47). La fecha y el motivo van al caso de uso tal cual llegaron: él los valida y responde 422 por campo.
+func (h *inboxHandler) postponeTargetDate(w http.ResponseWriter, r *http.Request) {
+	var body postponeRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	p, err := h.kanban.PostponeTargetDate(r.Context(), userIDFrom(r.Context()), r.PathValue("id"), body.NewDate, body.Reason)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, toPostponementBody(p))
+}
+
+// updateProject cambia el estado del proyecto. Acepta los cinco estados, como el filtro del listado (el alta solo admite active y future).
 func (h *inboxHandler) updateProject(w http.ResponseWriter, r *http.Request) {
 	var body updateProjectRequest
 	if !readJSONBody(w, r, &body) {
@@ -368,7 +405,7 @@ func (h *inboxHandler) filters(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, kanbanFiltersBody{SegmentID: f.SegmentID, ProjectID: f.ProjectID})
+	writeJSON(w, http.StatusOK, kanbanFiltersBody{SegmentID: f.SegmentID, ProjectID: f.ProjectID, ShowPaused: f.ShowPaused})
 }
 
 func (h *inboxHandler) saveFilters(w http.ResponseWriter, r *http.Request) {
@@ -380,6 +417,7 @@ func (h *inboxHandler) saveFilters(w http.ResponseWriter, r *http.Request) {
 	var f kanban.Filter
 	f.SegmentID, errs = nullableUUID(errs, "segment_id", body.SegmentID)
 	f.ProjectID, errs = nullableUUID(errs, "project_id", body.ProjectID)
+	f.ShowPaused, errs = requiredBool(errs, "show_paused", body.ShowPaused)
 	if len(errs) > 0 {
 		writeValidation(w, r, errs)
 		return
@@ -388,7 +426,7 @@ func (h *inboxHandler) saveFilters(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, kanbanFiltersBody{SegmentID: f.SegmentID, ProjectID: f.ProjectID})
+	writeJSON(w, http.StatusOK, kanbanFiltersBody{SegmentID: f.SegmentID, ProjectID: f.ProjectID, ShowPaused: f.ShowPaused})
 }
 
 // today devuelve "Para hoy" con la fecha del usuario. Sin acciones, actions y waiting van en [] (el spec no admite null).
@@ -604,6 +642,30 @@ func optionalUUIDQuery(errs []fieldError, q url.Values, field string) (*string, 
 	return &id, errs
 }
 
+// optionalBoolQuery: un flag ausente es false; si viene, tiene que ser true o false y una sola vez.
+func optionalBoolQuery(errs []fieldError, q url.Values, field string) (bool, []fieldError) {
+	if !q.Has(field) {
+		return false, errs
+	}
+	if v := q.Get(field); len(q[field]) == 1 && (v == "true" || v == "false") {
+		return v == "true", errs
+	}
+	return false, append(errs, boolFieldError(field))
+}
+
+// requiredBool lee un campo obligatorio que va como true o false. Ausente, null o de otro tipo suma un error.
+func requiredBool(errs []fieldError, field string, raw json.RawMessage) (bool, []fieldError) {
+	var v *bool
+	if json.Unmarshal(raw, &v) == nil && v != nil {
+		return *v, errs
+	}
+	return false, append(errs, boolFieldError(field))
+}
+
+func boolFieldError(field string) fieldError {
+	return fieldError{Field: field, Message: "Tiene que ser true o false."}
+}
+
 // nullableUUID lee un campo obligatorio que va como uuid o null. Ausente o no uuid suma un error.
 func nullableUUID(errs []fieldError, field string, raw json.RawMessage) (*string, []fieldError) {
 	if string(raw) == "null" {
@@ -643,6 +705,10 @@ func toProjectBody(p inbox.Project) projectBody {
 	return projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, TargetDate: rfc3339Ptr(p.TargetDate), ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone, ActionsSomeday: p.ActionsSomeday}
 }
 
+func toPostponementBody(p inbox.Postponement) postponementBody {
+	return postponementBody{ID: p.ID, PreviousDate: *rfc3339Ptr(&p.PreviousDate), NewDate: *rfc3339Ptr(&p.NewDate), Reason: p.Reason, PostponedAt: *rfc3339Ptr(&p.PostponedAt)}
+}
+
 // rfc3339Ptr devuelve el instante en UTC como RFC 3339, o nil. Las fechas de calendario salen así (ADR-0014, decisión 5): el frontend las formatea con la zona del usuario.
 func rfc3339Ptr(t *time.Time) *string {
 	if t == nil {
@@ -673,6 +739,12 @@ func kanbanFieldError(err error) (fieldError, bool) {
 		return fieldError{Field: "description", Message: "La descripción admite hasta 5000 caracteres, sin caracteres NUL."}, true
 	case errors.Is(err, kanban.ErrInvalidTargetDate):
 		return fieldError{Field: "target_date", Message: "La fecha tiene que ser AAAA-MM-DD, por ejemplo 2026-12-15."}, true
+	case errors.Is(err, kanban.ErrInvalidNewDate):
+		return fieldError{Field: "new_date", Message: "La nueva fecha tiene que ser AAAA-MM-DD, por ejemplo 2026-12-15."}, true
+	case errors.Is(err, kanban.ErrInvalidPostponementDate):
+		return fieldError{Field: "new_date", Message: "La nueva fecha tiene que ser posterior a la fecha objetivo actual."}, true
+	case errors.Is(err, kanban.ErrInvalidPostponementReason):
+		return fieldError{Field: "reason", Message: "Escribí el motivo, de 1 a 500 caracteres y sin caracteres NUL."}, true
 	case errors.Is(err, kanban.ErrInvalidUpdate):
 		return fieldError{Field: "context_id", Message: "Enviá context_id, today, reminder o someday, uno solo. La persona y la fecha de Delegar van solo con context_id y no cuentan como campo."}, true
 	case errors.Is(err, kanban.ErrInvalidWarnBeforeHours):

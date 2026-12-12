@@ -3,10 +3,11 @@ package kanban
 
 import "github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 
-// Filter acota las acciones del tablero por segmento y por proyecto. Un campo nil no filtra.
+// Filter acota las acciones del tablero por segmento y por proyecto. Un campo nil no filtra. ShowPaused muestra las acciones de proyectos En Pausa (RN-46); en false, su valor por defecto, el tablero las oculta.
 type Filter struct {
-	SegmentID *string
-	ProjectID *string
+	SegmentID  *string
+	ProjectID  *string
+	ShowPaused bool
 }
 
 // Group es un contexto del usuario con sus Acciones Siguientes abiertas: una columna del tablero.

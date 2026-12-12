@@ -19,9 +19,10 @@ type Segment struct {
 
 type ProjectStatus string
 
-// Con el Inbox un proyecto nace activo o en futuro (RN-01, CA-16). completed y archived son los estados de cierre (RN-30): solo se leen, no se crean.
+// Con el Inbox un proyecto nace activo o en futuro (RN-01, CA-16). paused (En Pausa, RN-46) y los estados de cierre completed y archived (RN-30) no se crean: se llega a ellos desde la gestión.
 const (
 	ProjectActive    ProjectStatus = "active"
+	ProjectPaused    ProjectStatus = "paused"
 	ProjectFuture    ProjectStatus = "future"
 	ProjectCompleted ProjectStatus = "completed"
 	ProjectArchived  ProjectStatus = "archived"
@@ -51,10 +52,20 @@ type Project struct {
 	ActionsSomeday int // acciones abiertas en Algún día (RN-45): no cuentan como próxima acción
 }
 
-// ProjectDetail es un Proyecto con sus Acciones Siguientes: abiertas primero, luego hechas.
+// Postponement es una postergación de la fecha objetivo de un proyecto (RN-47). Las fechas son el inicio del día local del usuario (ADR-0014).
+type Postponement struct {
+	ID           string
+	PreviousDate time.Time
+	NewDate      time.Time
+	Reason       string
+	PostponedAt  time.Time
+}
+
+// ProjectDetail es un Proyecto con sus Acciones Siguientes (abiertas primero, luego hechas) y su historial de postergaciones, de la más vieja a la más nueva.
 type ProjectDetail struct {
-	Project Project
-	Actions []NextAction
+	Project       Project
+	Actions       []NextAction
+	Postponements []Postponement
 }
 
 // SegmentSeed y ContextSeed son lo que se siembra por usuario la primera vez que se usa el Inbox, los contextos o los segmentos.

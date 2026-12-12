@@ -5,6 +5,7 @@ import { strings } from "../../shared/lib/i18n";
 import { useSegments } from "../kanban/queries";
 import { CloseProjectDialog } from "./CloseProjectDialog";
 import { NewActionForm } from "./NewActionForm";
+import { PostponeSection } from "./PostponeSection";
 import {
   OpenActionsError,
   isProjectGone,
@@ -18,8 +19,8 @@ import "./ProjectDetailPage.css";
 
 type NextAction = components["schemas"]["NextAction"];
 
-// Activo y Bolsa son organizativos; completed y archived cierran el proyecto (RN-31).
-const STATUSES: ProjectStatus[] = ["active", "future", "completed", "archived"];
+// Activo, En Pausa y Bolsa son organizativos; completed y archived cierran el proyecto (RN-31).
+const STATUSES: ProjectStatus[] = ["active", "paused", "future", "completed", "archived"];
 
 interface PendingClose {
   status: ProjectStatus;
@@ -163,6 +164,7 @@ export function ProjectDetailPage() {
               </p>
             )}
           </div>
+          <PostponeSection detail={detail} />
           <section className="project-section">
             <h2 ref={pendingTitleRef} tabIndex={-1} className="project-section-title">
               {strings.projectDetail.pending}

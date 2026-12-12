@@ -24,6 +24,7 @@ const (
 	kanbanSegmentID = "0190a5d4-0000-7000-8000-000000000005"
 	kanbanProjectID = "0190a5d4-0000-7000-8000-000000000006"
 	otherProjectID  = "0190a5d4-0000-7000-8000-000000000008"
+	postponementID  = "0190a5d4-0000-7000-8000-00000000000a"
 )
 
 // fakeKanban graba lo que recibe y devuelve lo configurado.
@@ -39,6 +40,8 @@ type fakeKanban struct {
 	action  inbox.NextAction
 	today   kanban.TodayView
 	seg     inbox.Segment
+
+	postponement inbox.Postponement
 
 	reminders []kanban.ReminderView
 	someday   []inbox.NextAction
@@ -58,6 +61,8 @@ type fakeKanban struct {
 	gotCreate    inbound.CreateNextActionCommand
 	gotInput     inbound.UpdateInput
 	gotSegmentID string
+	gotNewDate   string
+	gotReason    string
 }
 
 func (f *fakeKanban) CreateNextAction(_ context.Context, userID string, cmd inbound.CreateNextActionCommand) (inbox.NextAction, error) {
@@ -106,6 +111,12 @@ func (f *fakeKanban) UpdateProjectStatus(_ context.Context, userID, projectID st
 	f.calls++
 	f.gotUser, f.gotProjectID, f.gotTarget, f.gotCloseOpen = userID, projectID, status, closeOpen
 	return f.project, f.err
+}
+
+func (f *fakeKanban) PostponeTargetDate(_ context.Context, userID, projectID, newDate, reason string) (inbox.Postponement, error) {
+	f.calls++
+	f.gotUser, f.gotProjectID, f.gotNewDate, f.gotReason = userID, projectID, newDate, reason
+	return f.postponement, f.err
 }
 
 func (f *fakeKanban) Filters(_ context.Context, userID string) (kanban.Filter, error) {
@@ -258,7 +269,25 @@ func checkProjectsBody(t *testing.T, f *fakeKanban, body string) {
 	}
 }
 
-// checkProjectDetailBody compara el proyecto y las acciones de la respuesta con los del fake. Un null en actions falla: el spec exige array.
+// wantPostponementBody es la postergación tal como sale en el JSON: las tres fechas en RFC 3339 UTC.
+func wantPostponementBody(p inbox.Postponement) postponementBody {
+	f := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+	return postponementBody{ID: p.ID, PreviousDate: f(p.PreviousDate), NewDate: f(p.NewDate), Reason: p.Reason, PostponedAt: f(p.PostponedAt)}
+}
+
+// checkPostponementBody compara la postergación de la respuesta con la del fake, campo por campo: un intercambio de previous_date y new_date falla.
+func checkPostponementBody(t *testing.T, f *fakeKanban, body string) {
+	t.Helper()
+	var got postponementBody
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	if want := wantPostponementBody(f.postponement); got != want {
+		t.Fatalf("postergación = %+v, want %+v", got, want)
+	}
+}
+
+// checkProjectDetailBody compara el proyecto, las acciones y las postergaciones de la respuesta con los del fake. Un null en actions o en postponements falla: el spec exige array.
 func checkProjectDetailBody(t *testing.T, f *fakeKanban, body string) {
 	t.Helper()
 	var got projectDetailBody
@@ -275,8 +304,12 @@ func checkProjectDetailBody(t *testing.T, f *fakeKanban, body string) {
 	for _, a := range f.detail.Actions {
 		wantActions = append(wantActions, nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done})
 	}
-	if !reflect.DeepEqual(got.projectBody, wantProject) || !reflect.DeepEqual(got.Actions, wantActions) {
-		t.Fatalf("detalle = %+v, want %+v con acciones %+v", got, wantProject, wantActions)
+	wantPostponements := make([]postponementBody, 0, len(f.detail.Postponements))
+	for _, pp := range f.detail.Postponements {
+		wantPostponements = append(wantPostponements, wantPostponementBody(pp))
+	}
+	if !reflect.DeepEqual(got.projectBody, wantProject) || !reflect.DeepEqual(got.Actions, wantActions) || !reflect.DeepEqual(got.Postponements, wantPostponements) {
+		t.Fatalf("detalle = %+v, want %+v con acciones %+v y postergaciones %+v", got, wantProject, wantActions, wantPostponements)
 	}
 }
 
@@ -550,6 +583,20 @@ func wantsFieldError(field string, wantCalls int) func(*testing.T, *fakeKanban, 
 	}
 }
 
+// wantsFiltersBody compara los tres campos de los filtros guardados que salen en la respuesta: un show_paused mal mapeado falla.
+func wantsFiltersBody(want kanbanFiltersBody) func(*testing.T, *fakeKanban, string) {
+	return func(t *testing.T, _ *fakeKanban, body string) {
+		t.Helper()
+		var got kanbanFiltersBody
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("body no decodifica: %v", err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("filtros = %+v, want %+v", got, want)
+		}
+	}
+}
+
 func TestContractKanban(t *testing.T) {
 	t.Parallel()
 	_, router := loadSpec(t)
@@ -575,6 +622,15 @@ func TestContractKanban(t *testing.T) {
 	// El fake devuelve el proyecto armado: estado, descripción, fecha objetivo y conteo salen en la respuesta.
 	desc, target := "Reservar en marzo", time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC)
 	fullProject := inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Viaje a Mendoza", Status: inbox.ProjectFuture, Description: &desc, TargetDate: &target, ActionsTotal: 4, ActionsDone: 2}
+	// Dos postergaciones del mismo proyecto, de la más vieja a la más nueva; las fechas son el inicio del día en Buenos Aires (UTC-3).
+	ba := time.FixedZone("UTC-3", -3*60*60)
+	firstPostponement := inbox.Postponement{ID: postponementID, PreviousDate: time.Date(2027, 3, 15, 0, 0, 0, 0, ba), NewDate: time.Date(2027, 3, 31, 0, 0, 0, 0, ba), Reason: "Se retrasó el proveedor", PostponedAt: time.Date(2027, 3, 10, 14, 30, 0, 0, time.UTC)}
+	secondPostponement := inbox.Postponement{ID: otherActionID, PreviousDate: firstPostponement.NewDate, NewDate: time.Date(2027, 4, 15, 0, 0, 0, 0, ba), Reason: "Faltó presupuesto", PostponedAt: time.Date(2027, 3, 28, 9, 0, 0, 0, time.UTC)}
+	const (
+		postponePath = "/api/v1/projects/" + kanbanProjectID + "/postponements"
+		postponeBody = `{"new_date":"2027-03-31","reason":"Se retrasó el proveedor"}`
+	)
+	longReason := `{"new_date":"2027-03-31","reason":"` + strings.Repeat("a", 501) + `"}`
 
 	// Para hoy con una vencida y una de hoy: cada acción lleva action_date (inicio del día local) y due_status.
 	today := "2026-12-08"
@@ -616,14 +672,25 @@ func TestContractKanban(t *testing.T) {
 		{name: "tablero 404 segmento ajeno", method: http.MethodGet, path: "/api/v1/kanban?segment_id=" + kanbanSegmentID, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
 		// kin-openapi no valida format uuid en la petición: estos casos pasan el spec y el servidor responde 422.
 		{name: "tablero 422 segment_id no es uuid", method: http.MethodGet, path: "/api/v1/kanban?segment_id=abc", fake: &fakeKanban{}, wantStatus: 422},
-		{name: "filtros 200 sin filtro", method: http.MethodGet, path: "/api/v1/kanban/filters", fake: &fakeKanban{}, wantStatus: 200},
-		{name: "filtros 200 con filtro", method: http.MethodGet, path: "/api/v1/kanban/filters", fake: &fakeKanban{filter: kanban.Filter{SegmentID: &seg, ProjectID: &proj}}, wantStatus: 200},
-		{name: "guardar filtros 200", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":"` + kanbanSegmentID + `","project_id":null}`, fake: &fakeKanban{}, wantStatus: 200},
-		{name: "guardar filtros 200 sin filtro", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":null,"project_id":null}`, fake: &fakeKanban{}, wantStatus: 200},
-		// Los dos campos son obligatorios: sin project_id el spec no se cumple y el servidor responde 422.
-		{name: "guardar filtros 422 falta project_id", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":null}`, fake: &fakeKanban{}, invalidReq: true, wantStatus: 422},
-		{name: "guardar filtros 422 segment_id no es uuid", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":"abc","project_id":null}`, fake: &fakeKanban{}, wantStatus: 422},
-		{name: "guardar filtros 404 proyecto ajeno", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":null,"project_id":"` + kanbanProjectID + `"}`, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
+		// Mostrar pausados (RN-46): show_paused es opcional en la query (ausente es false) y solo admite true o false.
+		{name: "tablero 200 con show_paused", method: http.MethodGet, path: "/api/v1/kanban?show_paused=true", fake: &fakeKanban{groups: []kanban.Group{group}}, wantStatus: 200},
+		{name: "tablero 422 show_paused no es booleano", method: http.MethodGet, path: "/api/v1/kanban?show_paused=x", fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("show_paused", 0)},
+		// kin-openapi acepta 1 como booleano: el spec pasa y el servidor responde 422 (solo true o false).
+		{name: "tablero 422 show_paused es 1", method: http.MethodGet, path: "/api/v1/kanban?show_paused=1", fake: &fakeKanban{}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("show_paused", 0)},
+		{name: "tablero 422 show_paused repetido", method: http.MethodGet, path: "/api/v1/kanban?show_paused=true&show_paused=true", fake: &fakeKanban{}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("show_paused", 0)},
+		{name: "filtros 200 sin filtro", method: http.MethodGet, path: "/api/v1/kanban/filters", fake: &fakeKanban{}, wantStatus: 200, check: wantsFiltersBody(kanbanFiltersBody{})},
+		{name: "filtros 200 con filtro", method: http.MethodGet, path: "/api/v1/kanban/filters", fake: &fakeKanban{filter: kanban.Filter{SegmentID: &seg, ProjectID: &proj, ShowPaused: true}}, wantStatus: 200, check: wantsFiltersBody(kanbanFiltersBody{SegmentID: &seg, ProjectID: &proj, ShowPaused: true})},
+		{name: "guardar filtros 200", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":"` + kanbanSegmentID + `","project_id":null,"show_paused":false}`, fake: &fakeKanban{}, wantStatus: 200},
+		{name: "guardar filtros 200 sin filtro", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":null,"project_id":null,"show_paused":false}`, fake: &fakeKanban{}, wantStatus: 200},
+		{name: "guardar filtros 200 con show_paused", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":null,"project_id":null,"show_paused":true}`, fake: &fakeKanban{}, wantStatus: 200, check: wantsFiltersBody(kanbanFiltersBody{ShowPaused: true})},
+		// Los tres campos son obligatorios: sin show_paused, con null o con otro tipo el spec no se cumple y el servidor responde 422 en show_paused.
+		{name: "guardar filtros 422 falta show_paused", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":null,"project_id":null}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("show_paused", 0)},
+		{name: "guardar filtros 422 show_paused null", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":null,"project_id":null,"show_paused":null}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("show_paused", 0)},
+		{name: "guardar filtros 422 show_paused no es booleano", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":null,"project_id":null,"show_paused":"true"}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("show_paused", 0)},
+		// Los campos obligatorios van todos: sin project_id el spec no se cumple y el servidor responde 422.
+		{name: "guardar filtros 422 falta project_id", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":null,"show_paused":false}`, fake: &fakeKanban{}, invalidReq: true, wantStatus: 422},
+		{name: "guardar filtros 422 segment_id no es uuid", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":"abc","project_id":null,"show_paused":false}`, fake: &fakeKanban{}, wantStatus: 422},
+		{name: "guardar filtros 404 proyecto ajeno", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":null,"project_id":"` + kanbanProjectID + `","show_paused":false}`, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
 		{name: "mover 204", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"context_id":"` + contextID + `"}`, fake: &fakeKanban{}, wantStatus: 204},
 		{name: "mover 404 acción o contexto ajeno", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"context_id":"` + contextID + `"}`, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
 		{name: "mover 409 acción ya hecha", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"context_id":"` + contextID + `"}`, fake: &fakeKanban{err: kanban.ErrAlreadyDone}, wantProb: "already-done", wantStatus: 409},
@@ -749,6 +816,37 @@ func TestContractKanban(t *testing.T) {
 		{name: "actualizar proyecto 422 estado vacío", method: http.MethodPatch, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"status":""}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
 		{name: "actualizar proyecto 422 sin estado", method: http.MethodPatch, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
 		{name: "actualizar proyecto 200 destino que no cierra con confirmación", method: http.MethodPatch, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"status":"active","close_open_actions":true}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Viaje a Mendoza", Status: inbox.ProjectActive, ActionsTotal: 1}}, wantStatus: 200, check: checkUpdatedProjectBody},
+		// En Pausa (RN-46): paused es un estado válido para filtrar y para cambiar.
+		{name: "proyectos 200 con status paused", method: http.MethodGet, path: "/api/v1/projects?status=paused", fake: &fakeKanban{projs: []inbox.Project{{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Viaje a Mendoza", Status: inbox.ProjectPaused}}}, wantStatus: 200, check: checkProjectsBody},
+		{name: "actualizar proyecto 200 pausar", method: http.MethodPatch, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"status":"paused"}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Viaje a Mendoza", Status: inbox.ProjectPaused, ActionsTotal: 1}}, wantStatus: 200, check: checkUpdatedProjectBody},
+		{name: "proyecto 200 con postergaciones", method: http.MethodGet, path: "/api/v1/projects/" + kanbanProjectID, fake: &fakeKanban{detail: inbox.ProjectDetail{Project: fullProject, Postponements: []inbox.Postponement{firstPostponement, secondPostponement}}}, wantStatus: 200, check: checkProjectDetailBody},
+		{name: "postergar 201", method: http.MethodPost, path: postponePath, ctype: validJSON, body: postponeBody, fake: &fakeKanban{postponement: firstPostponement}, wantStatus: 201, check: checkPostponementBody},
+		{name: "postergar 404 proyecto ajeno o inexistente", method: http.MethodPost, path: postponePath, ctype: validJSON, body: postponeBody, fake: &fakeKanban{err: inbox.ErrProjectNotFound}, wantProb: "project-not-found", wantStatus: 404},
+		{name: "postergar 409 sin fecha objetivo", method: http.MethodPost, path: postponePath, ctype: validJSON, body: postponeBody, fake: &fakeKanban{err: kanban.ErrNoTargetDate}, wantProb: "no-target-date", wantStatus: 409},
+		{name: "postergar 422 fecha que no es posterior", method: http.MethodPost, path: postponePath, ctype: validJSON, body: postponeBody, fake: &fakeKanban{err: kanban.ErrInvalidPostponementDate}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("new_date", 1)},
+		// El spec ya rechaza una fecha que no existe en el calendario; el servidor también (ErrInvalidNewDate) y la marca en new_date, no en target_date.
+		{name: "postergar 422 fecha inválida", method: http.MethodPost, path: postponePath, ctype: validJSON, body: `{"new_date":"2027-02-30","reason":"Motivo"}`, fake: &fakeKanban{err: kanban.ErrInvalidNewDate}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("new_date", 1)},
+		// Un motivo de solo espacios cumple el spec (minLength 1 cuenta los espacios): lo rechaza el caso de uso tras recortar.
+		{name: "postergar 422 motivo en blanco", method: http.MethodPost, path: postponePath, ctype: validJSON, body: `{"new_date":"2027-03-31","reason":"   "}`, fake: &fakeKanban{err: kanban.ErrInvalidPostponementReason}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("reason", 1)},
+		{name: "postergar 422 motivo vacío", method: http.MethodPost, path: postponePath, ctype: validJSON, body: `{"new_date":"2027-03-31","reason":""}`, fake: &fakeKanban{err: kanban.ErrInvalidPostponementReason}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("reason", 1)},
+		{name: "postergar 422 motivo de 501 caracteres", method: http.MethodPost, path: postponePath, ctype: validJSON, body: longReason, fake: &fakeKanban{err: kanban.ErrInvalidPostponementReason}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("reason", 1)},
+		// Con los dos campos inválidos, el caso de uso los devuelve juntos y el adaptador lista los dos.
+		{name: "postergar 422 fecha y motivo inválidos", method: http.MethodPost, path: postponePath, ctype: validJSON, body: `{"new_date":"x","reason":""}`, fake: &fakeKanban{err: errors.Join(kanban.ErrInvalidNewDate, kanban.ErrInvalidPostponementReason)}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: func(t *testing.T, _ *fakeKanban, body string) {
+			t.Helper()
+			var got struct {
+				Errors []fieldError `json:"errors"`
+			}
+			if err := json.Unmarshal([]byte(body), &got); err != nil {
+				t.Fatalf("body no decodifica: %v", err)
+			}
+			if len(got.Errors) != 2 || got.Errors[0].Field != "new_date" || got.Errors[1].Field != "reason" {
+				t.Fatalf("errors = %+v, want new_date y reason", got.Errors)
+			}
+		}},
+		// Faltan campos obligatorios: el spec no se cumple y el caso de uso rechaza los vacíos.
+		{name: "postergar 422 sin campos", method: http.MethodPost, path: postponePath, ctype: validJSON, body: `{}`, fake: &fakeKanban{err: errors.Join(kanban.ErrInvalidNewDate, kanban.ErrInvalidPostponementReason)}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
+		{name: "postergar 400 campo desconocido", method: http.MethodPost, path: postponePath, ctype: validJSON, body: `{"new_date":"2027-03-31","reason":"Motivo","extra":1}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
+		{name: "postergar 400 JSON malformado", method: http.MethodPost, path: postponePath, ctype: validJSON, body: `{"new_date":`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
 		{name: "ordenar Bolsa 204", method: http.MethodPut, path: "/api/v1/projects/future-order", ctype: validJSON, body: futureOrderBody, fake: &fakeKanban{}, wantStatus: 204},
 		{name: "ordenar Bolsa 204 vacía", method: http.MethodPut, path: "/api/v1/projects/future-order", ctype: validJSON, body: `{"ids":[]}`, fake: &fakeKanban{}, wantStatus: 204},
 		// El spec pide ids únicos y el servidor también: el repo decide que repetir un id (o dejar uno afuera) no es la Bolsa.
@@ -921,7 +1019,7 @@ func TestKanbanCanonicalUUIDs(t *testing.T) {
 			},
 		},
 		{
-			name: "guardar filtros canoniza project_id con llaves", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":null,"project_id":"{` + strings.ToUpper(kanbanProjectID) + `}"}`, wantStatus: 200,
+			name: "guardar filtros canoniza project_id con llaves", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":null,"project_id":"{` + strings.ToUpper(kanbanProjectID) + `}","show_paused":false}`, wantStatus: 200,
 			check: func(t *testing.T, f *fakeKanban, _ string) {
 				if want := (kanban.Filter{ProjectID: &proj}); !reflect.DeepEqual(f.gotFilter, want) {
 					t.Fatalf("filtro = %+v, want %+v", f.gotFilter, want)
@@ -953,11 +1051,12 @@ func TestKanbanRequiresAuth(t *testing.T) {
 		{http.MethodGet, "/api/v1/projects/" + kanbanProjectID, ""},
 		{http.MethodPatch, "/api/v1/projects/" + kanbanProjectID, `{"status":"completed"}`},
 		{http.MethodPut, "/api/v1/projects/future-order", `{"ids":["` + kanbanProjectID + `"]}`},
+		{http.MethodPost, "/api/v1/projects/" + kanbanProjectID + "/postponements", `{"new_date":"2027-03-31","reason":"Motivo"}`},
 		{http.MethodGet, "/api/v1/kanban/filters", ""},
 		{http.MethodGet, "/api/v1/today", ""},
 		{http.MethodGet, "/api/v1/reminders", ""},
 		{http.MethodGet, "/api/v1/someday", ""},
-		{http.MethodPut, "/api/v1/kanban/filters", `{"segment_id":null,"project_id":null}`},
+		{http.MethodPut, "/api/v1/kanban/filters", `{"segment_id":null,"project_id":null,"show_paused":false}`},
 		{http.MethodPatch, "/api/v1/next-actions/" + nextActionID, `{"context_id":"` + contextID + `"}`},
 		{http.MethodPost, "/api/v1/next-actions/batch-done", `{"ids":["` + nextActionID + `","` + otherActionID + `"]}`},
 		{http.MethodPost, "/api/v1/contexts", `{"name":"Taller"}`},
@@ -1123,9 +1222,25 @@ func TestKanbanPassesParsedInput(t *testing.T) {
 			},
 		},
 		{
-			name: "guardar filtros pasa null y uuid en su campo", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":null,"project_id":"` + proj + `"}`, wantStatus: 200,
+			name: "tablero pasa show_paused=true de la query", method: http.MethodGet, path: "/api/v1/kanban?show_paused=true", wantStatus: 200,
 			check: func(t *testing.T, f *fakeKanban) {
-				if want := (kanban.Filter{ProjectID: &proj}); !reflect.DeepEqual(f.gotFilter, want) || f.gotUser != "user-1" {
+				if want := (kanban.Filter{ShowPaused: true}); !reflect.DeepEqual(f.gotFilter, want) {
+					t.Fatalf("filtro = %+v, want %+v", f.gotFilter, want)
+				}
+			},
+		},
+		{
+			name: "tablero pasa show_paused=false de la query", method: http.MethodGet, path: "/api/v1/kanban?show_paused=false", wantStatus: 200,
+			check: func(t *testing.T, f *fakeKanban) {
+				if want := (kanban.Filter{}); !reflect.DeepEqual(f.gotFilter, want) {
+					t.Fatalf("filtro = %+v, want %+v", f.gotFilter, want)
+				}
+			},
+		},
+		{
+			name: "guardar filtros pasa null, uuid y show_paused en su campo", method: http.MethodPut, path: "/api/v1/kanban/filters", ctype: validJSON, body: `{"segment_id":null,"project_id":"` + proj + `","show_paused":true}`, wantStatus: 200,
+			check: func(t *testing.T, f *fakeKanban) {
+				if want := (kanban.Filter{ProjectID: &proj, ShowPaused: true}); !reflect.DeepEqual(f.gotFilter, want) || f.gotUser != "user-1" {
 					t.Fatalf("filtro = %+v, user = %q; want %+v y user-1", f.gotFilter, f.gotUser, want)
 				}
 			},
@@ -1167,6 +1282,22 @@ func TestKanbanPassesParsedInput(t *testing.T) {
 			check: func(t *testing.T, f *fakeKanban) {
 				if f.gotContext != contextID || f.gotUser != "user-1" {
 					t.Fatalf("contexto = %q, user = %q; want %q y user-1", f.gotContext, f.gotUser, contextID)
+				}
+			},
+		},
+		{
+			name: "postergar pasa el id del path, la fecha y el motivo tal como llegaron", method: http.MethodPost, path: "/api/v1/projects/" + proj + "/postponements", ctype: validJSON, body: `{"new_date":"2027-03-31","reason":"  Se retrasó  "}`, wantStatus: 201,
+			check: func(t *testing.T, f *fakeKanban) {
+				if f.gotProjectID != proj || f.gotNewDate != "2027-03-31" || f.gotReason != "  Se retrasó  " || f.gotUser != "user-1" {
+					t.Fatalf("proyecto = %q, fecha = %q, motivo = %q, user = %q; want %q, 2027-03-31, \"  Se retrasó  \" y user-1", f.gotProjectID, f.gotNewDate, f.gotReason, f.gotUser, proj)
+				}
+			},
+		},
+		{
+			name: "proyectos pasa el status paused de la query", method: http.MethodGet, path: "/api/v1/projects?status=paused", wantStatus: 200,
+			check: func(t *testing.T, f *fakeKanban) {
+				if f.gotStatus == nil || *f.gotStatus != inbox.ProjectPaused {
+					t.Fatalf("status = %v, want paused", f.gotStatus)
 				}
 			},
 		},

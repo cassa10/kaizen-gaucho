@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { endSession, startSession } from "../../state/session";
 import { KANBAN_KEY, PROJECTS_KEY, SEGMENTS_KEY } from "../kanban/queries";
 import { ProjectDetailPage } from "./ProjectDetailPage";
 import type { ProjectStatus } from "./queries";
@@ -21,6 +22,7 @@ const patch = vi.mocked(api.PATCH) as unknown as Mock<Call>;
 type ProjectDetail = components["schemas"]["ProjectDetail"];
 type NextAction = components["schemas"]["NextAction"];
 
+const ZONE = "America/Argentina/Buenos_Aires";
 const PROJECT_ID = "b0000000-0000-4000-8000-000000000001";
 const LABORAL = { id: "50000000-0000-4000-8000-000000000001", name: "Laboral" };
 const CONTEXT = {
@@ -65,6 +67,7 @@ function detail(overrides: Partial<ProjectDetail> = {}): ProjectDetail {
     actions_done: 1,
     actions_someday: 0,
     actions: [PENDING, DONE],
+    postponements: [],
     ...overrides,
   };
 }
@@ -97,7 +100,7 @@ function failure(status: number) {
 
 const okSegments = () => Promise.resolve(ok({ segments: [LABORAL] }));
 
-/** Responde las lecturas: el proyecto (lo que devuelva project) y los segmentos. Contextos: siempre CONTEXT y DELEGAR. */
+/** Responde las lecturas: el proyecto (lo que devuelva project) y los segmentos. Contextos: siempre CONTEXT y DELEGAR. /me solo se pide con la sesión iniciada. */
 function serveReads(
   project: () => Promise<unknown>,
   segments: () => Promise<unknown> = okSegments,
@@ -106,6 +109,7 @@ function serveReads(
     if (path === "/projects/{id}") return project();
     if (path === "/segments") return segments();
     if (path === "/contexts") return Promise.resolve(ok({ items: [CONTEXT, DELEGAR] }));
+    if (path === "/me") return Promise.resolve(ok({ timezone: ZONE }));
     throw new Error(`GET sin mock: ${path}`);
   });
 }
@@ -491,6 +495,49 @@ describe("ProjectDetailPage: detalle y acciones", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("ofrece En Pausa y pasarlo manda PATCH con close_open_actions en false y no abre diálogo (RN-46)", async () => {
+    serve(detail());
+    await loadDetail();
+    expect(
+      within(statusSelect()).getByRole("option", { name: strings.projects.status.paused }),
+    ).toBeTruthy();
+
+    chooseStatus("paused");
+
+    await waitFor(() => {
+      expect(patch).toHaveBeenCalledWith(
+        "/projects/{id}",
+        expectPatch({ status: "paused", close_open_actions: false }),
+      );
+    });
+    await waitFor(() => {
+      expect(statusSelect()).toHaveProperty("value", "paused");
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("agregar una acción a un proyecto En Pausa vuelve a pedirlo y lo muestra Activo (RN-46)", async () => {
+    // El servidor lo reactiva al crear la acción: el detalle tiene que leer ese estado nuevo.
+    let stored = detail({ status: "paused" });
+    serveReads(() => Promise.resolve(ok(stored)));
+    post.mockImplementation(() => {
+      stored = { ...stored, status: "active" };
+      return Promise.resolve(ok(action(3, { title: "Llamar al banco" })));
+    });
+    const { invalidate } = await loadDetail();
+    expect(statusSelect()).toHaveProperty("value", "paused");
+    await openActionForm();
+
+    fireEvent.change(actionTitleInput(), { target: { value: "Llamar al banco" } });
+    fireEvent.change(actionContextSelect(), { target: { value: CONTEXT.id } });
+    fireEvent.click(actionSubmit());
+
+    await waitFor(() => {
+      expect(statusSelect()).toHaveProperty("value", "active");
+    });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: PROJECTS_KEY });
+  });
+
   it("si falla el cambio de estado avisa, sin diálogo y sin cambiar el estado", async () => {
     serve(detail());
     patch.mockResolvedValueOnce({
@@ -745,5 +792,262 @@ describe("ProjectDetailPage: detalle y acciones", () => {
     );
 
     expect(await screen.findByRole("heading", { level: 1, name: "Armar el huerto" })).toBeTruthy();
+  });
+});
+
+describe("ProjectDetailPage: postergar la fecha objetivo (RN-47)", () => {
+  const copy = strings.projectDetail.postpone;
+  // Fechas como las manda el servidor: inicio del día en Buenos Aires (UTC-3).
+  const MARCH_15 = "2027-03-15T03:00:00Z";
+  const APRIL_30 = "2027-04-30T03:00:00Z";
+  const POSTPONE_PATH = "/projects/{id}/postponements";
+
+  type Postponement = ProjectDetail["postponements"][number];
+
+  function postponement(n: number, overrides: Partial<Postponement> = {}): Postponement {
+    return {
+      id: `d0000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+      previous_date: MARCH_15,
+      new_date: APRIL_30,
+      reason: `Motivo ${String(n)}`,
+      postponed_at: "2027-03-10T15:00:00Z",
+      ...overrides,
+    };
+  }
+
+  /** Un servidor mínimo: el POST guarda la postergación y cambia la fecha objetivo del proyecto. */
+  function servePostponing(project: ProjectDetail) {
+    let stored = project;
+    serveReads(() => Promise.resolve(ok(stored)));
+    post.mockImplementation((_path: string, init: unknown) => {
+      const { body } = init as { body: { new_date: string; reason: string } };
+      const entry = postponement(stored.postponements.length + 1, {
+        previous_date: stored.target_date ?? MARCH_15,
+        new_date: `${body.new_date}T03:00:00Z`,
+        reason: body.reason,
+      });
+      stored = {
+        ...stored,
+        target_date: entry.new_date,
+        postponements: [...stored.postponements, entry],
+      };
+      return Promise.resolve(ok(entry));
+    });
+  }
+
+  function unprocessable(errors: { field: string; message: string }[]) {
+    return {
+      error: { ...problem(422, "validation-error"), errors },
+      response: new Response(null, { status: 422 }),
+    };
+  }
+
+  const newDateInput = () => screen.getByLabelText<HTMLInputElement>(copy.newDateLabel);
+  const reasonInput = () => screen.getByLabelText<HTMLTextAreaElement>(copy.reasonLabel);
+  const postponeSubmit = () => screen.getByRole("button", { name: copy.submit });
+  const fieldOf = (input: HTMLElement) => input.closest(".project-field") as HTMLElement;
+
+  function fillPostpone(date: string, reason: string) {
+    fireEvent.change(newDateInput(), { target: { value: date } });
+    fireEvent.change(reasonInput(), { target: { value: reason } });
+  }
+
+  beforeEach(() => {
+    get.mockReset();
+    post.mockReset();
+    patch.mockReset();
+    startSession("test-token", 900);
+  });
+
+  afterEach(() => {
+    endSession();
+  });
+
+  it("con fecha objetivo la muestra en la zona de la cuenta y ofrece el formulario", async () => {
+    serve(detail({ target_date: MARCH_15 }));
+    await loadDetail();
+
+    expect(await screen.findByText(copy.current("15 mar 2027"))).toBeTruthy();
+    expect(newDateInput().type).toBe("date");
+    expect(newDateInput().required).toBe(true);
+    expect(reasonInput().required).toBe(true);
+  });
+
+  it("sin fecha objetivo lo dice y no ofrece el formulario", async () => {
+    serve(detail({ target_date: null }));
+    await loadDetail();
+
+    expect(screen.getByText(copy.noTargetDate)).toBeTruthy();
+    expect(screen.queryByLabelText(copy.newDateLabel)).toBeNull();
+    expect(screen.queryByRole("button", { name: copy.submit })).toBeNull();
+  });
+
+  it("postergar con motivo manda POST con la fecha y el motivo recortado, y muestra el historial", async () => {
+    servePostponing(detail({ target_date: MARCH_15 }));
+    const { invalidate } = await loadDetail();
+    expect(screen.queryByRole("heading", { name: copy.historyTitle })).toBeNull();
+
+    fillPostpone("2027-04-30", "  Cambió la prioridad  ");
+    fireEvent.click(postponeSubmit());
+
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith(POSTPONE_PATH, {
+        params: { path: { id: PROJECT_ID } },
+        body: { new_date: "2027-04-30", reason: "Cambió la prioridad" },
+      });
+    });
+    const history = (await screen.findByRole("heading", { name: copy.historyTitle })).closest(
+      "section",
+    ) as HTMLElement;
+    expect(within(history).getByText(copy.entry("15 mar 2027", "30 abr 2027"))).toBeTruthy();
+    expect(within(history).getByText("Cambió la prioridad")).toBeTruthy();
+    expect(within(history).getByText(copy.postponedOn("10 mar 2027"))).toBeTruthy();
+    expect(screen.getByText(copy.current("30 abr 2027"))).toBeTruthy();
+    expect(screen.getByText(copy.saved)).toBeTruthy();
+    expect(newDateInput().value).toBe("");
+    expect(reasonInput().value).toBe("");
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: PROJECTS_KEY });
+  });
+
+  it("sin motivo o sin fecha nueva no se puede enviar y no llama a la API", async () => {
+    serve(detail({ target_date: MARCH_15 }));
+    await loadDetail();
+
+    fillPostpone("2027-04-30", "   ");
+    expect(postponeSubmit()).toHaveProperty("disabled", true);
+    fireEvent.submit(reasonInput().closest("form") as HTMLFormElement);
+    fillPostpone("", "Cambió la prioridad");
+    expect(postponeSubmit()).toHaveProperty("disabled", true);
+    fireEvent.submit(reasonInput().closest("form") as HTMLFormElement);
+    // La mutación arranca fuera del ciclo de eventos: se espera un turno antes de afirmar.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("un 422 muestra cada motivo junto a su campo", async () => {
+    serve(detail({ target_date: MARCH_15 }));
+    post.mockResolvedValueOnce(
+      unprocessable([
+        { field: "new_date", message: "La nueva fecha tiene que ser posterior a la actual." },
+        { field: "reason", message: "El motivo supera los 500 caracteres." },
+      ]),
+    );
+    await loadDetail();
+
+    fillPostpone("2027-03-15", "Un motivo");
+    fireEvent.click(postponeSubmit());
+
+    const dateField = fieldOf(newDateInput());
+    const reasonField = fieldOf(reasonInput());
+    expect(
+      await within(dateField).findByText("La nueva fecha tiene que ser posterior a la actual."),
+    ).toBeTruthy();
+    expect(within(reasonField).getByText("El motivo supera los 500 caracteres.")).toBeTruthy();
+    expect(within(dateField).queryByText(/500 caracteres/)).toBeNull();
+    expect(newDateInput().getAttribute("aria-invalid")).toBe("true");
+    expect(reasonInput().getAttribute("aria-invalid")).toBe("true");
+    expect(screen.queryByText(copy.error)).toBeNull();
+  });
+
+  it("un 422 de un solo campo no marca el otro, y tocar un campo borra el aviso", async () => {
+    serve(detail({ target_date: MARCH_15 }));
+    post.mockResolvedValueOnce(
+      unprocessable([{ field: "reason", message: "El motivo tiene caracteres inválidos." }]),
+    );
+    await loadDetail();
+
+    fillPostpone("2027-04-30", "Un motivo");
+    fireEvent.click(postponeSubmit());
+
+    expect(
+      await within(fieldOf(reasonInput())).findByText("El motivo tiene caracteres inválidos."),
+    ).toBeTruthy();
+    expect(newDateInput().getAttribute("aria-invalid")).toBe("false");
+
+    fireEvent.change(reasonInput(), { target: { value: "Otro motivo" } });
+
+    expect(screen.queryByText("El motivo tiene caracteres inválidos.")).toBeNull();
+    expect(reasonInput().getAttribute("aria-invalid")).toBe("false");
+  });
+
+  it("un 409 avisa que el proyecto no tiene fecha objetivo", async () => {
+    serve(detail({ target_date: MARCH_15 }));
+    post.mockResolvedValueOnce({
+      error: problem(409, "no-target-date"),
+      response: new Response(null, { status: 409 }),
+    });
+    await loadDetail();
+
+    fillPostpone("2027-04-30", "Un motivo");
+    fireEvent.click(postponeSubmit());
+
+    expect(await screen.findByText("Este proyecto no tiene fecha objetivo.")).toBeTruthy();
+  });
+
+  it("si falla por otra razón, muestra el aviso genérico", async () => {
+    serve(detail({ target_date: MARCH_15 }));
+    post.mockResolvedValueOnce({
+      error: problem(500, "internal-error"),
+      response: new Response(null, { status: 500 }),
+    });
+    await loadDetail();
+
+    fillPostpone("2027-04-30", "Un motivo");
+    fireEvent.click(postponeSubmit());
+
+    expect(await screen.findByText(copy.error)).toBeTruthy();
+  });
+
+  it("el historial va de la postergación más vieja a la más nueva", async () => {
+    serve(
+      detail({
+        target_date: APRIL_30,
+        postponements: [
+          postponement(1, { reason: "Primer motivo" }),
+          postponement(2, { reason: "Segundo motivo" }),
+        ],
+      }),
+    );
+    await loadDetail();
+
+    const history = (await screen.findByRole("heading", { name: copy.historyTitle })).closest(
+      "section",
+    ) as HTMLElement;
+    const reasons = within(history)
+      .getAllByRole("listitem")
+      .map((item) => within(item).getByText(/motivo/).textContent);
+    expect(reasons).toEqual(["Primer motivo", "Segundo motivo"]);
+  });
+
+  it("con 2 postergaciones no avisa; la 3.ª hace aparecer el aviso amable", async () => {
+    servePostponing(
+      detail({
+        target_date: APRIL_30,
+        postponements: [postponement(1), postponement(2)],
+      }),
+    );
+    await loadDetail();
+    expect(screen.queryByText(/Ya postergaste/)).toBeNull();
+
+    fillPostpone("2027-06-30", "Un motivo más");
+    fireEvent.click(postponeSubmit());
+
+    const notice = await screen.findByText(copy.notice(3));
+    expect(notice.getAttribute("role")).toBe("status");
+    expect(notice.className).toContain("projects-note");
+    expect(notice.textContent).not.toMatch(/vencid/i);
+  });
+
+  it("con 3 postergaciones guardadas avisa al abrir el proyecto, con la cantidad que hay", async () => {
+    serve(
+      detail({
+        target_date: APRIL_30,
+        postponements: [postponement(1), postponement(2), postponement(3), postponement(4)],
+      }),
+    );
+    await loadDetail();
+
+    expect(await screen.findByText(copy.notice(4))).toBeTruthy();
   });
 });

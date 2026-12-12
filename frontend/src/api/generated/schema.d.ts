@@ -250,6 +250,23 @@ export interface paths {
         patch: operations["updateProject"];
         trace?: never;
     };
+    "/projects/{id}/postponements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pospone la fecha objetivo del proyecto del usuario (RN-47). La nueva fecha tiene que ser posterior a la actual y el motivo es obligatorio. Guarda la postergación en el historial y cambia la fecha objetivo en la misma operación. Exige Content-Type application/json. */
+        post: operations["postponeProjectTargetDate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/kanban": {
         parameters: {
             query?: never;
@@ -257,7 +274,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Tablero Kanban del usuario. Un grupo por contexto, incluidos los vacíos, en el orden de los contextos. Cada grupo lista sus acciones no hechas, sin las de Algún día (RN-45). Sin query no filtra; los filtros guardados se leen con GET /kanban/filters. */
+        /** Tablero Kanban del usuario. Un grupo por contexto, incluidos los vacíos, en el orden de los contextos. Cada grupo lista sus acciones no hechas, sin las de Algún día (RN-45) ni, por defecto, las de proyectos En Pausa (RN-46). Sin query no filtra más; los filtros guardados se leen con GET /kanban/filters. */
         get: operations["getKanban"];
         put?: never;
         post?: never;
@@ -381,7 +398,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Crea una Acción Siguiente abierta en un proyecto del usuario; hereda el segmento del proyecto. Se puede crear en un proyecto completed o archived. Exige Content-Type application/json. */
+        /** Crea una Acción Siguiente abierta en un proyecto del usuario; hereda el segmento del proyecto. Se puede crear en un proyecto completed o archived. Crearla en un proyecto paused lo pasa a active en la misma operación (RN-46). Exige Content-Type application/json. */
         post: operations["createNextAction"];
         delete?: never;
         options?: never;
@@ -595,8 +612,11 @@ export interface components {
             /** @description Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 60 caracteres; si no, 422. Un NUL (\u0000) se rechaza con 422. */
             name: string;
         };
-        /** @enum {string} */
-        ProjectStatus: "active" | "future" | "completed" | "archived";
+        /**
+         * @description paused es En Pausa (RN-46): se pasa a él a mano y vuelve a active al crearle una acción o al pasarlo a active.
+         * @enum {string}
+         */
+        ProjectStatus: "active" | "paused" | "future" | "completed" | "archived";
         Project: {
             /** Format: uuid */
             id: string;
@@ -627,7 +647,7 @@ export interface components {
              */
             segment_id: string;
             /**
-             * @description Estado inicial. Ausente o null: active. Un string vacío responde 422. completed y archived no se crean (RN-30).
+             * @description Estado inicial. Ausente o null: active. Un string vacío responde 422. paused, completed y archived no se crean (RN-30).
              * @enum {string|null}
              */
             status?: "active" | "future" | null;
@@ -642,10 +662,39 @@ export interface components {
         UpdateProjectRequest: {
             status: components["schemas"]["ProjectStatus"];
             /**
-             * @description Solo aplica a completed y archived: con true, las acciones abiertas pasan a hechas en la misma operación (RN-31). Con active o future se ignora.
+             * @description Solo aplica a completed y archived: con true, las acciones abiertas pasan a hechas en la misma operación (RN-31). Con active, paused o future se ignora.
              * @default false
              */
             close_open_actions: boolean;
+        };
+        PostponeProjectRequest: {
+            /**
+             * Format: date
+             * @description Nueva fecha objetivo AAAA-MM-DD, en la zona del usuario. Tiene que ser posterior a la fecha objetivo actual: la misma fecha o una anterior responde 422 en new_date.
+             */
+            new_date: string;
+            /** @description Motivo de la postergación. Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 500 caracteres; si no, 422. Un NUL (\u0000) se rechaza con 422. */
+            reason: string;
+        };
+        Postponement: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description Fecha objetivo que había antes, en RFC 3339 UTC: inicio del día en la zona del usuario.
+             */
+            previous_date: string;
+            /**
+             * Format: date-time
+             * @description Fecha objetivo nueva, en RFC 3339 UTC: inicio del día en la zona del usuario.
+             */
+            new_date: string;
+            reason: string;
+            /**
+             * Format: date-time
+             * @description Cuándo se postergó, en RFC 3339 UTC.
+             */
+            postponed_at: string;
         };
         ReorderProjectsRequest: {
             /** @description La Bolsa completa del usuario (proyectos future), en el orden deseado: el primero queda arriba. */
@@ -657,6 +706,8 @@ export interface components {
         ProjectDetail: components["schemas"]["Project"] & {
             /** @description Acciones del proyecto: abiertas primero, luego hechas. Dentro de cada grupo, por id. */
             actions: components["schemas"]["NextAction"][];
+            /** @description Postergaciones de la fecha objetivo (RN-47), de la más vieja a la más nueva (por postponed_at e id). Sin postergaciones, []. */
+            postponements: components["schemas"]["Postponement"][];
         };
         NextAction: {
             /** Format: uuid */
@@ -843,6 +894,8 @@ export interface components {
              * @description Proyecto del filtro. Null: sin filtro.
              */
             project_id: string | null;
+            /** @description Mostrar pausados: false oculta las acciones de proyectos En Pausa (RN-46), true las muestra. Con project_id se muestran igual. */
+            show_paused: boolean;
         };
         CreateNextActionRequest: {
             /** @description Se recortan los espacios de los extremos. El límite de 200 caracteres se aplica al texto enviado, antes de recortar. Tras recortar no puede quedar vacío ni tener caracteres NUL. */
@@ -1562,7 +1615,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectList"];
                 };
             };
-            /** @description status no es active, future, completed ni archived, viene vacío o está repetido. */
+            /** @description status no es active, paused, future, completed ni archived, viene vacío o está repetido. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1732,7 +1785,64 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description status no es active, future, completed ni archived. */
+            /** @description status no es active, paused, future, completed ni archived. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    postponeProjectTargetDate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del proyecto. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostponeProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description Postergación guardada. La fecha objetivo del proyecto ya es new_date. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Postponement"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            /** @description Proyecto inexistente o ajeno (RN-19): code project-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description El proyecto no tiene fecha objetivo: code no-target-date. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["Problem"];
+            /** @description code validation-error con errors[]: un elemento por campo inválido. new_date no es una fecha AAAA-MM-DD, o no es posterior a la fecha objetivo actual. reason queda vacío tras recortar, supera 500 caracteres o tiene caracteres NUL. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1749,8 +1859,10 @@ export interface operations {
             query?: {
                 /** @description Filtra las acciones por este segmento. Un id ajeno o inexistente responde 404 (RN-19). */
                 segment_id?: string;
-                /** @description Filtra las acciones por este proyecto. Un id ajeno o inexistente responde 404 (RN-19). */
+                /** @description Filtra las acciones por este proyecto. Un id ajeno o inexistente responde 404 (RN-19). Con project_id se muestran las acciones del proyecto aunque esté En Pausa. */
                 project_id?: string;
+                /** @description Oculta por defecto las acciones de proyectos En Pausa (RN-46). Con true las muestra. Ausente es false. */
+                show_paused?: boolean;
             };
             header?: never;
             path?: never;
@@ -1776,7 +1888,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description segment_id o project_id no son uuid o están repetidos. */
+            /** @description segment_id o project_id no son uuid, o show_paused no es true ni false, o alguno está repetido. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1841,7 +1953,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description segment_id o project_id no son uuid. */
+            /** @description segment_id o project_id no son uuid, o show_paused falta o no es true ni false. */
             422: {
                 headers: {
                     [name: string]: unknown;

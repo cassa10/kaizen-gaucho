@@ -270,6 +270,18 @@ describe("PlanSection", () => {
     expect(screen.queryByRole("group", { name: plan.pickRock })).toBeNull();
   });
 
+  it("el listado también pide las acciones de proyectos En Pausa (RN-46)", async () => {
+    serve();
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
+    await screen.findByRole("group", { name: plan.pickRock });
+
+    await waitFor(() => {
+      expect(get).toHaveBeenCalledWith("/kanban", { params: { query: { show_paused: true } } });
+    });
+  });
+
   it("el listado no ofrece recordatorios abiertos (RN-35)", async () => {
     serve();
     renderPlan();
