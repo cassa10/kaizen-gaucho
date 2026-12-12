@@ -41,7 +41,7 @@ export function ProjectDetailPage() {
   const [closing, setClosing] = useState<PendingClose | null>(null);
   const detail = project.data;
   const segmentName = segments.data?.find((segment) => segment.id === detail?.segment_id)?.name;
-  const pendingActions = detail?.actions.filter((action) => !action.done) ?? [];
+  const pendingActions = detail?.actions.filter((action) => !action.done && !action.someday) ?? [];
   const doneActions = detail?.actions.filter((action) => action.done) ?? [];
   // El 409 no cuenta como fallo: lo resuelve el diálogo.
   const statusFailed =

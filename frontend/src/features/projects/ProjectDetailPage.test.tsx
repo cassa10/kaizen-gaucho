@@ -206,6 +206,15 @@ describe("ProjectDetailPage: detalle y acciones", () => {
     expect(screen.getByRole("checkbox", { name: DONE.title })).toBeTruthy();
   });
 
+  it("una acción Algún día/Tal vez no aparece en las pendientes", async () => {
+    const someday = action(3, { title: "Aprender a injertar", someday: true });
+    serve(detail({ actions: [PENDING, someday], actions_total: 2, actions_done: 0 }));
+    await loadDetail();
+
+    expect(screen.getByRole("checkbox", { name: PENDING.title })).toBeTruthy();
+    expect(screen.queryByText(someday.title)).toBeNull();
+  });
+
   it("con una sola acción, el progreso dice acción hecha", async () => {
     serve(detail({ actions: [DONE], actions_total: 1, actions_done: 1 }));
     await loadDetail();
