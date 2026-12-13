@@ -266,7 +266,7 @@ func (h *inboxHandler) projects(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *inboxHandler) getProject(w http.ResponseWriter, r *http.Request) {
-	d, err := h.kanban.ProjectDetail(r.Context(), userIDFrom(r.Context()), r.PathValue("id"))
+	d, err := h.kanban.ProjectDetail(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -288,7 +288,7 @@ func (h *inboxHandler) postponeTargetDate(w http.ResponseWriter, r *http.Request
 	if !readJSONBody(w, r, &body) {
 		return
 	}
-	p, err := h.kanban.PostponeTargetDate(r.Context(), userIDFrom(r.Context()), r.PathValue("id"), body.NewDate, body.Reason)
+	p, err := h.kanban.PostponeTargetDate(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"), body.NewDate, body.Reason)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -307,7 +307,7 @@ func (h *inboxHandler) updateProject(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	p, err := h.kanban.UpdateProjectStatus(r.Context(), userIDFrom(r.Context()), r.PathValue("id"), status, body.CloseOpenActions)
+	p, err := h.kanban.UpdateProjectStatus(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"), status, body.CloseOpenActions)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -391,7 +391,7 @@ func (h *inboxHandler) createNextAction(w http.ResponseWriter, r *http.Request) 
 
 // completeNextAction marca hecha la acción. No lleva cuerpo; si ya estaba hecha responde 200 con la acción sin cambios. Un id que no es uuid responde 404, como en GET /projects/{id}.
 func (h *inboxHandler) completeNextAction(w http.ResponseWriter, r *http.Request) {
-	a, err := h.kanban.CompleteNextAction(r.Context(), userIDFrom(r.Context()), r.PathValue("id"))
+	a, err := h.kanban.CompleteNextAction(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -495,7 +495,7 @@ func (h *inboxHandler) updateNextAction(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var errs []fieldError
-	id, ok := canonicalUUID(r.PathValue("id"))
+	id, ok := canonicalUUID(routeParam(r, "id"))
 	if !ok {
 		errs = append(errs, uuidFieldError("id"))
 	}
@@ -580,7 +580,7 @@ func (h *inboxHandler) renameContext(w http.ResponseWriter, r *http.Request) {
 	if !readJSONBody(w, r, &body) {
 		return
 	}
-	c, err := h.kanban.RenameContext(r.Context(), userIDFrom(r.Context()), r.PathValue("id"), body.Name)
+	c, err := h.kanban.RenameContext(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"), body.Name)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -589,7 +589,7 @@ func (h *inboxHandler) renameContext(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *inboxHandler) deleteContext(w http.ResponseWriter, r *http.Request) {
-	if err := h.kanban.DeleteContext(r.Context(), userIDFrom(r.Context()), r.PathValue("id")); err != nil {
+	if err := h.kanban.DeleteContext(r.Context(), userIDFrom(r.Context()), routeParam(r, "id")); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -614,7 +614,7 @@ func (h *inboxHandler) renameSegment(w http.ResponseWriter, r *http.Request) {
 	if !readJSONBody(w, r, &body) {
 		return
 	}
-	s, err := h.kanban.RenameSegment(r.Context(), userIDFrom(r.Context()), r.PathValue("id"), body.Name)
+	s, err := h.kanban.RenameSegment(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"), body.Name)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -623,7 +623,7 @@ func (h *inboxHandler) renameSegment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *inboxHandler) deleteSegment(w http.ResponseWriter, r *http.Request) {
-	if err := h.kanban.DeleteSegment(r.Context(), userIDFrom(r.Context()), r.PathValue("id")); err != nil {
+	if err := h.kanban.DeleteSegment(r.Context(), userIDFrom(r.Context()), routeParam(r, "id")); err != nil {
 		h.fail(w, r, err)
 		return
 	}

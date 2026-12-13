@@ -4,9 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"regexp"
+
 	"strings"
 	"testing"
 
@@ -14,6 +12,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/getkin/kin-openapi/routers"
 	"github.com/getkin/kin-openapi/routers/legacy"
+	"github.com/go-chi/chi/v5"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
 )
@@ -202,33 +201,30 @@ func TestContractSpecOperationsAreRouted(t *testing.T) {
 	}
 }
 
-// Toda ruta de la API registrada en el router está en el spec. Las rutas salen de los `mux.Handle("MÉTODO /api/v1/...")` del paquete: una ruta nueva sin spec falla.
+// Las operaciones efectivamente registradas deben coincidir con el spec.
 func TestContractRoutedOperationsAreInSpec(t *testing.T) {
 	t.Parallel()
 	doc, _ := loadSpec(t)
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatalf("listar fuentes: %v", err)
-	}
-	re := regexp.MustCompile(`mux\.Handle(?:Func)?\("([A-Z]+) ` + specPrefix + `(/[^"]*)"`)
-	routed := 0
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatalf("leer %s: %v", f, err)
-		}
-		for _, m := range re.FindAllStringSubmatch(string(src), -1) {
-			routed++
-			item := doc.Paths.Find(m[2])
-			if item == nil || item.GetOperation(m[1]) == nil {
-				t.Errorf("%s %s se sirve pero no está en el spec", m[1], m[2])
+	router := newRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{})
+	routed := make(map[string]bool)
+	if err := chi.Walk(router, func(method, path string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if relative, ok := strings.CutPrefix(path, specPrefix+"/"); ok {
+			path = "/" + relative
+			routed[method+" "+path] = true
+			item := doc.Paths.Find(path)
+			if item == nil || item.GetOperation(method) == nil {
+				t.Errorf("%s %s se sirve pero no está en el spec", method, path)
 			}
 		}
+		return nil
+	}); err != nil {
+		t.Fatalf("recorrer rutas: %v", err)
 	}
-	if routed < 25 {
-		t.Fatalf("solo %d rutas encontradas: el patrón de búsqueda dejó de calzar", routed)
+	for path, item := range doc.Paths.Map() {
+		for method := range item.Operations() {
+			if !routed[method+" "+path] {
+				t.Errorf("%s %s está en el spec pero no se registró", method, path)
+			}
+		}
 	}
 }

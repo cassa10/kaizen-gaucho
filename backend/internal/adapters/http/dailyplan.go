@@ -80,7 +80,7 @@ func (r dailyPlanRitualRequest) toRitual(errs []fieldError) (dailyplan.Ritual, [
 
 // getDailyPlan devuelve el plan de la fecha de la ruta. La fecha la valida el caso de uso (dailyplan.ErrInvalidDate).
 func (h *inboxHandler) getDailyPlan(w http.ResponseWriter, r *http.Request) {
-	view, err := h.dailyPlans.Get(r.Context(), userIDFrom(r.Context()), r.PathValue("date"))
+	view, err := h.dailyPlans.Get(r.Context(), userIDFrom(r.Context()), routeParam(r, "date"))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -118,7 +118,7 @@ func (h *inboxHandler) putDailyPlan(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, r, errs)
 		return
 	}
-	view, err := h.dailyPlans.Put(r.Context(), userIDFrom(r.Context()), r.PathValue("date"), in)
+	view, err := h.dailyPlans.Put(r.Context(), userIDFrom(r.Context()), routeParam(r, "date"), in)
 	if err != nil {
 		h.fail(w, r, err)
 		return

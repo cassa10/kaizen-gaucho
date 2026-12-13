@@ -36,6 +36,40 @@ func serve(h http.Handler, method, path string, hdr map[string]string) *httptest
 	return rec
 }
 
+func TestRoutingCompatibility(t *testing.T) {
+	t.Parallel()
+	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{})
+	for _, tt := range []struct {
+		method, path                        string
+		status                              int
+		allow, location, cache, contentType string
+	}{
+		{"HEAD", "/api/v1/health", 200, "", "", "", "application/json"},
+		{"HEAD", "/api/v1/me", 401, "", "", "no-store", "application/problem+json"},
+		{"OPTIONS", "/api/v1/me", 404, "", "", "", "application/problem+json"},
+		{"PROPFIND", "/api/v1/health", 404, "", "", "", "application/problem+json"},
+		{"GET", "/api/v1/me/", 404, "", "", "", "application/problem+json"},
+		{"GET", "/api/v1/daily-plans/", 404, "", "", "", "application/problem+json"},
+		{"POST", "/healthz", 405, "GET, HEAD", "", "", "text/plain; charset=utf-8"},
+		{"POST", "/missing", 404, "", "", "", "text/plain; charset=utf-8"},
+		{"GET", "/api?q=1", 307, "", "/api/?q=1", "", "text/html; charset=utf-8"},
+		{"GET", "/api//v1/health?q=1", 307, "", "/api/v1/health?q=1", "", "text/html; charset=utf-8"},
+		{"GET", "/api/v1/%68ealth", 200, "", "", "", "application/json"},
+	} {
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			rec := serve(h, tt.method, tt.path, map[string]string{headerRequestID: "req-42"})
+			if rec.Code != tt.status ||
+				rec.Header().Get("Allow") != tt.allow ||
+				rec.Header().Get("Location") != tt.location ||
+				rec.Header().Get("Cache-Control") != tt.cache ||
+				rec.Header().Get("Content-Type") != tt.contentType ||
+				rec.Header().Get(headerRequestID) != "req-42" {
+				t.Fatalf("status=%d headers=%v body=%s", rec.Code, rec.Header(), rec.Body)
+			}
+		})
+	}
+}
+
 func TestRoutes(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
