@@ -389,6 +389,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/weekly-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Revisiones semanales guardadas del usuario (RN-48 a RN-50), la semana más reciente primero, y las dos semanas que puede editar: la actual y la próxima, según su zona horaria y el día de su Revisión semanal. */
+        get: operations["listWeeklyReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/weekly-reviews/{week_start}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Guarda la revisión completa de la semana que empieza en week_start (RN-49 y RN-50). Es idempotente: reemplaza los cinco pasos y las metas. Solo se edita la semana actual y la próxima del usuario. Exige Content-Type application/json. */
+        put: operations["putWeeklyReview"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/next-actions": {
         parameters: {
             query?: never;
@@ -875,6 +909,54 @@ export interface components {
             secondary: components["schemas"]["DailyPlanItem"][];
             ritual: components["schemas"]["DailyPlanRitual"];
         };
+        /** @description Los cinco pasos de la revisión semanal (RN-49), tildados a mano. true: el paso está hecho. */
+        WeekReviewChecklist: {
+            /** @description Inbox vacío. */
+            inbox_empty: boolean;
+            /** @description Proyectos activos con próxima acción. */
+            projects_next_action: boolean;
+            /** @description En Espera revisado. */
+            waiting_reviewed: boolean;
+            /** @description Proyectos En Pausa revisados. */
+            paused_reviewed: boolean;
+            /** @description Metas de la semana. */
+            goals_reviewed: boolean;
+        };
+        WeekReviewGoal: {
+            /** @description Mismas reglas que el título de una acción (RN-50): hasta 200 caracteres contados antes de recortar, sin NUL y sin quedar vacío al recortar los espacios de los extremos. */
+            title: string;
+            /** @description Avance que edita el usuario a mano, de 0 a 100. */
+            progress: number;
+        };
+        WeekReviewInput: {
+            checklist: components["schemas"]["WeekReviewChecklist"];
+            /** @description Metas de la semana, hasta 3, en el orden en que se guardan. Sin metas, []. */
+            goals: components["schemas"]["WeekReviewGoal"][];
+        };
+        WeekReview: {
+            /**
+             * Format: date
+             * @description Día local en que empieza la semana, AAAA-MM-DD.
+             */
+            week_start: string;
+            checklist: components["schemas"]["WeekReviewChecklist"];
+            /** @description Metas de la semana, en el orden en que se guardaron, con el título recortado. Sin metas, []. */
+            goals: components["schemas"]["WeekReviewGoal"][];
+        };
+        WeekReviewList: {
+            /**
+             * Format: date
+             * @description Inicio de la semana actual del usuario, AAAA-MM-DD (RN-48).
+             */
+            current_week_start: string;
+            /**
+             * Format: date
+             * @description Inicio de la próxima semana, 7 días después de la actual. Es la otra semana editable (RN-49).
+             */
+            next_week_start: string;
+            /** @description Revisiones guardadas, la semana más reciente primero. Sin revisiones, []. */
+            reviews: components["schemas"]["WeekReview"][];
+        };
         KanbanBoard: {
             /** @description Un grupo por contexto del usuario, incluidos los vacíos, en el orden de los contextos. */
             groups: {
@@ -981,6 +1063,8 @@ export interface components {
         ContextId: string;
         /** @description Fecha local del plan, AAAA-MM-DD. */
         PlanDate: string;
+        /** @description Día local en que empieza la semana de la revisión, AAAA-MM-DD (RN-48). Solo la semana actual y la próxima se editan. */
+        WeekStart: string;
     };
     requestBodies: never;
     headers: never;
@@ -2184,6 +2268,84 @@ export interface operations {
             };
             413: components["responses"]["Problem"];
             /** @description code validation-error con errors[]: falta una de las tres preferencias; default_segment_id no es uuid; weekly_review no es un objeto con día y hora, o trae un día fuera de 0 a 6 o una hora que no es HH:MM; notebooklm_url no es una URL https absoluta de hasta 2048 caracteres. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listWeeklyReviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revisiones guardadas. reviews va en [] si no hay. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeekReviewList"];
+                };
+            };
+            /** @description Usuario sin fila en la base: code not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    putWeeklyReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Día local en que empieza la semana de la revisión, AAAA-MM-DD (RN-48). Solo la semana actual y la próxima se editan. */
+                week_start: components["parameters"]["WeekStart"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WeekReviewInput"];
+            };
+        };
+        responses: {
+            /** @description Revisión guardada. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeekReview"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            /** @description Usuario sin fila en la base: code not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["Problem"];
+            /** @description code validation-error con errors[]: week_start no es AAAA-MM-DD válida; falta checklist, alguno de sus cinco pasos o goals; una meta sin title o sin progress; hay más de tres metas, un título vacío, de más de 200 caracteres o con NUL, o un avance fuera de 0 a 100. code week-not-editable: week_start no es la semana actual ni la próxima. */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -1,10 +1,12 @@
 import { useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Link } from "react-router";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { useMe } from "../auth/queries";
 import { formatDay, formatInstantDay, formatWhen } from "../inbox/time";
 import { useCompleteNextAction } from "../projects/queries";
 import { RescheduleDialog } from "../reminders/RescheduleDialog";
+import { useWeeklyReviews } from "../review/queries";
 import { PlanSection } from "./PlanSection";
 import { RescheduleDelegationDialog } from "./RescheduleDelegationDialog";
 import {
@@ -25,6 +27,7 @@ type WaitingItem = components["schemas"]["WaitingItem"];
 const OVERDUE_ID = "today-overdue";
 const DUE_TODAY_ID = "today-due";
 const WAITING_ID = "today-waiting";
+const GOALS_ID = "today-goals";
 
 /** Para hoy: vencidas arriba, las de hoy abajo. El vencimiento lo decide el servidor (ADR-0011). */
 export function TodayPage() {
@@ -51,6 +54,7 @@ export function TodayPage() {
         </p>
       )}
       {today.data && <PlanSection today={today.data.date} />}
+      {today.data && <GoalsSection />}
       {today.data && actions.length === 0 && waiting.length === 0 && (
         <p className="today-empty">{strings.today.empty}</p>
       )}
@@ -83,6 +87,36 @@ export function TodayPage() {
         </p>
       )}
     </div>
+  );
+}
+
+/** Metas de la semana en curso (RN-50), solo lectura: se editan en la Revisión semanal. La semana la manda el servidor. */
+function GoalsSection() {
+  const reviews = useWeeklyReviews();
+  if (!reviews.data) return null;
+  const { current_week_start: current, reviews: saved } = reviews.data;
+  const goals = saved.find((review) => review.week_start === current)?.goals ?? [];
+
+  return (
+    <section aria-labelledby={GOALS_ID} className="today-section">
+      <h2 id={GOALS_ID} className="today-section-title">
+        {strings.today.goals.title}
+      </h2>
+      {goals.length === 0 ? (
+        <p className="today-empty">
+          {strings.today.goals.empty} <Link to="/revision">{strings.today.goals.link}</Link>
+        </p>
+      ) : (
+        <ul className="today-list">
+          {goals.map((goal, index) => (
+            <li key={index} className="today-row">
+              <p className="today-row-title">{goal.title}</p>
+              <span className="today-row-meta">{strings.today.goals.progress(goal.progress)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

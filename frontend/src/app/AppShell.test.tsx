@@ -182,6 +182,54 @@ describe("AppShell", () => {
     ).toBe("page");
   });
 
+  it("el link Revisión lleva a /revision", async () => {
+    renderShell();
+    await screen.findByRole("link", { name: "Inbox 1" });
+
+    const review = screen.getByRole("link", { name: strings.shell.review });
+    expect(review.getAttribute("href")).toBe("/revision");
+  });
+
+  it("/revision, con sesión, monta la revisión semanal bajo el shell", async () => {
+    setSession({ status: "authenticated", accessToken: "t", expiresAt: Date.now() + 900_000 });
+    get.mockImplementation((path) => {
+      if (path === "/weekly-reviews") {
+        return Promise.resolve({
+          data: { current_week_start: "2026-12-07", next_week_start: "2026-12-14", reviews: [] },
+          response: new Response(),
+        });
+      }
+      if (path === "/inbox-items") {
+        return Promise.resolve({ data: { items: [], count: 0 }, response: new Response() });
+      }
+      if (path === "/projects") {
+        return Promise.resolve({ data: { projects: [] }, response: new Response() });
+      }
+      if (path === "/today") {
+        return Promise.resolve({
+          data: { date: "2026-12-09", actions: [], waiting: [] },
+          response: new Response(),
+        });
+      }
+      return Promise.resolve({ data: { items: [] }, response: new Response() });
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/revision"]}>
+          <AppRoutes />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: strings.review.title }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: strings.shell.review }).getAttribute("aria-current"),
+    ).toBe("page");
+  });
+
   it("el link Kanban lleva a /kanban", async () => {
     renderShell();
     await screen.findByRole("link", { name: "Inbox 1" });
@@ -296,6 +344,12 @@ describe("AppShell", () => {
       if (path === "/today") {
         return Promise.resolve({
           data: { date: "2026-12-09", actions: [], waiting: [] },
+          response: new Response(),
+        });
+      }
+      if (path === "/weekly-reviews") {
+        return Promise.resolve({
+          data: { current_week_start: "2026-12-07", next_week_start: "2026-12-14", reviews: [] },
           response: new Response(),
         });
       }

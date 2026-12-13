@@ -57,7 +57,7 @@ func TestContract(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			rec := serve(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}), http.MethodGet, tt.path, nil)
+			rec := serve(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{}), http.MethodGet, tt.path, nil)
 
 			opReq := httptest.NewRequest(http.MethodGet, tt.opPath, nil)
 			route, pathParams, err := router.FindRoute(opReq)
@@ -124,7 +124,7 @@ func TestContractAuth(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(tt.identity), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{})
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(tt.identity), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
 			for range tt.warmFails {
 				do(h, tt.method, tt.path, tt.ctype, tt.body, tt.cookie, tt.header)
 			}
@@ -205,7 +205,7 @@ func TestContractSpecOperationsAreRouted(t *testing.T) {
 func TestContractRoutedOperationsAreInSpec(t *testing.T) {
 	t.Parallel()
 	doc, _ := loadSpec(t)
-	router := newRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{})
+	router := newRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
 	routed := make(map[string]bool)
 	if err := chi.Walk(router, func(method, path string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		if relative, ok := strings.CutPrefix(path, specPrefix+"/"); ok {

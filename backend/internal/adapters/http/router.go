@@ -30,11 +30,11 @@ type healthBody struct {
 	Version string `json:"version"`
 }
 
-func NewRouter(logger *slog.Logger, ready ReadyChecker, version string, auth AuthDeps, inboxSvc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans, settingsSvc inbound.Settings) http.Handler {
-	return newRouter(logger, ready, version, auth, inboxSvc, kanbanSvc, dailyPlanSvc, settingsSvc)
+func NewRouter(logger *slog.Logger, ready ReadyChecker, version string, auth AuthDeps, inboxSvc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans, settingsSvc inbound.Settings, weeklyReviewSvc inbound.WeeklyReviews) http.Handler {
+	return newRouter(logger, ready, version, auth, inboxSvc, kanbanSvc, dailyPlanSvc, settingsSvc, weeklyReviewSvc)
 }
 
-func newRouter(logger *slog.Logger, ready ReadyChecker, version string, auth AuthDeps, inboxSvc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans, settingsSvc inbound.Settings) chi.Router {
+func newRouter(logger *slog.Logger, ready ReadyChecker, version string, auth AuthDeps, inboxSvc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans, settingsSvc inbound.Settings, weeklyReviewSvc inbound.WeeklyReviews) chi.Router {
 	mux := chi.NewRouter()
 	mux.Use(requestID, canonicalRoutePath, middleware.GetHead)
 	mux.Get("/api/v1/health", func(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +68,7 @@ func newRouter(logger *slog.Logger, ready ReadyChecker, version string, auth Aut
 		})
 		r.Get("/api/v1/me", h.me)
 		r.Patch("/api/v1/me", h.updateMe)
-		registerInbox(r, logger, inboxSvc, kanbanSvc, dailyPlanSvc, settingsSvc)
+		registerInbox(r, logger, inboxSvc, kanbanSvc, dailyPlanSvc, settingsSvc, weeklyReviewSvc)
 	})
 	mux.NotFound(unmatchedRoute)
 	mux.MethodNotAllowed(unmatchedRoute)

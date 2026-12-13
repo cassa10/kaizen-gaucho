@@ -194,7 +194,7 @@ func TestContractSettings(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, tt.fake)
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, tt.fake, &fakeWeeklyReviews{})
 			ctype := ""
 			if tt.method == http.MethodPut {
 				ctype = validJSON
@@ -260,7 +260,7 @@ func TestSettingsGetReturnsOnlyOwner(t *testing.T) {
 		"user-1": {NotebookLMURL: ptrString(notebookURL)},
 		"user-2": {DefaultSegmentID: &seg},
 	}}
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, fake)
+	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, fake, &fakeWeeklyReviews{})
 	tests := []struct {
 		name, token, owner string
 		want               settingsBody
@@ -298,7 +298,7 @@ func TestSettingsRequireAuth(t *testing.T) {
 	for _, rt := range routes {
 		for _, hdr := range []map[string]string{nil, {"Authorization": "Bearer firma-mala"}} {
 			fake := &fakeSettings{}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, fake)
+			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, fake, &fakeWeeklyReviews{})
 			rec := do(h, rt.method, settingsPath, validJSON, rt.body, nil, hdr)
 			if rec.Code != http.StatusUnauthorized {
 				t.Fatalf("%s sin token válido: status = %d, want 401", rt.method, rec.Code)
