@@ -1579,7 +1579,7 @@ components:
                 $ref: "#/components/schemas/NextAction"
             postponements:
               type: array
-              description: "Postergaciones de la fecha objetivo (RN-47), de la más vieja a la más nueva (por postponed_at e id). Sin postergaciones, []."
+              description: "Postergaciones de la fecha objetivo (RN-47), en el orden en que se hicieron. Sin postergaciones, []."
               items:
                 $ref: "#/components/schemas/Postponement"
     NextAction:

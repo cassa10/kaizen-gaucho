@@ -83,9 +83,9 @@ func (s *Service) ProjectDetail(ctx context.Context, userID string, projectID st
 	return d, nil
 }
 
-// UpdateProjectStatus cambia el estado del proyecto con el instante del reloj. Lo ajeno o inexistente es inbox.ErrProjectNotFound (RN-19); el cierre bloqueado (RN-31) sube tal cual, envuelto, como kanban.OpenActionsError.
+// UpdateProjectStatus cambia el estado del proyecto. El sello lo pone el repo después de bloquear el proyecto. Lo ajeno o inexistente es inbox.ErrProjectNotFound (RN-19); el cierre bloqueado (RN-31) sube tal cual, envuelto, como kanban.OpenActionsError.
 func (s *Service) UpdateProjectStatus(ctx context.Context, userID string, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error) {
-	p, err := s.repo.UpdateProjectStatus(ctx, userID, projectID, status, closeOpen, s.clock.Now())
+	p, err := s.repo.UpdateProjectStatus(ctx, userID, projectID, status, closeOpen)
 	if errors.Is(err, kanban.ErrNotFound) {
 		return inbox.Project{}, inbox.ErrProjectNotFound
 	}
@@ -220,9 +220,9 @@ func (s *Service) CreateNextAction(ctx context.Context, userID string, cmd inbou
 	return a, nil
 }
 
-// CompleteNextAction marca hecha la acción con el instante del reloj. Lo ajeno o inexistente es inbox.ErrNextActionNotFound (RN-19); una acción ya hecha vuelve sin cambios.
+// CompleteNextAction marca hecha la acción. El sello (done_at y updated_at) lo pone el repo después de bloquear la fila. Lo ajeno o inexistente es inbox.ErrNextActionNotFound (RN-19); una acción ya hecha vuelve sin cambios.
 func (s *Service) CompleteNextAction(ctx context.Context, userID, actionID string) (inbox.NextAction, error) {
-	a, err := s.repo.CompleteNextAction(ctx, userID, actionID, s.clock.Now())
+	a, err := s.repo.CompleteNextAction(ctx, userID, actionID)
 	if errors.Is(err, kanban.ErrNotFound) {
 		return inbox.NextAction{}, inbox.ErrNextActionNotFound
 	}
@@ -474,12 +474,12 @@ func (s *Service) followUpInUserZone(ctx context.Context, userID string, d *inbo
 	return nil
 }
 
-// BatchDone valida el lote y lo marca hecho con el instante del reloj. El repo decide la elegibilidad dentro de su transacción.
+// BatchDone valida el lote y lo marca hecho. El repo decide la elegibilidad y pone el sello dentro de su transacción.
 func (s *Service) BatchDone(ctx context.Context, userID string, ids []string) error {
 	if err := kanban.ValidateBatchIDs(ids); err != nil {
 		return err
 	}
-	if err := s.repo.BatchDone(ctx, userID, ids, s.clock.Now()); err != nil {
+	if err := s.repo.BatchDone(ctx, userID, ids); err != nil {
 		return fmt.Errorf("marcar lote: %w", err)
 	}
 	return nil

@@ -65,7 +65,7 @@ func (r KanbanRepository) ListProjects(ctx context.Context, userID string, statu
 	return projs, nil
 }
 
-// FindProjectDetail devuelve el proyecto del usuario con sus acciones (abiertas primero, luego hechas, por id en cada grupo) y sus postergaciones (RN-47), por created_at e id. Un id que no es uuid no existe (como FindItem). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+// FindProjectDetail devuelve el proyecto del usuario con sus acciones (abiertas primero, luego hechas, por id en cada grupo) y sus postergaciones (RN-47), en el orden en que se hicieron (seq). Un id que no es uuid no existe (como FindItem). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
 func (r KanbanRepository) FindProjectDetail(ctx context.Context, userID, projectID string) (inbox.ProjectDetail, error) {
 	cid, ok := canonicalID(projectID)
 	if !ok {
@@ -100,7 +100,7 @@ func (r KanbanRepository) FindProjectDetail(ctx context.Context, userID, project
 		return inbox.ProjectDetail{}, fmt.Errorf("leer acciones del proyecto: %w", err)
 	}
 	rows, err = tx.Query(ctx,
-		`SELECT id::text, previous_date, new_date, reason, created_at FROM project_postponements WHERE user_id = $1 AND project_id = $2 ORDER BY created_at, id`,
+		`SELECT id::text, previous_date, new_date, reason, created_at FROM project_postponements WHERE user_id = $1 AND project_id = $2 ORDER BY seq`,
 		userID, cid)
 	if err != nil {
 		return inbox.ProjectDetail{}, fmt.Errorf("listar postergaciones: %w", err)
@@ -153,8 +153,18 @@ func (r KanbanRepository) PostponeTargetDate(ctx context.Context, userID, projec
 	return p, nil
 }
 
-// UpdateProjectStatus cambia el estado en una transacción. El FOR UPDATE bloquea el proyecto: ninguna acción abierta aparece entre el conteo y el cierre. kanban.CheckClosure decide con el conteo leído; si bloquea, el rollback deja todo como estaba (RN-31). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
-func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, at time.Time) (inbox.Project, error) {
+// clockAfterLock lee clock_timestamp() dentro de la transacción, después de su FOR UPDATE: es el sello de las escrituras que siguen. No es now(), que es el inicio de la transacción, anterior a la espera del bloqueo.
+func clockAfterLock(ctx context.Context, tx pgx.Tx) (time.Time, error) {
+	var at time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
+		return time.Time{}, fmt.Errorf("leer el instante del bloqueo: %w", err)
+	}
+	return at, nil
+}
+
+// UpdateProjectStatus cambia el estado en una transacción. El FOR UPDATE bloquea el proyecto: ninguna acción abierta aparece entre el conteo y el cierre. El conteo es el de las acciones abiertas bloqueadas por id: una que se hace a la vez espera al commit. kanban.CheckClosure decide con ese conteo; si bloquea, el rollback deja todo como estaba (RN-31). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19). El sello (updated_at del proyecto, y done_at y updated_at de las acciones que cierra) es el mismo instante, leído después de todos los bloqueos.
+// Orden de locks: el proyecto y, al cerrar, sus acciones abiertas por id, como BatchDone y SavePlan.
+func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error) {
 	cid, ok := canonicalID(projectID)
 	if !ok {
 		return inbox.Project{}, kanban.ErrNotFound
@@ -173,11 +183,23 @@ func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, proje
 	if err != nil {
 		return inbox.Project{}, fmt.Errorf("bloquear proyecto: %w", err)
 	}
-	var open int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM next_actions WHERE user_id = $1 AND project_id = $2 AND NOT done`, userID, cid).Scan(&open); err != nil {
-		return inbox.Project{}, fmt.Errorf("contar acciones abiertas: %w", err)
+	// Al cerrar, las abiertas se bloquean por id antes de contarlas: el conteo sale de las filas bloqueadas, y el UPDATE de cierre, sin ORDER BY, no se cruza con un lote (40P01). Otro estado no toca acciones: CheckClosure ignora el conteo.
+	var open []string
+	if kanban.IsClosing(status) {
+		openRows, err := tx.Query(ctx, `SELECT id::text FROM next_actions WHERE user_id = $1 AND project_id = $2 AND NOT done ORDER BY id FOR UPDATE`, userID, cid)
+		if err != nil {
+			return inbox.Project{}, fmt.Errorf("bloquear acciones abiertas: %w", err)
+		}
+		open, err = pgx.CollectRows(openRows, pgx.RowTo[string])
+		if err != nil {
+			return inbox.Project{}, fmt.Errorf("leer acciones abiertas: %w", err)
+		}
 	}
-	if err := kanban.CheckClosure(status, open, closeOpen); err != nil {
+	if err := kanban.CheckClosure(status, len(open), closeOpen); err != nil {
+		return inbox.Project{}, err
+	}
+	at, err := clockAfterLock(ctx, tx)
+	if err != nil {
 		return inbox.Project{}, err
 	}
 	if closeOpen && kanban.IsClosing(status) {
@@ -223,7 +245,7 @@ func (r KanbanRepository) InsertProject(ctx context.Context, p inbox.Project) er
 	return nil
 }
 
-// ReorderFutureProjects guarda el orden de la Bolsa en una transacción. Bloquea los proyectos future del usuario (FOR UPDATE): un cambio de estado concurrente de alguno espera al commit. kanban.CheckFutureOrder compara ids con lo bloqueado; si no coincide (también ante un id ajeno, que no se ve) el rollback no deja nada escrito. position es el lugar en ids, desde 1 (RN-44).
+// ReorderFutureProjects guarda el orden de la Bolsa en una transacción. Bloquea los proyectos future del usuario (FOR UPDATE): un cambio de estado concurrente de alguno espera al commit. kanban.CheckFutureOrder compara ids con lo bloqueado; si no coincide (también ante un id ajeno, que no se ve) el rollback no deja nada escrito. position es el lugar en ids, desde 1 (RN-44). Orden de locks: los proyectos por id.
 func (r KanbanRepository) ReorderFutureProjects(ctx context.Context, userID string, ids []string) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -256,7 +278,7 @@ func (r KanbanRepository) ReorderFutureProjects(ctx context.Context, userID stri
 // nextActionSelect es la proyección de una Acción Siguiente con el nombre de su segmento, sin WHERE: cada consulta agrega el suyo.
 const nextActionSelect = `SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id`
 
-// InsertNextAction guarda la acción en una transacción. El FOR UPDATE bloquea el proyecto y su segmento es el que hereda la acción. El chequeo explícito del contexto da inbox.ErrContextNotFound: sin él, la violación de FK sería un 500. La fila que se devuelve se lee dentro de la transacción. Guarda también la delegación (RN-37): sin ella, los dos campos quedan NULL. Si el proyecto estaba En Pausa, kanban.StatusAfterNewAction lo pasa a active en la misma transacción (RN-46).
+// InsertNextAction guarda la acción en una transacción. El FOR UPDATE bloquea el proyecto y su segmento es el que hereda la acción. El chequeo explícito del contexto y la violación de su FK (un DeleteContext entre los dos) dan inbox.ErrContextNotFound: sin eso, un 500. La fila que se devuelve se lee dentro de la transacción. Guarda también la delegación (RN-37): sin ella, los dos campos quedan NULL. Si el proyecto estaba En Pausa, kanban.StatusAfterNewAction lo pasa a active en la misma transacción (RN-46). El sello (created_at y updated_at de la acción, y updated_at del proyecto si reactiva) es el mismo clock_timestamp() leído después del bloqueo, como PostponeTargetDate: now() es el inicio de la transacción, anterior a la espera del FOR UPDATE. Orden de locks: el proyecto y después el contexto y el segmento, que el INSERT toma por FK (KEY SHARE).
 func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextAction) (inbox.NextAction, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -286,13 +308,21 @@ func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextActi
 	if a.Delegation != nil {
 		delegatedTo, followUp = &a.Delegation.To, &a.Delegation.FollowUp
 	}
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, project_id, done, delegated_to, follow_up_date) VALUES ($1, $2, $3, $4, $5, $6, false, $7, $8)`,
-		a.ID, a.UserID, a.Title, a.ContextID, segmentID, *a.ProjectID, delegatedTo, followUp); err != nil {
+	at, err := clockAfterLock(ctx, tx)
+	if err != nil {
+		return inbox.NextAction{}, err
+	}
+	_, err = tx.Exec(ctx,
+		`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, project_id, done, delegated_to, follow_up_date, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, false, $7, $8, $9, $9)`,
+		a.ID, a.UserID, a.Title, a.ContextID, segmentID, *a.ProjectID, delegatedTo, followUp, at)
+	if violates(err, pgForeignKeyViolation, actionContextFK) {
+		return inbox.NextAction{}, inbox.ErrContextNotFound // un DeleteContext entre el chequeo y el INSERT
+	}
+	if err != nil {
 		return inbox.NextAction{}, fmt.Errorf("insertar acción: %w", err)
 	}
 	if next := kanban.StatusAfterNewAction(inbox.ProjectStatus(status)); string(next) != status {
-		if _, err := tx.Exec(ctx, `UPDATE projects SET status = $3, updated_at = now() WHERE id = $2 AND user_id = $1`, a.UserID, *a.ProjectID, string(next)); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE projects SET status = $3, updated_at = $4 WHERE id = $2 AND user_id = $1`, a.UserID, *a.ProjectID, string(next), at); err != nil {
 			return inbox.NextAction{}, fmt.Errorf("reactivar proyecto: %w", err)
 		}
 	}
@@ -310,24 +340,40 @@ func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextActi
 	return out, nil
 }
 
-// CompleteNextAction marca hecha la acción con un UPDATE que solo toca las abiertas y devuelve la fila con su segmento. Si no devuelve fila, una lectura distingue la acción ya hecha (se devuelve sin cambios) de la inexistente o ajena (kanban.ErrNotFound, RN-19). Un id que no es uuid no existe (como FindProjectDetail).
-func (r KanbanRepository) CompleteNextAction(ctx context.Context, userID, actionID string, at time.Time) (inbox.NextAction, error) {
+// CompleteNextAction marca hecha la acción. Bloquea su fila, lee el instante después de esa espera y lo guarda como done_at y updated_at (el mismo). Si ya estaba hecha, el UPDATE no toca nada y una lectura la devuelve sin cambios; lo ajeno o inexistente es kanban.ErrNotFound (RN-19). Un id que no es uuid no existe (como FindProjectDetail).
+func (r KanbanRepository) CompleteNextAction(ctx context.Context, userID, actionID string) (inbox.NextAction, error) {
 	cid, ok := canonicalID(actionID)
 	if !ok {
 		return inbox.NextAction{}, kanban.ErrNotFound
 	}
-	rows, err := r.pool.Query(ctx,
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return inbox.NextAction{}, fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM next_actions WHERE user_id = $1 AND id = $2 FOR UPDATE`, userID, cid); err != nil {
+		return inbox.NextAction{}, fmt.Errorf("bloquear acción: %w", err)
+	}
+	at, err := clockAfterLock(ctx, tx)
+	if err != nil {
+		return inbox.NextAction{}, err
+	}
+	rows, err := tx.Query(ctx,
 		`UPDATE next_actions na SET done = true, done_at = $3, updated_at = $3 FROM segments s WHERE na.user_id = $1 AND na.id = $2 AND NOT na.done AND s.id = na.segment_id AND s.user_id = na.user_id RETURNING na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday`,
 		userID, cid, at)
 	if err != nil {
 		return inbox.NextAction{}, fmt.Errorf("marcar acción hecha: %w", err)
 	}
 	a, err := pgx.CollectOneRow(rows, scanNextAction)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return inbox.NextAction{}, fmt.Errorf("leer acción marcada: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return inbox.NextAction{}, fmt.Errorf("confirmar marca de acción: %w", err)
+	}
 	if err == nil {
 		return a, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return inbox.NextAction{}, fmt.Errorf("leer acción marcada: %w", err)
 	}
 	rows, err = r.pool.Query(ctx, nextActionSelect+` WHERE na.user_id = $1 AND na.id = $2`, userID, cid)
 	if err != nil {
@@ -372,7 +418,7 @@ func (r KanbanRepository) FindAction(ctx context.Context, userID, id string) (ka
 	return s, nil
 }
 
-// MoveAction cambia el contexto y la delegación de la acción en una transacción. La acción queda bloqueada (FOR UPDATE): un BatchDone concurrente espera al commit y no la marca entre la lectura y el UPDATE. Con d nil, delegated_to y follow_up_date quedan NULL (RN-37).
+// MoveAction cambia el contexto y la delegación de la acción en una transacción. La acción queda bloqueada (FOR UPDATE): un BatchDone concurrente espera al commit y no la marca entre la lectura y el UPDATE. Con d nil, delegated_to y follow_up_date quedan NULL (RN-37). updated_at es clock_timestamp(), leído después del bloqueo.
 func (r KanbanRepository) MoveAction(ctx context.Context, userID, actionID, contextID string, d *inbox.Delegation) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -406,7 +452,7 @@ func (r KanbanRepository) MoveAction(ctx context.Context, userID, actionID, cont
 		delegatedTo, followUp = &d.To, &d.FollowUp
 	}
 	tag, err := tx.Exec(ctx,
-		`UPDATE next_actions SET context_id = $3, delegated_to = $4, follow_up_date = $5, updated_at = now() WHERE user_id = $1 AND id = $2 AND done = false`,
+		`UPDATE next_actions SET context_id = $3, delegated_to = $4, follow_up_date = $5, updated_at = clock_timestamp() WHERE user_id = $1 AND id = $2 AND done = false`,
 		userID, actionID, contextID, delegatedTo, followUp)
 	if isForeignKeyViolation(err) {
 		return kanban.ErrNotFound
@@ -423,7 +469,7 @@ func (r KanbanRepository) MoveAction(ctx context.Context, userID, actionID, cont
 	return nil
 }
 
-// SetActionDate fija o quita action_date en una transacción. El FOR UPDATE bloquea la acción: lo ajeno o inexistente es kanban.ErrNotFound (RN-19), la hecha kanban.ErrAlreadyDone y un recordatorio con fecha kanban.ErrReminderNotTodayable. Ningún error escribe.
+// SetActionDate fija o quita action_date en una transacción. El FOR UPDATE bloquea la acción: lo ajeno o inexistente es kanban.ErrNotFound (RN-19), la hecha kanban.ErrAlreadyDone y un recordatorio con fecha kanban.ErrReminderNotTodayable. Ningún error escribe. updated_at es clock_timestamp(), leído después del bloqueo.
 func (r KanbanRepository) SetActionDate(ctx context.Context, userID, actionID string, date *time.Time) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -447,7 +493,7 @@ func (r KanbanRepository) SetActionDate(ctx context.Context, userID, actionID st
 		return kanban.ErrReminderNotTodayable
 	}
 	if _, err := tx.Exec(ctx,
-		`UPDATE next_actions SET action_date = $3, updated_at = now() WHERE user_id = $1 AND id = $2`,
+		`UPDATE next_actions SET action_date = $3, updated_at = clock_timestamp() WHERE user_id = $1 AND id = $2`,
 		userID, actionID, date); err != nil {
 		return fmt.Errorf("fijar fecha: %w", err)
 	}
@@ -457,7 +503,7 @@ func (r KanbanRepository) SetActionDate(ctx context.Context, userID, actionID st
 	return nil
 }
 
-// SetSomeday marca o reactiva la acción como Algún día (RN-45) en una transacción. El FOR UPDATE bloquea la acción: lo ajeno o inexistente es kanban.ErrNotFound (RN-19) y la hecha kanban.ErrAlreadyDone. Solo cambia la marca: action_date, contexto y recordatorio quedan como estaban.
+// SetSomeday marca o reactiva la acción como Algún día (RN-45) en una transacción. El FOR UPDATE bloquea la acción: lo ajeno o inexistente es kanban.ErrNotFound (RN-19) y la hecha kanban.ErrAlreadyDone. Solo cambia la marca: action_date, contexto y recordatorio quedan como estaban. updated_at es clock_timestamp(), leído después del bloqueo.
 func (r KanbanRepository) SetSomeday(ctx context.Context, userID, actionID string, someday bool) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -478,7 +524,7 @@ func (r KanbanRepository) SetSomeday(ctx context.Context, userID, actionID strin
 		return kanban.ErrAlreadyDone
 	}
 	if _, err := tx.Exec(ctx,
-		`UPDATE next_actions SET someday = $3, updated_at = now() WHERE user_id = $1 AND id = $2`,
+		`UPDATE next_actions SET someday = $3, updated_at = clock_timestamp() WHERE user_id = $1 AND id = $2`,
 		userID, actionID, someday); err != nil {
 		return fmt.Errorf("marcar Algún día: %w", err)
 	}
@@ -532,7 +578,7 @@ func (r KanbanRepository) DelegatedDue(ctx context.Context, userID string, befor
 	return actions, nil
 }
 
-// RescheduleReminder cambia reminder_at y warn_before_hours en una transacción. El FOR UPDATE bloquea la acción: lo ajeno, inexistente o con id mal formado es kanban.ErrNotFound (RN-19), la hecha kanban.ErrAlreadyDone y la que no es recordatorio kanban.ErrNotAReminder, en ese orden. Ningún error escribe.
+// RescheduleReminder cambia reminder_at y warn_before_hours en una transacción. El FOR UPDATE bloquea la acción: lo ajeno, inexistente o con id mal formado es kanban.ErrNotFound (RN-19), la hecha kanban.ErrAlreadyDone y la que no es recordatorio kanban.ErrNotAReminder, en ese orden. Ningún error escribe. updated_at es clock_timestamp(), leído después del bloqueo.
 func (r KanbanRepository) RescheduleReminder(ctx context.Context, userID, actionID string, reminderAt time.Time, warnBeforeHours int) error {
 	cid, ok := canonicalID(actionID)
 	if !ok {
@@ -560,7 +606,7 @@ func (r KanbanRepository) RescheduleReminder(ctx context.Context, userID, action
 		return kanban.ErrNotAReminder
 	}
 	if _, err := tx.Exec(ctx,
-		`UPDATE next_actions SET reminder_at = $3, warn_before_hours = $4, updated_at = now() WHERE user_id = $1 AND id = $2`,
+		`UPDATE next_actions SET reminder_at = $3, warn_before_hours = $4, updated_at = clock_timestamp() WHERE user_id = $1 AND id = $2`,
 		userID, cid, reminderAt, warnBeforeHours); err != nil {
 		return fmt.Errorf("reprogramar recordatorio: %w", err)
 	}
@@ -598,8 +644,8 @@ func (r KanbanRepository) TodayActions(ctx context.Context, userID string, befor
 	return actions, nil
 }
 
-// BatchDone bloquea las acciones del lote, corre kanban.CheckBatch y, si pasa, las marca hechas. Si no pasa, el rollback deja todo como estaba.
-func (r KanbanRepository) BatchDone(ctx context.Context, userID string, ids []string, doneAt time.Time) error {
+// BatchDone bloquea las acciones del lote, corre kanban.CheckBatch y, si pasa, las marca hechas con done_at y updated_at iguales: clock_timestamp() leído después del bloqueo. Si no pasa, el rollback deja todo como estaba. Orden de locks: las acciones por id.
+func (r KanbanRepository) BatchDone(ctx context.Context, userID string, ids []string) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("abrir transacción: %w", err)
@@ -619,9 +665,13 @@ func (r KanbanRepository) BatchDone(ctx context.Context, userID string, ids []st
 	if err := kanban.CheckBatch(ids, found); err != nil {
 		return err
 	}
+	at, err := clockAfterLock(ctx, tx)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE next_actions SET done = true, done_at = $3, updated_at = $3 WHERE user_id = $1 AND id = ANY($2::uuid[]) AND done = false`,
-		userID, ids, doneAt); err != nil {
+		userID, ids, at); err != nil {
 		return fmt.Errorf("marcar lote hecho: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -647,13 +697,29 @@ func (r KanbanRepository) RenameContext(ctx context.Context, userID, contextID, 
 	if !ok {
 		return kanban.ErrNotFound
 	}
-	tag, err := r.pool.Exec(ctx,
-		`UPDATE contexts SET name = $3, updated_at = now() WHERE id = $2 AND user_id = $1 AND NOT is_system`, userID, cid, name)
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM contexts WHERE id = $2 AND user_id = $1 AND NOT is_system FOR UPDATE`, userID, cid); err != nil {
+		return fmt.Errorf("bloquear contexto: %w", err)
+	}
+	at, err := clockAfterLock(ctx, tx)
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx,
+		`UPDATE contexts SET name = $3, updated_at = $4 WHERE id = $2 AND user_id = $1 AND NOT is_system`, userID, cid, name, at)
 	if err != nil {
 		return fmt.Errorf("renombrar contexto: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return r.missingContext(ctx, userID, cid)
+		return r.missingContext(ctx, tx, userID, cid)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("confirmar renombrado: %w", err)
 	}
 	return nil
 }
@@ -672,15 +738,17 @@ func (r KanbanRepository) DeleteContext(ctx context.Context, userID, contextID s
 		return fmt.Errorf("borrar contexto: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return r.missingContext(ctx, userID, cid)
+		return r.missingContext(ctx, r.pool, userID, cid)
 	}
 	return nil
 }
 
-// missingContext dice por qué el UPDATE o el DELETE no tocaron ninguna fila: un predefinido es kanban.ErrSystemContext; lo ajeno, inexistente o mal formado, kanban.ErrNotFound (RN-19).
-func (r KanbanRepository) missingContext(ctx context.Context, userID, contextID string) error {
+// missingContext dice por qué el UPDATE o el DELETE no tocaron ninguna fila: un predefinido es kanban.ErrSystemContext; lo ajeno, inexistente o mal formado, kanban.ErrNotFound (RN-19). q es el pool, o la transacción del UPDATE si sigue abierta.
+func (r KanbanRepository) missingContext(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, userID, contextID string) error {
 	var system bool
-	err := r.pool.QueryRow(ctx, `SELECT is_system FROM contexts WHERE id = $2 AND user_id = $1`, userID, contextID).Scan(&system)
+	err := q.QueryRow(ctx, `SELECT is_system FROM contexts WHERE id = $2 AND user_id = $1`, userID, contextID).Scan(&system)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return kanban.ErrNotFound
 	}
@@ -714,10 +782,23 @@ func (r KanbanRepository) RenameSegment(ctx context.Context, userID, segmentID, 
 	if !ok {
 		return inbox.Segment{}, kanban.ErrNotFound
 	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return inbox.Segment{}, fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM segments WHERE id = $2 AND user_id = $1 FOR UPDATE`, userID, sid); err != nil {
+		return inbox.Segment{}, fmt.Errorf("bloquear segmento: %w", err)
+	}
+	at, err := clockAfterLock(ctx, tx)
+	if err != nil {
+		return inbox.Segment{}, err
+	}
 	var s inbox.Segment
-	err := r.pool.QueryRow(ctx,
-		`UPDATE segments SET name = $3, updated_at = now() WHERE id = $2 AND user_id = $1 RETURNING id::text, name, sort_order`,
-		userID, sid, name).Scan(&s.ID, &s.Name, &s.SortOrder)
+	err = tx.QueryRow(ctx,
+		`UPDATE segments SET name = $3, updated_at = $4 WHERE id = $2 AND user_id = $1 RETURNING id::text, name, sort_order`,
+		userID, sid, name, at).Scan(&s.ID, &s.Name, &s.SortOrder)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return inbox.Segment{}, kanban.ErrNotFound
 	}
@@ -727,10 +808,13 @@ func (r KanbanRepository) RenameSegment(ctx context.Context, userID, segmentID, 
 	if err != nil {
 		return inbox.Segment{}, fmt.Errorf("renombrar segmento: %w", err)
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return inbox.Segment{}, fmt.Errorf("confirmar renombrado: %w", err)
+	}
 	return s, nil
 }
 
-// DeleteSegment borra el segmento del usuario en una transacción que bloquea primero su fila de preferencias (como Save y SaveFilters) y después todos sus segmentos (FOR UPDATE): el conteo del último no se cruza con otro borrado, y el SET NULL no invierte el orden de bloqueo. Un proyecto o una acción que lo usa hace fallar el DELETE con 23503 (FK sin ON DELETE): kanban.ErrSegmentInUse.
+// DeleteSegment borra el segmento del usuario en una transacción que bloquea primero su fila de preferencias (como Save y SaveFilters) y después todos sus segmentos (FOR UPDATE): el conteo del último no se cruza con otro borrado, y el SET NULL no invierte el orden de bloqueo. Orden de locks: settings → segmentos. Un proyecto o una acción que lo usa es kanban.ErrSegmentInUse: se busca con un SELECT sin lock antes del DELETE, porque el chequeo de FK del DELETE toma FOR KEY SHARE sobre esas filas y puede ciclar con una alta que ya bloqueó su proyecto (40P01). El 23503 del DELETE queda como red de seguridad.
 func (r KanbanRepository) DeleteSegment(ctx context.Context, userID, segmentID string) error {
 	sid, ok := canonicalID(segmentID)
 	if !ok {
@@ -742,11 +826,11 @@ func (r KanbanRepository) DeleteSegment(ctx context.Context, userID, segmentID s
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
-	// Sin fila de preferencias no hay nada que bloquear: el orden de bloqueo igual vale.
+	// Con fila de preferencias, la toma antes que los segmentos, como Save y SaveFilters: así el SET NULL de user_settings no cruza el orden con ellos. Sin fila no toma nada, y no hay SET NULL que cruzar: lo que serializa dos borrados del usuario es el FOR UPDATE de sus segmentos, por id.
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM user_settings WHERE user_id = $1 FOR UPDATE`, userID); err != nil {
 		return fmt.Errorf("bloquear preferencias: %w", err)
 	}
-	rows, err := tx.Query(ctx, `SELECT id::text FROM segments WHERE user_id = $1 FOR UPDATE`, userID)
+	rows, err := tx.Query(ctx, `SELECT id::text FROM segments WHERE user_id = $1 ORDER BY id FOR UPDATE`, userID)
 	if err != nil {
 		return fmt.Errorf("bloquear segmentos: %w", err)
 	}
@@ -759,6 +843,16 @@ func (r KanbanRepository) DeleteSegment(ctx context.Context, userID, segmentID s
 	}
 	if len(ids) == 1 {
 		return kanban.ErrLastSegment
+	}
+	// Sin lock: el DELETE no debe llegar a tomar FOR KEY SHARE sobre las filas que usan el segmento.
+	var inUse bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM projects WHERE user_id = $1 AND segment_id = $2) OR EXISTS (SELECT 1 FROM next_actions WHERE user_id = $1 AND segment_id = $2)`,
+		userID, sid).Scan(&inUse); err != nil {
+		return fmt.Errorf("revisar uso del segmento: %w", err)
+	}
+	if inUse {
+		return kanban.ErrSegmentInUse
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM segments WHERE id = $2 AND user_id = $1`, userID, sid); err != nil {
 		if violates(err, pgForeignKeyViolation, projectSegmentFK, actionSegmentFK) {
@@ -791,7 +885,7 @@ func (r KanbanRepository) Filters(ctx context.Context, userID string) (kanban.Fi
 // Un segmento o proyecto de otro usuario choca con la FK compuesta (23503): kanban.ErrNotFound (RN-19).
 func (r KanbanRepository) SaveFilters(ctx context.Context, userID string, f kanban.Filter) error {
 	_, err := r.pool.Exec(ctx,
-		`INSERT INTO user_settings (user_id, kanban_segment_id, kanban_project_id, kanban_show_paused) VALUES ($1, $2, $3, $4) ON CONFLICT (user_id) DO UPDATE SET kanban_segment_id = EXCLUDED.kanban_segment_id, kanban_project_id = EXCLUDED.kanban_project_id, kanban_show_paused = EXCLUDED.kanban_show_paused, updated_at = now()`,
+		`INSERT INTO user_settings (user_id, kanban_segment_id, kanban_project_id, kanban_show_paused) VALUES ($1, $2, $3, $4) ON CONFLICT (user_id) DO UPDATE SET kanban_segment_id = EXCLUDED.kanban_segment_id, kanban_project_id = EXCLUDED.kanban_project_id, kanban_show_paused = EXCLUDED.kanban_show_paused, updated_at = clock_timestamp()`,
 		userID, f.SegmentID, f.ProjectID, f.ShowPaused)
 	if isForeignKeyViolation(err) {
 		return kanban.ErrNotFound

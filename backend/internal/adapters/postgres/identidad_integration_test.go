@@ -142,12 +142,12 @@ func TestUserRepository(t *testing.T) {
 	})
 
 	t.Run("registra último login", func(t *testing.T) {
-		if err := e.users.UpdateLastLogin(ctx, u.ID, testAt); err != nil {
+		if err := e.users.UpdateLastLogin(ctx, u.ID); err != nil {
 			t.Fatalf("UpdateLastLogin: %v", err)
 		}
 		got, _ := e.users.FindByID(ctx, u.ID)
-		if got.LastLoginAt == nil || !got.LastLoginAt.Equal(testAt) {
-			t.Fatalf("last_login_at = %v, want %s", got.LastLoginAt, testAt)
+		if got.LastLoginAt == nil {
+			t.Fatal("last_login_at quedó vacío: UpdateLastLogin no lo guardó")
 		}
 	})
 
@@ -210,7 +210,7 @@ func TestRefreshTokenRepository(t *testing.T) {
 			t.Fatalf("Insert: %v", err)
 		}
 		next := e.newToken(owner.ID, family, "hash-rot-2")
-		if err := e.tokens.Rotate(ctx, owner.ID, old.ID, next, testAt); err != nil {
+		if err := e.tokens.Rotate(ctx, owner.ID, old.ID, next); err != nil {
 			t.Fatalf("Rotate: %v", err)
 		}
 		gotOld, _ := e.tokens.FindByHash(ctx, "hash-rot-1")
@@ -228,10 +228,10 @@ func TestRefreshTokenRepository(t *testing.T) {
 			t.Fatalf("Insert: %v", err)
 		}
 		before := e.countTokens(owner.ID)
-		if err := e.tokens.Rotate(ctx, owner.ID, old.ID, e.newToken(owner.ID, family, "hash-dup-2"), testAt); err != nil {
+		if err := e.tokens.Rotate(ctx, owner.ID, old.ID, e.newToken(owner.ID, family, "hash-dup-2")); err != nil {
 			t.Fatalf("primera rotación: %v", err)
 		}
-		err := e.tokens.Rotate(ctx, owner.ID, old.ID, e.newToken(owner.ID, family, "hash-dup-3"), testAt)
+		err := e.tokens.Rotate(ctx, owner.ID, old.ID, e.newToken(owner.ID, family, "hash-dup-3"))
 		if !errors.Is(err, identidad.ErrAlreadyRotated) {
 			t.Fatalf("segunda rotación err = %v, want ErrAlreadyRotated", err)
 		}
@@ -247,7 +247,7 @@ func TestRefreshTokenRepository(t *testing.T) {
 			t.Fatalf("Insert: %v", err)
 		}
 		clash := e.newToken(owner.ID, family, "hash-atom-1")
-		if err := e.tokens.Rotate(ctx, owner.ID, old.ID, clash, testAt); err == nil {
+		if err := e.tokens.Rotate(ctx, owner.ID, old.ID, clash); err == nil {
 			t.Fatal("Rotate con token_hash repetido debía fallar")
 		}
 		got, _ := e.tokens.FindByHash(ctx, "hash-atom-1")
@@ -269,7 +269,7 @@ func TestRefreshTokenRepository(t *testing.T) {
 			next := e.newToken(owner.ID, family, fmt.Sprintf("hash-race-%d", i))
 			go func() {
 				<-start
-				results <- e.tokens.Rotate(ctx, owner.ID, old.ID, next, testAt)
+				results <- e.tokens.Rotate(ctx, owner.ID, old.ID, next)
 			}()
 		}
 		close(start)
@@ -294,7 +294,7 @@ func TestRefreshTokenRepository(t *testing.T) {
 		if err := e.tokens.Insert(ctx, old); err != nil {
 			t.Fatalf("Insert: %v", err)
 		}
-		err := e.tokens.Rotate(ctx, other.ID, old.ID, e.newToken(other.ID, family, "hash-own-2"), testAt)
+		err := e.tokens.Rotate(ctx, other.ID, old.ID, e.newToken(other.ID, family, "hash-own-2"))
 		if !errors.Is(err, identidad.ErrAlreadyRotated) {
 			t.Fatalf("Rotate ajeno err = %v, want ErrAlreadyRotated", err)
 		}
@@ -314,10 +314,10 @@ func TestRefreshTokenRepository(t *testing.T) {
 				t.Fatalf("Insert: %v", err)
 			}
 		}
-		if err := e.tokens.RevokeFamily(ctx, owner.ID, mine, testAt); err != nil {
+		if err := e.tokens.RevokeFamily(ctx, owner.ID, mine); err != nil {
 			t.Fatalf("RevokeFamily: %v", err)
 		}
-		if err := e.tokens.RevokeFamily(ctx, owner.ID, mine, testAt.Add(time.Minute)); err != nil {
+		if err := e.tokens.RevokeFamily(ctx, owner.ID, mine); err != nil {
 			t.Fatalf("RevokeFamily repetido: %v", err)
 		}
 		for _, h := range []string{"hash-fam-a", "hash-fam-b"} {

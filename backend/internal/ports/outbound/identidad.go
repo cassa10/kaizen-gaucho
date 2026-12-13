@@ -16,7 +16,7 @@ type UserRepository interface {
 	ExistsAdmin(ctx context.Context) (bool, error)
 	// Create devuelve identidad.ErrEmailTaken si el email ya existe.
 	Create(ctx context.Context, user identidad.User) error
-	UpdateLastLogin(ctx context.Context, userID string, at time.Time) error
+	UpdateLastLogin(ctx context.Context, userID string) error
 	// UpdateTimezone guarda la zona IANA del usuario y devuelve la cuenta. Devuelve identidad.ErrNotFound si no existe.
 	UpdateTimezone(ctx context.Context, userID, timezone string) (identidad.User, error)
 }
@@ -25,10 +25,10 @@ type RefreshTokenRepository interface {
 	Insert(ctx context.Context, token identidad.RefreshToken) error
 	// FindByHash es la otra excepción previa a auth: el hash del cookie no trae user_id.
 	FindByHash(ctx context.Context, tokenHash string) (identidad.RefreshToken, error)
-	// Rotate inserta next y revoca oldID en una sola transacción. Si oldID ya estaba revocado devuelve identidad.ErrAlreadyRotated y no deja nada escrito.
-	Rotate(ctx context.Context, userID, oldID string, next identidad.RefreshToken, at time.Time) error
-	// RevokeFamily revoca los tokens vigentes de la familia. Es idempotente.
-	RevokeFamily(ctx context.Context, userID, familyID string, at time.Time) error
+	// Rotate inserta next y revoca oldID en una sola transacción. Si oldID ya estaba revocado devuelve identidad.ErrAlreadyRotated y no deja nada escrito. El sello de la revocación lo pone la base.
+	Rotate(ctx context.Context, userID, oldID string, next identidad.RefreshToken) error
+	// RevokeFamily revoca los tokens vigentes de la familia. Es idempotente. El sello de la revocación lo pone la base.
+	RevokeFamily(ctx context.Context, userID, familyID string) error
 }
 
 type PasswordHasher interface {

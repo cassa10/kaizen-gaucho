@@ -131,6 +131,11 @@ func (r InboxRepository) Process(ctx context.Context, it inbox.Item, next *inbox
 	if tag.RowsAffected() == 0 {
 		return inbox.ErrAlreadyProcessed
 	}
+	// El UPDATE tomó el bloqueo del ítem: el instante de las filas que siguen se lee después de esa espera.
+	at, err := clockAfterLock(ctx, tx)
+	if err != nil {
+		return err
+	}
 	if next != nil {
 		// Delegar (RN-37): sin delegación, los dos campos quedan NULL; la CHECK de la base exige que vayan juntos.
 		var delegatedTo *string
@@ -139,15 +144,15 @@ func (r InboxRepository) Process(ctx context.Context, it inbox.Item, next *inbox
 			delegatedTo, followUp = &next.Delegation.To, &next.Delegation.FollowUp
 		}
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, is_reminder, reminder_at, warn_before_hours, delegated_to, follow_up_date) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-			next.ID, next.UserID, next.Title, next.ContextID, next.SegmentID, next.IsReminder, next.ReminderAt, next.WarnBeforeHours, delegatedTo, followUp); err != nil {
+			`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, is_reminder, reminder_at, warn_before_hours, delegated_to, follow_up_date, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)`,
+			next.ID, next.UserID, next.Title, next.ContextID, next.SegmentID, next.IsReminder, next.ReminderAt, next.WarnBeforeHours, delegatedTo, followUp, at); err != nil {
 			return fmt.Errorf("insertar acción siguiente: %w", processFKError(err))
 		}
 	}
 	if proj != nil {
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO projects (id, user_id, segment_id, title, status, position) VALUES ($1, $2, $3, $4, $5, `+newProjectPosition+`)`,
-			proj.ID, proj.UserID, proj.SegmentID, proj.Title, string(proj.Status)); err != nil {
+			`INSERT INTO projects (id, user_id, segment_id, title, status, position, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, `+newProjectPosition+`, $6, $6)`,
+			proj.ID, proj.UserID, proj.SegmentID, proj.Title, string(proj.Status), at); err != nil {
 			return fmt.Errorf("insertar proyecto: %w", processFKError(err))
 		}
 	}
