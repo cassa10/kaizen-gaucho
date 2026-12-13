@@ -65,7 +65,7 @@ func (r DailyPlanRepository) PlanActions(ctx context.Context, userID string, ids
 	return found, nil
 }
 
-// SavePlan crea o reemplaza el plan de p.Date en una transacción: upsert del plan (conserva el id que ya tenía; p.ID se usa solo al crear) y reemplazo de sus ítems.
+// SavePlan crea o reemplaza el plan de p.Date en una transacción: upsert del plan (conserva el id que ya tenía; p.ID se usa solo al crear) y reemplazo de sus ítems. Orden de locks: el plan y después sus acciones por id.
 // Las acciones se revalidan adentro, con FOR UPDATE: una acción que se hace o se borra a la vez espera al commit, así que no hay ventana entre revisar y guardar. Una ajena o inexistente es kanban.ErrNotFound (RN-19); un recordatorio o una delegada, siempre; una hecha o en Algún día (RN-45), si no estaba ya en el plan guardado: dailyplan.ErrActionNotPlannable.
 func (r DailyPlanRepository) SavePlan(ctx context.Context, userID string, p dailyplan.Plan) error {
 	p, ok := canonicalActions(p)

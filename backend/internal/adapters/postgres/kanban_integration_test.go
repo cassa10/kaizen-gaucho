@@ -1819,3 +1819,92 @@ func TestKanbanActionDateIgnoresDateStyle(t *testing.T) {
 		t.Fatalf("DelegatedDue: follow_up_date = %v, want %v", got, day)
 	}
 }
+
+// lockAction toma el FOR UPDATE de la acción en una transacción que queda abierta hasta que el test la cierre. Devuelve la transacción y el pid de su sesión, como lockProject.
+func lockAction(t *testing.T, e *testEnv, userID, actionID string) (pgx.Tx, int32) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("abrir transacción: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(ctx) }) // si el test corta antes, suelta el bloqueo
+	var pid int32
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatalf("leer pid: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM next_actions WHERE id = $1 AND user_id = $2 FOR UPDATE`, actionID, userID); err != nil {
+		t.Fatalf("bloquear acción: %v", err)
+	}
+	return tx, pid
+}
+
+// Cerrar un proyecto con acciones abiertas mientras un lote de Menos de 10 min toma dos de ellas (RN-31): los dos bloquean las acciones por id, así que no hay ciclo de locks (40P01). El holder tiene la de id mayor, que es la primera del heap; el cierre la alcanza primero y el lote tiene la de id menor. Sin ciclo, el lote espera al cierre y después ve las dos hechas.
+func TestKanbanCloseProjectVsBatchDoneNoDeadlock(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	under := e.contextID(t, repo, u.ID, "under_10_min")
+	proj := newProject(t, e, u.ID, segs[0].ID)
+	a, b := e.newID(), e.newID()
+	low, high := min(a, b), max(a, b)
+	// La de id mayor entra primero al heap: el UPDATE del cierre, sin ORDER BY, la recorre antes que la otra.
+	for _, id := range []string{high, low} {
+		if _, err := e.pool.Exec(ctx,
+			`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, project_id) VALUES ($1, $2, 'Rápida', $3, $4, $5)`,
+			id, u.ID, under, segs[0].ID, proj); err != nil {
+			t.Fatalf("insertar acción: %v", err)
+		}
+	}
+	rows, err := e.pool.Query(ctx, `SELECT id::text FROM next_actions WHERE project_id = $1 ORDER BY ctid`, proj)
+	if err != nil {
+		t.Fatalf("leer orden físico: %v", err)
+	}
+	physical, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("leer orden físico: %v", err)
+	}
+	if !slices.Equal(physical, []string{high, low}) {
+		t.Fatalf("orden físico = %v, want %v: el UPDATE del cierre tiene que tocar primero la de id mayor", physical, []string{high, low})
+	}
+
+	doneAt := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	holder, holderPID := lockAction(t, e, u.ID, high)
+	closeDone, batchDone := make(chan struct{}), make(chan struct{})
+	var closeErr, batchErr error
+	go func() {
+		defer close(closeDone)
+		_, closeErr = repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, true, doneAt)
+	}()
+	waitBlockedBy(t, e, holderPID, 1) // el cierre espera la acción de id mayor
+	go func() {
+		defer close(batchDone)
+		batchErr = repo.BatchDone(ctx, u.ID, []string{low, high}, doneAt)
+	}()
+	waitBlockedBy(t, e, holderPID, 2) // el lote toma la de id menor y queda detrás del cierre
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatalf("soltar el bloqueo: %v", err)
+	}
+
+	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for _, done := range []chan struct{}{closeDone, batchDone} {
+		select {
+		case <-done:
+		case <-wctx.Done():
+			t.Fatalf("una llamada no terminó: %v", wctx.Err())
+		}
+	}
+	if closeErr != nil {
+		t.Fatalf("UpdateProjectStatus: %v", closeErr)
+	}
+	if !errors.Is(batchErr, kanban.ErrBatchNotEligible) {
+		t.Fatalf("BatchDone err = %v, want kanban.ErrBatchNotEligible (el cierre ya las hizo)", batchErr)
+	}
+	for _, id := range []string{low, high} {
+		if done, _, _ := readAction(t, e, id); !done {
+			t.Fatalf("acción %s sin hacer, want hecha por el cierre", id)
+		}
+	}
+}

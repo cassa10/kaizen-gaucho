@@ -62,15 +62,21 @@ func waitBlockedBy(t *testing.T, e *testEnv, holderPID int32, n int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for {
-		var waiting int
-		if err := e.pool.QueryRow(ctx,
-			`WITH RECURSIVE queue AS (SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid)) UNION SELECT a.pid FROM pg_stat_activity a JOIN queue q ON q.pid = ANY(pg_blocking_pids(a.pid)) WHERE a.wait_event_type = 'Lock') SELECT count(*) FROM queue`, holderPID).Scan(&waiting); err != nil {
-			t.Fatalf("contar sesiones bloqueadas: %v", err)
-		}
-		if waiting >= n {
+		if queuedBehind(t, e, ctx, holderPID) >= n {
 			return
 		}
 	}
+}
+
+// queuedBehind cuenta, una vez, las sesiones que esperan detrás de holderPID (directa o indirectamente, como waitBlockedBy).
+func queuedBehind(t *testing.T, e *testEnv, ctx context.Context, holderPID int32) int {
+	t.Helper()
+	var waiting int
+	if err := e.pool.QueryRow(ctx,
+		`WITH RECURSIVE queue AS (SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid)) UNION SELECT a.pid FROM pg_stat_activity a JOIN queue q ON q.pid = ANY(pg_blocking_pids(a.pid)) WHERE a.wait_event_type = 'Lock') SELECT count(*) FROM queue`, holderPID).Scan(&waiting); err != nil {
+		t.Fatalf("contar sesiones bloqueadas: %v", err)
+	}
+	return waiting
 }
 
 // runQueued corre cada llamada en su goroutine con el proyecto del usuario bloqueado por una transacción abierta. Entra a la cola del FOR UPDATE en el orden de los argumentos: cada llamada arranca cuando waitBlockedBy ve esperando a las anteriores, así que el orden no depende del scheduler. Después lee con clock_timestamp() el instante del bloqueo, suelta el lock y devuelve el error de cada llamada (en el orden de los pedidos) y ese instante. Un deadline acota la espera: un colgado falla el test en vez de colgarlo.

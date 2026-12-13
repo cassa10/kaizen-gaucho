@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
@@ -267,5 +268,83 @@ func TestSegmentsNameCheck(t *testing.T) {
 	}
 	if _, err := e.pool.Exec(ctx, `INSERT INTO segments (id, user_id, name) VALUES ($1, $2, $3)`, e.newID(), u.ID, strings.Repeat("a", 60)); err != nil {
 		t.Fatalf("nombre de 60 caracteres: %v", err)
+	}
+}
+
+// waitSettled espera a que done se cierre (la llamada terminó) o a que n sesiones esperen detrás de holderPID, lo que pase primero. Así el test no supone si la llamada queda bloqueada o responde de una.
+func waitSettled(t *testing.T, e *testEnv, holderPID int32, n int, done <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for {
+		select {
+		case <-done:
+			return
+		default:
+		}
+		if queuedBehind(t, e, ctx, holderPID) >= n {
+			return
+		}
+	}
+}
+
+// Borrar el segmento de un proyecto mientras se crea una acción en ese proyecto (RN-19): el borrado responde ErrSegmentInUse, la acción se guarda y ninguna sesión termina con 40P01. Un LOCK TABLE en SHARE sobre next_actions frena el INSERT de la acción con el proyecto ya bloqueado; el borrado queda detrás de ella (con el chequeo de FK del DELETE) o responde antes, sin tocar nada.
+func TestSegmentsDeleteVsNewActionNoDeadlock(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	proj := newProject(t, e, u.ID, segs[0].ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+
+	gate, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("abrir transacción: %v", err)
+	}
+	t.Cleanup(func() { _ = gate.Rollback(ctx) }) // si el test corta antes, suelta el gate
+	var gatePID int32
+	if err := gate.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&gatePID); err != nil {
+		t.Fatalf("leer pid: %v", err)
+	}
+	if _, err := gate.Exec(ctx, `LOCK TABLE next_actions IN SHARE MODE`); err != nil {
+		t.Fatalf("tomar el gate: %v", err)
+	}
+
+	insertDone, deleteDone := make(chan struct{}), make(chan struct{})
+	var insertErr, deleteErr error
+	go func() {
+		defer close(insertDone)
+		_, insertErr = repo.InsertNextAction(ctx, inbox.NextAction{ID: e.newID(), UserID: u.ID, Title: "Nueva", ContextID: computer, ProjectID: &proj})
+	}()
+	waitBlockedBy(t, e, gatePID, 1) // la inserción tiene el proyecto bloqueado y espera el gate
+	go func() {
+		defer close(deleteDone)
+		deleteErr = repo.DeleteSegment(ctx, u.ID, segs[0].ID)
+	}()
+	waitSettled(t, e, gatePID, 2, deleteDone)
+	if err := gate.Rollback(ctx); err != nil {
+		t.Fatalf("soltar el gate: %v", err)
+	}
+
+	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for _, done := range []chan struct{}{insertDone, deleteDone} {
+		select {
+		case <-done:
+		case <-wctx.Done():
+			t.Fatalf("una llamada no terminó: %v", wctx.Err())
+		}
+	}
+	if insertErr != nil {
+		t.Fatalf("InsertNextAction: %v", insertErr)
+	}
+	if !errors.Is(deleteErr, kanban.ErrSegmentInUse) {
+		t.Fatalf("DeleteSegment err = %v, want kanban.ErrSegmentInUse", deleteErr)
+	}
+	if n := countNextActions(t, e, u.ID); n != 1 {
+		t.Fatalf("acciones = %d, want 1", n)
+	}
+	if got := segmentNames(t, repo, u.ID); !slices.Equal(got, []string{"Trabajo", "Personal"}) {
+		t.Fatalf("segmentos = %v, want los dos sin cambios", got)
 	}
 }

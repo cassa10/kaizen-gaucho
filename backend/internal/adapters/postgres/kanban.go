@@ -154,6 +154,7 @@ func (r KanbanRepository) PostponeTargetDate(ctx context.Context, userID, projec
 }
 
 // UpdateProjectStatus cambia el estado en una transacción. El FOR UPDATE bloquea el proyecto: ninguna acción abierta aparece entre el conteo y el cierre. kanban.CheckClosure decide con el conteo leído; si bloquea, el rollback deja todo como estaba (RN-31). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+// Orden de locks: el proyecto y después sus acciones abiertas por id, como BatchDone y SavePlan.
 func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, at time.Time) (inbox.Project, error) {
 	cid, ok := canonicalID(projectID)
 	if !ok {
@@ -181,6 +182,10 @@ func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, proje
 		return inbox.Project{}, err
 	}
 	if closeOpen && kanban.IsClosing(status) {
+		// Sin ORDER BY, el UPDATE toma las acciones en orden físico y puede cruzarse con un lote: se bloquean por id antes.
+		if _, err := tx.Exec(ctx, `SELECT id FROM next_actions WHERE user_id = $1 AND project_id = $2 AND NOT done ORDER BY id FOR UPDATE`, userID, cid); err != nil {
+			return inbox.Project{}, fmt.Errorf("bloquear acciones abiertas: %w", err)
+		}
 		if _, err := tx.Exec(ctx, `UPDATE next_actions SET done = true, done_at = $3, updated_at = $3 WHERE user_id = $1 AND project_id = $2 AND NOT done`, userID, cid, at); err != nil {
 			return inbox.Project{}, fmt.Errorf("cerrar acciones abiertas: %w", err)
 		}
@@ -223,7 +228,7 @@ func (r KanbanRepository) InsertProject(ctx context.Context, p inbox.Project) er
 	return nil
 }
 
-// ReorderFutureProjects guarda el orden de la Bolsa en una transacción. Bloquea los proyectos future del usuario (FOR UPDATE): un cambio de estado concurrente de alguno espera al commit. kanban.CheckFutureOrder compara ids con lo bloqueado; si no coincide (también ante un id ajeno, que no se ve) el rollback no deja nada escrito. position es el lugar en ids, desde 1 (RN-44).
+// ReorderFutureProjects guarda el orden de la Bolsa en una transacción. Bloquea los proyectos future del usuario (FOR UPDATE): un cambio de estado concurrente de alguno espera al commit. kanban.CheckFutureOrder compara ids con lo bloqueado; si no coincide (también ante un id ajeno, que no se ve) el rollback no deja nada escrito. position es el lugar en ids, desde 1 (RN-44). Orden de locks: los proyectos por id.
 func (r KanbanRepository) ReorderFutureProjects(ctx context.Context, userID string, ids []string) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -256,7 +261,7 @@ func (r KanbanRepository) ReorderFutureProjects(ctx context.Context, userID stri
 // nextActionSelect es la proyección de una Acción Siguiente con el nombre de su segmento, sin WHERE: cada consulta agrega el suyo.
 const nextActionSelect = `SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id`
 
-// InsertNextAction guarda la acción en una transacción. El FOR UPDATE bloquea el proyecto y su segmento es el que hereda la acción. El chequeo explícito del contexto da inbox.ErrContextNotFound: sin él, la violación de FK sería un 500. La fila que se devuelve se lee dentro de la transacción. Guarda también la delegación (RN-37): sin ella, los dos campos quedan NULL. Si el proyecto estaba En Pausa, kanban.StatusAfterNewAction lo pasa a active en la misma transacción (RN-46).
+// InsertNextAction guarda la acción en una transacción. El FOR UPDATE bloquea el proyecto y su segmento es el que hereda la acción. El chequeo explícito del contexto da inbox.ErrContextNotFound: sin él, la violación de FK sería un 500. La fila que se devuelve se lee dentro de la transacción. Guarda también la delegación (RN-37): sin ella, los dos campos quedan NULL. Si el proyecto estaba En Pausa, kanban.StatusAfterNewAction lo pasa a active en la misma transacción (RN-46). Orden de locks: el proyecto y después el contexto y el segmento, que el INSERT toma por FK (KEY SHARE).
 func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextAction) (inbox.NextAction, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -598,7 +603,7 @@ func (r KanbanRepository) TodayActions(ctx context.Context, userID string, befor
 	return actions, nil
 }
 
-// BatchDone bloquea las acciones del lote, corre kanban.CheckBatch y, si pasa, las marca hechas. Si no pasa, el rollback deja todo como estaba.
+// BatchDone bloquea las acciones del lote, corre kanban.CheckBatch y, si pasa, las marca hechas. Si no pasa, el rollback deja todo como estaba. Orden de locks: las acciones por id.
 func (r KanbanRepository) BatchDone(ctx context.Context, userID string, ids []string, doneAt time.Time) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -730,7 +735,7 @@ func (r KanbanRepository) RenameSegment(ctx context.Context, userID, segmentID, 
 	return s, nil
 }
 
-// DeleteSegment borra el segmento del usuario en una transacción que bloquea primero su fila de preferencias (como Save y SaveFilters) y después todos sus segmentos (FOR UPDATE): el conteo del último no se cruza con otro borrado, y el SET NULL no invierte el orden de bloqueo. Un proyecto o una acción que lo usa hace fallar el DELETE con 23503 (FK sin ON DELETE): kanban.ErrSegmentInUse.
+// DeleteSegment borra el segmento del usuario en una transacción que bloquea primero su fila de preferencias (como Save y SaveFilters) y después todos sus segmentos (FOR UPDATE): el conteo del último no se cruza con otro borrado, y el SET NULL no invierte el orden de bloqueo. Orden de locks: settings → segmentos. Un proyecto o una acción que lo usa es kanban.ErrSegmentInUse: se busca con un SELECT sin lock antes del DELETE, porque el chequeo de FK del DELETE toma FOR KEY SHARE sobre esas filas y puede ciclar con una alta que ya bloqueó su proyecto (40P01). El 23503 del DELETE queda como red de seguridad.
 func (r KanbanRepository) DeleteSegment(ctx context.Context, userID, segmentID string) error {
 	sid, ok := canonicalID(segmentID)
 	if !ok {
@@ -759,6 +764,16 @@ func (r KanbanRepository) DeleteSegment(ctx context.Context, userID, segmentID s
 	}
 	if len(ids) == 1 {
 		return kanban.ErrLastSegment
+	}
+	// Sin lock: el DELETE no debe llegar a tomar FOR KEY SHARE sobre las filas que usan el segmento.
+	var inUse bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM projects WHERE user_id = $1 AND segment_id = $2) OR EXISTS (SELECT 1 FROM next_actions WHERE user_id = $1 AND segment_id = $2)`,
+		userID, sid).Scan(&inUse); err != nil {
+		return fmt.Errorf("revisar uso del segmento: %w", err)
+	}
+	if inUse {
+		return kanban.ErrSegmentInUse
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM segments WHERE id = $2 AND user_id = $1`, userID, sid); err != nil {
 		if violates(err, pgForeignKeyViolation, projectSegmentFK, actionSegmentFK) {
