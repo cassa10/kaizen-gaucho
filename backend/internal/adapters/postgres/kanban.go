@@ -153,7 +153,7 @@ func (r KanbanRepository) PostponeTargetDate(ctx context.Context, userID, projec
 	return p, nil
 }
 
-// UpdateProjectStatus cambia el estado en una transacción. El FOR UPDATE bloquea el proyecto: ninguna acción abierta aparece entre el conteo y el cierre. kanban.CheckClosure decide con el conteo leído; si bloquea, el rollback deja todo como estaba (RN-31). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+// UpdateProjectStatus cambia el estado en una transacción. El FOR UPDATE bloquea el proyecto: ninguna acción abierta aparece entre el conteo y el cierre. El conteo es el de las acciones abiertas bloqueadas por id: una que se hace a la vez espera al commit. kanban.CheckClosure decide con ese conteo; si bloquea, el rollback deja todo como estaba (RN-31). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
 // Orden de locks: el proyecto y después sus acciones abiertas por id, como BatchDone y SavePlan.
 func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, at time.Time) (inbox.Project, error) {
 	cid, ok := canonicalID(projectID)
@@ -174,18 +174,19 @@ func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, proje
 	if err != nil {
 		return inbox.Project{}, fmt.Errorf("bloquear proyecto: %w", err)
 	}
-	var open int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM next_actions WHERE user_id = $1 AND project_id = $2 AND NOT done`, userID, cid).Scan(&open); err != nil {
-		return inbox.Project{}, fmt.Errorf("contar acciones abiertas: %w", err)
+	// Las abiertas se bloquean por id antes de contarlas: el conteo sale de las filas bloqueadas, y el UPDATE de cierre, sin ORDER BY, no se cruza con un lote (40P01).
+	openRows, err := tx.Query(ctx, `SELECT id::text FROM next_actions WHERE user_id = $1 AND project_id = $2 AND NOT done ORDER BY id FOR UPDATE`, userID, cid)
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("bloquear acciones abiertas: %w", err)
 	}
-	if err := kanban.CheckClosure(status, open, closeOpen); err != nil {
+	open, err := pgx.CollectRows(openRows, pgx.RowTo[string])
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("leer acciones abiertas: %w", err)
+	}
+	if err := kanban.CheckClosure(status, len(open), closeOpen); err != nil {
 		return inbox.Project{}, err
 	}
 	if closeOpen && kanban.IsClosing(status) {
-		// Sin ORDER BY, el UPDATE toma las acciones en orden físico y puede cruzarse con un lote: se bloquean por id antes.
-		if _, err := tx.Exec(ctx, `SELECT id FROM next_actions WHERE user_id = $1 AND project_id = $2 AND NOT done ORDER BY id FOR UPDATE`, userID, cid); err != nil {
-			return inbox.Project{}, fmt.Errorf("bloquear acciones abiertas: %w", err)
-		}
 		if _, err := tx.Exec(ctx, `UPDATE next_actions SET done = true, done_at = $3, updated_at = $3 WHERE user_id = $1 AND project_id = $2 AND NOT done`, userID, cid, at); err != nil {
 			return inbox.Project{}, fmt.Errorf("cerrar acciones abiertas: %w", err)
 		}

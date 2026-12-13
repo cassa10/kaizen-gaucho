@@ -271,23 +271,6 @@ func TestSegmentsNameCheck(t *testing.T) {
 	}
 }
 
-// waitSettled espera a que done se cierre (la llamada terminó) o a que n sesiones esperen detrás de holderPID, lo que pase primero. Así el test no supone si la llamada queda bloqueada o responde de una.
-func waitSettled(t *testing.T, e *testEnv, holderPID int32, n int, done <-chan struct{}) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	for {
-		select {
-		case <-done:
-			return
-		default:
-		}
-		if queuedBehind(t, e, ctx, holderPID) >= n {
-			return
-		}
-	}
-}
-
 // Borrar el segmento de un proyecto mientras se crea una acción en ese proyecto (RN-19): el borrado responde ErrSegmentInUse, la acción se guarda y ninguna sesión termina con 40P01. Un LOCK TABLE en SHARE sobre next_actions frena el INSERT de la acción con el proyecto ya bloqueado; el borrado queda detrás de ella (con el chequeo de FK del DELETE) o responde antes, sin tocar nada.
 func TestSegmentsDeleteVsNewActionNoDeadlock(t *testing.T) {
 	e := newTestEnv(t)
