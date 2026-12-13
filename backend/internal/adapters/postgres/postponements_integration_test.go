@@ -5,6 +5,8 @@ package postgres
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
+	"github.com/cassa10/kaizen-gaucho/backend/migrations"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -398,4 +401,65 @@ func TestKanbanPostponeTargetDateOrderConcurrent(t *testing.T) {
 		t.Fatalf("fecha objetivo = %v, want %s, la mayor", d.Project.TargetDate, days[1])
 	}
 	requireSealedAfter(t, e, u.ID, proj, d.Postponements, releasedAt)
+}
+
+// El relleno de seq (00020) numera las filas que ya existían en orden de created_at, id. Como el backfill de la 00016 (future_order_integration_test.go), corre el UPDATE del archivo de la migración. Ese UPDATE va sobre una tabla temporal de la misma forma: en esta transacción sombrea a project_postponements, así que la tabla real, su identidad y su índice no se tocan. El rollback la borra.
+func TestPostponementsBackfillNumbersExistingRows(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	raw, err := migrations.FS.ReadFile("00020_project_postponements_seq.sql")
+	if err != nil {
+		t.Fatalf("leer migración: %v", err)
+	}
+	_, rest, ok := strings.Cut(string(raw), "UPDATE project_postponements")
+	if !ok {
+		t.Fatal("la migración 00020 no tiene el UPDATE del relleno")
+	}
+	backfill := "UPDATE project_postponements" + strings.SplitN(rest, ";", 2)[0]
+
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("abrir transacción: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE project_postponements (id uuid PRIMARY KEY, created_at timestamptz NOT NULL, seq bigint)`); err != nil {
+		t.Fatalf("crear tabla temporal: %v", err)
+	}
+	// La 2 es la más vieja y la 4 y la 5 empatan en created_at: el desempate es el id.
+	day := func(d int) time.Time { return time.Date(2026, 1, d, 0, 0, 0, 0, time.UTC) }
+	for _, r := range []struct {
+		id string
+		at time.Time
+	}{
+		{"00000000-0000-0000-0000-000000000001", day(3)},
+		{"00000000-0000-0000-0000-000000000002", day(1)},
+		{"00000000-0000-0000-0000-000000000003", day(2)},
+		{"00000000-0000-0000-0000-000000000004", day(4)},
+		{"00000000-0000-0000-0000-000000000005", day(4)},
+	} {
+		if _, err := tx.Exec(ctx, `INSERT INTO project_postponements (id, created_at) VALUES ($1, $2)`, r.id, r.at); err != nil {
+			t.Fatalf("insertar fila previa: %v", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, backfill); err != nil {
+		t.Fatalf("relleno: %v", err)
+	}
+	rows, err := tx.Query(ctx, `SELECT id::text FROM project_postponements ORDER BY seq`)
+	if err != nil {
+		t.Fatalf("leer orden: %v", err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("leer orden: %v", err)
+	}
+	want := []string{
+		"00000000-0000-0000-0000-000000000002",
+		"00000000-0000-0000-0000-000000000003",
+		"00000000-0000-0000-0000-000000000001",
+		"00000000-0000-0000-0000-000000000004",
+		"00000000-0000-0000-0000-000000000005",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("orden tras el relleno = %v, want %v", got, want)
+	}
 }

@@ -10,4 +10,4 @@ SELECT setval(pg_get_serial_sequence('project_postponements', 'seq'), coalesce((
 
 -- El índice pasa a ordenar por seq: ninguna consulta usa created_at para este historial.
 DROP INDEX project_postponements_project;
-CREATE INDEX project_postponements_project ON project_postponements (user_id, project_id, seq);
+CREATE UNIQUE INDEX project_postponements_project ON project_postponements (user_id, project_id, seq);
