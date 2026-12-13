@@ -371,42 +371,59 @@ func TestKanbanPostponementsOrderSurvivesClockJump(t *testing.T) {
 	}
 }
 
-// Dos postergaciones crecientes, a la vez (RN-47): la de fecha menor entra primero a la cola y la mayor la sigue, así que las dos pasan. Lo guardado, ordenado por seq, queda ordenado por new_date, y target_date es la mayor.
+// Dos postergaciones crecientes, a la vez (RN-47). Postgres no fija quién recibe el lock primero, así que valen los dos órdenes. La mayor siempre pasa: la fecha que ve al bloquear es la original o la menor, y las dos son anteriores. La menor pasa solo si llega primero; si pierde, responde ErrInvalidPostponementDate y no escribe. Lo guardado, ordenado por seq, queda ordenado por new_date, y target_date es la mayor.
 func TestKanbanPostponeTargetDateOrderConcurrent(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
 	u := e.newUser(identidad.RoleMember)
 	repo, segs := seededKanban(t, e, u.ID)
 	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)})
-	proj := newDatedProject(t, e, repo, u.ID, segs[0].ID, "2026-12-20")
-	days := []string{"2027-01-10", "2027-01-20"}
-	post := func(day string) func(context.Context) error {
-		return func(c context.Context) error {
-			_, err := svc.PostponeTargetDate(c, u.ID, proj, day, "Motivo")
-			return err
+	days := []string{"2027-01-10", "2027-01-20"} // la menor y la mayor
+	// run encola las dos postergaciones en el orden dado, sobre un proyecto nuevo, y afirma los invariantes.
+	run := func(t *testing.T, first, second string) {
+		proj := newDatedProject(t, e, repo, u.ID, segs[0].ID, "2026-12-20")
+		post := func(day string) func(context.Context) error {
+			return func(c context.Context) error {
+				_, err := svc.PostponeTargetDate(c, u.ID, proj, day, "Motivo")
+				return err
+			}
 		}
-	}
 
-	errs, releasedAt := runQueued(t, e, u.ID, proj, post(days[0]), post(days[1]))
-	requireNil(t, errs)
-	d, err := repo.FindProjectDetail(ctx, u.ID, proj)
-	if err != nil {
-		t.Fatalf("FindProjectDetail: %v", err)
-	}
-	if len(d.Postponements) != len(days) {
-		t.Fatalf("postergaciones guardadas = %d, want %d", len(d.Postponements), len(days))
-	}
-	// El detalle sale por seq: cada postergación tiene que ser posterior en fecha y en instante a la anterior.
-	for i := 1; i < len(d.Postponements); i++ {
-		prev, cur := d.Postponements[i-1], d.Postponements[i]
-		if !cur.PostponedAt.After(prev.PostponedAt) || !cur.NewDate.After(prev.NewDate) {
-			t.Fatalf("historial fuera de orden: %+v antes que %+v; want created_at y new_date crecientes", prev, cur)
+		errs, releasedAt := runQueued(t, e, u.ID, proj, post(first), post(second))
+		byDay := map[string]error{first: errs[0], second: errs[1]}
+		successes := 0
+		for _, err := range errs {
+			switch {
+			case err == nil:
+				successes++
+			case !errors.Is(err, kanban.ErrInvalidPostponementDate):
+				t.Fatalf("err = %v, want nil o kanban.ErrInvalidPostponementDate", err)
+			}
 		}
+		if byDay[days[1]] != nil {
+			t.Fatalf("la mayor fecha: err = %v, want nil", byDay[days[1]])
+		}
+		d, err := repo.FindProjectDetail(ctx, u.ID, proj)
+		if err != nil {
+			t.Fatalf("FindProjectDetail: %v", err)
+		}
+		if len(d.Postponements) != successes {
+			t.Fatalf("postergaciones guardadas = %d, want %d (las que pasaron)", len(d.Postponements), successes)
+		}
+		// El detalle sale por seq: cada postergación parte de la fecha que dejó la anterior, y es posterior en fecha y en instante.
+		for i := 1; i < len(d.Postponements); i++ {
+			prev, cur := d.Postponements[i-1], d.Postponements[i]
+			if !cur.PostponedAt.After(prev.PostponedAt) || !cur.NewDate.After(prev.NewDate) || !cur.PreviousDate.Equal(prev.NewDate) {
+				t.Fatalf("historial fuera de orden: %+v antes que %+v; want created_at y new_date crecientes, y previous_date igual a la new_date anterior", prev, cur)
+			}
+		}
+		if d.Project.TargetDate == nil || !d.Project.TargetDate.Equal(dayStart(t, days[1])) {
+			t.Fatalf("fecha objetivo = %v, want %s, la mayor", d.Project.TargetDate, days[1])
+		}
+		requireSealedAfter(t, e, u.ID, proj, d.Postponements, releasedAt)
 	}
-	if d.Project.TargetDate == nil || !d.Project.TargetDate.Equal(dayStart(t, days[1])) {
-		t.Fatalf("fecha objetivo = %v, want %s, la mayor", d.Project.TargetDate, days[1])
-	}
-	requireSealedAfter(t, e, u.ID, proj, d.Postponements, releasedAt)
+	t.Run("la menor encolada primero", func(t *testing.T) { run(t, days[0], days[1]) })
+	t.Run("la mayor encolada primero", func(t *testing.T) { run(t, days[1], days[0]) })
 }
 
 // Pausar y cerrar sellan updated_at con clock_timestamp() después del FOR UPDATE, y cerrar también done_at de las acciones que cierra. El reloj de la app (9 de diciembre de 2026, fijo en el servicio) no entra: el sello queda después de soltar el bloqueo (runQueued).
