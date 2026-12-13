@@ -57,7 +57,6 @@ type move struct {
 type batchCall struct {
 	userID string
 	ids    []string
-	doneAt time.Time
 }
 
 // postponeCall es lo que el servicio le pide al repo para postergar la fecha objetivo de un proyecto.
@@ -77,7 +76,6 @@ type statusCall struct {
 	userID, projectID string
 	status            inbox.ProjectStatus
 	closeOpen         bool
-	at                time.Time
 }
 
 // fakeRepo guarda todo en memoria y filtra por usuario como la base. fail inyecta un error por operación (nombre del método). Los métodos de Inbox que el kanban no usa quedan nil: si se llamaran, el test paniquea.
@@ -119,7 +117,6 @@ type rescheduleCall struct {
 // completeCall es lo que el servicio le pide al repo para marcar hecha una acción.
 type completeCall struct {
 	userID, actionID string
-	at               time.Time
 }
 
 // dateCall es lo que el servicio le pide al repo para fijar o quitar la fecha "para hoy" de una acción.
@@ -227,11 +224,11 @@ func (f *fakeRepo) FindProjectDetail(_ context.Context, userID, id string) (inbo
 }
 
 // UpdateProjectStatus guarda la llamada y cambia el estado del proyecto del usuario. La regla de cierre vive en domain (CheckClosure) y la aplica el adaptador: aquí el error se inyecta con fail. Lo ajeno o inexistente es kanban.ErrNotFound.
-func (f *fakeRepo) UpdateProjectStatus(_ context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, at time.Time) (inbox.Project, error) {
+func (f *fakeRepo) UpdateProjectStatus(_ context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error) {
 	if err := f.err("UpdateProjectStatus"); err != nil {
 		return inbox.Project{}, err
 	}
-	f.statusSets = append(f.statusSets, statusCall{userID: userID, projectID: projectID, status: status, closeOpen: closeOpen, at: at})
+	f.statusSets = append(f.statusSets, statusCall{userID: userID, projectID: projectID, status: status, closeOpen: closeOpen})
 	for i, p := range f.projects {
 		if p.ID == projectID && p.UserID == userID {
 			f.projects[i].Status = status
@@ -302,11 +299,11 @@ func (f *fakeRepo) InsertNextAction(ctx context.Context, a inbox.NextAction) (in
 }
 
 // CompleteNextAction guarda la llamada y devuelve la acción del usuario marcada hecha. Lo ajeno o inexistente es kanban.ErrNotFound (RN-19). El estado guardado no cambia: la idempotencia la prueba la integración.
-func (f *fakeRepo) CompleteNextAction(_ context.Context, userID, actionID string, at time.Time) (inbox.NextAction, error) {
+func (f *fakeRepo) CompleteNextAction(_ context.Context, userID, actionID string) (inbox.NextAction, error) {
 	if err := f.err("CompleteNextAction"); err != nil {
 		return inbox.NextAction{}, err
 	}
-	f.completed = append(f.completed, completeCall{userID: userID, actionID: actionID, at: at})
+	f.completed = append(f.completed, completeCall{userID: userID, actionID: actionID})
 	for _, a := range f.actions {
 		if a.na.ID == actionID && a.na.UserID == userID {
 			na := a.na
@@ -470,11 +467,11 @@ func (f *fakeRepo) RescheduleReminder(_ context.Context, userID, actionID string
 	return kanban.ErrNotFound
 }
 
-func (f *fakeRepo) BatchDone(_ context.Context, userID string, ids []string, doneAt time.Time) error {
+func (f *fakeRepo) BatchDone(_ context.Context, userID string, ids []string) error {
 	if err := f.err("BatchDone"); err != nil {
 		return err
 	}
-	f.batches = append(f.batches, batchCall{userID: userID, ids: ids, doneAt: doneAt})
+	f.batches = append(f.batches, batchCall{userID: userID, ids: ids})
 	return nil
 }
 
