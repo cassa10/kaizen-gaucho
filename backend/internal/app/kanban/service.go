@@ -220,9 +220,9 @@ func (s *Service) CreateNextAction(ctx context.Context, userID string, cmd inbou
 	return a, nil
 }
 
-// CompleteNextAction marca hecha la acción con el instante del reloj. Lo ajeno o inexistente es inbox.ErrNextActionNotFound (RN-19); una acción ya hecha vuelve sin cambios.
+// CompleteNextAction marca hecha la acción. El sello (done_at y updated_at) lo pone el repo después de bloquear la fila. Lo ajeno o inexistente es inbox.ErrNextActionNotFound (RN-19); una acción ya hecha vuelve sin cambios.
 func (s *Service) CompleteNextAction(ctx context.Context, userID, actionID string) (inbox.NextAction, error) {
-	a, err := s.repo.CompleteNextAction(ctx, userID, actionID, s.clock.Now())
+	a, err := s.repo.CompleteNextAction(ctx, userID, actionID)
 	if errors.Is(err, kanban.ErrNotFound) {
 		return inbox.NextAction{}, inbox.ErrNextActionNotFound
 	}

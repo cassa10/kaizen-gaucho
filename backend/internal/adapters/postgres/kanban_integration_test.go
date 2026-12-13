@@ -419,9 +419,14 @@ func TestKanbanBatchDone(t *testing.T) {
 		if err := repo.BatchDone(ctx, u.ID, []string{x, y}); err != nil {
 			t.Fatalf("BatchDone: %v", err)
 		}
+		after := dbNow(t, e)
 		for _, id := range []string{x, y} {
-			if done, at, _ := readAction(t, e, id); !done || at.Before(before) {
-				t.Fatalf("acción %s: hecha = %v, done_at = %v; want hecha desde %v", id, done, at, before)
+			done, doneAt, _ := readAction(t, e, id)
+			if !done || doneAt.Before(before) || doneAt.After(after) {
+				t.Fatalf("acción %s: hecha = %v, done_at = %v; want hecha entre %v y %v", id, done, doneAt, before, after)
+			}
+			if updated := readUpdatedAt(t, e, id); !updated.Equal(doneAt) {
+				t.Fatalf("acción %s: updated_at = %v, want %v (el mismo instante que done_at)", id, updated, doneAt)
 			}
 		}
 	})
@@ -821,13 +826,23 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 		if err != nil {
 			t.Fatalf("UpdateProjectStatus: %v", err)
 		}
+		after := dbNow(t, e)
 		if got.Status != inbox.ProjectArchived || got.ActionsTotal != 3 || got.ActionsDone != 3 {
 			t.Fatalf("proyecto = %+v, want archived con 3 de 3 hechas", got)
 		}
+		var closedAt time.Time
 		for _, id := range open {
-			if done, doneAt, _ := readAction(t, e, id); !done || doneAt.Before(before) {
-				t.Fatalf("acción %s: done = %v, done_at = %v, want true y desde %v", id, done, doneAt, before)
+			done, doneAt, _ := readAction(t, e, id)
+			if !done || doneAt.Before(before) || doneAt.After(after) {
+				t.Fatalf("acción %s: done = %v, done_at = %v, want true y entre %v y %v", id, done, doneAt, before, after)
 			}
+			if updated := readUpdatedAt(t, e, id); !updated.Equal(doneAt) {
+				t.Fatalf("acción %s: updated_at = %v, want %v (el mismo instante que done_at)", id, updated, doneAt)
+			}
+			closedAt = doneAt
+		}
+		if _, updatedAt, _ := projectState(t, e, repo, u.ID, proj); !updatedAt.Equal(closedAt) {
+			t.Fatalf("proyecto: updated_at = %v, want %v (el cierre sella el proyecto con el mismo instante)", updatedAt, closedAt)
 		}
 	})
 
@@ -1272,8 +1287,6 @@ func readUpdatedAt(t *testing.T, e *testEnv, actionID string) time.Time {
 func TestKanbanCompleteNextAction(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
-	first := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
-	later := first.Add(time.Hour)
 	u := e.newUser(identidad.RoleMember)
 	other := e.newUser(identidad.RoleMember)
 	repo, segs := seededKanban(t, e, u.ID)
@@ -1283,26 +1296,33 @@ func TestKanbanCompleteNextAction(t *testing.T) {
 	proj := newProject(t, e, u.ID, segs[0].ID)
 	action := newAction(t, e, u.ID, "Llamar al banco", computer, segs[0].ID, proj)
 	foreign := newAction(t, e, other.ID, "Del otro", otherComputer, otherSegs[0].ID, newProject(t, e, other.ID, otherSegs[0].ID))
-	svcFirst := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: first})
-	svcLater := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: later})
+	// El sello de done_at y updated_at lo pone la base, no el reloj del servicio: el fake no entra en las aserciones.
+	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)})
 
 	t.Run("primera vez: queda hecha con done_at", func(t *testing.T) {
-		got, err := svcFirst.CompleteNextAction(ctx, u.ID, action)
+		before := dbNow(t, e)
+		got, err := svc.CompleteNextAction(ctx, u.ID, action)
+		after := dbNow(t, e)
 		if err != nil || !got.Done || got.ID != action {
 			t.Fatalf("got %+v, %v; want hecha", got, err)
 		}
-		if done, doneAt, _ := readAction(t, e, action); !done || !doneAt.Equal(first) {
-			t.Fatalf("done = %v, done_at = %v; want true y %v", done, doneAt, first)
+		done, doneAt, _ := readAction(t, e, action)
+		if !done || doneAt.Before(before) || doneAt.After(after) {
+			t.Fatalf("done = %v, done_at = %v; want true y entre %v y %v", done, doneAt, before, after)
+		}
+		if updated := readUpdatedAt(t, e, action); !updated.Equal(doneAt) {
+			t.Fatalf("updated_at = %v, want %v (el mismo instante que done_at)", updated, doneAt)
 		}
 	})
 	t.Run("segunda vez: 200 sin cambios; done_at y updated_at no se reescriben", func(t *testing.T) {
+		_, wantDoneAt, _ := readAction(t, e, action)
 		wantUpdated := readUpdatedAt(t, e, action)
-		got, err := svcLater.CompleteNextAction(ctx, u.ID, action)
+		got, err := svc.CompleteNextAction(ctx, u.ID, action)
 		if err != nil || !got.Done {
 			t.Fatalf("got %+v, %v; want hecha sin error", got, err)
 		}
-		if done, doneAt, _ := readAction(t, e, action); !done || !doneAt.Equal(first) {
-			t.Fatalf("done_at = %v, want %v sin cambios", doneAt, first)
+		if done, doneAt, _ := readAction(t, e, action); !done || !doneAt.Equal(wantDoneAt) {
+			t.Fatalf("done_at = %v, want %v sin cambios", doneAt, wantDoneAt)
 		}
 		if updated := readUpdatedAt(t, e, action); !updated.Equal(wantUpdated) {
 			t.Fatalf("updated_at = %v, want %v sin cambios", updated, wantUpdated)
@@ -1310,7 +1330,7 @@ func TestKanbanCompleteNextAction(t *testing.T) {
 	})
 	t.Run("ajena, inexistente o id que no es uuid: no encontrada y no cambia nada", func(t *testing.T) {
 		for _, id := range []string{foreign, e.newID(), "no-es-un-uuid"} {
-			if _, err := svcFirst.CompleteNextAction(ctx, u.ID, id); !errors.Is(err, inbox.ErrNextActionNotFound) {
+			if _, err := svc.CompleteNextAction(ctx, u.ID, id); !errors.Is(err, inbox.ErrNextActionNotFound) {
 				t.Fatalf("id %q: err = %v, want inbox.ErrNextActionNotFound", id, err)
 			}
 		}
@@ -1660,7 +1680,8 @@ func TestKanbanCompletesReminders(t *testing.T) {
 	r1 := newReminder(t, e, u.ID, "Uno", e.contextID(t, repo, u.ID, "computer"), segs[0].ID, nil, at, 24)
 	r2 := newReminder(t, e, u.ID, "Dos", e.contextID(t, repo, u.ID, "under_10_min"), segs[0].ID, nil, at, 24)
 
-	got, err := repo.CompleteNextAction(ctx, u.ID, r1, at)
+	start := dbNow(t, e)
+	got, err := repo.CompleteNextAction(ctx, u.ID, r1)
 	if err != nil || !got.Done || !got.IsReminder {
 		t.Fatalf("CompleteNextAction = %+v, %v; want recordatorio hecho", got, err)
 	}
@@ -1668,11 +1689,16 @@ func TestKanbanCompletesReminders(t *testing.T) {
 	if err := repo.BatchDone(ctx, u.ID, []string{r2}); err != nil {
 		t.Fatalf("BatchDone: %v", err)
 	}
-	if done, doneAt, _ := readAction(t, e, r1); !done || !doneAt.Equal(at) {
-		t.Fatalf("recordatorio %s: hecho = %v, done_at = %v; want hecho en %v", r1, done, doneAt, at)
+	after := dbNow(t, e)
+	if done, doneAt, _ := readAction(t, e, r1); !done || doneAt.Before(start) || doneAt.After(before) {
+		t.Fatalf("recordatorio %s: hecho = %v, done_at = %v; want hecho entre %v y %v", r1, done, doneAt, start, before)
 	}
-	if done, doneAt, _ := readAction(t, e, r2); !done || doneAt.Before(before) {
-		t.Fatalf("recordatorio %s: hecho = %v, done_at = %v; want hecho desde %v", r2, done, doneAt, before)
+	done, doneAt, _ := readAction(t, e, r2)
+	if !done || doneAt.Before(before) || doneAt.After(after) {
+		t.Fatalf("recordatorio %s: hecho = %v, done_at = %v; want hecho entre %v y %v", r2, done, doneAt, before, after)
+	}
+	if updated := readUpdatedAt(t, e, r2); !updated.Equal(doneAt) {
+		t.Fatalf("recordatorio %s: updated_at = %v, want %v (el mismo instante que done_at)", r2, updated, doneAt)
 	}
 }
 
@@ -1813,7 +1839,7 @@ func TestKanbanActionDateIgnoresDateStyle(t *testing.T) {
 		t.Fatalf("FindProjectDetail: %d acciones, err %v, want 1", len(detail.Actions), err)
 	}
 	want(t, "FindProjectDetail", detail.Actions[0].ActionDate)
-	completed, err := dmyRepo.CompleteNextAction(ctx, u.ID, hecha, time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC))
+	completed, err := dmyRepo.CompleteNextAction(ctx, u.ID, hecha)
 	if err != nil {
 		t.Fatalf("CompleteNextAction: %v", err)
 	}

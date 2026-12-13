@@ -398,14 +398,16 @@ func TestKanbanUpdateProjectStatusSealsAfterLock(t *testing.T) {
 		open := newAction(t, e, u.ID, "abierta", computer, segs[0].ID, proj)
 		errs, releasedAt := runQueued(t, e, u.ID, proj, update(proj, inbox.ProjectArchived, true))
 		requireNil(t, errs)
-		if done, doneAt, _ := readAction(t, e, open); !done || doneAt.Before(releasedAt) {
-			t.Fatalf("acción: done = %v, done_at = %v, want true y >= %v", done, doneAt, releasedAt)
+		after := dbNow(t, e)
+		done, doneAt, _ := readAction(t, e, open)
+		if !done || doneAt.Before(releasedAt) || doneAt.After(after) {
+			t.Fatalf("acción: done = %v, done_at = %v, want true y entre %v y %v", done, doneAt, releasedAt, after)
 		}
-		if at := readUpdatedAt(t, e, open); at.Before(releasedAt) {
-			t.Fatalf("acción: updated_at = %v, want >= %v", at, releasedAt)
+		if at := readUpdatedAt(t, e, open); !at.Equal(doneAt) {
+			t.Fatalf("acción: updated_at = %v, want %v (el mismo instante que done_at)", at, doneAt)
 		}
-		if _, updatedAt, _ := projectState(t, e, repo, u.ID, proj); updatedAt.Before(releasedAt) {
-			t.Fatalf("proyecto: updated_at = %v, want >= %v", updatedAt, releasedAt)
+		if _, updatedAt, _ := projectState(t, e, repo, u.ID, proj); !updatedAt.Equal(doneAt) {
+			t.Fatalf("proyecto: updated_at = %v, want %v (el cierre sella el proyecto con el mismo instante)", updatedAt, doneAt)
 		}
 	})
 }

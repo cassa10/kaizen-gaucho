@@ -119,12 +119,14 @@ func (f *fakeUsers) Create(_ context.Context, u identidad.User) error {
 	return nil
 }
 
-func (f *fakeUsers) UpdateLastLogin(_ context.Context, id string, at time.Time) error {
+// UpdateLastLogin imita al adapter: el sello lo pone la base, así que el fake guarda un instante propio.
+func (f *fakeUsers) UpdateLastLogin(_ context.Context, id string) error {
 	if f.lastLoginErr != nil {
 		return f.lastLoginErr
 	}
+	sealed := time.Now()
 	u := f.byID[id]
-	u.LastLoginAt = &at
+	u.LastLoginAt = &sealed
 	f.byID[id] = u
 	return nil
 }
@@ -168,7 +170,7 @@ func (f *fakeTokens) FindByHash(_ context.Context, hash string) (identidad.Refre
 }
 
 // Rotate imita la transacción del adapter: si el viejo ya está revocado, no escribe nada.
-func (f *fakeTokens) Rotate(_ context.Context, userID, oldID string, next identidad.RefreshToken, at time.Time) error {
+func (f *fakeTokens) Rotate(_ context.Context, userID, oldID string, next identidad.RefreshToken) error {
 	if f.rotateErr != nil {
 		return f.rotateErr
 	}
@@ -176,20 +178,22 @@ func (f *fakeTokens) Rotate(_ context.Context, userID, oldID string, next identi
 	if !ok || old.UserID != userID || old.Revoked() {
 		return identidad.ErrAlreadyRotated
 	}
-	old.RevokedAt = &at
+	sealed := time.Now()
+	old.RevokedAt = &sealed
 	old.ReplacedByID = &next.ID
 	f.rows[oldID] = old
 	f.rows[next.ID] = next
 	return nil
 }
 
-func (f *fakeTokens) RevokeFamily(_ context.Context, userID, familyID string, at time.Time) error {
+func (f *fakeTokens) RevokeFamily(_ context.Context, userID, familyID string) error {
 	if f.revokeErr != nil {
 		return f.revokeErr
 	}
+	sealed := time.Now()
 	for id, t := range f.rows {
 		if t.UserID == userID && t.FamilyID == familyID && !t.Revoked() {
-			t.RevokedAt = &at
+			t.RevokedAt = &sealed
 			f.rows[id] = t
 		}
 	}

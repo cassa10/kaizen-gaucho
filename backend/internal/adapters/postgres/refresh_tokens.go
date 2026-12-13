@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
 	"github.com/jackc/pgx/v5"
@@ -22,8 +21,9 @@ func NewRefreshTokenRepository(pool *pgxpool.Pool) RefreshTokenRepository {
 
 const (
 	refreshColumns = `id::text, user_id::text, family_id::text, token_hash, expires_at, revoked_at, replaced_by_id::text, COALESCE(user_agent, '')`
-	// created_at y updated_at quedan con su DEFAULT now(): la fila nueva no tiene reloj propio.
-	refreshInsert = `INSERT INTO refresh_tokens (id, user_id, token_hash, family_id, expires_at, user_agent) VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''))`
+	// Insert no espera ningún bloqueo: created_at y updated_at quedan con su DEFAULT now(), que es el instante de la escritura. Rotate usa refreshInsertAt, con el instante leído después de su bloqueo.
+	refreshInsert   = `INSERT INTO refresh_tokens (id, user_id, token_hash, family_id, expires_at, user_agent) VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''))`
+	refreshInsertAt = `INSERT INTO refresh_tokens (id, user_id, token_hash, family_id, expires_at, user_agent, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $7)`
 )
 
 // FindByHash es la excepción previa a auth: el hash del cookie no trae user_id.
@@ -47,15 +47,22 @@ func (r RefreshTokenRepository) Insert(ctx context.Context, t identidad.RefreshT
 	return nil
 }
 
-// Rotate corre en una transacción: si la revocación no toca ninguna fila, deshace el insert y devuelve ErrAlreadyRotated.
-func (r RefreshTokenRepository) Rotate(ctx context.Context, userID, oldID string, next identidad.RefreshToken, at time.Time) error {
+// Rotate corre en una transacción: bloquea el token anterior, lee el instante después de esa espera y con él sella la fila nueva y la revocación. Si la revocación no toca ninguna fila (ya estaba revocado), deshace todo y devuelve ErrAlreadyRotated.
+func (r RefreshTokenRepository) Rotate(ctx context.Context, userID, oldID string, next identidad.RefreshToken) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("abrir transacción: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
-	if _, err := tx.Exec(ctx, refreshInsert, next.ID, next.UserID, next.TokenHash, next.FamilyID, next.ExpiresAt, next.UserAgent); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM refresh_tokens WHERE id = $1 AND user_id = $2 FOR UPDATE`, oldID, userID); err != nil {
+		return fmt.Errorf("bloquear refresh anterior: %w", err)
+	}
+	at, err := clockAfterLock(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, refreshInsertAt, next.ID, next.UserID, next.TokenHash, next.FamilyID, next.ExpiresAt, next.UserAgent, at); err != nil {
 		return fmt.Errorf("insertar refresh nuevo: %w", err)
 	}
 	tag, err := tx.Exec(ctx,
@@ -73,11 +80,26 @@ func (r RefreshTokenRepository) Rotate(ctx context.Context, userID, oldID string
 	return nil
 }
 
-func (r RefreshTokenRepository) RevokeFamily(ctx context.Context, userID, familyID string, at time.Time) error {
-	if _, err := r.pool.Exec(ctx,
-		`UPDATE refresh_tokens SET revoked_at = $3, updated_at = $3 WHERE user_id = $1 AND family_id = $2 AND revoked_at IS NULL`,
-		userID, familyID, at); err != nil {
+// RevokeFamily revoca los vigentes de la familia. Bloquea sus filas, lee el instante después de esa espera y revoca con él: revoked_at y updated_at son el mismo instante. Es idempotente.
+func (r RefreshTokenRepository) RevokeFamily(ctx context.Context, userID, familyID string) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM refresh_tokens WHERE user_id = $1 AND family_id = $2 AND revoked_at IS NULL FOR UPDATE`, userID, familyID); err != nil {
+		return fmt.Errorf("bloquear familia: %w", err)
+	}
+	at, err := clockAfterLock(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $3, updated_at = $3 WHERE user_id = $1 AND family_id = $2 AND revoked_at IS NULL`, userID, familyID, at); err != nil {
 		return fmt.Errorf("revocar familia: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("confirmar revocación de la familia: %w", err)
 	}
 	return nil
 }

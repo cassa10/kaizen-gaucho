@@ -77,7 +77,7 @@ func (s *Service) Login(ctx context.Context, rawEmail, password, userAgent strin
 		return inbound.Session{}, identidad.ErrInvalidCredentials
 	}
 
-	if err := s.users.UpdateLastLogin(ctx, user.ID, now); err != nil {
+	if err := s.users.UpdateLastLogin(ctx, user.ID); err != nil {
 		return inbound.Session{}, fmt.Errorf("registrar último login: %w", err)
 	}
 	familyID, err := s.ids.New()
@@ -106,7 +106,7 @@ func (s *Service) Refresh(ctx context.Context, rawToken, userAgent string) (inbo
 	}
 	// Reuso: un token ya revocado revoca la familia entera (ADR-0004 §7).
 	if cur.Revoked() {
-		return inbound.Session{}, s.revokeAndReject(ctx, cur, now)
+		return inbound.Session{}, s.revokeAndReject(ctx, cur)
 	}
 	if cur.Expired(now) {
 		return inbound.Session{}, identidad.ErrInvalidRefresh
@@ -120,17 +120,17 @@ func (s *Service) Refresh(ctx context.Context, rawToken, userAgent string) (inbo
 		return inbound.Session{}, fmt.Errorf("buscar usuario: %w", err)
 	}
 	if user.Status != identidad.StatusActive {
-		return inbound.Session{}, s.revokeAndReject(ctx, cur, now)
+		return inbound.Session{}, s.revokeAndReject(ctx, cur)
 	}
 
 	raw, next, err := s.newRefresh(cur.UserID, cur.FamilyID, cur.ExpiresAt, userAgent)
 	if err != nil {
 		return inbound.Session{}, err
 	}
-	err = s.tokens.Rotate(ctx, cur.UserID, cur.ID, next, now)
+	err = s.tokens.Rotate(ctx, cur.UserID, cur.ID, next)
 	// Dos pedidos rotaron el mismo token a la vez: el que perdió cuenta como reuso (ADR-0004 §6).
 	if errors.Is(err, identidad.ErrAlreadyRotated) {
-		return inbound.Session{}, s.revokeAndReject(ctx, cur, now)
+		return inbound.Session{}, s.revokeAndReject(ctx, cur)
 	}
 	if err != nil {
 		return inbound.Session{}, fmt.Errorf("rotar refresh: %w", err)
@@ -147,7 +147,7 @@ func (s *Service) Logout(ctx context.Context, rawToken string) error {
 	if err != nil {
 		return fmt.Errorf("buscar refresh: %w", err)
 	}
-	if err := s.tokens.RevokeFamily(ctx, cur.UserID, cur.FamilyID, s.clock.Now()); err != nil {
+	if err := s.tokens.RevokeFamily(ctx, cur.UserID, cur.FamilyID); err != nil {
 		return fmt.Errorf("revocar familia: %w", err)
 	}
 	return nil
@@ -199,8 +199,8 @@ func (s *Service) session(user identidad.User, rawRefresh string, familyExpiresA
 	}, nil
 }
 
-func (s *Service) revokeAndReject(ctx context.Context, cur identidad.RefreshToken, now time.Time) error {
-	if err := s.tokens.RevokeFamily(ctx, cur.UserID, cur.FamilyID, now); err != nil {
+func (s *Service) revokeAndReject(ctx context.Context, cur identidad.RefreshToken) error {
+	if err := s.tokens.RevokeFamily(ctx, cur.UserID, cur.FamilyID); err != nil {
 		return fmt.Errorf("revocar familia: %w", err)
 	}
 	return identidad.ErrInvalidRefresh

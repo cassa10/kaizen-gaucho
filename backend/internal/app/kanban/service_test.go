@@ -1420,8 +1420,8 @@ func TestCompleteNextActionMarksDoneWithClock(t *testing.T) {
 	if got.ID != "act-1" || !got.Done {
 		t.Fatalf("acción = %+v, want act-1 hecha", got)
 	}
-	if len(f.completed) != 1 || f.completed[0].userID != userA || f.completed[0].actionID != "act-1" || !f.completed[0].at.Equal(now) {
-		t.Fatalf("llamadas = %+v, want una con usuario A, act-1 y now", f.completed)
+	if len(f.completed) != 1 || f.completed[0].userID != userA || f.completed[0].actionID != "act-1" {
+		t.Fatalf("llamadas = %+v, want una con usuario A y act-1", f.completed)
 	}
 }
 

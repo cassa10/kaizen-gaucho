@@ -117,7 +117,6 @@ type rescheduleCall struct {
 // completeCall es lo que el servicio le pide al repo para marcar hecha una acción.
 type completeCall struct {
 	userID, actionID string
-	at               time.Time
 }
 
 // dateCall es lo que el servicio le pide al repo para fijar o quitar la fecha "para hoy" de una acción.
@@ -300,11 +299,11 @@ func (f *fakeRepo) InsertNextAction(ctx context.Context, a inbox.NextAction) (in
 }
 
 // CompleteNextAction guarda la llamada y devuelve la acción del usuario marcada hecha. Lo ajeno o inexistente es kanban.ErrNotFound (RN-19). El estado guardado no cambia: la idempotencia la prueba la integración.
-func (f *fakeRepo) CompleteNextAction(_ context.Context, userID, actionID string, at time.Time) (inbox.NextAction, error) {
+func (f *fakeRepo) CompleteNextAction(_ context.Context, userID, actionID string) (inbox.NextAction, error) {
 	if err := f.err("CompleteNextAction"); err != nil {
 		return inbox.NextAction{}, err
 	}
-	f.completed = append(f.completed, completeCall{userID: userID, actionID: actionID, at: at})
+	f.completed = append(f.completed, completeCall{userID: userID, actionID: actionID})
 	for _, a := range f.actions {
 		if a.na.ID == actionID && a.na.UserID == userID {
 			na := a.na
