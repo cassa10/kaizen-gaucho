@@ -62,7 +62,7 @@ func (r UserRepository) Create(ctx context.Context, u identidad.User) error {
 	return nil
 }
 
-// UpdateLastLogin guarda el último login. Bloquea la fila del usuario y lee el instante después de esa espera: last_login_at y updated_at son ese mismo instante.
+// UpdateLastLogin guarda el último login. Bloquea la fila del usuario y lee el instante después de esa espera: last_login_at y updated_at son ese mismo instante. El bloqueo es FOR NO KEY UPDATE, el mismo que toma el UPDATE: así no frena los INSERT que solo referencian la fila por FK.
 func (r UserRepository) UpdateLastLogin(ctx context.Context, userID string) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -70,7 +70,7 @@ func (r UserRepository) UpdateLastLogin(ctx context.Context, userID string) erro
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, userID); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
 		return fmt.Errorf("bloquear usuario: %w", err)
 	}
 	at, err := clockAfterLock(ctx, tx)
@@ -86,7 +86,7 @@ func (r UserRepository) UpdateLastLogin(ctx context.Context, userID string) erro
 	return nil
 }
 
-// UpdateTimezone guarda la zona del usuario y devuelve la cuenta. Bloquea la fila, lee el instante después de esa espera y la actualiza con él. Sin fila, identidad.ErrNotFound.
+// UpdateTimezone guarda la zona del usuario y devuelve la cuenta. Bloquea la fila, lee el instante después de esa espera y la actualiza con él. Sin fila, identidad.ErrNotFound. El bloqueo es FOR NO KEY UPDATE, el mismo que toma el UPDATE: así no frena los INSERT que solo referencian la fila por FK.
 func (r UserRepository) UpdateTimezone(ctx context.Context, userID, timezone string) (identidad.User, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -94,7 +94,7 @@ func (r UserRepository) UpdateTimezone(ctx context.Context, userID, timezone str
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
-	locked, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, userID)
+	locked, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID)
 	if err != nil {
 		return identidad.User{}, fmt.Errorf("bloquear usuario: %w", err)
 	}
@@ -105,19 +105,25 @@ func (r UserRepository) UpdateTimezone(ctx context.Context, userID, timezone str
 	if err != nil {
 		return identidad.User{}, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE users SET timezone = $2, updated_at = $3 WHERE id = $1`, userID, timezone, at); err != nil {
+	u, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET timezone = $2, updated_at = $3 WHERE id = $1 RETURNING `+userColumns, userID, timezone, at))
+	if err != nil {
 		return identidad.User{}, fmt.Errorf("guardar zona: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return identidad.User{}, fmt.Errorf("confirmar zona: %w", err)
 	}
-	return r.FindByID(ctx, userID)
+	return u, nil
 }
 
 func (r UserRepository) queryOne(ctx context.Context, sql string, args ...any) (identidad.User, error) {
+	return scanUser(r.pool.QueryRow(ctx, sql, args...))
+}
+
+// scanUser lee una fila con userColumns. Sin fila, identidad.ErrNotFound.
+func scanUser(row pgx.Row) (identidad.User, error) {
 	var u identidad.User
 	var role, status string
-	err := r.pool.QueryRow(ctx, sql, args...).Scan(&u.ID, &u.Email, &u.PasswordHash, &u.DisplayName, &role, &status, &u.Timezone, &u.LastLoginAt)
+	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.DisplayName, &role, &status, &u.Timezone, &u.LastLoginAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return identidad.User{}, identidad.ErrNotFound
 	}

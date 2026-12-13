@@ -459,3 +459,74 @@ func TestSealBareUpdateStaysStale(t *testing.T) {
 		t.Fatalf("updated_at = %v, want antes de soltar el bloqueo (%v): el SET se calcula antes de la espera", seal, releasedAt)
 	}
 }
+
+// holdKeyShare toma FOR KEY SHARE sobre la fila que cumple sql: es el bloqueo que toma el INSERT de una FK hija sobre su fila padre. La transacción queda abierta hasta el cleanup. La consulta tiene que tocar exactamente una fila.
+func holdKeyShare(t *testing.T, e *testEnv, sql string, args ...any) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("abrir transacción: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	tag, err := tx.Exec(ctx, sql, args...)
+	if err != nil {
+		t.Fatalf("tomar FOR KEY SHARE: %v", err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("FOR KEY SHARE tocó %d filas, want 1", tag.RowsAffected())
+	}
+}
+
+// Un prelock FOR NO KEY UPDATE no frena a los INSERT que solo referencian su fila por FK: esos toman FOR KEY SHARE, que choca con FOR UPDATE pero no con FOR NO KEY UPDATE. Con ese bloqueo abierto, cada método tiene que completar antes de 2 s; con FOR UPDATE, espera y vence el contexto.
+func TestPrelockDoesNotBlockFKReferences(t *testing.T) {
+	e := newTestEnv(t)
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	custom := newCustomContext(t, e, repo, u.ID, "Taller")
+
+	cases := []struct {
+		name string
+		lock string
+		args []any
+		call func(context.Context) error
+	}{
+		{
+			name: "RenameContext",
+			lock: `SELECT 1 FROM contexts WHERE id = $1 AND user_id = $2 FOR KEY SHARE`,
+			args: []any{custom.ID, u.ID},
+			call: func(c context.Context) error { return repo.RenameContext(c, u.ID, custom.ID, "Taller nuevo") },
+		},
+		{
+			name: "RenameSegment",
+			lock: `SELECT 1 FROM segments WHERE id = $1 AND user_id = $2 FOR KEY SHARE`,
+			args: []any{segs[0].ID, u.ID},
+			call: func(c context.Context) error {
+				_, err := repo.RenameSegment(c, u.ID, segs[0].ID, "Trabajo nuevo")
+				return err
+			},
+		},
+		{
+			name: "UpdateLastLogin",
+			lock: `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`,
+			args: []any{u.ID},
+			call: func(c context.Context) error { return e.users.UpdateLastLogin(c, u.ID) },
+		},
+		{
+			name: "UpdateTimezone",
+			lock: `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`,
+			args: []any{u.ID},
+			call: func(c context.Context) error { _, err := e.users.UpdateTimezone(c, u.ID, "Asia/Tokyo"); return err },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			holdKeyShare(t, e, tc.lock, tc.args...)
+			wctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := tc.call(wctx); err != nil {
+				t.Fatalf("%s con FOR KEY SHARE abierto: %v", tc.name, err)
+			}
+		})
+	}
+}
