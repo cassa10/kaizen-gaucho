@@ -1,6 +1,9 @@
-# Kaizen Gaucho
-
-<img src="assets/brand/kaizen-gaucho-logo.webp" alt="Logo de Kaizen Gaucho" width="200">
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/design/logo-oscuro.svg">
+    <img src="docs/design/logo-claro.svg" alt="Kaizen Gaucho" width="260">
+  </picture>
+</h1>
 
 Mejora continua con temple propio.
 
