@@ -706,7 +706,7 @@ export interface components {
         ProjectDetail: components["schemas"]["Project"] & {
             /** @description Acciones del proyecto: abiertas primero, luego hechas. Dentro de cada grupo, por id. */
             actions: components["schemas"]["NextAction"][];
-            /** @description Postergaciones de la fecha objetivo (RN-47), de la más vieja a la más nueva (por postponed_at e id). Sin postergaciones, []. */
+            /** @description Postergaciones de la fecha objetivo (RN-47), en el orden en que se hicieron. Sin postergaciones, []. */
             postponements: components["schemas"]["Postponement"][];
         };
         NextAction: {

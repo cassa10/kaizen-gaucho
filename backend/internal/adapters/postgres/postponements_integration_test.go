@@ -135,7 +135,7 @@ func requireSealedAfter(t *testing.T, e *testEnv, userID, projectID string, ps [
 	}
 }
 
-// Postergar la fecha objetivo (RN-47) guarda la postergación y cambia target_date en una transacción: el detalle la lista por created_at; un rechazo no escribe nada; lo ajeno responde 404 (RN-19).
+// Postergar la fecha objetivo (RN-47) guarda la postergación y cambia target_date en una transacción: el detalle la lista por seq; un rechazo no escribe nada; lo ajeno responde 404 (RN-19).
 func TestKanbanPostponeTargetDate(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -331,7 +331,38 @@ func TestKanbanPostponeTargetDateSameDateConcurrent(t *testing.T) {
 	requireSealedAfter(t, e, u.ID, proj, d.Postponements, releasedAt)
 }
 
-// Dos postergaciones crecientes, a la vez (RN-47): la de fecha menor entra primero a la cola y la mayor la sigue, así que las dos pasan. Lo guardado, ordenado por created_at, queda ordenado por new_date, y target_date es la mayor.
+// Dos postergaciones seguidas y después un salto de NTP hacia atrás: la segunda queda con created_at anterior a la primera. El detalle sale en el orden en que se hicieron (seq), no por el reloj (RN-47).
+func TestKanbanPostponementsOrderSurvivesClockJump(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)})
+	proj := newDatedProject(t, e, repo, u.ID, segs[0].ID, "2026-12-20")
+
+	first, err := svc.PostponeTargetDate(ctx, u.ID, proj, "2026-12-31", "Primera")
+	if err != nil {
+		t.Fatalf("primera postergación: %v", err)
+	}
+	second, err := svc.PostponeTargetDate(ctx, u.ID, proj, "2027-01-15", "Segunda")
+	if err != nil {
+		t.Fatalf("segunda postergación: %v", err)
+	}
+	// Simula el salto de NTP: la segunda queda con created_at menor que la primera.
+	if _, err := e.pool.Exec(ctx, `UPDATE project_postponements SET created_at = $3 WHERE id = $1 AND user_id = $2`, second.ID, u.ID, first.PostponedAt.Add(-time.Hour)); err != nil {
+		t.Fatalf("forzar created_at de la segunda: %v", err)
+	}
+
+	d, err := repo.FindProjectDetail(ctx, u.ID, proj)
+	if err != nil {
+		t.Fatalf("FindProjectDetail: %v", err)
+	}
+	if len(d.Postponements) != 2 || d.Postponements[0].ID != first.ID || d.Postponements[1].ID != second.ID {
+		t.Fatalf("postergaciones = %+v, want %s y %s en el orden en que se hicieron", d.Postponements, first.ID, second.ID)
+	}
+}
+
+// Dos postergaciones crecientes, a la vez (RN-47): la de fecha menor entra primero a la cola y la mayor la sigue, así que las dos pasan. Lo guardado, ordenado por seq, queda ordenado por new_date, y target_date es la mayor.
 func TestKanbanPostponeTargetDateOrderConcurrent(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -356,7 +387,7 @@ func TestKanbanPostponeTargetDateOrderConcurrent(t *testing.T) {
 	if len(d.Postponements) != len(days) {
 		t.Fatalf("postergaciones guardadas = %d, want %d", len(d.Postponements), len(days))
 	}
-	// El detalle sale por created_at: cada postergación tiene que ser posterior en fecha y en instante a la anterior.
+	// El detalle sale por seq: cada postergación tiene que ser posterior en fecha y en instante a la anterior.
 	for i := 1; i < len(d.Postponements); i++ {
 		prev, cur := d.Postponements[i-1], d.Postponements[i]
 		if !cur.PostponedAt.After(prev.PostponedAt) || !cur.NewDate.After(prev.NewDate) {
