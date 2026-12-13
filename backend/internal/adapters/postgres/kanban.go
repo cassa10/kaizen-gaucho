@@ -65,7 +65,7 @@ func (r KanbanRepository) ListProjects(ctx context.Context, userID string, statu
 	return projs, nil
 }
 
-// FindProjectDetail devuelve el proyecto del usuario con sus acciones (abiertas primero, luego hechas, por id en cada grupo) y sus postergaciones (RN-47), por created_at e id. Un id que no es uuid no existe (como FindItem). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+// FindProjectDetail devuelve el proyecto del usuario con sus acciones (abiertas primero, luego hechas, por id en cada grupo) y sus postergaciones (RN-47), en el orden en que se hicieron (seq). Un id que no es uuid no existe (como FindItem). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
 func (r KanbanRepository) FindProjectDetail(ctx context.Context, userID, projectID string) (inbox.ProjectDetail, error) {
 	cid, ok := canonicalID(projectID)
 	if !ok {
@@ -100,7 +100,7 @@ func (r KanbanRepository) FindProjectDetail(ctx context.Context, userID, project
 		return inbox.ProjectDetail{}, fmt.Errorf("leer acciones del proyecto: %w", err)
 	}
 	rows, err = tx.Query(ctx,
-		`SELECT id::text, previous_date, new_date, reason, created_at FROM project_postponements WHERE user_id = $1 AND project_id = $2 ORDER BY created_at, id`,
+		`SELECT id::text, previous_date, new_date, reason, created_at FROM project_postponements WHERE user_id = $1 AND project_id = $2 ORDER BY seq`,
 		userID, cid)
 	if err != nil {
 		return inbox.ProjectDetail{}, fmt.Errorf("listar postergaciones: %w", err)

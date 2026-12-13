@@ -23,7 +23,7 @@ type KanbanRepository interface {
 	InsertNextAction(ctx context.Context, a inbox.NextAction) (inbox.NextAction, error)
 	// CompleteNextAction marca hecha la acción del usuario con at, salvo que ya lo esté: entonces la devuelve sin cambios (idempotente). Devuelve kanban.ErrNotFound si no existe o es de otro usuario.
 	CompleteNextAction(ctx context.Context, userID, actionID string, at time.Time) (inbox.NextAction, error)
-	// FindProjectDetail devuelve el proyecto del usuario con sus acciones (abiertas primero) y sus postergaciones (por created_at e id). Devuelve kanban.ErrNotFound si no existe o es de otro usuario.
+	// FindProjectDetail devuelve el proyecto del usuario con sus acciones (abiertas primero) y sus postergaciones (en el orden en que se hicieron, seq). Devuelve kanban.ErrNotFound si no existe o es de otro usuario.
 	FindProjectDetail(ctx context.Context, userID string, projectID string) (inbox.ProjectDetail, error)
 	// PostponeTargetDate pospone la fecha objetivo del proyecto del usuario en una transacción que bloquea su fila: llama a kanban.CheckPostponement con la fecha bloqueada, guarda p en el historial (ID, NewDate y Reason vienen en p) y cambia target_date a p.NewDate. El instante PostponedAt lo sella el repo dentro de esa transacción, después del bloqueo. Devuelve p con PreviousDate, la fecha que había, y PostponedAt. Devuelve kanban.ErrNotFound si el proyecto no existe o es de otro usuario, kanban.ErrNoTargetDate si no tiene fecha objetivo y kanban.ErrInvalidPostponementDate si la nueva no es posterior. Ningún error escribe.
 	PostponeTargetDate(ctx context.Context, userID, projectID string, p inbox.Postponement) (inbox.Postponement, error)
