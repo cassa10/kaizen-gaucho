@@ -16,6 +16,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
+	"github.com/jackc/pgx/v5"
 )
 
 // projectIDs devuelve los ids de los proyectos en el orden recibido.
@@ -372,12 +373,19 @@ func projectState(t *testing.T, e *testEnv, repo KanbanRepository, userID, proje
 	return d.Project.Status, updatedAt, len(d.Actions)
 }
 
-// projectActionCreatedAt lee created_at de la única acción del proyecto: el sello que su INSERT tomó después del FOR UPDATE.
+// projectActionCreatedAt lee created_at de la única acción del proyecto: el sello que su INSERT tomó después del FOR UPDATE. Falla si no hay exactamente una.
 func projectActionCreatedAt(t *testing.T, e *testEnv, userID, projectID string) time.Time {
 	t.Helper()
-	var at time.Time
-	if err := e.pool.QueryRow(context.Background(), `SELECT created_at FROM next_actions WHERE user_id = $1 AND project_id = $2`, userID, projectID).Scan(&at); err != nil {
+	rows, err := e.pool.Query(context.Background(), `SELECT created_at FROM next_actions WHERE user_id = $1 AND project_id = $2`, userID, projectID)
+	if err != nil {
 		t.Fatalf("leer created_at de la acción: %v", err)
 	}
-	return at
+	ats, err := pgx.CollectRows(rows, pgx.RowTo[time.Time])
+	if err != nil {
+		t.Fatalf("leer created_at de la acción: %v", err)
+	}
+	if len(ats) != 1 {
+		t.Fatalf("acciones del proyecto = %d, want 1", len(ats))
+	}
+	return ats[0]
 }

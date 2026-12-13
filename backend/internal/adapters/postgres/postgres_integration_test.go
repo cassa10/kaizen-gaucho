@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -43,7 +44,16 @@ func runWithDatabase(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "MigrateUp: %v\n", err)
 		return 1
 	}
-	pool, err := newTestPool(ctx, appURL)
+	u, err := url.Parse(appURL)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "KAIZEN_TEST_DATABASE_URL: URL inválida")
+		return 1
+	}
+	q := u.Query()
+	q.Set("application_name", testAppName)
+	q.Set("pool_max_conns", "10")
+	u.RawQuery = q.Encode()
+	pool, err := NewPool(ctx, u.String())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "NewPool: %v\n", err)
 		return 1
@@ -51,16 +61,6 @@ func runWithDatabase(m *testing.M) int {
 	defer pool.Close()
 	testPool = pool
 	return m.Run()
-}
-
-// newTestPool abre el pool de tests como NewPool, pero con testAppName en cada sesión.
-func newTestPool(ctx context.Context, url string) (*pgxpool.Pool, error) {
-	cfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		return nil, errInvalidURL
-	}
-	cfg.ConnConfig.RuntimeParams["application_name"] = testAppName
-	return pgxpool.NewWithConfig(ctx, cfg)
 }
 
 // Roles separados como en producción: las migraciones corren con kaizen_migrator y el pool, con kaizen_app.

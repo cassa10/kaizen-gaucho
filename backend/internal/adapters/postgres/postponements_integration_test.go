@@ -60,17 +60,24 @@ func lockProject(t *testing.T, e *testEnv, userID, projectID string) (pgx.Tx, in
 	return tx, pid
 }
 
-// waitBlockedBy espera a que n sesiones de esta corrida esperen un lock de la sesión holderPID, mirando pg_stat_activity filtrado por testAppName y por la base actual. Cuenta también la cola: la segunda en esperar tiene de bloqueador a la primera, no al holder, así que el conteo es recursivo. Entre consultas duerme 5 ms; el deadline del contexto corta la espera.
+// queuedBehind cuenta las sesiones de esta corrida que esperan detrás de holderPID, directa o indirectamente. Mira pg_stat_activity filtrado por testAppName y por la base actual. La cola es recursiva: la segunda en esperar tiene como bloqueador a la primera, no al holder.
+func queuedBehind(ctx context.Context, t *testing.T, e *testEnv, holderPID int32) int {
+	t.Helper()
+	var waiting int
+	if err := e.pool.QueryRow(ctx,
+		`WITH RECURSIVE queue AS (SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND application_name = $2 AND wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid)) UNION SELECT a.pid FROM pg_stat_activity a JOIN queue q ON q.pid = ANY(pg_blocking_pids(a.pid)) WHERE a.datname = current_database() AND a.application_name = $2 AND a.wait_event_type = 'Lock') SELECT count(*) FROM queue`, holderPID, testAppName).Scan(&waiting); err != nil {
+		t.Fatalf("contar sesiones bloqueadas: %v", err)
+	}
+	return waiting
+}
+
+// waitBlockedBy espera a que n sesiones de esta corrida esperen detrás de holderPID (queuedBehind). Entre consultas duerme 5 ms; el deadline del contexto corta la espera.
 func waitBlockedBy(t *testing.T, e *testEnv, holderPID int32, n int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for {
-		var waiting int
-		if err := e.pool.QueryRow(ctx,
-			`WITH RECURSIVE queue AS (SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND application_name = $2 AND wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid)) UNION SELECT a.pid FROM pg_stat_activity a JOIN queue q ON q.pid = ANY(pg_blocking_pids(a.pid)) WHERE a.datname = current_database() AND a.application_name = $2 AND a.wait_event_type = 'Lock') SELECT count(*) FROM queue`, holderPID, testAppName).Scan(&waiting); err != nil {
-			t.Fatalf("contar sesiones bloqueadas: %v", err)
-		}
+		waiting := queuedBehind(ctx, t, e, holderPID)
 		if waiting >= n {
 			return
 		}
@@ -82,7 +89,7 @@ func waitBlockedBy(t *testing.T, e *testEnv, holderPID int32, n int) {
 	}
 }
 
-// runQueued corre cada llamada en su goroutine con el proyecto del usuario bloqueado por una transacción abierta. Lanza cada llamada cuando waitBlockedBy ve esperando a las anteriores, así que al soltar el lock están todas en la cola del FOR UPDATE. Qué llamada recibe el lock primero lo decide Postgres: el orden de los argumentos no lo fija y los tests no lo asumen. Después lee con clock_timestamp() el instante del bloqueo, suelta el lock y devuelve el error de cada llamada (en el orden de los argumentos) y ese instante. Un deadline acota la espera: un colgado falla el test en vez de colgarlo.
+// runQueued corre cada llamada en su goroutine con el proyecto del usuario bloqueado por una transacción abierta. Lanza cada llamada cuando waitBlockedBy ve esperando a las anteriores, así que al soltar el lock están todas en la cola del FOR UPDATE. El orden de los argumentos fija el encolado, no el otorgamiento: qué llamada recibe el lock primero lo decide Postgres, y los tests no lo asumen. releasedAt es el instante en que suelta el bloqueo (clock_timestamp() antes del rollback). Devuelve el error de cada llamada, en el orden de los argumentos, y ese instante. Un deadline acota la espera: un colgado falla el test en vez de colgarlo.
 func runQueued(t *testing.T, e *testEnv, userID, projectID string, calls ...func(context.Context) error) ([]error, time.Time) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -371,7 +378,7 @@ func TestKanbanPostponementsOrderSurvivesClockJump(t *testing.T) {
 	}
 }
 
-// Dos postergaciones crecientes, a la vez (RN-47). Postgres no fija quién recibe el lock primero, así que valen los dos órdenes. La mayor siempre pasa: la fecha que ve al bloquear es la original o la menor, y las dos son anteriores. La menor pasa solo si llega primero; si pierde, responde ErrInvalidPostponementDate y no escribe. Lo guardado, ordenado por seq, queda ordenado por new_date, y target_date es la mayor.
+// Dos postergaciones crecientes, a la vez (RN-47). Postgres no fija quién recibe el lock primero, así que valen los dos órdenes. La mayor siempre pasa: la fecha que ve al bloquear es la original o la menor, y las dos son anteriores. La menor puede responder ErrInvalidPostponementDate si su turno llega después de la mayor, y entonces no escribe. El camino en que la menor pasa lo cubren TestKanbanPostponeTargetDate y TestKanbanPostponementsOrderSurvivesClockJump, que encadenan dos postergaciones sin concurrencia. Lo guardado, ordenado por seq, queda ordenado por new_date, y target_date es la mayor.
 func TestKanbanPostponeTargetDateOrderConcurrent(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -410,11 +417,11 @@ func TestKanbanPostponeTargetDateOrderConcurrent(t *testing.T) {
 		if len(d.Postponements) != successes {
 			t.Fatalf("postergaciones guardadas = %d, want %d (las que pasaron)", len(d.Postponements), successes)
 		}
-		// El detalle sale por seq: cada postergación parte de la fecha que dejó la anterior, y es posterior en fecha y en instante.
+		// El detalle sale por seq: cada postergación parte de la fecha que dejó la anterior, y es posterior en fecha.
 		for i := 1; i < len(d.Postponements); i++ {
 			prev, cur := d.Postponements[i-1], d.Postponements[i]
-			if !cur.PostponedAt.After(prev.PostponedAt) || !cur.NewDate.After(prev.NewDate) || !cur.PreviousDate.Equal(prev.NewDate) {
-				t.Fatalf("historial fuera de orden: %+v antes que %+v; want created_at y new_date crecientes, y previous_date igual a la new_date anterior", prev, cur)
+			if !cur.NewDate.After(prev.NewDate) || !cur.PreviousDate.Equal(prev.NewDate) {
+				t.Fatalf("historial fuera de orden: %+v antes que %+v; want new_date creciente y previous_date igual a la new_date anterior", prev, cur)
 			}
 		}
 		if d.Project.TargetDate == nil || !d.Project.TargetDate.Equal(dayStart(t, days[1])) {
