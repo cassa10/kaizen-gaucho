@@ -6,7 +6,13 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"path"
+	"strings"
 	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
@@ -25,15 +31,20 @@ type healthBody struct {
 }
 
 func NewRouter(logger *slog.Logger, ready ReadyChecker, version string, auth AuthDeps, inboxSvc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans, settingsSvc inbound.Settings) http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
+	return newRouter(logger, ready, version, auth, inboxSvc, kanbanSvc, dailyPlanSvc, settingsSvc)
+}
+
+func newRouter(logger *slog.Logger, ready ReadyChecker, version string, auth AuthDeps, inboxSvc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans, settingsSvc inbound.Settings) chi.Router {
+	mux := chi.NewRouter()
+	mux.Use(requestID, canonicalRoutePath, middleware.GetHead)
+	mux.Get("/api/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(healthBody{Status: "ok", Version: version})
 	})
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+	mux.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+	mux.Get("/readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
 		defer cancel()
 		if err := ready.Ready(ctx); err != nil {
@@ -44,10 +55,77 @@ func NewRouter(logger *slog.Logger, ready ReadyChecker, version string, auth Aut
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	registerAuth(mux, logger, auth)
-	registerInbox(mux, logger, auth, inboxSvc, kanbanSvc, dailyPlanSvc, settingsSvc)
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
-		writeProblem(w, r, http.StatusNotFound, "not-found", "La ruta no existe.")
+	h := &authHandler{logger: logger, identity: auth.Identity, limiter: newLoginLimiter(auth.Clock)}
+	mux.Group(func(r chi.Router) {
+		r.Use(noStore)
+		r.Post("/api/v1/auth/login", h.login)
+		r.Post("/api/v1/auth/refresh", h.refresh)
+		r.Post("/api/v1/auth/logout", h.logout)
 	})
-	return requestID(mux)
+	mux.Group(func(r chi.Router) {
+		r.Use(noStore, func(next http.Handler) http.Handler {
+			return requireAuth(auth.Tokens, auth.Clock, next)
+		})
+		r.Get("/api/v1/me", h.me)
+		r.Patch("/api/v1/me", h.updateMe)
+		registerInbox(r, logger, inboxSvc, kanbanSvc, dailyPlanSvc, settingsSvc)
+	})
+	mux.NotFound(unmatchedRoute)
+	mux.MethodNotAllowed(unmatchedRoute)
+	return mux
+}
+
+func unmatchedRoute(w http.ResponseWriter, r *http.Request) {
+	rctx := chi.RouteContext(r.Context())
+	if strings.HasPrefix(rctx.RoutePath, "/api/") {
+		writeProblem(w, r, http.StatusNotFound, "not-found", "La ruta no existe.")
+		return
+	}
+	// Fuera de /api/ las únicas rutas son las sondas GET, que también aceptan HEAD.
+	if rctx.Routes.Match(chi.NewRouteContext(), http.MethodGet, rctx.RoutePath) {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	http.NotFound(w, r)
+}
+
+// Conserva las redirecciones de ServeMux y mantiene las barras escapadas dentro de su segmento.
+func canonicalRoutePath(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		escaped := r.URL.EscapedPath()
+		clean := escaped
+		if r.Method != http.MethodConnect {
+			clean = path.Clean("/" + strings.TrimPrefix(escaped, "/"))
+			if clean != "/" && strings.HasSuffix(escaped, "/") {
+				clean += "/"
+			}
+		}
+		if clean == "/api" {
+			clean += "/"
+		}
+		if clean != escaped {
+			target := clean
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusTemporaryRedirect)
+			return
+		}
+		if r.URL.RawPath != "" {
+			segments := strings.Split(escaped, "/")
+			for i, segment := range segments {
+				decoded, _ := url.PathUnescape(segment)
+				segments[i] = url.PathEscape(decoded)
+			}
+			escaped = strings.Join(segments, "/")
+		}
+		chi.RouteContext(r.Context()).RoutePath = escaped
+		next.ServeHTTP(w, r)
+	})
+}
+
+func routeParam(r *http.Request, name string) string {
+	value, _ := url.PathUnescape(chi.URLParam(r, name))
+	return value
 }

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
@@ -23,42 +25,39 @@ type inboxHandler struct {
 }
 
 // registerInbox monta las rutas del Inbox, del Kanban (E4), del plan del día y de las preferencias. Todas exigen JWT y no se guardan en caché: son datos del Usuario.
-func registerInbox(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps, svc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans, settingsSvc inbound.Settings) {
+func registerInbox(mux chi.Router, logger *slog.Logger, svc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans, settingsSvc inbound.Settings) {
 	h := &inboxHandler{logger: logger, svc: svc, kanban: kanbanSvc, dailyPlans: dailyPlanSvc, settings: settingsSvc}
-	secured := func(next http.HandlerFunc) http.Handler {
-		return noStore(requireAuth(auth.Tokens, auth.Clock, next))
-	}
-	mux.Handle("GET /api/v1/inbox-items", secured(h.list))
-	mux.Handle("POST /api/v1/inbox-items", secured(h.capture))
-	mux.Handle("POST /api/v1/inbox-items/{id}/process", secured(h.process))
-	mux.Handle("GET /api/v1/contexts", secured(h.contexts))
-	mux.Handle("POST /api/v1/contexts", secured(h.createContext))
-	mux.Handle("PATCH /api/v1/contexts/{id}", secured(h.renameContext))
-	mux.Handle("DELETE /api/v1/contexts/{id}", secured(h.deleteContext))
-	mux.Handle("GET /api/v1/segments", secured(h.segments))
-	mux.Handle("POST /api/v1/segments", secured(h.createSegment))
-	mux.Handle("PATCH /api/v1/segments/{id}", secured(h.renameSegment))
-	mux.Handle("DELETE /api/v1/segments/{id}", secured(h.deleteSegment))
-	mux.Handle("GET /api/v1/projects", secured(h.projects))
-	mux.Handle("POST /api/v1/projects", secured(h.createProject))
-	mux.Handle("PUT /api/v1/projects/future-order", secured(h.reorderFutureProjects))
-	mux.Handle("GET /api/v1/projects/{id}", secured(h.getProject))
-	mux.Handle("PATCH /api/v1/projects/{id}", secured(h.updateProject))
-	mux.Handle("POST /api/v1/projects/{id}/postponements", secured(h.postponeTargetDate))
-	mux.Handle("GET /api/v1/kanban", secured(h.board))
-	mux.Handle("GET /api/v1/kanban/filters", secured(h.filters))
-	mux.Handle("PUT /api/v1/kanban/filters", secured(h.saveFilters))
-	mux.Handle("POST /api/v1/next-actions", secured(h.createNextAction))
-	mux.Handle("POST /api/v1/next-actions/{id}/done", secured(h.completeNextAction))
-	mux.Handle("PATCH /api/v1/next-actions/{id}", secured(h.updateNextAction))
-	mux.Handle("GET /api/v1/today", secured(h.today))
-	mux.Handle("GET /api/v1/reminders", secured(h.reminders))
-	mux.Handle("GET /api/v1/someday", secured(h.someday))
-	mux.Handle("POST /api/v1/next-actions/batch-done", secured(h.batchDone))
-	mux.Handle("GET /api/v1/daily-plans/{date}", secured(h.getDailyPlan))
-	mux.Handle("PUT /api/v1/daily-plans/{date}", secured(h.putDailyPlan))
-	mux.Handle("GET /api/v1/settings", secured(h.getSettings))
-	mux.Handle("PUT /api/v1/settings", secured(h.putSettings))
+	mux.Get("/api/v1/inbox-items", h.list)
+	mux.Post("/api/v1/inbox-items", h.capture)
+	mux.Post("/api/v1/inbox-items/{id}/process", h.process)
+	mux.Get("/api/v1/contexts", h.contexts)
+	mux.Post("/api/v1/contexts", h.createContext)
+	mux.Patch("/api/v1/contexts/{id}", h.renameContext)
+	mux.Delete("/api/v1/contexts/{id}", h.deleteContext)
+	mux.Get("/api/v1/segments", h.segments)
+	mux.Post("/api/v1/segments", h.createSegment)
+	mux.Patch("/api/v1/segments/{id}", h.renameSegment)
+	mux.Delete("/api/v1/segments/{id}", h.deleteSegment)
+	mux.Get("/api/v1/projects", h.projects)
+	mux.Post("/api/v1/projects", h.createProject)
+	mux.Put("/api/v1/projects/future-order", h.reorderFutureProjects)
+	mux.Get("/api/v1/projects/{id}", h.getProject)
+	mux.Patch("/api/v1/projects/{id}", h.updateProject)
+	mux.Post("/api/v1/projects/{id}/postponements", h.postponeTargetDate)
+	mux.Get("/api/v1/kanban", h.board)
+	mux.Get("/api/v1/kanban/filters", h.filters)
+	mux.Put("/api/v1/kanban/filters", h.saveFilters)
+	mux.Post("/api/v1/next-actions", h.createNextAction)
+	mux.Post("/api/v1/next-actions/{id}/done", h.completeNextAction)
+	mux.Patch("/api/v1/next-actions/{id}", h.updateNextAction)
+	mux.Get("/api/v1/today", h.today)
+	mux.Get("/api/v1/reminders", h.reminders)
+	mux.Get("/api/v1/someday", h.someday)
+	mux.Post("/api/v1/next-actions/batch-done", h.batchDone)
+	mux.Get("/api/v1/daily-plans/{date}", h.getDailyPlan)
+	mux.Put("/api/v1/daily-plans/{date}", h.putDailyPlan)
+	mux.Get("/api/v1/settings", h.getSettings)
+	mux.Put("/api/v1/settings", h.putSettings)
 }
 
 type inboxItemBody struct {
@@ -145,7 +144,7 @@ func (h *inboxHandler) process(w http.ResponseWriter, r *http.Request) {
 		DelegatedTo:     body.DelegatedTo,
 		FollowUpDate:    body.FollowUpDate,
 	}
-	item, err := h.svc.Process(r.Context(), userIDFrom(r.Context()), r.PathValue("id"), cmd)
+	item, err := h.svc.Process(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"), cmd)
 	if err != nil {
 		h.fail(w, r, err)
 		return

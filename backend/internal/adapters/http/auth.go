@@ -38,15 +38,6 @@ type authHandler struct {
 	limiter  *loginLimiter
 }
 
-func registerAuth(mux *http.ServeMux, logger *slog.Logger, auth AuthDeps) {
-	h := &authHandler{logger: logger, identity: auth.Identity, limiter: newLoginLimiter(auth.Clock)}
-	mux.Handle("POST /api/v1/auth/login", noStore(http.HandlerFunc(h.login)))
-	mux.Handle("POST /api/v1/auth/refresh", noStore(http.HandlerFunc(h.refresh)))
-	mux.Handle("POST /api/v1/auth/logout", noStore(http.HandlerFunc(h.logout)))
-	mux.Handle("GET /api/v1/me", noStore(requireAuth(auth.Tokens, auth.Clock, http.HandlerFunc(h.me))))
-	mux.Handle("PATCH /api/v1/me", noStore(requireAuth(auth.Tokens, auth.Clock, http.HandlerFunc(h.updateMe))))
-}
-
 type loginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
