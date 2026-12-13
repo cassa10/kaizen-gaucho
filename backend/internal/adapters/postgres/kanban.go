@@ -153,7 +153,7 @@ func (r KanbanRepository) PostponeTargetDate(ctx context.Context, userID, projec
 	return p, nil
 }
 
-// clockAfterLock lee clock_timestamp() dentro de la transacción, después de su FOR UPDATE: es el sello de las escrituras que siguen. No es now(), que es el inicio de la transacción, anterior a la espera del bloqueo.
+// clockAfterLock lee clock_timestamp() dentro de la transacción, después de su bloqueo (FOR UPDATE o FOR NO KEY UPDATE): es el sello de las escrituras que siguen. No es now(), que es el inicio de la transacción, anterior a la espera del bloqueo.
 func clockAfterLock(ctx context.Context, tx pgx.Tx) (time.Time, error) {
 	var at time.Time
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
@@ -691,7 +691,7 @@ func (r KanbanRepository) InsertContext(ctx context.Context, userID string, c in
 	return nil
 }
 
-// RenameContext cambia el nombre de un contexto propio del usuario. El UPDATE no toca los predefinidos (NOT is_system): ahí, lo ajeno, inexistente o mal formado es kanban.ErrNotFound (RN-19) y un predefinido, kanban.ErrSystemContext. Una acción que lo use no lo impide (RN-42): solo el borrado mira el uso.
+// RenameContext cambia el nombre de un contexto propio del usuario. El UPDATE no toca los predefinidos (NOT is_system): ahí, lo ajeno, inexistente o mal formado es kanban.ErrNotFound (RN-19) y un predefinido, kanban.ErrSystemContext. Una acción que lo use no lo impide (RN-42): solo el borrado mira el uso. El bloqueo es FOR NO KEY UPDATE, el mismo que toma el UPDATE: así no frena los INSERT que solo referencian la fila por FK.
 func (r KanbanRepository) RenameContext(ctx context.Context, userID, contextID, name string) error {
 	cid, ok := canonicalID(contextID)
 	if !ok {
@@ -703,7 +703,7 @@ func (r KanbanRepository) RenameContext(ctx context.Context, userID, contextID, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM contexts WHERE id = $2 AND user_id = $1 AND NOT is_system FOR UPDATE`, userID, cid); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM contexts WHERE id = $2 AND user_id = $1 AND NOT is_system FOR NO KEY UPDATE`, userID, cid); err != nil {
 		return fmt.Errorf("bloquear contexto: %w", err)
 	}
 	at, err := clockAfterLock(ctx, tx)
@@ -776,7 +776,7 @@ func (r KanbanRepository) InsertSegment(ctx context.Context, userID string, s in
 	return nil
 }
 
-// RenameSegment cambia el nombre del segmento del usuario y lo devuelve. Un id mal formado, inexistente o ajeno responde kanban.ErrNotFound (RN-19).
+// RenameSegment cambia el nombre del segmento del usuario y lo devuelve. Un id mal formado, inexistente o ajeno responde kanban.ErrNotFound (RN-19). El bloqueo es FOR NO KEY UPDATE, el mismo que toma el UPDATE: así no frena los INSERT que solo referencian la fila por FK.
 func (r KanbanRepository) RenameSegment(ctx context.Context, userID, segmentID, name string) (inbox.Segment, error) {
 	sid, ok := canonicalID(segmentID)
 	if !ok {
@@ -788,7 +788,7 @@ func (r KanbanRepository) RenameSegment(ctx context.Context, userID, segmentID, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM segments WHERE id = $2 AND user_id = $1 FOR UPDATE`, userID, sid); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM segments WHERE id = $2 AND user_id = $1 FOR NO KEY UPDATE`, userID, sid); err != nil {
 		return inbox.Segment{}, fmt.Errorf("bloquear segmento: %w", err)
 	}
 	at, err := clockAfterLock(ctx, tx)
