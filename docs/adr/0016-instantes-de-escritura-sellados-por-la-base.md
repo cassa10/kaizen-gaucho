@@ -25,7 +25,7 @@ El adapter Postgres guardaba `created_at`, `updated_at`, `done_at` y `last_login
 
 - Las pruebas de sello comparan contra la hora de la base (`dbNow`), no contra el reloj fake: `clock.Fake` ya no fija `done_at` ni `updated_at` en ningún test de adapter.
 - `clock_timestamp()` sigue al reloj del sistema, no es monotónico: un salto de NTP hacia atrás puede dejar un sello menor que el anterior. Se acepta: el orden de las escrituras del mismo proyecto se sostiene con el bloqueo, y el reloj de la base es uno solo.
-- El orden del historial de postergaciones lo fija RN-47: de la más vieja a la más nueva.
+- El orden del historial de postergaciones lo fija RN-47: de la más vieja a la más nueva. Lo da `seq` (migración 00020), que la base asigna en el INSERT dentro del bloqueo del proyecto, no `created_at`: no depende del reloj ni de empates de sello.
 - `UpdateLastLogin`, `UpdateTimezone`, `Rotate`, `RevokeFamily`, `RenameContext`, `RenameSegment`, `CompleteNextAction`, `Process` y el cierre de proyecto toman bloqueos de fila antes de escribir: escrituras concurrentes sobre la misma fila (o la misma familia o el mismo proyecto) se serializan en el commit.
 
 ## Descartados
