@@ -1876,17 +1876,6 @@ func lockActions(t *testing.T, e *testEnv, userID string, actionIDs []string) (p
 	return tx, pid
 }
 
-// queuedBehind cuenta, una vez, las sesiones que esperan detrás de holderPID, directa o indirectamente (la cola recursiva de waitBlockedBy). Local a este archivo: waitBlockedBy lo comparte otra rama.
-func queuedBehind(ctx context.Context, t *testing.T, e *testEnv, holderPID int32) int {
-	t.Helper()
-	var waiting int
-	if err := e.pool.QueryRow(ctx,
-		`WITH RECURSIVE queue AS (SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid)) UNION SELECT a.pid FROM pg_stat_activity a JOIN queue q ON q.pid = ANY(pg_blocking_pids(a.pid)) WHERE a.wait_event_type = 'Lock') SELECT count(*) FROM queue`, holderPID).Scan(&waiting); err != nil {
-		t.Fatalf("contar sesiones bloqueadas: %v", err)
-	}
-	return waiting
-}
-
 // waitSettled espera a que done se cierre o a que n sesiones esperen detrás de holderPID, lo que pase primero. Sin sleep: cada vuelta es una consulta, y el deadline de ctx corta la espera.
 func waitSettled(ctx context.Context, t *testing.T, e *testEnv, holderPID int32, n int, done <-chan struct{}) {
 	t.Helper()

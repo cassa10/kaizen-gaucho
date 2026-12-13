@@ -5,15 +5,20 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // testPool es el único pool del paquete (rol kaizen_app). Es nil si faltan las variables de entorno: los tests se saltean.
 var testPool *pgxpool.Pool
+
+// testAppName es el application_name de las sesiones de esta corrida. waitBlockedBy cuenta solo las que lo llevan: otra corrida que use la misma base no entra en la cuenta.
+var testAppName string
 
 // TestMain migra una sola vez (kaizen_migrator) y abre un solo pool (kaizen_app) para todo el paquete: los tests no repiten ni lo uno ni lo otro.
 func TestMain(m *testing.M) {
@@ -26,6 +31,12 @@ func runWithDatabase(m *testing.M) int {
 	if migrateURL == "" || appURL == "" {
 		return m.Run()
 	}
+	id, err := ids.New()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ids.New: %v\n", err)
+		return 1
+	}
+	testAppName = "kaizen-test-" + id.String()
 	// Tope para migrar y abrir el pool: una base que no responde no cuelga el paquete hasta el -timeout de go test.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -33,7 +44,16 @@ func runWithDatabase(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "MigrateUp: %v\n", err)
 		return 1
 	}
-	pool, err := NewPool(ctx, appURL)
+	u, err := url.Parse(appURL)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "KAIZEN_TEST_DATABASE_URL: URL inválida")
+		return 1
+	}
+	q := u.Query()
+	q.Set("application_name", testAppName)
+	q.Set("pool_max_conns", "10")
+	u.RawQuery = q.Encode()
+	pool, err := NewPool(ctx, u.String())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "NewPool: %v\n", err)
 		return 1

@@ -16,6 +16,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
+	"github.com/jackc/pgx/v5"
 )
 
 // projectIDs devuelve los ids de los proyectos en el orden recibido.
@@ -256,7 +257,7 @@ func TestKanbanFiltersShowPaused(t *testing.T) {
 	}
 }
 
-// Crear una acción y pausar el proyecto (RN-46), en los dos órdenes del lock. Cada subtest arranca las llamadas en un orden fijo (runQueued), así que el resultado no depende del scheduler. Pausar y reactivar sellan updated_at con clock_timestamp() después del bloqueo: si la pausa va primero, la acción nueva deja el proyecto active; si va después, queda En Pausa.
+// Crear una acción y pausar el proyecto (RN-46), a la vez. Postgres no fija quién recibe el lock primero: el estado final es el de uno de los dos órdenes seriales, y el test lo deduce de los sellos, no del orden de encolado. Pausar y crear sellan updated_at con clock_timestamp() después del bloqueo, no con now().
 func TestKanbanPausedConcurrentReactivation(t *testing.T) {
 	e := newTestEnv(t)
 	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
@@ -278,34 +279,40 @@ func TestKanbanPausedConcurrentReactivation(t *testing.T) {
 		}
 	}
 
-	t.Run("pausa primero, acción nueva después: el proyecto queda active", func(t *testing.T) {
+	// requireSerialOutcome afirma una sola acción y deduce del sello de la acción (created_at) qué escritura llegó última. Si la acción fue la última, el proyecto quedó active con updated_at igual a ese created_at. Si la pausa fue la última, quedó En Pausa con updated_at posterior a ese created_at. updated_at no es anterior a soltar el bloqueo.
+	requireSerialOutcome := func(t *testing.T, proj string, releasedAt time.Time) {
+		t.Helper()
+		status, updatedAt, actions := projectState(t, e, repo, u.ID, proj)
+		if actions != 1 {
+			t.Fatalf("acciones = %d, want 1", actions)
+		}
+		if updatedAt.Before(releasedAt) {
+			t.Fatalf("updated_at = %v, want >= %v (después de soltar el bloqueo)", updatedAt, releasedAt)
+		}
+		actionAt := projectActionCreatedAt(t, e, u.ID, proj)
+		actionLast := status == inbox.ProjectActive && updatedAt.Equal(actionAt)
+		pauseLast := status == inbox.ProjectPaused && updatedAt.After(actionAt)
+		if !actionLast && !pauseLast {
+			t.Fatalf("estado = %q, updated_at = %v, created_at de la acción = %v: no es el de ningún orden serial de la pausa y la acción (RN-46)", status, updatedAt, actionAt)
+		}
+	}
+
+	t.Run("pausa encolada primero: vale cualquier orden de otorgamiento", func(t *testing.T) {
 		proj := newProject(t, e, u.ID, segs[0].ID)
 		errs, releasedAt := runQueued(t, e, u.ID, proj, pause(proj), insert(proj))
 		requireNil(t, errs)
-		status, updatedAt, actions := projectState(t, e, repo, u.ID, proj)
-		if actions != 1 {
-			t.Fatalf("acciones = %d, want 1", actions)
-		}
-		if status != inbox.ProjectActive || updatedAt.Before(releasedAt) {
-			t.Fatalf("estado = %q, updated_at = %v: la acción nueva tendría que reactivar el proyecto (RN-46) y sellar updated_at después de soltar el bloqueo (%v)", status, updatedAt, releasedAt)
-		}
+		requireSerialOutcome(t, proj, releasedAt)
 	})
 
-	t.Run("acción nueva primero, pausa después: el proyecto queda En Pausa", func(t *testing.T) {
+	t.Run("acción encolada primero: vale cualquier orden de otorgamiento", func(t *testing.T) {
 		proj := newProject(t, e, u.ID, segs[0].ID)
 		errs, releasedAt := runQueued(t, e, u.ID, proj, insert(proj), pause(proj))
 		requireNil(t, errs)
-		status, updatedAt, actions := projectState(t, e, repo, u.ID, proj)
-		if actions != 1 {
-			t.Fatalf("acciones = %d, want 1", actions)
-		}
-		if status != inbox.ProjectPaused || updatedAt.Before(releasedAt) {
-			t.Fatalf("estado = %q, updated_at = %v, want paused con updated_at >= %v: la pausa fue lo último", status, updatedAt, releasedAt)
-		}
+		requireSerialOutcome(t, proj, releasedAt)
 	})
 }
 
-// Una postergación y una acción nueva esperan el mismo FOR UPDATE de un proyecto En Pausa, en ese orden. La acción lo reactiva después de la postergación, así que updated_at no puede quedar antes del sellado de la postergación: con now() quedaba el inicio de la transacción de la acción, anterior a soltar el bloqueo.
+// Una postergación y una acción nueva esperan a la vez el mismo FOR UPDATE de un proyecto En Pausa. El test encola la postergación primero, pero no asume que Postgres se la otorgue primero: deduce el orden de los sellos. La acción reactiva el proyecto y la postergación no cambia el estado, así que queda active en los dos órdenes. updated_at es el sello de la última escritura: el created_at de la acción si fue la última (la reactivación lo sella), o el PostponedAt de la postergación si fue la última (PostponeTargetDate sella updated_at con él). Con now() en la reactivación, la acción quedaba con el inicio de su transacción, anterior a soltar el bloqueo: si la acción es la última, la aserción lo detecta.
 func TestKanbanPausedReactivationAfterPostponement(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -329,17 +336,25 @@ func TestKanbanPausedReactivationAfterPostponement(t *testing.T) {
 		return err
 	}
 
-	errs, _ := runQueued(t, e, u.ID, proj, postpone, insert)
+	errs, releasedAt := runQueued(t, e, u.ID, proj, postpone, insert)
 	requireNil(t, errs)
 	status, updatedAt, actions := projectState(t, e, repo, u.ID, proj)
 	if actions != 1 {
 		t.Fatalf("acciones = %d, want 1", actions)
 	}
 	if status != inbox.ProjectActive {
-		t.Fatalf("estado = %q, want active", status)
+		t.Fatalf("estado = %q, want active: la acción reactiva y la postergación no cambia el estado", status)
 	}
-	if postponed.PostponedAt.IsZero() || updatedAt.Before(postponed.PostponedAt) {
-		t.Fatalf("updated_at = %v, want >= %v (el sellado de la postergación)", updatedAt, postponed.PostponedAt)
+	if updatedAt.Before(releasedAt) {
+		t.Fatalf("updated_at = %v, want >= %v (después de soltar el bloqueo)", updatedAt, releasedAt)
+	}
+	actionAt := projectActionCreatedAt(t, e, u.ID, proj)
+	if actionAt.After(postponed.PostponedAt) {
+		if !updatedAt.Equal(actionAt) {
+			t.Fatalf("updated_at = %v, want %v (created_at de la acción, que fue la última escritura)", updatedAt, actionAt)
+		}
+	} else if !updatedAt.Equal(postponed.PostponedAt) {
+		t.Fatalf("updated_at = %v, want %v (PostponedAt, que fue la última escritura)", updatedAt, postponed.PostponedAt)
 	}
 }
 
@@ -356,4 +371,21 @@ func projectState(t *testing.T, e *testEnv, repo KanbanRepository, userID, proje
 		t.Fatalf("leer updated_at: %v", err)
 	}
 	return d.Project.Status, updatedAt, len(d.Actions)
+}
+
+// projectActionCreatedAt lee created_at de la única acción del proyecto: el sello que su INSERT tomó después del FOR UPDATE. Falla si no hay exactamente una.
+func projectActionCreatedAt(t *testing.T, e *testEnv, userID, projectID string) time.Time {
+	t.Helper()
+	rows, err := e.pool.Query(context.Background(), `SELECT created_at FROM next_actions WHERE user_id = $1 AND project_id = $2`, userID, projectID)
+	if err != nil {
+		t.Fatalf("leer created_at de la acción: %v", err)
+	}
+	ats, err := pgx.CollectRows(rows, pgx.RowTo[time.Time])
+	if err != nil {
+		t.Fatalf("leer created_at de la acción: %v", err)
+	}
+	if len(ats) != 1 {
+		t.Fatalf("acciones del proyecto = %d, want 1", len(ats))
+	}
+	return ats[0]
 }
