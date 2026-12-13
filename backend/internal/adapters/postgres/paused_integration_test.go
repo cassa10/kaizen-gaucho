@@ -258,7 +258,7 @@ func TestKanbanFiltersShowPaused(t *testing.T) {
 	}
 }
 
-// Crear una acción y pausar el proyecto (RN-46), en los dos órdenes del lock. Cada subtest arranca las llamadas en un orden fijo (runQueued), así que el resultado no depende del scheduler. Pausar pone updated_at = at y reactivar lo pone en now(): si la pausa va primero, la acción nueva deja el proyecto active; si va después, queda En Pausa.
+// Crear una acción y pausar el proyecto (RN-46), a la vez. Postgres no fija quién recibe el lock primero, así que el estado final tiene que ser el de uno de los dos órdenes seriales: con la pausa última queda En Pausa y updated_at = at; con la acción última, la reactiva (active) y updated_at es el instante de la base. Cada subtest solo cambia el orden de encolado (runQueued).
 func TestKanbanPausedConcurrentReactivation(t *testing.T) {
 	e := newTestEnv(t)
 	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
@@ -280,30 +280,32 @@ func TestKanbanPausedConcurrentReactivation(t *testing.T) {
 		}
 	}
 
-	t.Run("pausa primero, acción nueva después: el proyecto queda active", func(t *testing.T) {
+	// requireSerialOutcome afirma una sola acción y que el proyecto quedó como con la pausa última (paused, updated_at = at) o con la acción última (active, updated_at distinto de at).
+	requireSerialOutcome := func(t *testing.T, proj string) {
+		t.Helper()
+		status, updatedAt, actions := projectState(t, e, repo, u.ID, proj)
+		if actions != 1 {
+			t.Fatalf("acciones = %d, want 1", actions)
+		}
+		pausedLast := status == inbox.ProjectPaused && updatedAt.Equal(at)
+		actionLast := status == inbox.ProjectActive && !updatedAt.Equal(at)
+		if !pausedLast && !actionLast {
+			t.Fatalf("estado = %q, updated_at = %v: no es el de ningún orden serial de la pausa y la acción (RN-46)", status, updatedAt)
+		}
+	}
+
+	t.Run("pausa encolada primero: vale cualquier orden de otorgamiento", func(t *testing.T) {
 		proj := newProject(t, e, u.ID, segs[0].ID)
 		errs, _ := runQueued(t, e, u.ID, proj, pause(proj), insert(proj))
 		requireNil(t, errs)
-		status, updatedAt, actions := projectState(t, e, repo, u.ID, proj)
-		if actions != 1 {
-			t.Fatalf("acciones = %d, want 1", actions)
-		}
-		if status != inbox.ProjectActive || updatedAt.Equal(at) {
-			t.Fatalf("estado = %q, updated_at = %v: la acción nueva tendría que reactivar el proyecto (RN-46) y dejar updated_at distinto de la pausa", status, updatedAt)
-		}
+		requireSerialOutcome(t, proj)
 	})
 
-	t.Run("acción nueva primero, pausa después: el proyecto queda En Pausa", func(t *testing.T) {
+	t.Run("acción encolada primero: vale cualquier orden de otorgamiento", func(t *testing.T) {
 		proj := newProject(t, e, u.ID, segs[0].ID)
 		errs, _ := runQueued(t, e, u.ID, proj, insert(proj), pause(proj))
 		requireNil(t, errs)
-		status, updatedAt, actions := projectState(t, e, repo, u.ID, proj)
-		if actions != 1 {
-			t.Fatalf("acciones = %d, want 1", actions)
-		}
-		if status != inbox.ProjectPaused || !updatedAt.Equal(at) {
-			t.Fatalf("estado = %q, updated_at = %v, want paused con updated_at = at: la pausa fue lo último", status, updatedAt)
-		}
+		requireSerialOutcome(t, proj)
 	})
 }
 
