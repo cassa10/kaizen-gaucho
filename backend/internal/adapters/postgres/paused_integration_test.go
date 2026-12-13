@@ -118,7 +118,7 @@ func TestKanbanPausedProject(t *testing.T) {
 
 	t.Run("proyecto ajeno en pausa: 404 y sigue en pausa", func(t *testing.T) {
 		proj := newProject(t, e, other.ID, otherSegs[0].ID)
-		if _, err := repo.UpdateProjectStatus(ctx, other.ID, proj, inbox.ProjectPaused, false, at); err != nil {
+		if _, err := repo.UpdateProjectStatus(ctx, other.ID, proj, inbox.ProjectPaused, false); err != nil {
 			t.Fatalf("pausar: %v", err)
 		}
 		cmd := baseCmd
@@ -151,7 +151,6 @@ func TestKanbanPausedProject(t *testing.T) {
 func TestKanbanOpenActionsPaused(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
-	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
 	u := e.newUser(identidad.RoleMember)
 	other := e.newUser(identidad.RoleMember)
 	repo, segs := seededKanban(t, e, u.ID)
@@ -162,12 +161,12 @@ func TestKanbanOpenActionsPaused(t *testing.T) {
 	inPaused := newAction(t, e, u.ID, "en pausa", computer, work, pausedProj)
 	inActive := newAction(t, e, u.ID, "en activo", computer, work, activeProj)
 	loose := newAction(t, e, u.ID, "suelta", computer, work, nil)
-	if _, err := repo.UpdateProjectStatus(ctx, u.ID, pausedProj, inbox.ProjectPaused, false, at); err != nil {
+	if _, err := repo.UpdateProjectStatus(ctx, u.ID, pausedProj, inbox.ProjectPaused, false); err != nil {
 		t.Fatalf("pausar: %v", err)
 	}
 	otherProj := newProject(t, e, other.ID, otherSegs[0].ID)
 	otherAction := newAction(t, e, other.ID, "ajena en pausa", e.contextID(t, otherRepo, other.ID, "computer"), otherSegs[0].ID, otherProj)
-	if _, err := otherRepo.UpdateProjectStatus(ctx, other.ID, otherProj, inbox.ProjectPaused, false, at); err != nil {
+	if _, err := otherRepo.UpdateProjectStatus(ctx, other.ID, otherProj, inbox.ProjectPaused, false); err != nil {
 		t.Fatalf("pausar el ajeno: %v", err)
 	}
 
@@ -202,7 +201,6 @@ func TestKanbanOpenActionsPaused(t *testing.T) {
 func TestKanbanTodayActionsPaused(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
-	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
 	before := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC) // inicio del día siguiente
 	u := e.newUser(identidad.RoleMember)
 	repo, segs := seededKanban(t, e, u.ID)
@@ -212,7 +210,7 @@ func TestKanbanTodayActionsPaused(t *testing.T) {
 	inActive := newAction(t, e, u.ID, "en activo", computer, segs[0].ID, activeProj)
 	setActionDate(t, e, inPaused, time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
 	setActionDate(t, e, inActive, time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC))
-	if _, err := repo.UpdateProjectStatus(ctx, u.ID, pausedProj, inbox.ProjectPaused, false, at); err != nil {
+	if _, err := repo.UpdateProjectStatus(ctx, u.ID, pausedProj, inbox.ProjectPaused, false); err != nil {
 		t.Fatalf("pausar: %v", err)
 	}
 
@@ -258,7 +256,7 @@ func TestKanbanFiltersShowPaused(t *testing.T) {
 	}
 }
 
-// Crear una acción y pausar el proyecto (RN-46), en los dos órdenes del lock. Cada subtest arranca las llamadas en un orden fijo (runQueued), así que el resultado no depende del scheduler. Pausar pone updated_at = at y reactivar lo pone en clock_timestamp(): si la pausa va primero, la acción nueva deja el proyecto active; si va después, queda En Pausa.
+// Crear una acción y pausar el proyecto (RN-46), en los dos órdenes del lock. Cada subtest arranca las llamadas en un orden fijo (runQueued), así que el resultado no depende del scheduler. Pausar y reactivar sellan updated_at con clock_timestamp() después del bloqueo: si la pausa va primero, la acción nueva deja el proyecto active; si va después, queda En Pausa.
 func TestKanbanPausedConcurrentReactivation(t *testing.T) {
 	e := newTestEnv(t)
 	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
@@ -282,27 +280,27 @@ func TestKanbanPausedConcurrentReactivation(t *testing.T) {
 
 	t.Run("pausa primero, acción nueva después: el proyecto queda active", func(t *testing.T) {
 		proj := newProject(t, e, u.ID, segs[0].ID)
-		errs, _ := runQueued(t, e, u.ID, proj, pause(proj), insert(proj))
+		errs, releasedAt := runQueued(t, e, u.ID, proj, pause(proj), insert(proj))
 		requireNil(t, errs)
 		status, updatedAt, actions := projectState(t, e, repo, u.ID, proj)
 		if actions != 1 {
 			t.Fatalf("acciones = %d, want 1", actions)
 		}
-		if status != inbox.ProjectActive || updatedAt.Equal(at) {
-			t.Fatalf("estado = %q, updated_at = %v: la acción nueva tendría que reactivar el proyecto (RN-46) y dejar updated_at distinto de la pausa", status, updatedAt)
+		if status != inbox.ProjectActive || updatedAt.Before(releasedAt) {
+			t.Fatalf("estado = %q, updated_at = %v: la acción nueva tendría que reactivar el proyecto (RN-46) y sellar updated_at después de soltar el bloqueo (%v)", status, updatedAt, releasedAt)
 		}
 	})
 
 	t.Run("acción nueva primero, pausa después: el proyecto queda En Pausa", func(t *testing.T) {
 		proj := newProject(t, e, u.ID, segs[0].ID)
-		errs, _ := runQueued(t, e, u.ID, proj, insert(proj), pause(proj))
+		errs, releasedAt := runQueued(t, e, u.ID, proj, insert(proj), pause(proj))
 		requireNil(t, errs)
 		status, updatedAt, actions := projectState(t, e, repo, u.ID, proj)
 		if actions != 1 {
 			t.Fatalf("acciones = %d, want 1", actions)
 		}
-		if status != inbox.ProjectPaused || !updatedAt.Equal(at) {
-			t.Fatalf("estado = %q, updated_at = %v, want paused con updated_at = at: la pausa fue lo último", status, updatedAt)
+		if status != inbox.ProjectPaused || updatedAt.Before(releasedAt) {
+			t.Fatalf("estado = %q, updated_at = %v, want paused con updated_at >= %v: la pausa fue lo último", status, updatedAt, releasedAt)
 		}
 	})
 }
@@ -317,7 +315,7 @@ func TestKanbanPausedReactivationAfterPostponement(t *testing.T) {
 	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: at})
 	computer := e.contextID(t, repo, u.ID, "computer")
 	proj := newDatedProject(t, e, repo, u.ID, segs[0].ID, "2026-12-20")
-	if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectPaused, false, at); err != nil {
+	if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectPaused, false); err != nil {
 		t.Fatalf("pausar: %v", err)
 	}
 	var postponed inbox.Postponement

@@ -214,8 +214,8 @@ func TestBatchDoneValidatesBeforeTouchingRepo(t *testing.T) {
 	}
 }
 
-// El lote va al repo con el usuario y el instante del reloj (doneAt).
-func TestBatchDoneSendsIDsAndNow(t *testing.T) {
+// El lote va al repo con el usuario y los ids; el sello lo pone el repo.
+func TestBatchDoneSendsIDs(t *testing.T) {
 	t.Parallel()
 	f := fixture()
 	svc, _ := newService(f)
@@ -226,8 +226,8 @@ func TestBatchDoneSendsIDsAndNow(t *testing.T) {
 		t.Fatalf("batches = %+v, want una llamada", f.batches)
 	}
 	b := f.batches[0]
-	if b.userID != userA || strings.Join(b.ids, ",") != "act-1,act-2" || !b.doneAt.Equal(now) {
-		t.Fatalf("batch = %+v, want usuario A, act-1 y act-2 y now", b)
+	if b.userID != userA || strings.Join(b.ids, ",") != "act-1,act-2" {
+		t.Fatalf("batch = %+v, want usuario A, act-1 y act-2", b)
 	}
 }
 
@@ -777,7 +777,7 @@ func TestProjectDetailError(t *testing.T) {
 	}
 }
 
-// El cambio llega al repo con el usuario, el proyecto, el destino, la confirmación y el instante del reloj; devuelve el proyecto con el estado nuevo.
+// El cambio llega al repo con el usuario, el proyecto, el destino y la confirmación; devuelve el proyecto con el estado nuevo.
 func TestUpdateProjectStatusPassesCommandToRepo(t *testing.T) {
 	t.Parallel()
 	f := fixture()
@@ -793,8 +793,8 @@ func TestUpdateProjectStatusPassesCommandToRepo(t *testing.T) {
 		t.Fatalf("llamadas al repo = %+v, want una", f.statusSets)
 	}
 	c := f.statusSets[0]
-	if c.userID != userA || c.projectID != "proj-1" || c.status != inbox.ProjectCompleted || !c.closeOpen || !c.at.Equal(now) {
-		t.Fatalf("llamada = %+v, want usuario A, proj-1, completed, closeOpen y now", c)
+	if c.userID != userA || c.projectID != "proj-1" || c.status != inbox.ProjectCompleted || !c.closeOpen {
+		t.Fatalf("llamada = %+v, want usuario A, proj-1, completed y closeOpen", c)
 	}
 }
 

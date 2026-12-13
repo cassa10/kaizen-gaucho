@@ -14,6 +14,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -367,4 +368,77 @@ func TestKanbanPostponeTargetDateOrderConcurrent(t *testing.T) {
 		t.Fatalf("fecha objetivo = %v, want %s, la mayor", d.Project.TargetDate, days[1])
 	}
 	requireSealedAfter(t, e, u.ID, proj, d.Postponements, releasedAt)
+}
+
+// Pausar y cerrar sellan updated_at con clock_timestamp() después del FOR UPDATE, y cerrar también done_at de las acciones que cierra. El reloj de la app (9 de diciembre de 2026, fijo en el servicio) no entra: el sello queda después de soltar el bloqueo (runQueued).
+func TestKanbanUpdateProjectStatusSealsAfterLock(t *testing.T) {
+	e := newTestEnv(t)
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)})
+	computer := e.contextID(t, repo, u.ID, "computer")
+	update := func(proj string, to inbox.ProjectStatus, closeOpen bool) func(context.Context) error {
+		return func(c context.Context) error {
+			_, err := svc.UpdateProjectStatus(c, u.ID, proj, to, closeOpen)
+			return err
+		}
+	}
+
+	t.Run("pausa: updated_at después de soltar el bloqueo", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, segs[0].ID)
+		errs, releasedAt := runQueued(t, e, u.ID, proj, update(proj, inbox.ProjectPaused, false))
+		requireNil(t, errs)
+		if _, updatedAt, _ := projectState(t, e, repo, u.ID, proj); updatedAt.Before(releasedAt) {
+			t.Fatalf("updated_at = %v, want >= %v (después de soltar el bloqueo)", updatedAt, releasedAt)
+		}
+	})
+
+	t.Run("cierre: done_at y updated_at de la acción y del proyecto después de soltar el bloqueo", func(t *testing.T) {
+		proj := newProject(t, e, u.ID, segs[0].ID)
+		open := newAction(t, e, u.ID, "abierta", computer, segs[0].ID, proj)
+		errs, releasedAt := runQueued(t, e, u.ID, proj, update(proj, inbox.ProjectArchived, true))
+		requireNil(t, errs)
+		if done, doneAt, _ := readAction(t, e, open); !done || doneAt.Before(releasedAt) {
+			t.Fatalf("acción: done = %v, done_at = %v, want true y >= %v", done, doneAt, releasedAt)
+		}
+		if at := readUpdatedAt(t, e, open); at.Before(releasedAt) {
+			t.Fatalf("acción: updated_at = %v, want >= %v", at, releasedAt)
+		}
+		if _, updatedAt, _ := projectState(t, e, repo, u.ID, proj); updatedAt.Before(releasedAt) {
+			t.Fatalf("proyecto: updated_at = %v, want >= %v", updatedAt, releasedAt)
+		}
+	})
+}
+
+// Crear una acción en un proyecto En Pausa, con el proyecto bloqueado, sella created_at y updated_at de la acción y updated_at del proyecto que reactiva (RN-46) con clock_timestamp() después del FOR UPDATE. Con now() la acción quedaba con el inicio de la transacción, anterior a soltar el bloqueo.
+func TestKanbanInsertNextActionSealsAfterLock(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)})
+	computer := e.contextID(t, repo, u.ID, "computer")
+	proj := newProject(t, e, u.ID, segs[0].ID)
+	if _, err := svc.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectPaused, false); err != nil {
+		t.Fatalf("pausar: %v", err)
+	}
+	var created inbox.NextAction
+	insert := func(c context.Context) error {
+		a, err := svc.CreateNextAction(c, u.ID, inbound.CreateNextActionCommand{Title: "Llamar al banco", ContextID: computer, ProjectID: proj})
+		created = a
+		return err
+	}
+
+	errs, releasedAt := runQueued(t, e, u.ID, proj, insert)
+	requireNil(t, errs)
+	var createdAt, updatedAt time.Time
+	if err := e.pool.QueryRow(ctx, `SELECT created_at, updated_at FROM next_actions WHERE id = $1`, created.ID).Scan(&createdAt, &updatedAt); err != nil {
+		t.Fatalf("leer la acción: %v", err)
+	}
+	if createdAt.Before(releasedAt) || updatedAt.Before(releasedAt) {
+		t.Fatalf("acción: created_at = %v, updated_at = %v, want >= %v (después de soltar el bloqueo)", createdAt, updatedAt, releasedAt)
+	}
+	if status, projUpdatedAt, _ := projectState(t, e, repo, u.ID, proj); status != inbox.ProjectActive || projUpdatedAt.Before(releasedAt) {
+		t.Fatalf("proyecto: estado = %q, updated_at = %v, want active con updated_at >= %v", status, projUpdatedAt, releasedAt)
+	}
 }

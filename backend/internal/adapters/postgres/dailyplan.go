@@ -65,7 +65,7 @@ func (r DailyPlanRepository) PlanActions(ctx context.Context, userID string, ids
 	return found, nil
 }
 
-// SavePlan crea o reemplaza el plan de p.Date en una transacción: upsert del plan (conserva el id que ya tenía; p.ID se usa solo al crear) y reemplazo de sus ítems.
+// SavePlan crea o reemplaza el plan de p.Date en una transacción: upsert del plan (conserva el id que ya tenía; p.ID se usa solo al crear) y reemplazo de sus ítems. El updated_at del plan es clock_timestamp(): el upsert espera el bloqueo de la fila, y now() sería anterior a esa espera.
 // Las acciones se revalidan adentro, con FOR UPDATE: una acción que se hace o se borra a la vez espera al commit, así que no hay ventana entre revisar y guardar. Una ajena o inexistente es kanban.ErrNotFound (RN-19); un recordatorio o una delegada, siempre; una hecha o en Algún día (RN-45), si no estaba ya en el plan guardado: dailyplan.ErrActionNotPlannable.
 func (r DailyPlanRepository) SavePlan(ctx context.Context, userID string, p dailyplan.Plan) error {
 	p, ok := canonicalActions(p)
@@ -81,7 +81,7 @@ func (r DailyPlanRepository) SavePlan(ctx context.Context, userID string, p dail
 	// El upsert bloquea la fila del plan: dos guardados de la misma fecha se turnan y el segundo lee los ítems del primero.
 	var planID string
 	err = tx.QueryRow(ctx,
-		`INSERT INTO daily_plans (id, user_id, plan_date, calendar, free_time, inbox, waiting, weekly_priorities, next_actions) VALUES ($2, $1, $3::date, $4, $5, $6, $7, $8, $9) ON CONFLICT (user_id, plan_date) DO UPDATE SET calendar = EXCLUDED.calendar, free_time = EXCLUDED.free_time, inbox = EXCLUDED.inbox, waiting = EXCLUDED.waiting, weekly_priorities = EXCLUDED.weekly_priorities, next_actions = EXCLUDED.next_actions, updated_at = now() RETURNING id::text`,
+		`INSERT INTO daily_plans (id, user_id, plan_date, calendar, free_time, inbox, waiting, weekly_priorities, next_actions) VALUES ($2, $1, $3::date, $4, $5, $6, $7, $8, $9) ON CONFLICT (user_id, plan_date) DO UPDATE SET calendar = EXCLUDED.calendar, free_time = EXCLUDED.free_time, inbox = EXCLUDED.inbox, waiting = EXCLUDED.waiting, weekly_priorities = EXCLUDED.weekly_priorities, next_actions = EXCLUDED.next_actions, updated_at = clock_timestamp() RETURNING id::text`,
 		userID, p.ID, p.Date, p.Ritual.Calendar, p.Ritual.FreeTime, p.Ritual.Inbox, p.Ritual.Waiting, p.Ritual.WeeklyPriorities, p.Ritual.NextActions).Scan(&planID)
 	if isForeignKeyViolation(err) {
 		return kanban.ErrNotFound

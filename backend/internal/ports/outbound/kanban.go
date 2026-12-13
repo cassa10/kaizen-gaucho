@@ -27,8 +27,8 @@ type KanbanRepository interface {
 	FindProjectDetail(ctx context.Context, userID string, projectID string) (inbox.ProjectDetail, error)
 	// PostponeTargetDate pospone la fecha objetivo del proyecto del usuario en una transacción que bloquea su fila: llama a kanban.CheckPostponement con la fecha bloqueada, guarda p en el historial (ID, NewDate y Reason vienen en p) y cambia target_date a p.NewDate. El instante PostponedAt lo sella el repo dentro de esa transacción, después del bloqueo. Devuelve p con PreviousDate, la fecha que había, y PostponedAt. Devuelve kanban.ErrNotFound si el proyecto no existe o es de otro usuario, kanban.ErrNoTargetDate si no tiene fecha objetivo y kanban.ErrInvalidPostponementDate si la nueva no es posterior. Ningún error escribe.
 	PostponeTargetDate(ctx context.Context, userID, projectID string, p inbox.Postponement) (inbox.Postponement, error)
-	// UpdateProjectStatus cambia el estado del proyecto del usuario en una transacción que bloquea su fila y aplica la regla de cierre (RN-31). Devuelve kanban.OpenActionsError si cierra con acciones abiertas sin confirmar, y kanban.ErrNotFound si no existe o es de otro usuario.
-	UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, at time.Time) (inbox.Project, error)
+	// UpdateProjectStatus cambia el estado del proyecto del usuario en una transacción que bloquea su fila y aplica la regla de cierre (RN-31). El sello lo pone la base después del bloqueo. Devuelve kanban.OpenActionsError si cierra con acciones abiertas sin confirmar, y kanban.ErrNotFound si no existe o es de otro usuario.
+	UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error)
 	// ReorderFutureProjects guarda el orden de la Bolsa del usuario en una transacción que bloquea sus proyectos future y llama a kanban.CheckFutureOrder: ids tiene que ser exactamente esos proyectos. Si no, devuelve kanban.ErrInvalidFutureOrder y no escribe.
 	ReorderFutureProjects(ctx context.Context, userID string, ids []string) error
 	// FindAction devuelve kanban.ErrNotFound si la acción no existe o es de otro usuario.
@@ -51,8 +51,8 @@ type KanbanRepository interface {
 	DelegatedDue(ctx context.Context, userID string, before time.Time) ([]inbox.NextAction, error)
 	// RescheduleReminder cambia reminder_at y warn_before_hours del recordatorio del usuario. Devuelve kanban.ErrNotFound si no existe o es de otro usuario, kanban.ErrAlreadyDone si ya está hecho y kanban.ErrNotAReminder si no es un recordatorio.
 	RescheduleReminder(ctx context.Context, userID, actionID string, reminderAt time.Time, warnBeforeHours int) error
-	// BatchDone bloquea las acciones pedidas, llama a kanban.CheckBatch y, si pasa, las marca hechas con doneAt en una transacción.
-	BatchDone(ctx context.Context, userID string, ids []string, doneAt time.Time) error
+	// BatchDone bloquea las acciones pedidas, llama a kanban.CheckBatch y, si pasa, las marca hechas en una transacción. El sello (done_at y updated_at) lo pone la base después del bloqueo.
+	BatchDone(ctx context.Context, userID string, ids []string) error
 	// InsertContext guarda un contexto propio al final de la lista (sort_order = máximo + 1).
 	InsertContext(ctx context.Context, userID string, c inbox.Context) error
 	// RenameContext cambia el nombre del contexto del usuario. Devuelve kanban.ErrNotFound si no existe o es de otro usuario; una acción que lo use no lo impide (RN-42).

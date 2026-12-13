@@ -87,6 +87,16 @@ func readAction(t *testing.T, e *testEnv, actionID string) (done bool, doneAt ti
 	return done, doneAt, contextID
 }
 
+// dbNow lee clock_timestamp() de la base: un sello que la base escribe después de esta lectura queda igual o después.
+func dbNow(t *testing.T, e *testEnv) time.Time {
+	t.Helper()
+	var now time.Time
+	if err := e.pool.QueryRow(context.Background(), `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		t.Fatalf("leer clock_timestamp: %v", err)
+	}
+	return now
+}
+
 // requireNotDone afirma que ninguna de las acciones quedó hecha: un lote rechazado no cambia nada.
 func requireNotDone(t *testing.T, e *testEnv, actions ...string) {
 	t.Helper()
@@ -402,24 +412,23 @@ func TestKanbanBatchDone(t *testing.T) {
 	under := e.contextID(t, repo, u.ID, "under_10_min")
 	computer := e.contextID(t, repo, u.ID, "computer")
 	otherUnder := e.contextID(t, otherRepo, other.ID, "under_10_min")
-	doneAt := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-
 	t.Run("feliz: dos de menos de 10 min", func(t *testing.T) {
 		x := newAction(t, e, u.ID, "Rápida 1", under, segs[0].ID, nil)
 		y := newAction(t, e, u.ID, "Rápida 2", under, segs[0].ID, nil)
-		if err := repo.BatchDone(ctx, u.ID, []string{x, y}, doneAt); err != nil {
+		before := dbNow(t, e)
+		if err := repo.BatchDone(ctx, u.ID, []string{x, y}); err != nil {
 			t.Fatalf("BatchDone: %v", err)
 		}
 		for _, id := range []string{x, y} {
-			if done, at, _ := readAction(t, e, id); !done || !at.Equal(doneAt) {
-				t.Fatalf("acción %s: hecha = %v, done_at = %v; want hecha en %v", id, done, at, doneAt)
+			if done, at, _ := readAction(t, e, id); !done || at.Before(before) {
+				t.Fatalf("acción %s: hecha = %v, done_at = %v; want hecha desde %v", id, done, at, before)
 			}
 		}
 	})
 	t.Run("una no es de menos de 10 min: 422 y nada cambia", func(t *testing.T) {
 		x := newAction(t, e, u.ID, "Rápida", under, segs[0].ID, nil)
 		y := newAction(t, e, u.ID, "Compu", computer, segs[0].ID, nil)
-		if err := repo.BatchDone(ctx, u.ID, []string{x, y}, doneAt); !errors.Is(err, kanban.ErrBatchNotEligible) {
+		if err := repo.BatchDone(ctx, u.ID, []string{x, y}); !errors.Is(err, kanban.ErrBatchNotEligible) {
 			t.Fatalf("err = %v, want ErrBatchNotEligible", err)
 		}
 		requireNotDone(t, e, x, y)
@@ -428,7 +437,7 @@ func TestKanbanBatchDone(t *testing.T) {
 		x := newAction(t, e, u.ID, "Rápida", under, segs[0].ID, nil)
 		y := newAction(t, e, u.ID, "Ya hecha", under, segs[0].ID, nil)
 		setDone(t, e, y)
-		if err := repo.BatchDone(ctx, u.ID, []string{x, y}, doneAt); !errors.Is(err, kanban.ErrBatchNotEligible) {
+		if err := repo.BatchDone(ctx, u.ID, []string{x, y}); !errors.Is(err, kanban.ErrBatchNotEligible) {
 			t.Fatalf("err = %v, want ErrBatchNotEligible", err)
 		}
 		requireNotDone(t, e, x)
@@ -436,14 +445,14 @@ func TestKanbanBatchDone(t *testing.T) {
 	t.Run("una ajena: 404 aunque la otra no cumple", func(t *testing.T) {
 		x := newAction(t, e, u.ID, "Compu", computer, segs[0].ID, nil)
 		y := newAction(t, e, other.ID, "Ajena", otherUnder, otherSegs[0].ID, nil)
-		if err := repo.BatchDone(ctx, u.ID, []string{x, y}, doneAt); !errors.Is(err, kanban.ErrNotFound) {
+		if err := repo.BatchDone(ctx, u.ID, []string{x, y}); !errors.Is(err, kanban.ErrNotFound) {
 			t.Fatalf("err = %v, want ErrNotFound", err)
 		}
 		requireNotDone(t, e, x, y)
 	})
 	t.Run("una inexistente: 404 y nada cambia", func(t *testing.T) {
 		x := newAction(t, e, u.ID, "Rápida", under, segs[0].ID, nil)
-		if err := repo.BatchDone(ctx, u.ID, []string{x, e.newID()}, doneAt); !errors.Is(err, kanban.ErrNotFound) {
+		if err := repo.BatchDone(ctx, u.ID, []string{x, e.newID()}); !errors.Is(err, kanban.ErrNotFound) {
 			t.Fatalf("err = %v, want ErrNotFound", err)
 		}
 		requireNotDone(t, e, x)
@@ -783,7 +792,6 @@ func projectStatus(t *testing.T, repo KanbanRepository, userID, projectID string
 func TestKanbanUpdateProjectStatus(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
-	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
 	u := e.newUser(identidad.RoleMember)
 	other := e.newUser(identidad.RoleMember)
 	repo, segs := seededKanban(t, e, u.ID)
@@ -793,7 +801,7 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 	t.Run("cierre sin confirmar con acciones abiertas: OpenActionsError y nada cambia", func(t *testing.T) {
 		proj := newProject(t, e, u.ID, work)
 		open := []string{newAction(t, e, u.ID, "abierta 1", computer, work, proj), newAction(t, e, u.ID, "abierta 2", computer, work, proj)}
-		_, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false, at)
+		_, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false)
 		var oae kanban.OpenActionsError
 		if !errors.As(err, &oae) || oae.Count != 2 {
 			t.Fatalf("err = %v, want OpenActionsError{Count: 2}", err)
@@ -808,7 +816,8 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 		proj := newProject(t, e, u.ID, work)
 		open := []string{newAction(t, e, u.ID, "abierta 1", computer, work, proj), newAction(t, e, u.ID, "abierta 2", computer, work, proj)}
 		setDone(t, e, newAction(t, e, u.ID, "hecha", computer, work, proj))
-		got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, true, at)
+		before := dbNow(t, e)
+		got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, true)
 		if err != nil {
 			t.Fatalf("UpdateProjectStatus: %v", err)
 		}
@@ -816,8 +825,8 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 			t.Fatalf("proyecto = %+v, want archived con 3 de 3 hechas", got)
 		}
 		for _, id := range open {
-			if done, doneAt, _ := readAction(t, e, id); !done || !doneAt.Equal(at) {
-				t.Fatalf("acción %s: done = %v, done_at = %v, want true y %v", id, done, doneAt, at)
+			if done, doneAt, _ := readAction(t, e, id); !done || doneAt.Before(before) {
+				t.Fatalf("acción %s: done = %v, done_at = %v, want true y desde %v", id, done, doneAt, before)
 			}
 		}
 	})
@@ -825,7 +834,7 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 	t.Run("cierre sin acciones abiertas: cambia el estado sin confirmar", func(t *testing.T) {
 		proj := newProject(t, e, u.ID, work)
 		setDone(t, e, newAction(t, e, u.ID, "hecha", computer, work, proj))
-		got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false, at)
+		got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false)
 		if err != nil || got.Status != inbox.ProjectCompleted {
 			t.Fatalf("got %+v, %v; want completed sin error", got, err)
 		}
@@ -835,22 +844,22 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 		proj := newProject(t, e, u.ID, work)
 		open := newAction(t, e, u.ID, "abierta", computer, work, proj)
 		for _, to := range []inbox.ProjectStatus{inbox.ProjectFuture, inbox.ProjectActive} {
-			got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, false, at)
+			got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, false)
 			if err != nil || got.Status != to {
 				t.Fatalf("pasar a %s: got %+v, %v; want sin error", to, got, err)
 			}
 		}
-		if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, false, at); !errors.As(err, new(kanban.OpenActionsError)) {
+		if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, false); !errors.As(err, new(kanban.OpenActionsError)) {
 			t.Fatalf("archivar sin confirmar: err = %v, want OpenActionsError", err)
 		}
-		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, true, at); err != nil || got.Status != inbox.ProjectArchived {
+		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, true); err != nil || got.Status != inbox.ProjectArchived {
 			t.Fatalf("archivar confirmado: got %+v, %v", got, err)
 		}
 		// Reabrir: completed y archived vuelven a active sin confirmación; la acción ya quedó hecha por el cierre.
-		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectActive, false, at); err != nil || got.Status != inbox.ProjectActive {
+		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectActive, false); err != nil || got.Status != inbox.ProjectActive {
 			t.Fatalf("reabrir: got %+v, %v", got, err)
 		}
-		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false, at); err != nil || got.Status != inbox.ProjectCompleted {
+		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false); err != nil || got.Status != inbox.ProjectCompleted {
 			t.Fatalf("completar sin abiertas: got %+v, %v", got, err)
 		}
 		if done, _, _ := readAction(t, e, open); !done {
@@ -863,7 +872,7 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 		for _, to := range []inbox.ProjectStatus{inbox.ProjectActive, inbox.ProjectFuture} {
 			proj := newProject(t, e, u.ID, work)
 			open := newAction(t, e, u.ID, "abierta", computer, work, proj)
-			got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, true, at)
+			got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, true)
 			if err != nil || got.Status != to || got.ActionsDone != 0 {
 				t.Fatalf("pasar a %s con confirmación: got %+v, %v; want estado nuevo y sin hechas", to, got, err)
 			}
@@ -881,11 +890,11 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 			t.Run("sin acciones: "+string(from)+" a "+string(to), func(t *testing.T) {
 				proj := newProject(t, e, u.ID, work)
 				if from != inbox.ProjectActive {
-					if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, from, false, at); err != nil {
+					if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, from, false); err != nil {
 						t.Fatalf("preparar en %s: %v", from, err)
 					}
 				}
-				got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, false, at)
+				got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, false)
 				if err != nil || got.Status != to {
 					t.Fatalf("pasar a %s: got %+v, %v; want sin error", to, got, err)
 				}
@@ -896,7 +905,7 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 	t.Run("proyecto ajeno: no encontrado y no cambia nada", func(t *testing.T) {
 		proj := newProject(t, e, u.ID, work)
 		open := newAction(t, e, u.ID, "abierta", computer, work, proj)
-		if _, err := repo.UpdateProjectStatus(ctx, other.ID, proj, inbox.ProjectArchived, true, at); !errors.Is(err, kanban.ErrNotFound) {
+		if _, err := repo.UpdateProjectStatus(ctx, other.ID, proj, inbox.ProjectArchived, true); !errors.Is(err, kanban.ErrNotFound) {
 			t.Fatalf("err = %v, want kanban.ErrNotFound", err)
 		}
 		if s := projectStatus(t, repo, u.ID, proj); s != inbox.ProjectActive {
@@ -907,7 +916,7 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 
 	t.Run("proyecto inexistente o id que no es uuid: no encontrado", func(t *testing.T) {
 		for _, id := range []string{e.newID(), "no-es-un-uuid"} {
-			if _, err := repo.UpdateProjectStatus(ctx, u.ID, id, inbox.ProjectArchived, true, at); !errors.Is(err, kanban.ErrNotFound) {
+			if _, err := repo.UpdateProjectStatus(ctx, u.ID, id, inbox.ProjectArchived, true); !errors.Is(err, kanban.ErrNotFound) {
 				t.Fatalf("id %q: err = %v, want kanban.ErrNotFound", id, err)
 			}
 		}
@@ -1170,7 +1179,7 @@ func TestKanbanCreateNextAction(t *testing.T) {
 	for _, st := range []inbox.ProjectStatus{inbox.ProjectCompleted, inbox.ProjectArchived} {
 		t.Run("proyecto "+string(st)+": 201 y el estado no cambia", func(t *testing.T) {
 			proj := newProject(t, e, u.ID, segs[0].ID)
-			if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, st, false, at); err != nil {
+			if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, st, false); err != nil {
 				t.Fatalf("cerrar proyecto: %v", err)
 			}
 			got, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "Acción tardía", ContextID: computer, ProjectID: proj})
@@ -1655,13 +1664,15 @@ func TestKanbanCompletesReminders(t *testing.T) {
 	if err != nil || !got.Done || !got.IsReminder {
 		t.Fatalf("CompleteNextAction = %+v, %v; want recordatorio hecho", got, err)
 	}
-	if err := repo.BatchDone(ctx, u.ID, []string{r2}, at); err != nil {
+	before := dbNow(t, e)
+	if err := repo.BatchDone(ctx, u.ID, []string{r2}); err != nil {
 		t.Fatalf("BatchDone: %v", err)
 	}
-	for _, id := range []string{r1, r2} {
-		if done, doneAt, _ := readAction(t, e, id); !done || !doneAt.Equal(at) {
-			t.Fatalf("recordatorio %s: hecho = %v, done_at = %v; want hecho en %v", id, done, doneAt, at)
-		}
+	if done, doneAt, _ := readAction(t, e, r1); !done || !doneAt.Equal(at) {
+		t.Fatalf("recordatorio %s: hecho = %v, done_at = %v; want hecho en %v", r1, done, doneAt, at)
+	}
+	if done, doneAt, _ := readAction(t, e, r2); !done || doneAt.Before(before) {
+		t.Fatalf("recordatorio %s: hecho = %v, done_at = %v; want hecho desde %v", r2, done, doneAt, before)
 	}
 }
 
