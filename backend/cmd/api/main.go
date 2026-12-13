@@ -18,6 +18,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/settings"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/app/weeklyreview"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/config"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
@@ -74,6 +75,7 @@ func run() error {
 	kanbanSvc := kanban.NewService(postgres.NewKanbanRepository(pool, ids.Generator{}), ids.Generator{}, clk)
 	dailyPlanSvc := dailyplan.NewService(postgres.NewDailyPlanRepository(pool, ids.Generator{}), ids.Generator{}, clk)
 	settingsSvc := settings.NewService(postgres.NewSettingsRepository(pool))
+	weeklyReviewSvc := weeklyreview.NewService(postgres.NewWeeklyReviewRepository(pool, ids.Generator{}), ids.Generator{}, clk)
 
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
@@ -81,7 +83,7 @@ func run() error {
 			Identity: identity,
 			Tokens:   tokens,
 			Clock:    clk,
-		}, inboxSvc, kanbanSvc, dailyPlanSvc, settingsSvc),
+		}, inboxSvc, kanbanSvc, dailyPlanSvc, settingsSvc, weeklyReviewSvc),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

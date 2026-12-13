@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vite
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
 import { endSession, startSession } from "../../state/session";
+import { WEEKLY_REVIEWS_KEY } from "../review/queries";
 import type { UserSettings } from "./queries";
 import { SettingsPage } from "./SettingsPage";
 
@@ -85,6 +86,7 @@ function renderPage() {
       <SettingsPage />
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 const timezoneForm = () =>
@@ -216,6 +218,29 @@ describe("SettingsPage", () => {
         strings.settings.preferences.saved,
       );
     });
+  });
+
+  it("al guardar las preferencias quita las revisiones en caché: el día de la revisión mueve las semanas", async () => {
+    mockApi();
+    put.mockResolvedValueOnce(ok(NONE));
+    const queryClient = renderPage();
+    await segmentsLoaded();
+    queryClient.setQueryData(WEEKLY_REVIEWS_KEY, { reviews: [] });
+
+    fireEvent.change(screen.getByLabelText(strings.settings.preferences.weekday), {
+      target: { value: "3" },
+    });
+    fireEvent.change(screen.getByLabelText(strings.settings.preferences.time), {
+      target: { value: "10:00" },
+    });
+    fireEvent.click(saveIn(preferencesForm()));
+
+    await waitFor(() => {
+      expect(within(preferencesForm()).getByRole("status").textContent).toBe(
+        strings.settings.preferences.saved,
+      );
+    });
+    expect(queryClient.getQueryData(WEEKLY_REVIEWS_KEY)).toBeUndefined();
   });
 
   it("sin segmento, sin revisión y sin enlace manda null en esas tres claves", async () => {

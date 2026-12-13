@@ -1,0 +1,443 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { MemoryRouter } from "react-router";
+import { api } from "../../api/client";
+import { strings } from "../../shared/lib/i18n";
+import { endSession, startSession } from "../../state/session";
+import { formatDay } from "../inbox/time";
+import { WEEKLY_REVIEWS_KEY, type WeekReview, type WeekReviewInput } from "./queries";
+import { WeeklyReviewPage } from "./WeeklyReviewPage";
+
+// Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
+vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PUT: vi.fn() } }));
+
+// openapi-fetch tipa GET genérico: la forma de la llamada se tipa a mano.
+const get = vi.mocked(api.GET) as unknown as Mock<
+  (path: string, ...rest: unknown[]) => Promise<unknown>
+>;
+const put = vi.mocked(api.PUT);
+
+const copy = strings.review;
+const CURRENT = "2026-12-07";
+const NEXT = "2026-12-14";
+const PAST = "2026-11-30";
+const STEP_NAMES = Object.keys(copy.checklist).filter((key) => key !== "legend");
+
+function ok(data: unknown) {
+  // El mock no tipa el cuerpo de cada ruta: el tipo real lo fija el cliente generado.
+  return { data: data as never, response: new Response() };
+}
+
+function fail(status: number, code: string, errors: { field: string; message: string }[] = []) {
+  return {
+    error: {
+      type: `https://kaicho.jocasforge.com.ar/problems/${code}`,
+      title: "Problem",
+      status,
+      code,
+      errors,
+    },
+    response: new Response(null, { status }),
+  };
+}
+
+function review(
+  weekStart: string,
+  checked: string[] = [],
+  goals: WeekReview["goals"] = [],
+): WeekReview {
+  return {
+    week_start: weekStart,
+    checklist: Object.fromEntries(
+      STEP_NAMES.map((step) => [step, checked.includes(step)]),
+    ) as WeekReview["checklist"],
+    goals,
+  };
+}
+
+/** Proyecto con lo que mira hasNextAction (RN-43). */
+function project(done: number, total: number) {
+  return { actions_done: done, actions_total: total, actions_someday: 0 };
+}
+
+interface Server {
+  reviews?: WeekReview[];
+  current?: string;
+  next?: string;
+}
+
+/** Responde por ruta: las revisiones y los datos de cada paso (Inbox, proyectos activos y en pausa, En Espera). */
+function mockApi({ reviews = [], current = CURRENT, next = NEXT }: Server = {}) {
+  get.mockImplementation((path, ...rest) => {
+    if (path === "/weekly-reviews") {
+      return Promise.resolve(ok({ current_week_start: current, next_week_start: next, reviews }));
+    }
+    if (path === "/inbox-items") return Promise.resolve(ok({ items: [], count: 3 }));
+    if (path === "/projects") {
+      const { status } = (rest[0] as { params: { query: { status: string } } }).params.query;
+      // Activos: uno con próxima acción, uno sin acciones y uno con todas hechas.
+      const projects =
+        status === "active" ? [project(1, 3), project(0, 0), project(3, 3)] : [project(0, 1)];
+      return Promise.resolve(ok({ projects }));
+    }
+    if (path === "/today") {
+      return Promise.resolve(ok({ date: CURRENT, actions: [], waiting: [{}, {}] }));
+    }
+    throw new Error(`GET inesperado: ${path}`);
+  });
+}
+
+function renderPage() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <WeeklyReviewPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return queryClient;
+}
+
+const saveButton = () => screen.getByRole("button", { name: strings.inbox.save });
+const step = (name: string) => screen.getByRole("checkbox", { name });
+const weekButton = (name: string) => screen.getByRole("button", { name });
+
+/** Texto del mensaje que el control referencia con aria-describedby. */
+function errorOf(control: HTMLElement): string {
+  return document.getElementById(control.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+}
+
+function addGoal(title: string, progress: string, n: number) {
+  fireEvent.click(screen.getByRole("button", { name: copy.goals.add }));
+  fireEvent.change(screen.getByLabelText(copy.goals.titleFor(n)), { target: { value: title } });
+  fireEvent.change(screen.getByLabelText(copy.goals.progressFor(n)), {
+    target: { value: progress },
+  });
+}
+
+describe("WeeklyReviewPage", () => {
+  beforeEach(() => {
+    get.mockReset();
+    put.mockReset();
+    startSession("test-token", 900);
+  });
+
+  afterEach(() => {
+    endSession();
+  });
+
+  it("si falla la carga muestra el aviso", async () => {
+    get.mockResolvedValue({ error: undefined, response: new Response(null, { status: 500 }) });
+    renderPage();
+
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", copy.loadError);
+  });
+
+  it("ofrece la semana actual y la próxima que manda el servidor, y arranca en la actual", async () => {
+    mockApi();
+    renderPage();
+
+    expect(
+      await screen.findByRole("heading", { level: 2, name: copy.forWeek(formatDay(CURRENT)) }),
+    ).toBeTruthy();
+    expect(weekButton(copy.thisWeek).getAttribute("aria-pressed")).toBe("true");
+    expect(weekButton(copy.nextWeek).getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(weekButton(copy.nextWeek));
+
+    expect(
+      screen.getByRole("heading", { level: 2, name: copy.forWeek(formatDay(NEXT)) }),
+    ).toBeTruthy();
+    expect(weekButton(copy.nextWeek).getAttribute("aria-pressed")).toBe("true");
+    expect(weekButton(copy.thisWeek).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("muestra los pasos y las metas guardados de la semana", async () => {
+    mockApi({
+      reviews: [review(CURRENT, ["inbox_empty"], [{ title: "Cerrar el informe", progress: 40 }])],
+    });
+    renderPage();
+
+    const inbox = await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
+    expect(inbox).toHaveProperty("checked", true);
+    expect(step(copy.checklist.goals_reviewed)).toHaveProperty("checked", false);
+    expect(screen.getByLabelText(copy.goals.titleFor(1))).toHaveProperty(
+      "value",
+      "Cerrar el informe",
+    );
+    expect(screen.getByLabelText(copy.goals.progressFor(1))).toHaveProperty("value", "40");
+  });
+
+  it("cada paso muestra cuánto hay por revisar y enlaza a su pantalla", async () => {
+    mockApi();
+    renderPage();
+    await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
+
+    const rows = [
+      ["inbox_empty", copy.counts.inbox(3), copy.links.inbox, "/"],
+      ["projects_next_action", copy.counts.projects(2), copy.links.projects, "/proyectos"],
+      ["waiting_reviewed", copy.counts.waiting(2), copy.links.waiting, "/hoy"],
+      ["paused_reviewed", copy.counts.paused(1), copy.links.paused, "/proyectos"],
+    ] as const;
+    for (const [name, count, link, href] of rows) {
+      const row = step(copy.checklist[name]).closest("div");
+      if (!row) throw new Error(`sin fila para ${name}`);
+      await within(row).findByText(count);
+      expect(within(row).getByRole("link", { name: link }).getAttribute("href")).toBe(href);
+    }
+    // Las metas se editan en la misma pantalla: ese paso no lleva ni cuenta ni enlace.
+    const goals = step(copy.checklist.goals_reviewed).closest("div");
+    expect(within(goals as HTMLElement).queryByRole("link")).toBeNull();
+  });
+
+  it("guarda los pasos y las metas con PUT y avisa", async () => {
+    mockApi();
+    put.mockResolvedValueOnce(ok(review(CURRENT)));
+    renderPage();
+    await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
+
+    fireEvent.click(step(copy.checklist.inbox_empty));
+    fireEvent.click(step(copy.checklist.goals_reviewed));
+    addGoal("Cerrar el informe", "40", 1);
+    addGoal("Ordenar el archivo", "100", 2);
+    fireEvent.click(saveButton());
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith("/weekly-reviews/{week_start}", {
+        params: { path: { week_start: CURRENT } },
+        body: {
+          checklist: {
+            inbox_empty: true,
+            projects_next_action: false,
+            waiting_reviewed: false,
+            paused_reviewed: false,
+            goals_reviewed: true,
+          },
+          goals: [
+            { title: "Cerrar el informe", progress: 40 },
+            { title: "Ordenar el archivo", progress: 100 },
+          ],
+        },
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toBe(copy.saved);
+    });
+  });
+
+  it("al guardar la semana próxima manda su week_start", async () => {
+    mockApi();
+    put.mockResolvedValueOnce(ok(review(NEXT)));
+    renderPage();
+    await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
+
+    fireEvent.click(weekButton(copy.nextWeek));
+    fireEvent.click(saveButton());
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith("/weekly-reviews/{week_start}", {
+        params: { path: { week_start: NEXT } },
+        body: { checklist: review(NEXT).checklist, goals: [] },
+      });
+    });
+  });
+
+  it("la revisión guardada queda en la lista: al volver a la semana se ve lo que se guardó", async () => {
+    const reviews: WeekReview[] = [];
+    mockApi({ reviews });
+    // El servidor guarda y desde ahí responde con la revisión nueva.
+    put.mockImplementationOnce(((_path: string, { body }: { body: WeekReviewInput }) => {
+      const saved = { week_start: CURRENT, ...body };
+      reviews.push(saved);
+      return Promise.resolve(ok(saved));
+    }) as never);
+    renderPage();
+    await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
+
+    fireEvent.click(step(copy.checklist.inbox_empty));
+    fireEvent.click(saveButton());
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toBe(copy.saved);
+    });
+    fireEvent.click(weekButton(copy.nextWeek));
+    fireEvent.click(weekButton(copy.thisWeek));
+
+    expect(step(copy.checklist.inbox_empty)).toHaveProperty("checked", true);
+  });
+
+  it("hasta 3 metas, y se pueden quitar", async () => {
+    mockApi();
+    renderPage();
+    await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
+
+    addGoal("Uno", "0", 1);
+    addGoal("Dos", "0", 2);
+    addGoal("Tres", "0", 3);
+    expect(screen.queryByRole("button", { name: copy.goals.add })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: copy.goals.removeFor(2) }));
+
+    expect(screen.getByLabelText(copy.goals.titleFor(2))).toHaveProperty("value", "Tres");
+    expect(screen.queryByLabelText(copy.goals.titleFor(3))).toBeNull();
+    expect(screen.getByRole("button", { name: copy.goals.add })).toBeTruthy();
+  });
+
+  it("con 422 marca el campo, muestra el mensaje del servidor al lado y enfoca el título", async () => {
+    mockApi();
+    const message = "Escribí entre 1 y 200 caracteres.";
+    put.mockResolvedValueOnce(fail(422, "validation-error", [{ field: "goals.title", message }]));
+    renderPage();
+    await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
+    // Solo espacios: pasa el required del navegador y el servidor lo rechaza.
+    addGoal("   ", "0", 1);
+
+    fireEvent.click(saveButton());
+
+    const title = screen.getByLabelText(copy.goals.titleFor(1));
+    await waitFor(() => {
+      expect(errorOf(title)).toBe(message);
+    });
+    expect(title.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByLabelText(copy.goals.progressFor(1)).getAttribute("aria-invalid")).toBe(
+      "false",
+    );
+    expect(document.activeElement).toBe(title);
+    expect(screen.getByRole("alert").textContent).toBe(copy.errors.invalid(message));
+  });
+
+  it("con dos metas y el título de la segunda en blanco, solo esa se marca y se enfoca", async () => {
+    mockApi();
+    const message = "Escribí entre 1 y 200 caracteres.";
+    put.mockResolvedValueOnce(fail(422, "validation-error", [{ field: "goals.title", message }]));
+    renderPage();
+    await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
+    addGoal("Cerrar el informe", "40", 1);
+    fireEvent.click(screen.getByRole("button", { name: copy.goals.add }));
+    const first = screen.getByLabelText(copy.goals.titleFor(1));
+    const second = screen.getByLabelText(copy.goals.titleFor(2));
+
+    // Vacío: el título es required y el navegador no deja guardar.
+    expect(second).toHaveProperty("required", true);
+    fireEvent.click(saveButton());
+    expect(put).not.toHaveBeenCalled();
+
+    // Solo espacios: llega al servidor, que responde 422 sin decir cuál meta falla.
+    fireEvent.change(second, { target: { value: "   " } });
+    fireEvent.click(saveButton());
+
+    await waitFor(() => {
+      expect(errorOf(second)).toBe(message);
+    });
+    expect(second.getAttribute("aria-invalid")).toBe("true");
+    expect(first.getAttribute("aria-invalid")).toBe("false");
+    expect(document.activeElement).toBe(second);
+  });
+
+  it("con week-not-editable avisa que esa semana ya no se edita", async () => {
+    mockApi();
+    put.mockResolvedValueOnce(fail(422, "week-not-editable"));
+    renderPage();
+    await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
+
+    fireEvent.click(saveButton());
+
+    expect((await screen.findByRole("alert")).textContent).toBe(copy.errors.notEditable);
+  });
+
+  it("si falla el guardado sin motivo muestra el aviso genérico", async () => {
+    mockApi();
+    put.mockResolvedValueOnce(fail(500, "internal-error"));
+    renderPage();
+    await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
+
+    fireEvent.click(saveButton());
+
+    expect((await screen.findByRole("alert")).textContent).toBe(copy.errors.save);
+  });
+
+  it("las semanas pasadas son un historial de solo lectura", async () => {
+    mockApi({
+      reviews: [
+        review(CURRENT),
+        review(
+          PAST,
+          ["inbox_empty", "goals_reviewed"],
+          [{ title: "Cerrar el informe", progress: 40 }],
+        ),
+      ],
+    });
+    renderPage();
+
+    const history = await screen.findByRole("region", { name: copy.history.title });
+    expect(within(history).getByText(formatDay(PAST)).tagName).toBe("TIME");
+    expect(within(history).getByText(new RegExp(copy.history.stepsDone(2, 5)))).toBeTruthy();
+    expect(within(history).getByText(copy.history.goal("Cerrar el informe", 40))).toBeTruthy();
+    // Sin campos ni botones: no hay cómo editarla. La semana actual no entra al historial.
+    expect(within(history).queryByRole("textbox")).toBeNull();
+    expect(within(history).queryByRole("checkbox")).toBeNull();
+    expect(within(history).queryByRole("button")).toBeNull();
+    expect(within(history).getAllByRole("listitem").length).toBeGreaterThan(0);
+    expect(within(history).queryByText(formatDay(CURRENT))).toBeNull();
+  });
+
+  it("el historial solo tiene semanas anteriores a la actual", async () => {
+    // Tras cambiar el día de la revisión puede haber una guardada posterior a la próxima.
+    const LATER = "2026-12-21";
+    mockApi({
+      reviews: [
+        review(LATER, [], [{ title: "Futura", progress: 5 }]),
+        review(NEXT),
+        review(CURRENT),
+        review(PAST),
+      ],
+    });
+    renderPage();
+
+    const history = await screen.findByRole("region", { name: copy.history.title });
+    expect(within(history).getByText(formatDay(PAST))).toBeTruthy();
+    expect(within(history).queryByText(formatDay(LATER))).toBeNull();
+    expect(within(history).queryByText(formatDay(NEXT))).toBeNull();
+    expect(within(history).queryByText(formatDay(CURRENT))).toBeNull();
+  });
+
+  it("sin semanas pasadas dice que no hay", async () => {
+    mockApi({ reviews: [review(CURRENT)] });
+    renderPage();
+
+    const history = await screen.findByRole("region", { name: copy.history.title });
+    expect(within(history).getByText(copy.history.empty)).toBeTruthy();
+  });
+
+  it("si la semana que se mira deja de ser editable, queda de solo lectura y sin Guardar", async () => {
+    mockApi({ reviews: [review(CURRENT, ["inbox_empty"], [{ title: "Meta", progress: 10 }])] });
+    const queryClient = renderPage();
+    await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
+    expect(saveButton()).toBeTruthy();
+
+    // La pestaña quedó abierta y el servidor ya cuenta otra semana como la actual.
+    mockApi({
+      reviews: [review(CURRENT, ["inbox_empty"], [{ title: "Meta", progress: 10 }])],
+      current: NEXT,
+      next: "2026-12-21",
+    });
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: WEEKLY_REVIEWS_KEY });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(copy.readOnly)).toBeTruthy();
+    });
+    expect(step(copy.checklist.inbox_empty)).toHaveProperty("disabled", true);
+    expect(step(copy.checklist.inbox_empty)).toHaveProperty("checked", true);
+    expect(screen.getByLabelText(copy.goals.titleFor(1))).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText(copy.goals.progressFor(1))).toHaveProperty("disabled", true);
+    expect(screen.queryByRole("button", { name: strings.inbox.save })).toBeNull();
+    expect(screen.queryByRole("button", { name: copy.goals.add })).toBeNull();
+    expect(screen.queryByRole("button", { name: copy.goals.removeFor(1) })).toBeNull();
+    expect(screen.queryByRole("link", { name: copy.links.inbox })).toBeNull();
+    expect(weekButton(copy.thisWeek).getAttribute("aria-pressed")).toBe("false");
+    expect(weekButton(copy.nextWeek).getAttribute("aria-pressed")).toBe("false");
+  });
+});

@@ -960,6 +960,66 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /weekly-reviews:
+    get:
+      operationId: listWeeklyReviews
+      summary: "Revisiones semanales guardadas del usuario (RN-48 a RN-50), la semana más reciente primero, y las dos semanas que puede editar: la actual y la próxima, según su zona horaria y el día de su Revisión semanal."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: "Revisiones guardadas. reviews va en [] si no hay."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WeekReviewList"
+        "404":
+          description: "Usuario sin fila en la base: code not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /weekly-reviews/{week_start}:
+    put:
+      operationId: putWeeklyReview
+      summary: "Guarda la revisión completa de la semana que empieza en week_start (RN-49 y RN-50). Es idempotente: reemplaza los cinco pasos y las metas. Solo se edita la semana actual y la próxima del usuario. Exige Content-Type application/json."
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/WeekStart"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WeekReviewInput"
+      responses:
+        "200":
+          description: Revisión guardada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WeekReview"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          description: "Usuario sin fila en la base: code not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: "code validation-error con errors[]: week_start no es AAAA-MM-DD válida; falta checklist, alguno de sus cinco pasos o goals; una meta sin title o sin progress; hay más de tres metas, un título vacío, de más de 200 caracteres o con NUL, o un avance fuera de 0 a 100. code week-not-editable: week_start no es la semana actual ni la próxima."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /next-actions:
     post:
       operationId: createNextAction
@@ -1153,6 +1213,14 @@ components:
       in: path
       required: true
       description: "Fecha local del plan, AAAA-MM-DD."
+      schema:
+        type: string
+        format: date
+    WeekStart:
+      name: week_start
+      in: path
+      required: true
+      description: "Día local en que empieza la semana de la revisión, AAAA-MM-DD (RN-48). Solo la semana actual y la próxima se editan."
       schema:
         type: string
         format: date
@@ -1817,6 +1885,87 @@ components:
             $ref: "#/components/schemas/DailyPlanItem"
         ritual:
           $ref: "#/components/schemas/DailyPlanRitual"
+    WeekReviewChecklist:
+      type: object
+      additionalProperties: false
+      required: [inbox_empty, projects_next_action, waiting_reviewed, paused_reviewed, goals_reviewed]
+      description: "Los cinco pasos de la revisión semanal (RN-49), tildados a mano. true: el paso está hecho."
+      properties:
+        inbox_empty:
+          type: boolean
+          description: "Inbox vacío."
+        projects_next_action:
+          type: boolean
+          description: "Proyectos activos con próxima acción."
+        waiting_reviewed:
+          type: boolean
+          description: "En Espera revisado."
+        paused_reviewed:
+          type: boolean
+          description: "Proyectos En Pausa revisados."
+        goals_reviewed:
+          type: boolean
+          description: "Metas de la semana."
+    WeekReviewGoal:
+      type: object
+      additionalProperties: false
+      required: [title, progress]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: "Mismas reglas que el título de una acción (RN-50): hasta 200 caracteres contados antes de recortar, sin NUL y sin quedar vacío al recortar los espacios de los extremos."
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: "Avance que edita el usuario a mano, de 0 a 100."
+    WeekReviewInput:
+      type: object
+      additionalProperties: false
+      required: [checklist, goals]
+      properties:
+        checklist:
+          $ref: "#/components/schemas/WeekReviewChecklist"
+        goals:
+          type: array
+          maxItems: 3
+          description: "Metas de la semana, hasta 3, en el orden en que se guardan. Sin metas, []."
+          items:
+            $ref: "#/components/schemas/WeekReviewGoal"
+    WeekReview:
+      type: object
+      required: [week_start, checklist, goals]
+      properties:
+        week_start:
+          type: string
+          format: date
+          description: "Día local en que empieza la semana, AAAA-MM-DD."
+        checklist:
+          $ref: "#/components/schemas/WeekReviewChecklist"
+        goals:
+          type: array
+          description: "Metas de la semana, en el orden en que se guardaron, con el título recortado. Sin metas, []."
+          items:
+            $ref: "#/components/schemas/WeekReviewGoal"
+    WeekReviewList:
+      type: object
+      required: [current_week_start, next_week_start, reviews]
+      properties:
+        current_week_start:
+          type: string
+          format: date
+          description: "Inicio de la semana actual del usuario, AAAA-MM-DD (RN-48)."
+        next_week_start:
+          type: string
+          format: date
+          description: "Inicio de la próxima semana, 7 días después de la actual. Es la otra semana editable (RN-49)."
+        reviews:
+          type: array
+          description: "Revisiones guardadas, la semana más reciente primero. Sin revisiones, []."
+          items:
+            $ref: "#/components/schemas/WeekReview"
     KanbanBoard:
       type: object
       required: [groups]

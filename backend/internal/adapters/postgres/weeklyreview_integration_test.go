@@ -1,0 +1,226 @@
+//go:build integration
+
+package postgres
+
+import (
+	"context"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/settings"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/weeklyreview"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
+)
+
+func newWeeklyReviewRepo(e *testEnv) WeeklyReviewRepository {
+	return NewWeeklyReviewRepository(e.pool, ids.Generator{})
+}
+
+// countGoals cuenta las metas del usuario, directo en SQL.
+func (e *testEnv) countGoals(userID string) int {
+	e.t.Helper()
+	var n int
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM weekly_goals WHERE user_id = $1`, userID).Scan(&n); err != nil {
+		e.t.Fatalf("contar metas: %v", err)
+	}
+	return n
+}
+
+// Round trip: la lista sale con la semana más reciente primero, los cinco pasos y las metas en el orden recibido; una revisión sin metas trae Goals vacío, no nil.
+func TestWeeklyReviewRoundTrip(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo := newWeeklyReviewRepo(e)
+
+	got, err := repo.ListReviews(ctx, u.ID)
+	if err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("ListReviews sin revisiones = %#v, %v; want lista vacía", got, err)
+	}
+
+	older := weeklyreview.Review{
+		ID:        e.newID(),
+		WeekStart: "2026-12-07",
+		Checklist: weeklyreview.Checklist{InboxEmpty: true, ProjectsNextAction: true, WaitingReviewed: true, PausedReviewed: true, GoalsReviewed: true},
+		Goals:     []weeklyreview.Goal{{Title: "Primera", Progress: 0}, {Title: "Segunda", Progress: 55}, {Title: "Tercera", Progress: 100}},
+	}
+	newer := weeklyreview.Review{ID: e.newID(), WeekStart: "2026-12-14", Checklist: weeklyreview.Checklist{PausedReviewed: true}, Goals: []weeklyreview.Goal{}}
+	// Se guarda la más nueva primero: el orden de la lista no es el de inserción.
+	for _, r := range []weeklyreview.Review{newer, older} {
+		if err := repo.Upsert(ctx, u.ID, r); err != nil {
+			t.Fatalf("Upsert %s: %v", r.WeekStart, err)
+		}
+	}
+	got, err = repo.ListReviews(ctx, u.ID)
+	if want := []weeklyreview.Review{newer, older}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("ListReviews = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+// Guardar de nuevo la misma semana la reemplaza: conserva el id, cambia los cinco pasos y reemplaza todas las metas, hasta dejarlas en cero.
+func TestWeeklyReviewUpsertReplacesGoals(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo := newWeeklyReviewRepo(e)
+	firstID := e.newID()
+	first := weeklyreview.Review{ID: firstID, WeekStart: "2026-12-07", Checklist: weeklyreview.Checklist{InboxEmpty: true}, Goals: []weeklyreview.Goal{{Title: "a", Progress: 10}, {Title: "b", Progress: 20}, {Title: "c", Progress: 30}}}
+	if err := repo.Upsert(ctx, u.ID, first); err != nil {
+		t.Fatalf("primer Upsert: %v", err)
+	}
+
+	second := weeklyreview.Review{ID: e.newID(), WeekStart: "2026-12-07", Checklist: weeklyreview.Checklist{GoalsReviewed: true}, Goals: []weeklyreview.Goal{{Title: "d", Progress: 99}}}
+	if err := repo.Upsert(ctx, u.ID, second); err != nil {
+		t.Fatalf("segundo Upsert: %v", err)
+	}
+	want := second
+	want.ID = firstID
+	got, err := repo.ListReviews(ctx, u.ID)
+	if err != nil || !reflect.DeepEqual(got, []weeklyreview.Review{want}) {
+		t.Fatalf("ListReviews = %+v, %v; want %+v", got, err, want)
+	}
+	if n := e.countGoals(u.ID); n != 1 {
+		t.Fatalf("metas en la base = %d, want 1", n)
+	}
+
+	third := weeklyreview.Review{ID: e.newID(), WeekStart: "2026-12-07", Goals: []weeklyreview.Goal{}}
+	if err := repo.Upsert(ctx, u.ID, third); err != nil {
+		t.Fatalf("tercer Upsert: %v", err)
+	}
+	third.ID = firstID
+	got, err = repo.ListReviews(ctx, u.ID)
+	if err != nil || !reflect.DeepEqual(got, []weeklyreview.Review{third}) || e.countGoals(u.ID) != 0 {
+		t.Fatalf("ListReviews = %+v, %v; want %+v sin metas", got, err, third)
+	}
+}
+
+// Dos usuarios no se ven ni se pisan (RN-19): la misma semana es una fila por usuario, y guardar con el id de la revisión de otro falla sin tocarla.
+func TestWeeklyReviewIsolatedByUser(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	a := e.newUser(identidad.RoleMember)
+	b := e.newUser(identidad.RoleMember)
+	repo := newWeeklyReviewRepo(e)
+	revA := weeklyreview.Review{ID: e.newID(), WeekStart: "2026-12-07", Checklist: weeklyreview.Checklist{InboxEmpty: true}, Goals: []weeklyreview.Goal{{Title: "De A", Progress: 40}}}
+	if err := repo.Upsert(ctx, a.ID, revA); err != nil {
+		t.Fatalf("Upsert de A: %v", err)
+	}
+
+	if got, err := repo.ListReviews(ctx, b.ID); err != nil || len(got) != 0 {
+		t.Fatalf("ListReviews de B = %+v, %v; want vacío", got, err)
+	}
+	revB := weeklyreview.Review{ID: e.newID(), WeekStart: "2026-12-07", Goals: []weeklyreview.Goal{{Title: "De B", Progress: 5}}}
+	if err := repo.Upsert(ctx, b.ID, revB); err != nil {
+		t.Fatalf("Upsert de B en la misma semana: %v", err)
+	}
+	// B intenta crear una revisión con el id de la de A: choca con la clave primaria y no la pisa.
+	stolen := weeklyreview.Review{ID: revA.ID, WeekStart: "2026-12-14", Goals: []weeklyreview.Goal{{Title: "Robada"}}}
+	requireSQLState(t, repo.Upsert(ctx, b.ID, stolen), "23505")
+
+	if got, err := repo.ListReviews(ctx, a.ID); err != nil || !reflect.DeepEqual(got, []weeklyreview.Review{revA}) {
+		t.Fatalf("ListReviews de A = %+v, %v; want %+v", got, err, revA)
+	}
+	if got, err := repo.ListReviews(ctx, b.ID); err != nil || !reflect.DeepEqual(got, []weeklyreview.Review{revB}) {
+		t.Fatalf("ListReviews de B = %+v, %v; want %+v", got, err, revB)
+	}
+}
+
+// Borrar la cuenta se lleva sus revisiones y metas.
+func TestWeeklyReviewDeletedWithUser(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo := newWeeklyReviewRepo(e)
+	if err := repo.Upsert(ctx, u.ID, weeklyreview.Review{ID: e.newID(), WeekStart: "2026-12-07", Goals: []weeklyreview.Goal{{Title: "a"}}}); err != nil {
+		t.Fatalf("Upsert: %v", err)
+	}
+	e.deleteUser(u.ID)
+	var reviews int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM weekly_reviews WHERE user_id = $1`, u.ID).Scan(&reviews); err != nil {
+		t.Fatalf("contar revisiones: %v", err)
+	}
+	if reviews != 0 || e.countGoals(u.ID) != 0 {
+		t.Fatalf("quedaron %d revisiones y %d metas, want 0", reviews, e.countGoals(u.ID))
+	}
+}
+
+// La base se defiende sola: CHECK de position, título y avance; UNIQUE de semana y de position; y la FK compuesta que ata la meta al mismo usuario que su revisión. Guardar una cuarta meta revierte toda la transacción.
+func TestWeeklyReviewConstraints(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	a := e.newUser(identidad.RoleMember)
+	b := e.newUser(identidad.RoleMember)
+	repo := newWeeklyReviewRepo(e)
+	review := weeklyreview.Review{ID: e.newID(), WeekStart: "2026-12-07", Goals: []weeklyreview.Goal{{Title: "Original", Progress: 50}}}
+	if err := repo.Upsert(ctx, a.ID, review); err != nil {
+		t.Fatalf("Upsert: %v", err)
+	}
+
+	insertGoal := func(userID string, position int, title string, progress int) error {
+		_, err := e.pool.Exec(ctx, `INSERT INTO weekly_goals (id, review_id, user_id, position, title, progress) VALUES ($1, $2, $3, $4, $5, $6)`, e.newID(), review.ID, userID, position, title, progress)
+		return err
+	}
+	tests := []struct {
+		name string
+		err  error
+		code string
+	}{
+		{name: "position 3", err: insertGoal(a.ID, 3, "x", 0), code: "23514"},
+		{name: "position -1", err: insertGoal(a.ID, -1, "x", 0), code: "23514"},
+		{name: "progress 101", err: insertGoal(a.ID, 1, "x", 101), code: "23514"},
+		{name: "progress -1", err: insertGoal(a.ID, 1, "x", -1), code: "23514"},
+		{name: "título vacío", err: insertGoal(a.ID, 1, "", 0), code: "23514"},
+		{name: "título solo espacios", err: insertGoal(a.ID, 1, "   ", 0), code: "23514"},
+		{name: "título de 201 caracteres", err: insertGoal(a.ID, 1, strings.Repeat("a", 201), 0), code: "23514"},
+		{name: "position repetida", err: insertGoal(a.ID, 0, "x", 0), code: "23505"},
+		{name: "meta de otro usuario en mi revisión", err: insertGoal(b.ID, 1, "x", 0), code: "23503"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) { requireSQLState(t, tt.err, tt.code) })
+	}
+
+	_, err := e.pool.Exec(ctx, `INSERT INTO weekly_reviews (id, user_id, week_start) VALUES ($1, $2, '2026-12-07')`, e.newID(), a.ID)
+	requireSQLState(t, err, "23505") // una revisión por usuario y semana
+
+	tooMany := review
+	tooMany.Goals = []weeklyreview.Goal{{Title: "a"}, {Title: "b"}, {Title: "c"}, {Title: "d"}}
+	requireSQLState(t, repo.Upsert(ctx, a.ID, tooMany), "23514")
+	if got, err := repo.ListReviews(ctx, a.ID); err != nil || !reflect.DeepEqual(got, []weeklyreview.Review{review}) {
+		t.Fatalf("ListReviews tras la cuarta meta = %+v, %v; want la revisión original", got, err)
+	}
+}
+
+// El día de la Revisión semanal sale de user_settings: nil sin fila o sin Revisión semanal, y el de cada usuario por separado.
+func TestWeeklyReviewWeekday(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	a := e.newUser(identidad.RoleMember)
+	b := e.newUser(identidad.RoleMember)
+	repo := newWeeklyReviewRepo(e)
+	cfg := NewSettingsRepository(e.pool)
+
+	if got, err := repo.ReviewWeekday(ctx, a.ID); err != nil || got != nil {
+		t.Fatalf("ReviewWeekday sin fila = %v, %v; want nil", got, err)
+	}
+	if err := cfg.Save(ctx, a.ID, settings.Settings{}); err != nil {
+		t.Fatalf("Save vacío: %v", err)
+	}
+	if got, err := repo.ReviewWeekday(ctx, a.ID); err != nil || got != nil {
+		t.Fatalf("ReviewWeekday sin Revisión semanal = %v, %v; want nil", got, err)
+	}
+
+	if err := cfg.Save(ctx, a.ID, settings.Settings{WeeklyReview: &settings.WeeklyReview{Weekday: time.Sunday, Time: "18:00"}}); err != nil {
+		t.Fatalf("Save de A: %v", err)
+	}
+	if err := cfg.Save(ctx, b.ID, settings.Settings{WeeklyReview: &settings.WeeklyReview{Weekday: time.Wednesday, Time: "09:00"}}); err != nil {
+		t.Fatalf("Save de B: %v", err)
+	}
+	for userID, want := range map[string]time.Weekday{a.ID: time.Sunday, b.ID: time.Wednesday} {
+		if got, err := repo.ReviewWeekday(ctx, userID); err != nil || got == nil || *got != want {
+			t.Fatalf("ReviewWeekday de %s = %v, %v; want %v", userID, got, err, want)
+		}
+	}
+}

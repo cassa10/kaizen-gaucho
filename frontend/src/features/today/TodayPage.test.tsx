@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { MemoryRouter } from "react-router";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
@@ -130,6 +131,14 @@ const STUCK = dated(6, "Renovar el seguro", "stale", {
   days_pending: 5,
 });
 
+const EMPTY_REVIEWS = {
+  current_week_start: "2026-12-07",
+  next_week_start: "2026-12-14",
+  reviews: [],
+};
+// Lo que responde GET /weekly-reviews: cada test lo cambia antes de montar la pantalla.
+let weeklyReviews: unknown = EMPTY_REVIEWS;
+
 function ok(data: unknown) {
   // El mock no tipa el cuerpo de cada ruta: el tipo real lo fija el cliente generado.
   return { data: data as never, response: new Response() };
@@ -157,11 +166,16 @@ function mockToday(...replies: unknown[]) {
   let call = 0;
   get.mockImplementation((path) => {
     if (path === "/me") return Promise.resolve(meReply());
-    if (path !== "/today") return Promise.resolve(emptyPlanReply());
+    if (path !== "/today") return Promise.resolve(otherReply(path));
     const reply = replies[Math.min(call, replies.length - 1)];
     call += 1;
     return Promise.resolve(reply);
   });
+}
+
+/** Lo que no es /today ni /me: las metas de la semana y, para el resto, el plan del día vacío. */
+function otherReply(path: string) {
+  return path === "/weekly-reviews" ? ok(weeklyReviews) : emptyPlanReply();
 }
 
 function emptyPlanReply() {
@@ -198,7 +212,9 @@ function renderToday() {
   });
   render(
     <QueryClientProvider client={queryClient}>
-      <TodayPage />
+      <MemoryRouter>
+        <TodayPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -237,6 +253,7 @@ describe("TodayPage", () => {
     get.mockReset();
     patch.mockReset();
     post.mockReset();
+    weeklyReviews = EMPTY_REVIEWS;
     startSession("test-token", 900);
   });
 
@@ -257,9 +274,65 @@ describe("TodayPage", () => {
 
     expect(await screen.findByText(strings.today.empty)).toBeTruthy();
     expect(screen.getByText(formatDay(TODAY_DATE)).tagName).toBe("TIME");
-    // Se cuentan las regiones que no son el Plan, tengan nombre o no: una región "Para hoy" vacía y sin nombre también falla.
+    // Se cuentan las regiones que no son el Plan ni las Metas, tengan nombre o no: una región "Para hoy" vacía y sin nombre también falla.
     const plan = screen.getByRole("region", { name: strings.today.plan.title });
-    expect(screen.getAllByRole("region").filter((region) => region !== plan)).toHaveLength(0);
+    const goals = await screen.findByRole("region", { name: strings.today.goals.title });
+    expect(
+      screen.getAllByRole("region").filter((region) => region !== plan && region !== goals),
+    ).toHaveLength(0);
+  });
+
+  describe("Metas de la semana", () => {
+    it("muestra las metas de la semana actual con su avance, sin las de otras semanas", async () => {
+      weeklyReviews = {
+        ...EMPTY_REVIEWS,
+        reviews: [
+          {
+            week_start: "2026-12-14",
+            checklist: {},
+            goals: [{ title: "De la próxima", progress: 5 }],
+          },
+          {
+            week_start: "2026-12-07",
+            checklist: {},
+            goals: [
+              { title: "Cerrar el informe", progress: 40 },
+              { title: "Ordenar el archivo", progress: 100 },
+            ],
+          },
+          {
+            week_start: "2026-11-30",
+            checklist: {},
+            goals: [{ title: "De la anterior", progress: 70 }],
+          },
+        ],
+      };
+      mockToday(todayReply([]));
+      renderToday();
+
+      const goals = await screen.findByRole("region", { name: strings.today.goals.title });
+      const rows = within(goals).getAllByRole("listitem");
+      expect(rows.map((row) => row.textContent)).toEqual([
+        `Cerrar el informe${strings.today.goals.progress(40)}`,
+        `Ordenar el archivo${strings.today.goals.progress(100)}`,
+      ]);
+      expect(within(goals).queryByRole("link")).toBeNull();
+    });
+
+    it.each([
+      ["sin revisión de la semana", EMPTY_REVIEWS.reviews],
+      ["con la revisión sin metas", [{ week_start: "2026-12-07", checklist: {}, goals: [] }]],
+    ])("%s muestra el enlace a la Revisión semanal", async (_caso, reviews) => {
+      weeklyReviews = { ...EMPTY_REVIEWS, reviews };
+      mockToday(todayReply([]));
+      renderToday();
+
+      const goals = await screen.findByRole("region", { name: strings.today.goals.title });
+      expect(within(goals).getByText(strings.today.goals.empty)).toBeTruthy();
+      expect(
+        within(goals).getByRole("link", { name: strings.today.goals.link }).getAttribute("href"),
+      ).toBe("/revision");
+    });
   });
 
   it("monta el Plan con la fecha de hoy que manda el servidor", async () => {
@@ -503,7 +576,7 @@ describe("TodayPage", () => {
       it("sin la zona de la cuenta no muestra la fecha de seguimiento ni deja reprogramarla", async () => {
         get.mockImplementation((path) => {
           if (path === "/me") return new Promise<never>(() => undefined);
-          return Promise.resolve(path === "/today" ? todayReply([], [QUOTE]) : emptyPlanReply());
+          return Promise.resolve(path === "/today" ? todayReply([], [QUOTE]) : otherReply(path));
         });
         renderToday();
 

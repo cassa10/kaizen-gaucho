@@ -38,7 +38,7 @@ func serve(h http.Handler, method, path string, hdr map[string]string) *httptest
 
 func TestRoutingCompatibility(t *testing.T) {
 	t.Parallel()
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{})
+	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
 	for _, tt := range []struct {
 		method, path                        string
 		status                              int
@@ -97,7 +97,7 @@ func TestRoutes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			rec := serve(NewRouter(discardLogger(), tt.ready, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}), tt.method, tt.path, nil)
+			rec := serve(NewRouter(discardLogger(), tt.ready, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{}), tt.method, tt.path, nil)
 			if rec.Code != tt.wantStatus {
 				t.Fatalf("status = %d, want %d", rec.Code, tt.wantStatus)
 			}
@@ -113,7 +113,7 @@ func TestRoutes(t *testing.T) {
 
 func TestHealthBody(t *testing.T) {
 	t.Parallel()
-	rec := serve(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}), http.MethodGet, "/api/v1/health", nil)
+	rec := serve(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{}), http.MethodGet, "/api/v1/health", nil)
 	var got healthBody
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("body no es JSON: %v", err)
@@ -125,7 +125,7 @@ func TestHealthBody(t *testing.T) {
 
 func TestProblemBody(t *testing.T) {
 	t.Parallel()
-	rec := serve(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}), http.MethodGet, "/api/v1/nope", map[string]string{headerRequestID: "req-42"})
+	rec := serve(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{}), http.MethodGet, "/api/v1/nope", map[string]string{headerRequestID: "req-42"})
 	var got problem
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("body no es JSON: %v", err)
@@ -164,7 +164,7 @@ func TestRequestID(t *testing.T) {
 			if tt.incoming != "" {
 				hdr[headerRequestID] = tt.incoming
 			}
-			got := serve(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}), http.MethodGet, "/healthz", hdr).Header().Get(headerRequestID)
+			got := serve(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{}), http.MethodGet, "/healthz", hdr).Header().Get(headerRequestID)
 			if tt.wantSame {
 				if got != tt.incoming {
 					t.Fatalf("X-Request-ID = %q, want %q", got, tt.incoming)
@@ -184,7 +184,7 @@ func TestReadyzLogsFixedMessage(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
 	const secret = "postgres://kaizen_app:s3cret@db/kaizen"
-	h := NewRouter(logger, fakeReady{err: errors.New(secret)}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{})
+	h := NewRouter(logger, fakeReady{err: errors.New(secret)}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
 
 	rec := serve(h, http.MethodGet, "/readyz", map[string]string{headerRequestID: "req-7"})
 	if rec.Code != http.StatusServiceUnavailable {
@@ -213,7 +213,7 @@ func TestReadyzDeadline(t *testing.T) {
 		remaining = time.Until(d)
 		return nil
 	})
-	serve(NewRouter(discardLogger(), ready, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}), http.MethodGet, "/readyz", nil)
+	serve(NewRouter(discardLogger(), ready, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{}), http.MethodGet, "/readyz", nil)
 	if !hasDeadline || remaining > readyTimeout {
 		t.Fatalf("deadline ausente o mayor a %s (restante %s)", readyTimeout, remaining)
 	}

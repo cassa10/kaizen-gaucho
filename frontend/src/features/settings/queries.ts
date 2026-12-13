@@ -3,6 +3,7 @@ import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { HttpError } from "../inbox/queries";
 import { problemError, SEGMENTS_KEY } from "../kanban/queries";
+import { WEEKLY_REVIEWS_KEY } from "../review/queries";
 
 export type UserSettings = components["schemas"]["UserSettings"];
 
@@ -30,6 +31,8 @@ export function useUpdateSettings() {
     // El Inbox y los proyectos leen el segmento por defecto de esta misma clave.
     onSuccess: (saved) => {
       queryClient.setQueryData(SETTINGS_KEY, saved);
+      // El día de la Revisión semanal mueve las semanas. Se quita la lista y no solo se invalida: la pantalla fija la semana al montarse con lo que haya en caché.
+      queryClient.removeQueries({ queryKey: WEEKLY_REVIEWS_KEY });
     },
   });
 }

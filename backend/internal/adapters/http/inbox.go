@@ -13,20 +13,22 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/settings"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/weeklyreview"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
 type inboxHandler struct {
-	logger     *slog.Logger
-	svc        inbound.Inbox
-	kanban     inbound.Kanban
-	dailyPlans inbound.DailyPlans
-	settings   inbound.Settings
+	logger        *slog.Logger
+	svc           inbound.Inbox
+	kanban        inbound.Kanban
+	dailyPlans    inbound.DailyPlans
+	settings      inbound.Settings
+	weeklyReviews inbound.WeeklyReviews
 }
 
-// registerInbox monta las rutas del Inbox, del Kanban (E4), del plan del día y de las preferencias. Todas exigen JWT y no se guardan en caché: son datos del Usuario.
-func registerInbox(mux chi.Router, logger *slog.Logger, svc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans, settingsSvc inbound.Settings) {
-	h := &inboxHandler{logger: logger, svc: svc, kanban: kanbanSvc, dailyPlans: dailyPlanSvc, settings: settingsSvc}
+// registerInbox monta las rutas del Inbox, del Kanban (E4), del plan del día, de las preferencias y de la revisión semanal. Todas exigen JWT y no se guardan en caché: son datos del Usuario.
+func registerInbox(mux chi.Router, logger *slog.Logger, svc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans, settingsSvc inbound.Settings, weeklyReviewSvc inbound.WeeklyReviews) {
+	h := &inboxHandler{logger: logger, svc: svc, kanban: kanbanSvc, dailyPlans: dailyPlanSvc, settings: settingsSvc, weeklyReviews: weeklyReviewSvc}
 	mux.Get("/api/v1/inbox-items", h.list)
 	mux.Post("/api/v1/inbox-items", h.capture)
 	mux.Post("/api/v1/inbox-items/{id}/process", h.process)
@@ -58,6 +60,8 @@ func registerInbox(mux chi.Router, logger *slog.Logger, svc inbound.Inbox, kanba
 	mux.Put("/api/v1/daily-plans/{date}", h.putDailyPlan)
 	mux.Get("/api/v1/settings", h.getSettings)
 	mux.Put("/api/v1/settings", h.putSettings)
+	mux.Get("/api/v1/weekly-reviews", h.listWeeklyReviews)
+	mux.Put("/api/v1/weekly-reviews/{week_start}", h.putWeeklyReview)
 }
 
 type inboxItemBody struct {
@@ -166,7 +170,7 @@ func (h *inboxHandler) contexts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
-// fail traduce un error del Inbox, del Kanban o del plan del día a RFC 9457. Lo que no es de dominio se loguea con el error y el request_id, y la respuesta sale con mensaje fijo. El error no lleva el cuerpo del pedido: los wrappers del caso de uso usan textos fijos.
+// fail traduce un error del Inbox, del Kanban, del plan del día o de la revisión semanal a RFC 9457. Lo que no es de dominio se loguea con el error y el request_id, y la respuesta sale con mensaje fijo. El error no lleva el cuerpo del pedido: los wrappers del caso de uso usan textos fijos.
 func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	// errors.Join de errores de validación (CreateProject): un elemento por campo inválido.
 	var joined interface{ Unwrap() []error }
@@ -195,6 +199,10 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	if field, ok := settingsFieldError(err); ok {
+		writeValidation(w, r, []fieldError{field})
+		return
+	}
+	if field, ok := weeklyReviewFieldError(err); ok {
 		writeValidation(w, r, []fieldError{field})
 		return
 	}
@@ -245,6 +253,8 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeProblem(w, r, http.StatusUnprocessableEntity, "not-a-reminder", "La acción no es un recordatorio.")
 	case errors.Is(err, dailyplan.ErrDateNotEditable):
 		writeProblem(w, r, http.StatusUnprocessableEntity, "plan-date-not-editable", "Solo se edita el plan de hoy y el de mañana.")
+	case errors.Is(err, weeklyreview.ErrWeekNotEditable):
+		writeProblem(w, r, http.StatusUnprocessableEntity, "week-not-editable", "Solo se edita la revisión de la semana actual y la de la próxima.")
 	case errors.Is(err, dailyplan.ErrActionNotPlannable):
 		writeProblem(w, r, http.StatusUnprocessableEntity, "action-not-plannable", "Una acción hecha o un recordatorio no se pueden planear.")
 	default:

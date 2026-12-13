@@ -81,6 +81,9 @@ export function AppShell() {
           <NavLink to="/recordatorios" className="app-nav-item">
             {strings.shell.reminders}
           </NavLink>
+          <NavLink to="/revision" className="app-nav-item">
+            {strings.shell.review}
+          </NavLink>
           <NavLink to="/configuracion" className="app-nav-item">
             {strings.shell.settings}
           </NavLink>

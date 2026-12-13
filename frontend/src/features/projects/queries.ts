@@ -36,6 +36,11 @@ export function useProjectsByStatus(status: ProjectStatus) {
   });
 }
 
+// RN-43: hay próxima acción si quedan pendientes; las delegadas no hechas cuentan y las de Algún día no.
+export function hasNextAction({ actions_done, actions_total, actions_someday }: Project): boolean {
+  return actions_done + actions_someday < actions_total;
+}
+
 export function isSegmentGone(error: unknown): boolean {
   return error instanceof HttpError && error.code === SEGMENT_NOT_FOUND_CODE;
 }
