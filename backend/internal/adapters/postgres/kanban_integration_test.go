@@ -1839,8 +1839,8 @@ func lockActions(t *testing.T, e *testEnv, userID string, actionIDs []string) (p
 	return tx, pid
 }
 
-// queuedBehind cuenta, una vez, las sesiones que esperan detrás de holderPID, directa o indirectamente (la cola recursiva de waitBlockedBy). waitSettled la usa para no suponer si una llamada bloquea o responde de una.
-func queuedBehind(t *testing.T, e *testEnv, ctx context.Context, holderPID int32) int {
+// queuedBehind cuenta, una vez, las sesiones que esperan detrás de holderPID, directa o indirectamente (la cola recursiva de waitBlockedBy). Local a este archivo: waitBlockedBy lo comparte otra rama.
+func queuedBehind(ctx context.Context, t *testing.T, e *testEnv, holderPID int32) int {
 	t.Helper()
 	var waiting int
 	if err := e.pool.QueryRow(ctx,
@@ -1850,73 +1850,80 @@ func queuedBehind(t *testing.T, e *testEnv, ctx context.Context, holderPID int32
 	return waiting
 }
 
-// waitSettled espera a que done se cierre (la llamada terminó) o a que n sesiones esperen detrás de holderPID, lo que pase primero. Sin sleep: cada vuelta es una consulta y el deadline corta la espera.
-func waitSettled(t *testing.T, e *testEnv, holderPID int32, n int, done <-chan struct{}) {
+// waitSettled espera a que done se cierre o a que n sesiones esperen detrás de holderPID, lo que pase primero. Sin sleep: cada vuelta es una consulta, y el deadline de ctx corta la espera.
+func waitSettled(ctx context.Context, t *testing.T, e *testEnv, holderPID int32, n int, done <-chan struct{}) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	for {
 		select {
 		case <-done:
 			return
 		default:
 		}
-		if queuedBehind(t, e, ctx, holderPID) >= n {
+		if queuedBehind(ctx, t, e, holderPID) >= n {
 			return
 		}
 	}
 }
 
-// Cerrar un proyecto con acciones abiertas mientras un lote de Menos de 10 min toma esas mismas acciones (RN-31). Los dos las bloquean por id, así que no hay ciclo de locks (40P01). Un holder las toma todas antes; al soltarlo, ninguno sabe cuál recupera primero, así que cada ronda repite la carrera con un proyecto nuevo. Sea cual sea el orden: ninguno da 40P01, el cierre sale bien, el lote ve las acciones hechas o no, y todas quedan hechas en un proyecto completed.
+// Cerrar un proyecto con acciones abiertas mientras un lote de Menos de 10 min toma esas mismas acciones (RN-31). Los dos las bloquean por id, así que no hay ciclo de locks (40P01). Un holder las toma todas antes; al soltarlo, ninguno sabe cuál recupera primero. El heap guarda en orden de inserción: con ids descendentes, el UPDATE de cierre (sin ORDER BY) recorre al revés que el lote, que va por id. Así el código viejo cae en 40P01 en la mayoría de las rondas, y el test afirma esa precondición física antes de bloquear. Sea cual sea el orden, ninguno da 40P01, el cierre sale bien y todas quedan hechas en un proyecto completed.
 func TestKanbanCloseProjectVsBatchDoneNoDeadlock(t *testing.T) {
 	e := newTestEnv(t)
-	ctx := context.Background()
 	u := e.newUser(identidad.RoleMember)
 	repo, segs := seededKanban(t, e, u.ID)
 	under := e.contextID(t, repo, u.ID, "under_10_min")
 	doneAt := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	wctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	for range 5 {
 		proj := newProject(t, e, u.ID, segs[0].ID)
 		actions := make([]string, 6)
 		for i := range actions {
 			actions[i] = e.newID()
 		}
-		// El heap guarda en orden de inserción: con ids descendentes, el UPDATE de cierre (sin ORDER BY) recorre al revés que el lote, que va por id. Así el ciclo aparece en la mayoría de las rondas del código viejo; el invariante vale en cualquier orden.
 		slices.Sort(actions)
-		slices.Reverse(actions)
+		slices.Reverse(actions) // ids descendentes: se insertan en ese orden
 		for _, id := range actions {
-			if _, err := e.pool.Exec(ctx,
+			if _, err := e.pool.Exec(wctx,
 				`INSERT INTO next_actions (id, user_id, title, context_id, segment_id, project_id) VALUES ($1, $2, 'Rápida', $3, $4, $5)`,
 				id, u.ID, under, segs[0].ID, proj); err != nil {
 				t.Fatalf("insertar acción: %v", err)
 			}
 		}
+		// Precondición física: el orden por ctid es el de inserción, inverso al id. Sin eso el cierre no recorre al revés que el lote y el test no detectaría el bug viejo: falla con este mensaje en vez de pasar en falso.
+		rows, err := e.pool.Query(wctx, `SELECT id::text FROM next_actions WHERE user_id = $1 AND project_id = $2 ORDER BY ctid`, u.ID, proj)
+		if err != nil {
+			t.Fatalf("leer orden físico: %v", err)
+		}
+		physical, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatalf("leer orden físico: %v", err)
+		}
+		if !slices.Equal(physical, actions) {
+			t.Fatalf("orden físico (ctid) = %v, want %v: el de inserción, inverso al id; sin eso el UPDATE de cierre no recorre al revés que el lote", physical, actions)
+		}
+
 		holder, holderPID := lockActions(t, e, u.ID, actions)
 		closeDone, batchDone := make(chan struct{}), make(chan struct{})
 		var closeErr, batchErr error
 		go func() {
 			defer close(closeDone)
-			_, closeErr = repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, true, doneAt)
+			_, closeErr = repo.UpdateProjectStatus(wctx, u.ID, proj, inbox.ProjectCompleted, true, doneAt)
 		}()
 		go func() {
 			defer close(batchDone)
-			batchErr = repo.BatchDone(ctx, u.ID, actions, doneAt)
+			batchErr = repo.BatchDone(wctx, u.ID, actions, doneAt)
 		}()
 		waitBlockedBy(t, e, holderPID, 2) // los dos esperan las acciones del holder
-		if err := holder.Rollback(ctx); err != nil {
+		if err := holder.Rollback(wctx); err != nil {
 			t.Fatalf("soltar el bloqueo: %v", err)
 		}
-
-		wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		for _, done := range []chan struct{}{closeDone, batchDone} {
 			select {
 			case <-done:
 			case <-wctx.Done():
-				cancel()
 				t.Fatalf("una llamada no terminó: %v", wctx.Err())
 			}
 		}
-		cancel()
 		if closeErr != nil {
 			t.Fatalf("UpdateProjectStatus: %v", closeErr)
 		}
@@ -1938,6 +1945,8 @@ func TestKanbanCloseProjectVsBatchDoneNoDeadlock(t *testing.T) {
 func TestKanbanCloseProjectCountsLockedActions(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
+	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	u := e.newUser(identidad.RoleMember)
 	repo, segs := seededKanban(t, e, u.ID)
 	proj := newProject(t, e, u.ID, segs[0].ID)
@@ -1953,7 +1962,7 @@ func TestKanbanCloseProjectCountsLockedActions(t *testing.T) {
 	if err := doer.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&doerPID); err != nil {
 		t.Fatalf("leer pid: %v", err)
 	}
-	if _, err := doer.Exec(ctx, `UPDATE next_actions SET done = true, done_at = now(), updated_at = now() WHERE id = $1`, last); err != nil {
+	if _, err := doer.Exec(ctx, `UPDATE next_actions SET done = true, done_at = now(), updated_at = now() WHERE id = $1 AND user_id = $2`, last, u.ID); err != nil {
 		t.Fatalf("marcar hecha: %v", err)
 	}
 
@@ -1961,14 +1970,12 @@ func TestKanbanCloseProjectCountsLockedActions(t *testing.T) {
 	var closeErr error
 	go func() {
 		defer close(closeDone)
-		_, closeErr = repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false, testAt)
+		_, closeErr = repo.UpdateProjectStatus(wctx, u.ID, proj, inbox.ProjectCompleted, false, testAt)
 	}()
-	waitSettled(t, e, doerPID, 1, closeDone) // el cierre espera a la otra transacción, o responde ya si no la necesita
+	waitSettled(wctx, t, e, doerPID, 1, closeDone) // el cierre espera a la otra transacción, o responde ya si no la necesita
 	if err := doer.Commit(ctx); err != nil {
 		t.Fatalf("confirmar la acción hecha: %v", err)
 	}
-	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
 	select {
 	case <-closeDone:
 	case <-wctx.Done():
@@ -1979,5 +1986,90 @@ func TestKanbanCloseProjectCountsLockedActions(t *testing.T) {
 	}
 	if s := projectStatus(t, repo, u.ID, proj); s != inbox.ProjectCompleted {
 		t.Fatalf("estado = %s, want completed", s)
+	}
+}
+
+// Pausar no espera a una acción abierta que otra transacción tiene bloqueada: solo los cierres bloquean las acciones (RN-31). Con el deadline, un bloqueo que vuelva falla el test en vez de colgarlo.
+func TestKanbanPauseDoesNotWaitForLockedAction(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	proj := newProject(t, e, u.ID, segs[0].ID)
+	act := newAction(t, e, u.ID, "Abierta", e.contextID(t, repo, u.ID, "computer"), segs[0].ID, proj)
+
+	holder, _ := lockActions(t, e, u.ID, []string{act})
+	pauseDone := make(chan struct{})
+	var pauseErr error
+	go func() {
+		defer close(pauseDone)
+		_, pauseErr = repo.UpdateProjectStatus(wctx, u.ID, proj, inbox.ProjectPaused, false, testAt)
+	}()
+	select {
+	case <-pauseDone:
+	case <-wctx.Done():
+		t.Fatalf("pausar esperó una acción bloqueada por otra transacción: %v", wctx.Err())
+	}
+	if pauseErr != nil {
+		t.Fatalf("UpdateProjectStatus(paused): %v", pauseErr)
+	}
+	if s := projectStatus(t, repo, u.ID, proj); s != inbox.ProjectPaused {
+		t.Fatalf("estado = %s, want paused", s)
+	}
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatalf("soltar el bloqueo: %v", err)
+	}
+}
+
+// Un DeleteContext entre el chequeo del contexto y el INSERT de la acción: la FK de contexto rechaza el INSERT y la respuesta es inbox.ErrContextNotFound (404), no un error crudo (500). El chequeo no toma lock, así que el DELETE sin confirmar no lo frena; el INSERT espera a la FK y, al confirmarse el DELETE, falla con 23503.
+func TestKanbanInsertActionVsDeleteContextConcurrent(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	proj := newProject(t, e, u.ID, segs[0].ID)
+	custom := e.newID()
+	if err := repo.InsertContext(ctx, u.ID, inbox.Context{ID: custom, Code: "propio", Name: "Propio"}); err != nil {
+		t.Fatalf("InsertContext: %v", err)
+	}
+
+	// El DELETE de DeleteContext, sin confirmar: el contexto sigue visible para el chequeo, pero su fila está bloqueada.
+	deleter, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("abrir transacción: %v", err)
+	}
+	t.Cleanup(func() { _ = deleter.Rollback(ctx) }) // si el test corta antes, suelta el lock
+	var deleterPID int32
+	if err := deleter.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&deleterPID); err != nil {
+		t.Fatalf("leer pid: %v", err)
+	}
+	if _, err := deleter.Exec(ctx, `DELETE FROM contexts WHERE id = $1 AND user_id = $2 AND NOT is_system`, custom, u.ID); err != nil {
+		t.Fatalf("borrar contexto: %v", err)
+	}
+
+	insertDone := make(chan struct{})
+	var insertErr error
+	go func() {
+		defer close(insertDone)
+		_, insertErr = repo.InsertNextAction(wctx, inbox.NextAction{ID: e.newID(), UserID: u.ID, Title: "Nueva", ContextID: custom, ProjectID: &proj})
+	}()
+	waitSettled(wctx, t, e, deleterPID, 1, insertDone) // el INSERT espera a la FK, o responde ya si no la necesita
+	if err := deleter.Commit(ctx); err != nil {
+		t.Fatalf("confirmar el borrado del contexto: %v", err)
+	}
+	select {
+	case <-insertDone:
+	case <-wctx.Done():
+		t.Fatalf("el alta no terminó: %v", wctx.Err())
+	}
+	if !errors.Is(insertErr, inbox.ErrContextNotFound) {
+		t.Fatalf("InsertNextAction err = %v, want inbox.ErrContextNotFound", insertErr)
+	}
+	if n := countNextActions(t, e, u.ID); n != 0 {
+		t.Fatalf("acciones = %d, want 0", n)
 	}
 }

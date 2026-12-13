@@ -271,10 +271,12 @@ func TestSegmentsNameCheck(t *testing.T) {
 	}
 }
 
-// Borrar el segmento de un proyecto mientras se crea una acción en ese proyecto (RN-19): el borrado responde ErrSegmentInUse, la acción se guarda y ninguna sesión termina con 40P01. Un LOCK TABLE en SHARE sobre next_actions frena el INSERT de la acción con el proyecto ya bloqueado; el borrado queda detrás de ella (con el chequeo de FK del DELETE) o responde antes, sin tocar nada.
+// Borrar el segmento de un proyecto mientras se crea una acción en ese proyecto (RN-41): el borrado responde ErrSegmentInUse, la acción se guarda y ninguna sesión termina con 40P01. Un LOCK TABLE en SHARE sobre next_actions frena el INSERT de la acción con el proyecto ya bloqueado; el borrado queda detrás de ella (con el chequeo de FK del DELETE) o responde antes, sin tocar nada.
 func TestSegmentsDeleteVsNewActionNoDeadlock(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
+	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	u := e.newUser(identidad.RoleMember)
 	repo, segs := seededKanban(t, e, u.ID)
 	proj := newProject(t, e, u.ID, segs[0].ID)
@@ -297,20 +299,18 @@ func TestSegmentsDeleteVsNewActionNoDeadlock(t *testing.T) {
 	var insertErr, deleteErr error
 	go func() {
 		defer close(insertDone)
-		_, insertErr = repo.InsertNextAction(ctx, inbox.NextAction{ID: e.newID(), UserID: u.ID, Title: "Nueva", ContextID: computer, ProjectID: &proj})
+		_, insertErr = repo.InsertNextAction(wctx, inbox.NextAction{ID: e.newID(), UserID: u.ID, Title: "Nueva", ContextID: computer, ProjectID: &proj})
 	}()
 	waitBlockedBy(t, e, gatePID, 1) // la inserción tiene el proyecto bloqueado y espera el gate
 	go func() {
 		defer close(deleteDone)
-		deleteErr = repo.DeleteSegment(ctx, u.ID, segs[0].ID)
+		deleteErr = repo.DeleteSegment(wctx, u.ID, segs[0].ID)
 	}()
-	waitSettled(t, e, gatePID, 2, deleteDone)
+	waitSettled(wctx, t, e, gatePID, 2, deleteDone)
 	if err := gate.Rollback(ctx); err != nil {
 		t.Fatalf("soltar el gate: %v", err)
 	}
 
-	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
 	for _, done := range []chan struct{}{insertDone, deleteDone} {
 		select {
 		case <-done:
