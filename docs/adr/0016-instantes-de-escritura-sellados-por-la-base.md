@@ -13,19 +13,20 @@ El adapter Postgres guardaba `created_at`, `updated_at`, `done_at` y `last_login
 2. El sello se lee después de tomar el bloqueo de la fila, con `clock_timestamp()`, en la misma transacción. Un solo valor sella todas las columnas de la escritura (`done_at` y `updated_at`, `last_login_at` y `updated_at`, `revoked_at` y `updated_at`).
    - Con `SELECT ... FOR UPDATE` y luego `clockAfterLock` (`adapters/postgres/kanban.go`).
    - Con `INSERT ... ON CONFLICT DO UPDATE`: ese camino toma el bloqueo de la fila antes de evaluar el `SET`, así que `updated_at = clock_timestamp()` ahí queda después de la espera.
-3. Un `UPDATE` suelto con `clock_timestamp()` en el `SET` no alcanza: el `SET` se calcula antes de esperar el bloqueo. `timestamps_integration_test.go` lo comprueba: con ese patrón el sello quedó antes de soltar el bloqueo.
+   - Lo usan `CompleteNextAction`, `RenameContext`, `RenameSegment`, `UpdateLastLogin`, `UpdateTimezone`, `Rotate`, `RevokeFamily`, `UpdateProjectStatus` (cierre) e inbox `Process` (filas nuevas tras el bloqueo del ítem). Un cierre bloquea sus acciones abiertas en orden de `id` antes de sellar; `RevokeFamily` bloquea sus filas igual.
+3. Un `UPDATE` suelto con `clock_timestamp()` en el `SET` no alcanza: el `SET` se calcula antes de esperar el bloqueo. `TestSealBareUpdateStaysStale` (`timestamps_integration_test.go`) fija ese caso: el sello queda antes de soltar el bloqueo.
 4. Los métodos no reciben el instante por parámetro. Se quitó `at` de `CompleteNextAction`, `UpdateLastLogin`, `Rotate` y `RevokeFamily`, en puertos, servicios y fakes.
 5. Excepciones, que no son sello de escritura:
-   - Instantes que el dominio fija y guarda como estado: `inbox` guarda `CreatedAt` y `ProcessedAt` del dominio. El `now` de identidad decide expiración y emisión de tokens.
-   - INSERT sin bloqueo previo (usuarios, preferencias, contextos, segmentos, `refresh_tokens` en `Insert`): `DEFAULT now()` es el instante de la sentencia, y esa sentencia no espera nada. `Rotate` sí inserta con `refreshInsertAt`, con el instante leído después de su bloqueo.
+   - Instantes que el dominio fija y guarda como estado: `inbox` guarda `CreatedAt` y `ProcessedAt` del dominio (`processed_at` lo fija `Process(d, at)` antes del bloqueo del ítem: es estado de negocio, no sello). El `now` de identidad decide expiración y emisión de tokens.
+   - INSERT de fila nueva con `DEFAULT now()` (usuarios, preferencias, contextos, segmentos, proyectos en `InsertProject`, `refresh_tokens` en `Insert`, y la fila del plan en `SavePlan` al crearlo). La fila nueva no tiene bloqueo propio, así que `now()` es el inicio de la sentencia. Sus FK toman `FOR KEY SHARE` sobre la fila padre: si esa fila está bloqueada, el INSERT espera y su `created_at` queda antes de la espera. Se acepta como riesgo conocido: esa fila nueva no se compara con el sello de la fila padre. Si un caso lo pide, subirlo a `clockAfterLock`. Los INSERT que van después de un bloqueo en su propia transacción (`Process`, `InsertNextAction`, `PostponeTargetDate`, `Rotate`) llevan el instante leído con `clockAfterLock`.
    - El `DEFAULT now()` de las migraciones aplicadas no se toca.
 
 ## Consecuencias
 
 - Las pruebas de sello comparan contra la hora de la base (`dbNow`), no contra el reloj fake: `clock.Fake` ya no fija `done_at` ni `updated_at` en ningún test de adapter.
 - `clock_timestamp()` sigue al reloj del sistema, no es monotónico: un salto de NTP hacia atrás puede dejar un sello menor que el anterior. Se acepta: el orden de las escrituras del mismo proyecto se sostiene con el bloqueo, y el reloj de la base es uno solo.
-- Las postergaciones se listan por `ORDER BY created_at, id`. No hay columna `seq`: el orden de igual `created_at` lo desempata el `id`.
-- `UpdateLastLogin`, `UpdateTimezone`, `Rotate` y `RevokeFamily` toman un bloqueo de fila antes de escribir: dos escrituras concurrentes del mismo usuario o de la misma familia se serializan en el commit.
+- El orden del historial de postergaciones lo fija RN-47: de la más vieja a la más nueva.
+- `UpdateLastLogin`, `UpdateTimezone`, `Rotate`, `RevokeFamily`, `RenameContext`, `RenameSegment`, `CompleteNextAction`, `Process` y el cierre de proyecto toman bloqueos de fila antes de escribir: escrituras concurrentes sobre la misma fila (o la misma familia o el mismo proyecto) se serializan en el commit.
 
 ## Descartados
 

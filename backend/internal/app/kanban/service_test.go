@@ -1408,8 +1408,8 @@ func TestCreateNextActionProjectBeforeDelegation(t *testing.T) {
 	}
 }
 
-// CompleteNextAction marca hecha la acción con el instante del reloj y la devuelve.
-func TestCompleteNextActionMarksDoneWithClock(t *testing.T) {
+// CompleteNextAction marca hecha la acción y la devuelve; el instante lo sella el repo.
+func TestCompleteNextActionMarksDone(t *testing.T) {
 	t.Parallel()
 	f := fixture()
 	svc, _ := newService(f)

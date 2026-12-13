@@ -88,7 +88,7 @@ func (r RefreshTokenRepository) RevokeFamily(ctx context.Context, userID, family
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM refresh_tokens WHERE user_id = $1 AND family_id = $2 AND revoked_at IS NULL FOR UPDATE`, userID, familyID); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM refresh_tokens WHERE user_id = $1 AND family_id = $2 AND revoked_at IS NULL ORDER BY id FOR UPDATE`, userID, familyID); err != nil {
 		return fmt.Errorf("bloquear familia: %w", err)
 	}
 	at, err := clockAfterLock(ctx, tx)

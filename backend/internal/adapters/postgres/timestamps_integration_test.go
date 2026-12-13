@@ -9,6 +9,7 @@ import (
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/settings"
 	"github.com/jackc/pgx/v5"
@@ -345,7 +346,9 @@ func TestSealsAfterLockRotate(t *testing.T) {
 	after := dbNow(t, e)
 	requireSealWindow(t, releasedAt, after,
 		sealAt(t, e, `SELECT revoked_at FROM refresh_tokens WHERE id = $1`, old.ID),
-		sealAt(t, e, `SELECT updated_at FROM refresh_tokens WHERE id = $1`, old.ID))
+		sealAt(t, e, `SELECT updated_at FROM refresh_tokens WHERE id = $1`, old.ID),
+		sealAt(t, e, `SELECT created_at FROM refresh_tokens WHERE id = $1`, next.ID),
+		sealAt(t, e, `SELECT updated_at FROM refresh_tokens WHERE id = $1`, next.ID))
 }
 
 // RevokeFamily revoca dos tokens con un solo UPDATE: bloqueado uno, los dos quedan con el mismo sello, después de soltar el bloqueo.
@@ -374,4 +377,85 @@ func TestSealsAfterLockRevokeFamily(t *testing.T) {
 		sealAt(t, e, `SELECT updated_at FROM refresh_tokens WHERE id = $1`, a.ID),
 		sealAt(t, e, `SELECT revoked_at FROM refresh_tokens WHERE id = $1`, b.ID),
 		sealAt(t, e, `SELECT updated_at FROM refresh_tokens WHERE id = $1`, b.ID))
+}
+
+// Cerrar el proyecto con una acción abierta bloqueada por otra transacción: el cierre espera esa acción, y sus sellos y el del proyecto caen después de soltarla.
+func TestSealsAfterLockUpdateProjectStatusOpenAction(t *testing.T) {
+	e := newTestEnv(t)
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	proj := newProject(t, e, u.ID, segs[0].ID)
+	open := newAction(t, e, u.ID, "abierta", computer, segs[0].ID, proj)
+
+	holder, pid := lockRow(t, e, "next_actions", "id = $1 AND user_id = $2", open, u.ID)
+	releasedAt, err := lockedCall(t, e, holder, pid, func(c context.Context) error {
+		_, err := repo.UpdateProjectStatus(c, u.ID, proj, inbox.ProjectArchived, true)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("UpdateProjectStatus: %v", err)
+	}
+	after := dbNow(t, e)
+	requireSealWindow(t, releasedAt, after,
+		sealAt(t, e, `SELECT done_at FROM next_actions WHERE id = $1`, open),
+		sealAt(t, e, `SELECT updated_at FROM next_actions WHERE id = $1`, open),
+		sealAt(t, e, `SELECT updated_at FROM projects WHERE id = $1`, proj))
+}
+
+// Procesar un ítem de la bandeja con su fila bloqueada: la acción nueva que se inserta después del UPDATE del ítem sella created_at y updated_at después de soltar el bloqueo.
+func TestSealsAfterLockInboxProcess(t *testing.T) {
+	e := newTestEnv(t)
+	u := e.newUser(identidad.RoleMember)
+	repo := seededRepo(t, e, u.ID)
+	itemID := newInboxItem(t, e, u.ID, "Renovar el seguro")
+	item, err := repo.FindItem(context.Background(), u.ID, itemID)
+	if err != nil {
+		t.Fatalf("FindItem: %v", err)
+	}
+	ctxRow := e.contextByCode(t, repo, u.ID, "computer")
+	segs, _ := repo.ListSegments(context.Background(), u.ID)
+	d, err := inbox.NewDecision("reminder", segs[1].ID, ctxRow.ID, "", "2026-12-15T10:30:00-03:00", nil)
+	if err != nil {
+		t.Fatalf("NewDecision: %v", err)
+	}
+	processed, err := item.Process(d, time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("Process dominio: %v", err)
+	}
+	chosen, err := repo.FindSegment(context.Background(), u.ID, d.SegmentID)
+	if err != nil {
+		t.Fatalf("FindSegment: %v", err)
+	}
+	na := d.NextAction(e.newID(), item, chosen, ctxRow)
+
+	holder, pid := lockRow(t, e, "inbox_items", "id = $1 AND user_id = $2", itemID, u.ID)
+	releasedAt, err := lockedCall(t, e, holder, pid, func(c context.Context) error {
+		return repo.Process(c, processed, &na, nil)
+	})
+	if err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	after := dbNow(t, e)
+	requireSealWindow(t, releasedAt, after,
+		sealAt(t, e, `SELECT created_at FROM next_actions WHERE id = $1`, na.ID),
+		sealAt(t, e, `SELECT updated_at FROM next_actions WHERE id = $1`, na.ID))
+}
+
+// Caso negativo: un UPDATE suelto con clock_timestamp() en el SET no sella después de la espera, porque el SET se calcula antes de esperar el bloqueo. Por eso la regla exige tomar el bloqueo antes y leer el instante después (ADR-0016).
+func TestSealBareUpdateStaysStale(t *testing.T) {
+	e := newTestEnv(t)
+	u := e.newUser(identidad.RoleMember)
+
+	holder, pid := lockRow(t, e, "users", "id = $1", u.ID)
+	releasedAt, err := lockedCall(t, e, holder, pid, func(c context.Context) error {
+		_, err := e.pool.Exec(c, `UPDATE users SET updated_at = clock_timestamp() WHERE id = $1`, u.ID)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("UPDATE suelto: %v", err)
+	}
+	if seal := sealAt(t, e, `SELECT updated_at FROM users WHERE id = $1`, u.ID); !seal.Before(releasedAt) {
+		t.Fatalf("updated_at = %v, want antes de soltar el bloqueo (%v): el SET se calcula antes de la espera", seal, releasedAt)
+	}
 }

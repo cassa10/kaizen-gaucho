@@ -162,7 +162,7 @@ func clockAfterLock(ctx context.Context, tx pgx.Tx) (time.Time, error) {
 	return at, nil
 }
 
-// UpdateProjectStatus cambia el estado en una transacción. El FOR UPDATE bloquea el proyecto: ninguna acción abierta aparece entre el conteo y el cierre. kanban.CheckClosure decide con el conteo leído; si bloquea, el rollback deja todo como estaba (RN-31). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19). El sello (updated_at del proyecto, y done_at y updated_at de las acciones que cierra) es el mismo instante, leído después del bloqueo.
+// UpdateProjectStatus cambia el estado en una transacción. El FOR UPDATE bloquea el proyecto: ninguna acción abierta aparece entre el conteo y el cierre. Un cierre bloquea también sus acciones abiertas antes de sellar. kanban.CheckClosure decide con el conteo leído; si bloquea, el rollback deja todo como estaba (RN-31). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19). El sello (updated_at del proyecto, y done_at y updated_at de las acciones que cierra) es el mismo instante, leído después del bloqueo.
 func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error) {
 	cid, ok := canonicalID(projectID)
 	if !ok {
@@ -182,9 +182,18 @@ func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, proje
 	if err != nil {
 		return inbox.Project{}, fmt.Errorf("bloquear proyecto: %w", err)
 	}
-	var open int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM next_actions WHERE user_id = $1 AND project_id = $2 AND NOT done`, userID, cid).Scan(&open); err != nil {
-		return inbox.Project{}, fmt.Errorf("contar acciones abiertas: %w", err)
+	// Con cierre, bloquea las acciones abiertas en orden de id y cuenta las que bloqueó: el cierre espera a las que otra transacción tenga tomadas.
+	open := 0
+	if kanban.IsClosing(status) {
+		rows, err := tx.Query(ctx, `SELECT id::text FROM next_actions WHERE user_id = $1 AND project_id = $2 AND NOT done ORDER BY id FOR UPDATE`, userID, cid)
+		if err != nil {
+			return inbox.Project{}, fmt.Errorf("bloquear acciones abiertas: %w", err)
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return inbox.Project{}, fmt.Errorf("bloquear acciones abiertas: %w", err)
+		}
+		open = len(ids)
 	}
 	if err := kanban.CheckClosure(status, open, closeOpen); err != nil {
 		return inbox.Project{}, err
@@ -703,7 +712,7 @@ func (r KanbanRepository) RenameContext(ctx context.Context, userID, contextID, 
 		return fmt.Errorf("renombrar contexto: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return r.missingContext(ctx, userID, cid)
+		return r.missingContext(ctx, tx, userID, cid)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("confirmar renombrado: %w", err)
@@ -725,15 +734,17 @@ func (r KanbanRepository) DeleteContext(ctx context.Context, userID, contextID s
 		return fmt.Errorf("borrar contexto: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return r.missingContext(ctx, userID, cid)
+		return r.missingContext(ctx, r.pool, userID, cid)
 	}
 	return nil
 }
 
-// missingContext dice por qué el UPDATE o el DELETE no tocaron ninguna fila: un predefinido es kanban.ErrSystemContext; lo ajeno, inexistente o mal formado, kanban.ErrNotFound (RN-19).
-func (r KanbanRepository) missingContext(ctx context.Context, userID, contextID string) error {
+// missingContext dice por qué el UPDATE o el DELETE no tocaron ninguna fila: un predefinido es kanban.ErrSystemContext; lo ajeno, inexistente o mal formado, kanban.ErrNotFound (RN-19). q es el pool, o la transacción del UPDATE si sigue abierta.
+func (r KanbanRepository) missingContext(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, userID, contextID string) error {
 	var system bool
-	err := r.pool.QueryRow(ctx, `SELECT is_system FROM contexts WHERE id = $2 AND user_id = $1`, userID, contextID).Scan(&system)
+	err := q.QueryRow(ctx, `SELECT is_system FROM contexts WHERE id = $2 AND user_id = $1`, userID, contextID).Scan(&system)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return kanban.ErrNotFound
 	}
