@@ -258,7 +258,7 @@ func TestKanbanFiltersShowPaused(t *testing.T) {
 	}
 }
 
-// Crear una acción y pausar el proyecto (RN-46), en los dos órdenes del lock. Cada subtest arranca las llamadas en un orden fijo (runQueued), así que el resultado no depende del scheduler. Pausar pone updated_at = at y reactivar lo pone en now(): si la pausa va primero, la acción nueva deja el proyecto active; si va después, queda En Pausa.
+// Crear una acción y pausar el proyecto (RN-46), en los dos órdenes del lock. Cada subtest arranca las llamadas en un orden fijo (runQueued), así que el resultado no depende del scheduler. Pausar pone updated_at = at y reactivar lo pone en clock_timestamp(): si la pausa va primero, la acción nueva deja el proyecto active; si va después, queda En Pausa.
 func TestKanbanPausedConcurrentReactivation(t *testing.T) {
 	e := newTestEnv(t)
 	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
@@ -305,6 +305,44 @@ func TestKanbanPausedConcurrentReactivation(t *testing.T) {
 			t.Fatalf("estado = %q, updated_at = %v, want paused con updated_at = at: la pausa fue lo último", status, updatedAt)
 		}
 	})
+}
+
+// Una postergación y una acción nueva esperan el mismo FOR UPDATE de un proyecto En Pausa, en ese orden. La acción lo reactiva después de la postergación, así que updated_at no puede quedar antes del sellado de la postergación: con now() quedaba el inicio de la transacción de la acción, anterior a soltar el bloqueo.
+func TestKanbanPausedReactivationAfterPostponement(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: at})
+	computer := e.contextID(t, repo, u.ID, "computer")
+	proj := newDatedProject(t, e, repo, u.ID, segs[0].ID, "2026-12-20")
+	if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectPaused, false, at); err != nil {
+		t.Fatalf("pausar: %v", err)
+	}
+	var postponed inbox.Postponement
+	postpone := func(c context.Context) error {
+		p, err := svc.PostponeTargetDate(c, u.ID, proj, "2027-01-10", "Motivo")
+		postponed = p
+		return err
+	}
+	insert := func(c context.Context) error {
+		_, err := svc.CreateNextAction(c, u.ID, inbound.CreateNextActionCommand{Title: "Llamar al banco", ContextID: computer, ProjectID: proj})
+		return err
+	}
+
+	errs, _ := runQueued(t, e, u.ID, proj, postpone, insert)
+	requireNil(t, errs)
+	status, updatedAt, actions := projectState(t, e, repo, u.ID, proj)
+	if actions != 1 {
+		t.Fatalf("acciones = %d, want 1", actions)
+	}
+	if status != inbox.ProjectActive {
+		t.Fatalf("estado = %q, want active", status)
+	}
+	if postponed.PostponedAt.IsZero() || updatedAt.Before(postponed.PostponedAt) {
+		t.Fatalf("updated_at = %v, want >= %v (el sellado de la postergación)", updatedAt, postponed.PostponedAt)
+	}
 }
 
 // projectState lee el estado del proyecto del usuario, su updated_at y cuántas acciones tiene.

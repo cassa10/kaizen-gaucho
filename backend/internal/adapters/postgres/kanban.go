@@ -256,7 +256,7 @@ func (r KanbanRepository) ReorderFutureProjects(ctx context.Context, userID stri
 // nextActionSelect es la proyección de una Acción Siguiente con el nombre de su segmento, sin WHERE: cada consulta agrega el suyo.
 const nextActionSelect = `SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id`
 
-// InsertNextAction guarda la acción en una transacción. El FOR UPDATE bloquea el proyecto y su segmento es el que hereda la acción. El chequeo explícito del contexto da inbox.ErrContextNotFound: sin él, la violación de FK sería un 500. La fila que se devuelve se lee dentro de la transacción. Guarda también la delegación (RN-37): sin ella, los dos campos quedan NULL. Si el proyecto estaba En Pausa, kanban.StatusAfterNewAction lo pasa a active en la misma transacción (RN-46).
+// InsertNextAction guarda la acción en una transacción. El FOR UPDATE bloquea el proyecto y su segmento es el que hereda la acción. El chequeo explícito del contexto da inbox.ErrContextNotFound: sin él, la violación de FK sería un 500. La fila que se devuelve se lee dentro de la transacción. Guarda también la delegación (RN-37): sin ella, los dos campos quedan NULL. Si el proyecto estaba En Pausa, kanban.StatusAfterNewAction lo pasa a active en la misma transacción (RN-46). El sello de updated_at lo pone clock_timestamp() después del bloqueo, como PostponeTargetDate: now() es el inicio de la transacción, anterior a la espera del FOR UPDATE.
 func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextAction) (inbox.NextAction, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -292,7 +292,7 @@ func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextActi
 		return inbox.NextAction{}, fmt.Errorf("insertar acción: %w", err)
 	}
 	if next := kanban.StatusAfterNewAction(inbox.ProjectStatus(status)); string(next) != status {
-		if _, err := tx.Exec(ctx, `UPDATE projects SET status = $3, updated_at = now() WHERE id = $2 AND user_id = $1`, a.UserID, *a.ProjectID, string(next)); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE projects SET status = $3, updated_at = clock_timestamp() WHERE id = $2 AND user_id = $1`, a.UserID, *a.ProjectID, string(next)); err != nil {
 			return inbox.NextAction{}, fmt.Errorf("reactivar proyecto: %w", err)
 		}
 	}
