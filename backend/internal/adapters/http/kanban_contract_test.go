@@ -676,8 +676,8 @@ func TestContractKanban(t *testing.T) {
 		// Mostrar pausados (RN-46): show_paused es opcional en la query (ausente es false) y solo admite true o false.
 		{name: "tablero 200 con show_paused", method: http.MethodGet, path: "/api/v1/kanban?show_paused=true", fake: &fakeKanban{groups: []kanban.Group{group}}, wantStatus: 200},
 		{name: "tablero 422 show_paused no es booleano", method: http.MethodGet, path: "/api/v1/kanban?show_paused=x", fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("show_paused", 0)},
-		// kin-openapi acepta 1 como booleano: el spec pasa y el servidor responde 422 (solo true o false).
-		{name: "tablero 422 show_paused es 1", method: http.MethodGet, path: "/api/v1/kanban?show_paused=1", fake: &fakeKanban{}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("show_paused", 0)},
+		// En el spec, un booleano serializado en query usa true o false, no 1.
+		{name: "tablero 422 show_paused es 1", method: http.MethodGet, path: "/api/v1/kanban?show_paused=1", fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("show_paused", 0)},
 		{name: "tablero 422 show_paused repetido", method: http.MethodGet, path: "/api/v1/kanban?show_paused=true&show_paused=true", fake: &fakeKanban{}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("show_paused", 0)},
 		{name: "filtros 200 sin filtro", method: http.MethodGet, path: "/api/v1/kanban/filters", fake: &fakeKanban{}, wantStatus: 200, check: wantsFiltersBody(kanbanFiltersBody{})},
 		{name: "filtros 200 con filtro", method: http.MethodGet, path: "/api/v1/kanban/filters", fake: &fakeKanban{filter: kanban.Filter{SegmentID: &seg, ProjectID: &proj, ShowPaused: true}}, wantStatus: 200, check: wantsFiltersBody(kanbanFiltersBody{SegmentID: &seg, ProjectID: &proj, ShowPaused: true})},
