@@ -52,7 +52,7 @@ export function AppShell() {
     <div className="app-shell">
       <aside className="app-sidebar">
         <div className="app-brand">
-          <img src={logoUrl} alt="" width={32} height={32} />
+          <img src={logoUrl} alt="" width={72} height={72} />
           <span>{strings.appName}</span>
         </div>
         <button type="button" className="app-capture" onClick={openCapture}>

@@ -73,7 +73,8 @@ jobs:
   secrets:
     name: secrets
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # El historial con los mockups incrustados en Excalidraw ya lleva unos 10 minutos.
+    timeout-minutes: 20
     steps:
       # Full history: a secret removed in a later commit is still leaked.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
