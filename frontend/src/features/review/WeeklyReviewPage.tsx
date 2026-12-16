@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { Link } from "react-router";
+import { Icon } from "../../shared/ui/Icon";
 import { strings } from "../../shared/lib/i18n";
 import { HttpError, useInboxItems } from "../inbox/queries";
 import { formatDay } from "../inbox/time";
@@ -70,6 +71,9 @@ function ReviewWeeks({ list }: ReviewWeeksProps) {
 
   return (
     <>
+      <h2 id={`${id}-week`} className="review-heading">
+        {copy.forWeek(formatDay(weekStart))}
+      </h2>
       <div role="group" aria-label={copy.week} className="review-weeks">
         <button
           type="button"
@@ -92,10 +96,8 @@ function ReviewWeeks({ list }: ReviewWeeksProps) {
           {copy.nextWeek}
         </button>
       </div>
-      <section aria-labelledby={`${id}-week`} className="review-section">
-        <h2 id={`${id}-week`} className="review-heading">
-          {copy.forWeek(formatDay(weekStart))}
-        </h2>
+      <div className="review-banner" aria-hidden="true" />
+      <section aria-labelledby={`${id}-week`}>
         {/* La clave reinicia el formulario y el aviso al cambiar de semana. */}
         <ReviewEditor
           key={weekStart}
@@ -104,38 +106,56 @@ function ReviewWeeks({ list }: ReviewWeeksProps) {
           saved={list.reviews.find((r) => r.week_start === weekStart)}
         />
       </section>
-      <section aria-labelledby={`${id}-history`} className="review-section">
-        <h2 id={`${id}-history`} className="review-heading">
-          {copy.history.title}
-        </h2>
-        {past.length === 0 && <p className="review-hint">{copy.history.empty}</p>}
-        {past.length > 0 && (
-          <ul className="review-list">
-            {past.map((review) => (
-              <li key={review.week_start} className="review-past">
-                <p>
-                  <time dateTime={review.week_start}>{formatDay(review.week_start)}</time>
-                  <span className="review-hint">
-                    {" · "}
-                    {copy.history.stepsDone(
-                      STEPS.filter((step) => review.checklist[step]).length,
-                      STEPS.length,
+      <section aria-label={copy.history.title}>
+        <details className="review-history">
+          <summary className="review-subtitle">
+            <span>{copy.history.title}</span>
+            <Icon name="next" />
+          </summary>
+          {past.length === 0 && <p className="review-hint">{copy.history.empty}</p>}
+          {past.length > 0 && (
+            <ul className="review-list">
+              {past.map((review) => (
+                <li key={review.week_start} className="review-past">
+                  <details>
+                    <summary>
+                      <time dateTime={review.week_start}>{formatDay(review.week_start)}</time>
+                      <span className="review-hint">
+                        {" · "}
+                        {copy.history.stepsDone(
+                          STEPS.filter((step) => review.checklist[step]).length,
+                          STEPS.length,
+                        )}
+                      </span>
+                      <Icon name="next" />
+                    </summary>
+                    <ul className="review-list">
+                      {STEPS.map((step) => (
+                        <li key={step}>
+                          <span aria-hidden="true">{review.checklist[step] ? "☑" : "☐"}</span>{" "}
+                          {copy.checklist[step]}{" "}
+                          <span className="review-hint">
+                            ({review.checklist[step] ? copy.done : copy.pending})
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <strong>{copy.goals.legend}</strong>
+                    {review.goals.length === 0 ? (
+                      <p className="review-hint">{copy.history.noGoals}</p>
+                    ) : (
+                      <ul className="review-list">
+                        {review.goals.map((goal, index) => (
+                          <li key={index}>{copy.history.goal(goal.title, goal.progress)}</li>
+                        ))}
+                      </ul>
                     )}
-                  </span>
-                </p>
-                {review.goals.length === 0 ? (
-                  <p className="review-hint">{copy.history.noGoals}</p>
-                ) : (
-                  <ul className="review-list">
-                    {review.goals.map((goal, index) => (
-                      <li key={index}>{copy.history.goal(goal.title, goal.progress)}</li>
-                    ))}
-                  </ul>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
+                  </details>
+                </li>
+              ))}
+            </ul>
+          )}
+        </details>
       </section>
     </>
   );
@@ -243,7 +263,14 @@ function ReviewEditor({ weekStart, editable, saved }: ReviewEditorProps) {
     >
       {!editable && <p className="review-hint">{copy.readOnly}</p>}
       <fieldset className="review-group">
-        <legend className="review-subtitle">{copy.checklist.legend}</legend>
+        <legend>
+          <span className="review-subtitle">
+            <span>{copy.checklist.legend}</span>
+            <span className="review-count" aria-live="polite">
+              {STEPS.filter((step) => checklist[step]).length} / {STEPS.length}
+            </span>
+          </span>
+        </legend>
         {STEPS.map((step) => {
           const hint = editable ? hints[step] : undefined;
           return (
@@ -251,18 +278,26 @@ function ReviewEditor({ weekStart, editable, saved }: ReviewEditorProps) {
               <label className="review-check">
                 <input
                   type="checkbox"
+                  aria-label={copy.checklist[step]}
+                  aria-describedby={hint?.count !== undefined ? `${id}-${step}` : undefined}
                   checked={checklist[step]}
                   disabled={!editable}
                   onChange={(event) => {
                     setChecklist({ ...checklist, [step]: event.target.checked });
                   }}
                 />
-                {copy.checklist[step]}
+                <span>
+                  {copy.checklist[step]}{" "}
+                  {hint?.count !== undefined && (
+                    <span className="review-hint">
+                      (<span id={`${id}-${step}`}>{hint.count}</span>)
+                    </span>
+                  )}
+                </span>
               </label>
-              {hint?.count !== undefined && <span className="review-hint">{hint.count}</span>}
               {hint && (
-                <Link to={hint.to} className="review-link">
-                  {hint.link}
+                <Link to={hint.to} className="review-link" aria-label={hint.link} title={hint.link}>
+                  <Icon name="arrow" />
                 </Link>
               )}
             </div>
@@ -270,67 +305,64 @@ function ReviewEditor({ weekStart, editable, saved }: ReviewEditorProps) {
         })}
       </fieldset>
       <fieldset className="review-group" aria-describedby={`${id}-goals-error`}>
-        <legend className="review-subtitle">{copy.goals.legend}</legend>
+        <legend>
+          <span className="review-subtitle">
+            <span>{copy.goals.legend}</span>
+          </span>
+        </legend>
         {goals.length === 0 && <p className="review-hint">{copy.goals.empty}</p>}
         {goals.map((goal, index) => (
           <div key={index} className="review-goal">
-            <input
-              type="text"
-              className="review-goal-title"
-              aria-label={copy.goals.titleFor(index + 1)}
-              placeholder={copy.goals.titleFor(index + 1)}
-              value={goal.title}
-              required
-              disabled={!editable}
-              aria-invalid={fields["goals.title"] !== undefined && titleInvalid(goal)}
-              aria-describedby={`${id}-goals-error`}
-              onChange={(event) => {
-                changeGoal(index, { title: event.target.value });
-              }}
-            />
-            <input
-              type="number"
-              className="review-goal-progress"
-              aria-label={copy.goals.progressFor(index + 1)}
-              inputMode="numeric"
-              min={0}
-              max={100}
-              step={1}
-              required
-              value={goal.progress}
-              disabled={!editable}
-              aria-invalid={fields["goals.progress"] !== undefined && progressInvalid(goal)}
-              aria-describedby={`${id}-goals-error`}
-              onChange={(event) => {
-                changeGoal(index, { progress: event.target.value });
-              }}
-            />
-            <span aria-hidden="true">%</span>
+            <div className="review-fields">
+              <input
+                type="text"
+                className="review-goal-title"
+                aria-label={copy.goals.titleFor(index + 1)}
+                placeholder={copy.goals.titleFor(index + 1)}
+                value={goal.title}
+                required
+                disabled={!editable}
+                aria-invalid={fields["goals.title"] !== undefined && titleInvalid(goal)}
+                aria-describedby={`${id}-goals-error`}
+                onChange={(event) => {
+                  changeGoal(index, { title: event.target.value });
+                }}
+              />
+              <input
+                type="number"
+                className="review-goal-progress"
+                aria-label={copy.goals.progressFor(index + 1)}
+                inputMode="numeric"
+                min={0}
+                max={100}
+                step={1}
+                required
+                value={goal.progress}
+                disabled={!editable}
+                aria-invalid={fields["goals.progress"] !== undefined && progressInvalid(goal)}
+                aria-describedby={`${id}-goals-error`}
+                onChange={(event) => {
+                  changeGoal(index, { progress: event.target.value });
+                }}
+              />
+              <span aria-hidden="true">%</span>
+            </div>
+            <progress max={100} value={Number(goal.progress) || 0} aria-hidden="true" />
             {editable && (
               <button
                 type="button"
-                className="review-button"
+                className="review-remove"
+                title={copy.goals.removeFor(index + 1)}
                 aria-label={copy.goals.removeFor(index + 1)}
                 onClick={() => {
                   setGoals(goals.filter((_, i) => i !== index));
                 }}
               >
-                {copy.goals.remove}
+                <Icon name="plus" />
               </button>
             )}
           </div>
         ))}
-        {editable && goals.length < MAX_GOALS && (
-          <button
-            type="button"
-            className="review-button"
-            onClick={() => {
-              setGoals([...goals, { title: "", progress: "0" }]);
-            }}
-          >
-            {copy.goals.add}
-          </button>
-        )}
         {/* Contenedor siempre montado: los campos lo referencian con aria-describedby. Lo anuncia el role="alert" de abajo, este párrafo no. */}
         <p id={`${id}-goals-error`} className="review-error">
           {goalsError}
@@ -342,9 +374,24 @@ function ReviewEditor({ weekStart, editable, saved }: ReviewEditorProps) {
             {save.isError ? reviewFailure(save.error) : ""}
           </p>
           <p role="status">{save.isSuccess ? copy.saved : ""}</p>
-          <button type="submit" className="review-primary" disabled={save.isPending}>
-            {save.isPending ? strings.inbox.saving : strings.inbox.save}
-          </button>
+          <div className="review-actions">
+            {goals.length < MAX_GOALS && (
+              <button
+                type="button"
+                className="review-button"
+                onClick={() => {
+                  setGoals([...goals, { title: "", progress: "0" }]);
+                }}
+              >
+                <Icon name="plus" />
+                {copy.goals.add}
+              </button>
+            )}
+            <button type="submit" className="review-primary" disabled={save.isPending}>
+              <Icon name="check" />
+              {save.isPending ? strings.inbox.saving : copy.save}
+            </button>
+          </div>
         </>
       )}
     </form>

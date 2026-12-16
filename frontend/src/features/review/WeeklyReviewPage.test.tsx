@@ -100,7 +100,7 @@ function renderPage() {
   return queryClient;
 }
 
-const saveButton = () => screen.getByRole("button", { name: strings.inbox.save });
+const saveButton = () => screen.getByRole("button", { name: copy.save });
 const step = (name: string) => screen.getByRole("checkbox", { name });
 const weekButton = (name: string) => screen.getByRole("button", { name });
 
@@ -168,6 +168,19 @@ describe("WeeklyReviewPage", () => {
       "Cerrar el informe",
     );
     expect(screen.getByLabelText(copy.goals.progressFor(1))).toHaveProperty("value", "40");
+  });
+
+  it("actualiza el avance al editar y al cambiar de semana", async () => {
+    mockApi({ reviews: [review(NEXT, STEP_NAMES)] });
+    renderPage();
+    await screen.findByText("0 / 5");
+    fireEvent.click(step(copy.checklist.inbox_empty));
+    expect(screen.getByText("1 / 5")).toBeTruthy();
+    addGoal("Terminar el informe", "65", 1);
+    expect(screen.getByRole("progressbar", { hidden: true })).toHaveProperty("value", 65);
+    fireEvent.click(weekButton(copy.nextWeek));
+    expect(screen.getByText("5 / 5")).toBeTruthy();
+    expect(screen.queryByRole("progressbar", { hidden: true })).toBeNull();
   });
 
   it("cada paso muestra cuánto hay por revisar y enlaza a su pantalla", async () => {
@@ -371,7 +384,17 @@ describe("WeeklyReviewPage", () => {
     renderPage();
 
     const history = await screen.findByRole("region", { name: copy.history.title });
-    expect(within(history).getByText(formatDay(PAST)).tagName).toBe("TIME");
+    fireEvent.click(step(copy.checklist.inbox_empty));
+    const summary = within(history).getByText(copy.history.title);
+    expect(summary.closest("details")).toHaveProperty("open", false);
+    fireEvent.click(summary);
+    const date = within(history).getByText(formatDay(PAST));
+    expect(date.tagName).toBe("TIME");
+    expect(date.closest("details")).toHaveProperty("open", false);
+    fireEvent.click(date);
+    expect(date.closest("details")).toHaveProperty("open", true);
+    expect(within(history).getAllByText("(" + copy.done + ")")).toHaveLength(2);
+    expect(within(history).getAllByText("(" + copy.pending + ")")).toHaveLength(3);
     expect(within(history).getByText(new RegExp(copy.history.stepsDone(2, 5)))).toBeTruthy();
     expect(within(history).getByText(copy.history.goal("Cerrar el informe", 40))).toBeTruthy();
     // Sin campos ni botones: no hay cómo editarla. La semana actual no entra al historial.
@@ -380,6 +403,8 @@ describe("WeeklyReviewPage", () => {
     expect(within(history).queryByRole("button")).toBeNull();
     expect(within(history).getAllByRole("listitem").length).toBeGreaterThan(0);
     expect(within(history).queryByText(formatDay(CURRENT))).toBeNull();
+    fireEvent.click(summary);
+    expect(step(copy.checklist.inbox_empty)).toHaveProperty("checked", true);
   });
 
   it("el historial solo tiene semanas anteriores a la actual", async () => {
@@ -433,7 +458,7 @@ describe("WeeklyReviewPage", () => {
     expect(step(copy.checklist.inbox_empty)).toHaveProperty("checked", true);
     expect(screen.getByLabelText(copy.goals.titleFor(1))).toHaveProperty("disabled", true);
     expect(screen.getByLabelText(copy.goals.progressFor(1))).toHaveProperty("disabled", true);
-    expect(screen.queryByRole("button", { name: strings.inbox.save })).toBeNull();
+    expect(screen.queryByRole("button", { name: copy.save })).toBeNull();
     expect(screen.queryByRole("button", { name: copy.goals.add })).toBeNull();
     expect(screen.queryByRole("button", { name: copy.goals.removeFor(1) })).toBeNull();
     expect(screen.queryByRole("link", { name: copy.links.inbox })).toBeNull();

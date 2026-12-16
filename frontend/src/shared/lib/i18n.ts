@@ -442,6 +442,9 @@ export const strings = {
     nextWeek: "Próxima semana",
     forWeek: (date: string) => `Semana del ${date}`,
     readOnly: "Solo se pueden editar la semana actual y la próxima.",
+    done: "Hecho",
+    pending: "Pendiente",
+    save: "Guardar revisión",
     saved: "Revisión guardada.",
     checklist: {
       legend: "Pasos de la revisión",
@@ -468,7 +471,6 @@ export const strings = {
       legend: "Metas de la semana",
       empty: "Sin metas todavía.",
       add: "Agregar meta",
-      remove: "Quitar",
       removeFor: (n: number) => `Quitar la meta ${String(n)}`,
       titleFor: (n: number) => `Meta ${String(n)}`,
       progressFor: (n: number) => `Avance de la meta ${String(n)} (0 a 100)`,
