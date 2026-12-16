@@ -48,7 +48,7 @@ export function KanbanCard({
   const handleRef = useRef<HTMLSpanElement>(null);
   const [dragging, setDragging] = useState(false);
   const finishFocus = useEffectEvent(onFocused);
-  useDraggableCard(cardRef, handleRef, action.id, action.context_id, setDragging, moving);
+  useDraggableCard(cardRef, handleRef, action.id, action.context_id, setDragging, moving, onMove);
   const setToday = useSetToday();
   const today = useToday();
   // Una fecha futura tampoco cuenta como hoy mientras carga el día de la cuenta.
