@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
@@ -22,12 +22,14 @@ const ROCK = {
   id: "70000000-0000-4000-8000-000000000001",
   code: "rock",
   name: "Roca",
+  color: "red",
   is_system: true,
 };
 const TALLER = {
   id: "70000000-0000-4000-8000-000000000002",
   code: "custom_70000000-0000-4000-8000-000000000002",
   name: "Taller",
+  color: "green",
   is_system: false,
 };
 
@@ -60,6 +62,7 @@ function renderSection(extra?: ReactNode) {
       {extra}
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 /** Otra consulta activa, como las de la página real: su refetch espera a que el test la suelte. */
@@ -72,6 +75,8 @@ function OtraConsulta() {
 const inputOf = (name: string) =>
   screen.getByLabelText<HTMLInputElement>(strings.settings.contexts.rowLabel(name));
 const rowOf = (name: string) => inputOf(name).closest("li") as HTMLElement;
+// El predefinido no tiene campo de nombre: su fila se ubica por la píldora, que es lo primero con ese texto.
+const systemRowOf = (name: string) => screen.getAllByText(name)[0].closest("li") as HTMLElement;
 const dialogOf = (name: string) =>
   screen.getByRole("dialog", { name: strings.settings.contexts.deleteTitle(name) });
 const deleteButtonOf = (name: string) =>
@@ -96,7 +101,8 @@ describe("ContextsSection", () => {
     await screen.findByLabelText(strings.settings.contexts.rowLabel("Taller"));
 
     expect(screen.getByText(strings.settings.contexts.systemNote)).toBeTruthy();
-    expect(screen.getByText("Roca")).toBeTruthy();
+    expect(screen.getAllByText("Roca")[0].className).toBe("context-badge");
+    expect(screen.getAllByText("Roca")[0].style.getPropertyValue("--ctx")).toBe("var(--ctx-red)");
     expect(inputOf("Taller").value).toBe("Taller");
   });
 
@@ -110,23 +116,111 @@ describe("ContextsSection", () => {
     ).toBeNull();
   });
 
-  it("renombra con PATCH por id con el nombre recortado, avisa y vuelve a pedir la lista", async () => {
-    patch.mockResolvedValueOnce(ok({ ...TALLER, name: "Casa de mamá" }));
+  it("un predefinido cambia de color con PATCH que lleva solo el color", async () => {
+    patch.mockResolvedValueOnce(ok({ ...ROCK, color: "celeste" }));
+    renderSection();
+    await screen.findByLabelText(strings.settings.contexts.rowLabel("Taller"));
+
+    const row = systemRowOf("Roca");
+    expect(within(row).queryByRole("textbox")).toBeNull();
+    fireEvent.click(within(row).getByRole("radio", { name: "Celeste" }));
+    fireEvent.click(within(row).getByRole("button", { name: strings.inbox.save }));
+
+    await within(row).findByText(strings.settings.contexts.saved);
+    expect(patch).toHaveBeenCalledWith("/contexts/{id}", {
+      params: { path: { id: ROCK.id } },
+      body: { color: "celeste" },
+    });
+  });
+
+  it("un propio cambia nombre y color en el mismo formulario: PATCH con ambos, avisa y vuelve a pedir la lista", async () => {
+    patch.mockResolvedValueOnce(ok({ ...TALLER, name: "Casa de mamá", color: "violet" }));
     renderSection();
     await screen.findByLabelText(strings.settings.contexts.rowLabel("Taller"));
 
     const row = rowOf("Taller");
     fireEvent.change(inputOf("Taller"), { target: { value: "  Casa de mamá  " } });
+    fireEvent.click(within(row).getByRole("radio", { name: "Violeta" }));
     fireEvent.click(within(row).getByRole("button", { name: strings.inbox.save }));
 
-    await within(row).findByText(strings.settings.contexts.renamed);
+    await within(row).findByText(strings.settings.contexts.saved);
     expect(patch).toHaveBeenCalledWith("/contexts/{id}", {
       params: { path: { id: TALLER.id } },
-      body: { name: "Casa de mamá" },
+      body: { name: "Casa de mamá", color: "violet" },
     });
     await waitFor(() => {
       expect(contextCalls()).toBe(2);
     });
+  });
+
+  it("un propio que solo cambia de color manda solo el color: no vuelve a mandar el nombre", async () => {
+    patch.mockResolvedValueOnce(ok({ ...TALLER, color: "violet" }));
+    renderSection();
+    await screen.findByLabelText(strings.settings.contexts.rowLabel("Taller"));
+
+    fireEvent.click(within(rowOf("Taller")).getByRole("radio", { name: "Violeta" }));
+    fireEvent.click(within(rowOf("Taller")).getByRole("button", { name: strings.inbox.save }));
+
+    await within(rowOf("Taller")).findByText(strings.settings.contexts.saved);
+    expect(patch.mock.lastCall?.[1]).toStrictEqual({
+      params: { path: { id: TALLER.id } },
+      body: { color: "violet" },
+    });
+  });
+
+  it("un refetch con otro nombre (renombre de otro dispositivo) no se pisa: si solo cambió el color, el PATCH no lleva nombre", async () => {
+    patch.mockResolvedValueOnce(ok({ ...TALLER, name: "Casa", color: "violet" }));
+    const queryClient = renderSection();
+    await screen.findByLabelText(strings.settings.contexts.rowLabel("Taller"));
+
+    // Otro dispositivo renombra el contexto y esta pantalla vuelve a pedir la lista.
+    contexts = [ROCK, { ...TALLER, name: "Casa" }];
+    await act(async () => {
+      await queryClient.invalidateQueries();
+    });
+    await screen.findByLabelText(strings.settings.contexts.rowLabel("Casa"));
+
+    fireEvent.click(within(rowOf("Casa")).getByRole("radio", { name: "Violeta" }));
+    fireEvent.click(within(rowOf("Casa")).getByRole("button", { name: strings.inbox.save }));
+
+    await within(rowOf("Casa")).findByText(strings.settings.contexts.saved);
+    expect(patch.mock.lastCall?.[1]).toStrictEqual({
+      params: { path: { id: TALLER.id } },
+      body: { color: "violet" },
+    });
+  });
+
+  it("sin cambios, Guardar está apagado, en el propio y en el predefinido", async () => {
+    renderSection();
+    await screen.findByLabelText(strings.settings.contexts.rowLabel("Taller"));
+
+    expect(
+      within(rowOf("Taller")).getByRole<HTMLButtonElement>("button", { name: strings.inbox.save })
+        .disabled,
+    ).toBe(true);
+    expect(
+      within(systemRowOf("Roca")).getByRole<HTMLButtonElement>("button", {
+        name: strings.inbox.save,
+      }).disabled,
+    ).toBe(true);
+  });
+
+  it("cada fila nombra su grupo de color con el contexto, así no se repite 'Color'", async () => {
+    renderSection();
+    await screen.findByLabelText(strings.settings.contexts.rowLabel("Taller"));
+
+    expect(within(systemRowOf("Roca")).getByRole("group", { name: "Color de Roca" })).toBeTruthy();
+    expect(within(rowOf("Taller")).getByRole("group", { name: "Color de Taller" })).toBeTruthy();
+  });
+
+  it("la fila muestra el nombre guardado una sola vez: sin vista previa al escribir", async () => {
+    renderSection();
+    await screen.findByLabelText(strings.settings.contexts.rowLabel("Taller"));
+
+    fireEvent.change(inputOf("Taller"), { target: { value: "Otro" } });
+
+    expect(rowOf("Taller").querySelectorAll(".context-badge")).toHaveLength(1);
+    expect(screen.queryByText(strings.contextColors.preview)).toBeNull();
   });
 
   it("no renombra con un nombre vacío y lo dice", async () => {
@@ -143,6 +237,24 @@ describe("ContextsSection", () => {
       strings.settings.contexts.nameLength,
     );
     expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("con 422 de color al guardar, el motivo queda en la fila", async () => {
+    patch.mockResolvedValueOnce(
+      problem(422, "validation-error", [
+        { field: "color", message: "Elegí un color de la lista." },
+      ]),
+    );
+    renderSection();
+    await screen.findByLabelText(strings.settings.contexts.rowLabel("Taller"));
+
+    fireEvent.click(within(rowOf("Taller")).getByRole("radio", { name: "Violeta" }));
+    fireEvent.click(within(rowOf("Taller")).getByRole("button", { name: strings.inbox.save }));
+
+    await within(rowOf("Taller")).findByText("Elegí un color de la lista.");
+    // El error de color no marca el nombre ni lleva el foco allá.
+    expect(inputOf("Taller").getAttribute("aria-invalid")).toBe("false");
+    expect(document.activeElement).not.toBe(inputOf("Taller"));
   });
 
   it("con 422 de nombre al renombrar, el motivo va a su campo y el foco vuelve ahí", async () => {

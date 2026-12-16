@@ -485,11 +485,17 @@ func (s *Service) BatchDone(ctx context.Context, userID string, ids []string) er
 	return nil
 }
 
-// CreateContext guarda un contexto propio al final de la lista del usuario. Siembra antes para que los predefinidos queden primero.
-func (s *Service) CreateContext(ctx context.Context, userID, rawName string) (inbox.Context, error) {
+// CreateContext guarda un contexto propio al final de la lista del usuario. Sin color (nil) queda en el por defecto (RN-51); uno fuera de la paleta, "" incluido, responde kanban.ErrInvalidContextColor. Siembra antes para que los predefinidos queden primero.
+func (s *Service) CreateContext(ctx context.Context, userID, rawName string, rawColor *string) (inbox.Context, error) {
 	name, err := kanban.ValidateContextName(rawName)
 	if err != nil {
 		return inbox.Context{}, err
+	}
+	color := inbox.DefaultContextColor
+	if rawColor != nil {
+		if color, err = kanban.ValidateContextColor(*rawColor); err != nil {
+			return inbox.Context{}, err
+		}
 	}
 	if err := s.seed(ctx, userID); err != nil {
 		return inbox.Context{}, err
@@ -498,30 +504,53 @@ func (s *Service) CreateContext(ctx context.Context, userID, rawName string) (in
 	if err != nil {
 		return inbox.Context{}, fmt.Errorf("generar id: %w", err)
 	}
-	c := inbox.Context{ID: id, Code: kanban.CustomContextCode(id), Name: name}
+	c := inbox.Context{ID: id, Code: kanban.CustomContextCode(id), Name: name, Color: color}
 	if err := s.repo.InsertContext(ctx, userID, c); err != nil {
 		return inbox.Context{}, fmt.Errorf("guardar contexto: %w", err)
 	}
 	return c, nil
 }
 
-// RenameContext valida el nombre y lo cambia en un contexto propio del usuario. El código no cambia, y una acción que lo use no lo impide (RN-42). Lo ajeno o inexistente es inbox.ErrContextNotFound (RN-19); un predefinido, kanban.ErrSystemContext.
-func (s *Service) RenameContext(ctx context.Context, userID, contextID, rawName string) (inbox.Context, error) {
-	name, err := kanban.ValidateContextName(rawName)
+// UpdateContext cambia el nombre y/o el color de un contexto del usuario. Un campo nil no se toca; los dos nil responden kanban.ErrInvalidContextUpdate. El color cambia en cualquier contexto; el nombre, solo en uno propio: en un predefinido, kanban.ErrSystemContext (RN-42). El código no cambia, y una acción que lo use no lo impide (RN-42). Lo ajeno o inexistente es inbox.ErrContextNotFound (RN-19).
+func (s *Service) UpdateContext(ctx context.Context, userID, contextID string, rawName, rawColor *string) (inbox.Context, error) {
+	if rawName == nil && rawColor == nil {
+		return inbox.Context{}, kanban.ErrInvalidContextUpdate
+	}
+	var name *string
+	if rawName != nil {
+		v, err := kanban.ValidateContextName(*rawName)
+		if err != nil {
+			return inbox.Context{}, err
+		}
+		name = &v
+	}
+	var color *inbox.ContextColor
+	if rawColor != nil {
+		v, err := kanban.ValidateContextColor(*rawColor)
+		if err != nil {
+			return inbox.Context{}, err
+		}
+		color = &v
+	}
+	c, err := s.findContext(ctx, userID, contextID)
 	if err != nil {
 		return inbox.Context{}, err
 	}
-	c, err := s.findCustomContext(ctx, userID, contextID)
-	if err != nil {
-		return inbox.Context{}, err
+	if name != nil && c.IsSystem {
+		return inbox.Context{}, kanban.ErrSystemContext
 	}
-	if err := s.repo.RenameContext(ctx, userID, contextID, name); err != nil {
+	if err := s.repo.UpdateContext(ctx, userID, contextID, name, color); err != nil {
 		if errors.Is(err, kanban.ErrNotFound) {
 			return inbox.Context{}, inbox.ErrContextNotFound
 		}
-		return inbox.Context{}, fmt.Errorf("renombrar contexto: %w", err)
+		return inbox.Context{}, fmt.Errorf("actualizar contexto: %w", err)
 	}
-	c.Name = name
+	if name != nil {
+		c.Name = *name
+	}
+	if color != nil {
+		c.Color = *color
+	}
 	return c, nil
 }
 
@@ -540,14 +569,23 @@ func (s *Service) DeleteContext(ctx context.Context, userID, contextID string) e
 	return nil
 }
 
-// findCustomContext busca el contexto del usuario. Lo ajeno o inexistente es inbox.ErrContextNotFound (RN-19); un predefinido, kanban.ErrSystemContext: no se renombra ni se borra.
-func (s *Service) findCustomContext(ctx context.Context, userID, contextID string) (inbox.Context, error) {
+// findContext busca el contexto del usuario. Lo ajeno o inexistente es inbox.ErrContextNotFound (RN-19).
+func (s *Service) findContext(ctx context.Context, userID, contextID string) (inbox.Context, error) {
 	c, err := s.repo.FindContext(ctx, userID, contextID)
 	if errors.Is(err, inbox.ErrNotFound) {
 		return inbox.Context{}, inbox.ErrContextNotFound
 	}
 	if err != nil {
 		return inbox.Context{}, fmt.Errorf("buscar contexto: %w", err)
+	}
+	return c, nil
+}
+
+// findCustomContext busca el contexto del usuario. Lo ajeno o inexistente es inbox.ErrContextNotFound (RN-19); un predefinido, kanban.ErrSystemContext: no se borra.
+func (s *Service) findCustomContext(ctx context.Context, userID, contextID string) (inbox.Context, error) {
+	c, err := s.findContext(ctx, userID, contextID)
+	if err != nil {
+		return inbox.Context{}, err
 	}
 	if c.IsSystem {
 		return inbox.Context{}, kanban.ErrSystemContext

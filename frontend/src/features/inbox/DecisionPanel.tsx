@@ -15,6 +15,8 @@ import { REMINDERS_KEY } from "../reminders/queries";
 import { DEFAULT_WARN_BEFORE_HOURS, parseWarnBeforeHours } from "../reminders/warn";
 import { useSettings } from "../settings/queries";
 import { strings } from "../../shared/lib/i18n";
+import { ContextBadge } from "../../shared/ui/ContextBadge";
+import { Icon } from "../../shared/ui/Icon";
 import { LIST_TITLE_ID, type InboxItem } from "./InboxList";
 import {
   isContextGone,
@@ -284,35 +286,32 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
             </div>
           )}
           {needsContext && (
-            <div className="field">
-              <label htmlFor="inbox-context">{strings.inbox.contextLabel}</label>
-              <select
-                id="inbox-context"
-                value={fields.contextId}
-                onChange={(event) => {
-                  const contextId = event.target.value;
-                  setFields((prev) => ({ ...prev, contextId }));
-                }}
-              >
-                <option value="" disabled>
-                  {strings.inbox.contextPlaceholder}
-                </option>
+            <fieldset className="field">
+              <legend>{strings.inbox.contextLabel}</legend>
+              <div className="context-pill-options">
                 {contexts.data?.map((context) => (
-                  <option
-                    key={context.id}
-                    value={context.id}
-                    disabled={outcome === "reminder" && context.code === DELEGATE_CONTEXT_CODE}
-                  >
-                    {context.name}
-                  </option>
+                  <label key={context.id} className="context-pill">
+                    <input
+                      type="radio"
+                      name="inbox-context"
+                      value={context.id}
+                      checked={fields.contextId === context.id}
+                      disabled={outcome === "reminder" && context.code === DELEGATE_CONTEXT_CODE}
+                      onChange={() => {
+                        setFields((prev) => ({ ...prev, contextId: context.id }));
+                      }}
+                    />
+                    <ContextBadge name={context.name} color={context.color} />
+                    {fields.contextId === context.id && <Icon name="check" />}
+                  </label>
                 ))}
-              </select>
+              </div>
               {contexts.isError && (
                 <p role="alert" className="inbox-error">
                   {strings.inbox.errors.contexts}
                 </p>
               )}
-            </div>
+            </fieldset>
           )}
           {needsDelegation && (
             <DelegationFields

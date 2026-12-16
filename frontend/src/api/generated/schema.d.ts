@@ -135,7 +135,7 @@ export interface paths {
         /** Contextos del usuario. Los siete predefinidos se siembran la primera vez. */
         get: operations["listContexts"];
         put?: never;
-        /** Crea un contexto propio del usuario. Exige Content-Type application/json. */
+        /** Crea un contexto propio del usuario. Exige Content-Type application/json. Sin color, queda en stone (RN-51). */
         post: operations["createContext"];
         delete?: never;
         options?: never;
@@ -157,8 +157,8 @@ export interface paths {
         delete: operations["deleteContext"];
         options?: never;
         head?: never;
-        /** Cambia el nombre de un contexto propio del usuario. El código no cambia. Exige Content-Type application/json. Un id ajeno o inexistente responde 404 (RN-19). */
-        patch: operations["renameContext"];
+        /** Cambia el nombre y/o el color de un contexto del usuario. El código no cambia. Exige Content-Type application/json. El nombre solo se cambia en un contexto propio; el color, en cualquiera (RN-42, RN-51). Un id ajeno o inexistente responde 404 (RN-19). */
+        patch: operations["updateContext"];
         trace?: never;
     };
     "/segments": {
@@ -620,19 +620,31 @@ export interface components {
             /** Format: date-time */
             processed_at: string;
         };
+        /**
+         * @description Clave de la paleta de un contexto (RN-51). Se guarda la clave, no un hex; cada interfaz pone su color.
+         * @enum {string}
+         */
+        ContextColor: "red" | "green" | "yellow" | "celeste" | "violet" | "leather" | "stone";
         Context: {
             /** Format: uuid */
             id: string;
             code: string;
             name: string;
+            color: components["schemas"]["ContextColor"];
             is_system: boolean;
         };
         ContextList: {
             items: components["schemas"]["Context"][];
         };
-        ContextNameRequest: {
+        ContextCreateRequest: {
             /** @description Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 60 caracteres; si no, 422. Un NUL (\u0000) se rechaza con 422. */
             name: string;
+            color?: components["schemas"]["ContextColor"];
+        };
+        ContextUpdateRequest: {
+            /** @description Igual que el nombre del alta. Solo en un contexto propio: en un predefinido, 409 context-system. */
+            name?: string;
+            color?: components["schemas"]["ContextColor"];
         };
         Segment: {
             /** Format: uuid */
@@ -1409,7 +1421,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ContextNameRequest"];
+                "application/json": components["schemas"]["ContextCreateRequest"];
             };
         };
         responses: {
@@ -1424,7 +1436,7 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             413: components["responses"]["Problem"];
-            /** @description El nombre queda vacío, supera 60 caracteres tras recortar o contiene NUL. */
+            /** @description El nombre queda vacío, supera 60 caracteres tras recortar o contiene NUL: code validation-error con field name. Un color fuera de la paleta: code validation-error con field color. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1476,7 +1488,7 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
-    renameContext: {
+    updateContext: {
         parameters: {
             query?: never;
             header?: never;
@@ -1488,11 +1500,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ContextNameRequest"];
+                "application/json": components["schemas"]["ContextUpdateRequest"];
             };
         };
         responses: {
-            /** @description Contexto con el nombre nuevo. */
+            /** @description Contexto con los cambios. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1511,7 +1523,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description code context-system si es un predefinido (RN-42). Renombrar no se bloquea aunque una acción lo use. */
+            /** @description code context-system si se pide un nombre para un predefinido (RN-42). Cambiar el nombre no se bloquea aunque una acción lo use. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1521,7 +1533,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description El nombre queda vacío, supera 60 caracteres tras recortar o contiene NUL: code validation-error con errors[] y field name. */
+            /** @description El nombre queda vacío, supera 60 caracteres tras recortar o contiene NUL: code validation-error con errors[] y field name. Un color fuera de la paleta: field color. Sin name ni color: field name. */
             422: {
                 headers: {
                     [name: string]: unknown;

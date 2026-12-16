@@ -139,9 +139,9 @@ func newFakeRepo() *fakeRepo {
 func fixture() *fakeRepo {
 	f := newFakeRepo()
 	f.timezones[userA] = "America/Argentina/Buenos_Aires"
-	f.addContext(userA, inbox.Context{ID: "ctx-rock", Code: "rock", Name: "Roca", IsSystem: true})
-	f.addContext(userA, inbox.Context{ID: "ctx-compu", Code: "computer", Name: "Compu", IsSystem: true})
-	f.addContext(userB, inbox.Context{ID: "ctx-ajeno", Code: "computer", Name: "Compu", IsSystem: true})
+	f.addContext(userA, inbox.Context{ID: "ctx-rock", Code: "rock", Name: "Roca", Color: inbox.ColorRed, IsSystem: true})
+	f.addContext(userA, inbox.Context{ID: "ctx-compu", Code: "computer", Name: "Compu", Color: inbox.ColorCeleste, IsSystem: true})
+	f.addContext(userB, inbox.Context{ID: "ctx-ajeno", Code: "computer", Name: "Compu", Color: inbox.ColorCeleste, IsSystem: true})
 	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-1", UserID: userA, Title: "Revisar contrato", ContextID: "ctx-compu"}, code: "computer"})
 	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-2", UserID: userA, Title: "Ya hecha", ContextID: "ctx-rock"}, done: true, code: "rock"})
 	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-ajena", UserID: userB, Title: "Del otro", ContextID: "ctx-ajeno"}, code: "computer"})
@@ -492,9 +492,9 @@ func (f *fakeRepo) InsertContext(_ context.Context, userID string, c inbox.Conte
 	return nil
 }
 
-// RenameContext cambia el nombre del contexto del usuario. Lo ajeno o inexistente responde kanban.ErrNotFound, como la base; una acción que lo use no lo impide (RN-42).
-func (f *fakeRepo) RenameContext(_ context.Context, userID, contextID, name string) error {
-	if err := f.err("RenameContext"); err != nil {
+// UpdateContext cambia el nombre y/o el color del contexto del usuario, como la base: un nombre no entra en un predefinido (kanban.ErrSystemContext); lo ajeno o inexistente responde kanban.ErrNotFound; una acción que lo use no lo impide (RN-42).
+func (f *fakeRepo) UpdateContext(_ context.Context, userID, contextID string, name *string, color *inbox.ContextColor) error {
+	if err := f.err("UpdateContext"); err != nil {
 		return err
 	}
 	cs := f.ctxByUser[userID]
@@ -502,7 +502,15 @@ func (f *fakeRepo) RenameContext(_ context.Context, userID, contextID, name stri
 	if i < 0 {
 		return kanban.ErrNotFound
 	}
-	cs[i].Name = name
+	if name != nil {
+		if cs[i].IsSystem {
+			return kanban.ErrSystemContext
+		}
+		cs[i].Name = *name
+	}
+	if color != nil {
+		cs[i].Color = *color
+	}
 	return nil
 }
 

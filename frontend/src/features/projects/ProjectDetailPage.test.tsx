@@ -29,12 +29,14 @@ const CONTEXT = {
   id: "60000000-0000-4000-8000-000000000001",
   code: "computer",
   name: "Compu",
+  color: "green",
   is_system: false,
 };
 const DELEGAR = {
   id: "60000000-0000-4000-8000-000000000002",
   code: "delegate",
   name: "Delegar",
+  color: "violet",
   is_system: true,
 };
 

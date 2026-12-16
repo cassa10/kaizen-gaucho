@@ -217,7 +217,7 @@ func TestSealsAfterLockSavePlan(t *testing.T) {
 	requireSealWindow(t, releasedAt, after, sealAt(t, e, `SELECT updated_at FROM daily_plans WHERE user_id = $1 AND plan_date = $2`, p.user.ID, planDate))
 }
 
-func TestSealsAfterLockRenameContext(t *testing.T) {
+func TestSealsAfterLockUpdateContext(t *testing.T) {
 	e := newTestEnv(t)
 	u := e.newUser(identidad.RoleMember)
 	repo, _ := seededKanban(t, e, u.ID)
@@ -225,10 +225,10 @@ func TestSealsAfterLockRenameContext(t *testing.T) {
 
 	holder, pid := lockRow(t, e, "contexts", "id = $1 AND user_id = $2", custom.ID, u.ID)
 	releasedAt, err := lockedCall(t, e, holder, pid, func(c context.Context) error {
-		return repo.RenameContext(c, u.ID, custom.ID, "Taller nuevo")
+		return repo.UpdateContext(c, u.ID, custom.ID, ptr("Taller nuevo"), nil)
 	})
 	if err != nil {
-		t.Fatalf("RenameContext: %v", err)
+		t.Fatalf("UpdateContext: %v", err)
 	}
 	after := dbNow(t, e)
 	requireSealWindow(t, releasedAt, after, sealAt(t, e, `SELECT updated_at FROM contexts WHERE id = $1`, custom.ID))
@@ -492,10 +492,10 @@ func TestPrelockDoesNotBlockFKReferences(t *testing.T) {
 		call func(context.Context) error
 	}{
 		{
-			name: "RenameContext",
+			name: "UpdateContext",
 			lock: `SELECT 1 FROM contexts WHERE id = $1 AND user_id = $2 FOR KEY SHARE`,
 			args: []any{custom.ID, u.ID},
-			call: func(c context.Context) error { return repo.RenameContext(c, u.ID, custom.ID, "Taller nuevo") },
+			call: func(c context.Context) error { return repo.UpdateContext(c, u.ID, custom.ID, ptr("Taller nuevo"), nil) },
 		},
 		{
 			name: "RenameSegment",

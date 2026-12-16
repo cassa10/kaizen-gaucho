@@ -2,11 +2,32 @@ package inbox
 
 import "time"
 
-// Context es un contexto de Acción Siguiente: código estable y nombre visible.
+// ContextColor es la clave de la paleta de un contexto (RN-51). Se guarda la clave, no un hex: cada interfaz pone su color.
+type ContextColor string
+
+// La paleta es cerrada: siete claves (RN-51).
+const (
+	ColorRed     ContextColor = "red"
+	ColorGreen   ContextColor = "green"
+	ColorYellow  ContextColor = "yellow"
+	ColorCeleste ContextColor = "celeste"
+	ColorViolet  ContextColor = "violet"
+	ColorLeather ContextColor = "leather"
+	ColorStone   ContextColor = "stone"
+)
+
+// ContextColors es la paleta completa, en el orden de la interfaz.
+var ContextColors = []ContextColor{ColorRed, ColorGreen, ColorYellow, ColorCeleste, ColorViolet, ColorLeather, ColorStone}
+
+// DefaultContextColor es el color de un contexto que no eligió uno (RN-51).
+const DefaultContextColor = ColorStone
+
+// Context es un contexto de Acción Siguiente: código estable, nombre visible y color de la paleta.
 type Context struct {
 	ID       string
 	Code     string
 	Name     string
+	Color    ContextColor
 	IsSystem bool
 }
 
@@ -77,6 +98,7 @@ type SegmentSeed struct {
 type ContextSeed struct {
 	Code      string
 	Name      string
+	Color     ContextColor
 	SortOrder int
 }
 
@@ -87,11 +109,11 @@ var DefaultSegments = []SegmentSeed{
 
 // DefaultContexts son los siete contextos predefinidos del glosario. El código es estable; el nombre es el de la interfaz.
 var DefaultContexts = []ContextSeed{
-	{Code: "rock", Name: "Roca", SortOrder: 1},
-	{Code: "under_10_min", Name: "Menos de 10 min", SortOrder: 2},
-	{Code: "out_of_home", Name: "Fuera de Casa", SortOrder: 3},
-	{Code: DelegateContextCode, Name: "Delegar", SortOrder: 4},
-	{Code: "computer", Name: "Compu", SortOrder: 5},
-	{Code: "read_review", Name: "Leer/Revisar", SortOrder: 6},
-	{Code: "someday_maybe", Name: "Algún día/Tal vez", SortOrder: 7},
+	{Code: "rock", Name: "Roca", Color: ColorRed, SortOrder: 1},
+	{Code: "under_10_min", Name: "Menos de 10 min", Color: ColorGreen, SortOrder: 2},
+	{Code: "out_of_home", Name: "Fuera de Casa", Color: ColorYellow, SortOrder: 3},
+	{Code: DelegateContextCode, Name: "Delegar", Color: ColorViolet, SortOrder: 4},
+	{Code: "computer", Name: "Compu", Color: ColorCeleste, SortOrder: 5},
+	{Code: "read_review", Name: "Leer/Revisar", Color: ColorLeather, SortOrder: 6},
+	{Code: "someday_maybe", Name: "Algún día/Tal vez", Color: ColorStone, SortOrder: 7},
 }

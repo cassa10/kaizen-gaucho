@@ -53,10 +53,10 @@ type KanbanRepository interface {
 	RescheduleReminder(ctx context.Context, userID, actionID string, reminderAt time.Time, warnBeforeHours int) error
 	// BatchDone bloquea las acciones pedidas, llama a kanban.CheckBatch y, si pasa, las marca hechas en una transacción. El sello (done_at y updated_at) lo pone la base después del bloqueo.
 	BatchDone(ctx context.Context, userID string, ids []string) error
-	// InsertContext guarda un contexto propio al final de la lista (sort_order = máximo + 1).
+	// InsertContext guarda un contexto propio al final de la lista (sort_order = máximo + 1), con el color de c.
 	InsertContext(ctx context.Context, userID string, c inbox.Context) error
-	// RenameContext cambia el nombre del contexto del usuario. Devuelve kanban.ErrNotFound si no existe o es de otro usuario; una acción que lo use no lo impide (RN-42).
-	RenameContext(ctx context.Context, userID, contextID, name string) error
+	// UpdateContext cambia el nombre y/o el color del contexto del usuario; nil no toca ese campo. Un nombre solo cambia en un contexto propio: en un predefinido, kanban.ErrSystemContext; el color cambia en cualquiera (RN-42, RN-51). Devuelve kanban.ErrNotFound si no existe o es de otro usuario; una acción que lo use no lo impide (RN-42).
+	UpdateContext(ctx context.Context, userID, contextID string, name *string, color *inbox.ContextColor) error
 	// DeleteContext borra el contexto del usuario. Devuelve kanban.ErrNotFound si no existe o es de otro usuario, y kanban.ErrContextInUse si una acción lo usa (la FK no tiene ON DELETE).
 	DeleteContext(ctx context.Context, userID, contextID string) error
 	// InsertSegment guarda un segmento propio al final de la lista (sort_order = máximo + 1). Un nombre que ya usa otro segmento del usuario responde kanban.ErrSegmentNameTaken.

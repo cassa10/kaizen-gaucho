@@ -684,15 +684,15 @@ func (r KanbanRepository) BatchDone(ctx context.Context, userID string, ids []st
 // shortcut: dos altas concurrentes del mismo usuario pueden repetir sort_order (el orden sigue siendo determinístico por id), subir a bloquear al usuario si el orden exacto importa.
 func (r KanbanRepository) InsertContext(ctx context.Context, userID string, c inbox.Context) error {
 	if _, err := r.pool.Exec(ctx,
-		`INSERT INTO contexts (id, user_id, code, name, sort_order, is_system) VALUES ($1, $2, $3, $4, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM contexts WHERE user_id = $2), false)`,
-		c.ID, userID, c.Code, c.Name); err != nil {
+		`INSERT INTO contexts (id, user_id, code, name, color, sort_order, is_system) VALUES ($1, $2, $3, $4, $5, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM contexts WHERE user_id = $2), false)`,
+		c.ID, userID, c.Code, c.Name, c.Color); err != nil {
 		return fmt.Errorf("insertar contexto: %w", err)
 	}
 	return nil
 }
 
-// RenameContext cambia el nombre de un contexto propio del usuario. El UPDATE no toca los predefinidos (NOT is_system): ahí, lo ajeno, inexistente o mal formado es kanban.ErrNotFound (RN-19) y un predefinido, kanban.ErrSystemContext. Una acción que lo use no lo impide (RN-42): solo el borrado mira el uso. El bloqueo es FOR NO KEY UPDATE, el mismo que toma el UPDATE: así no frena los INSERT que solo referencian la fila por FK.
-func (r KanbanRepository) RenameContext(ctx context.Context, userID, contextID, name string) error {
+// UpdateContext cambia el nombre y/o el color de un contexto del usuario; nil no toca ese campo. Un nombre no entra en un predefinido (el UPDATE lo filtra con NOT is_system): ahí, con nombre, kanban.ErrSystemContext; el color sí. Lo ajeno, inexistente o mal formado es kanban.ErrNotFound (RN-19). Una acción que lo use no lo impide (RN-42): solo el borrado mira el uso. El bloqueo es FOR NO KEY UPDATE, el mismo que toma el UPDATE: así no frena los INSERT que solo referencian la fila por FK.
+func (r KanbanRepository) UpdateContext(ctx context.Context, userID, contextID string, name *string, color *inbox.ContextColor) error {
 	cid, ok := canonicalID(contextID)
 	if !ok {
 		return kanban.ErrNotFound
@@ -703,7 +703,7 @@ func (r KanbanRepository) RenameContext(ctx context.Context, userID, contextID, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM contexts WHERE id = $2 AND user_id = $1 AND NOT is_system FOR NO KEY UPDATE`, userID, cid); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM contexts WHERE id = $2 AND user_id = $1 FOR NO KEY UPDATE`, userID, cid); err != nil {
 		return fmt.Errorf("bloquear contexto: %w", err)
 	}
 	at, err := clockAfterLock(ctx, tx)
@@ -711,15 +711,16 @@ func (r KanbanRepository) RenameContext(ctx context.Context, userID, contextID, 
 		return err
 	}
 	tag, err := tx.Exec(ctx,
-		`UPDATE contexts SET name = $3, updated_at = $4 WHERE id = $2 AND user_id = $1 AND NOT is_system`, userID, cid, name, at)
+		`UPDATE contexts SET name = COALESCE($3, name), color = COALESCE($4, color), updated_at = $5 WHERE id = $2 AND user_id = $1 AND ($3::text IS NULL OR NOT is_system)`,
+		userID, cid, name, color, at)
 	if err != nil {
-		return fmt.Errorf("renombrar contexto: %w", err)
+		return fmt.Errorf("actualizar contexto: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return r.missingContext(ctx, tx, userID, cid)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("confirmar renombrado: %w", err)
+		return fmt.Errorf("confirmar actualización: %w", err)
 	}
 	return nil
 }

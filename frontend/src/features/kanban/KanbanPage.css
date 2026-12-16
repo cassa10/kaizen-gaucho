@@ -125,7 +125,8 @@
   max-width: 18rem;
   scroll-snap-align: start;
   padding: 0.75rem;
-  background: var(--color-sunken);
+  /* Tinte suave del color del contexto (RN-51); --ctx lo pone la columna. */
+  background: color-mix(in oklab, var(--ctx) 12%, var(--color-surface));
   border: 1px solid var(--color-line);
   border-radius: var(--radius);
   /* Contorno fuera del flujo: marcar el destino no mueve nada. Dentro del borde para no cortarlo el scroll del tablero. */
@@ -179,9 +180,12 @@
   align-items: flex-start;
   gap: 0.5rem;
   padding: 0.625rem 0.75rem;
-  background: var(--color-surface);
+  /* Tinte tenue del color de la columna; sin columna (Algún día) queda la superficie. */
+  background: color-mix(in oklab, var(--ctx, var(--color-surface)) 6%, var(--color-surface));
   border: 1px solid var(--color-line);
   border-radius: var(--radius);
+  /* Franja en el color de la columna: --ctx la hereda de ella. Inset para no correr el texto; fuera de una columna (Algún día) no se pinta. */
+  box-shadow: inset 4px 0 0 var(--ctx, transparent);
 }
 
 /* Seleccionada: borde celeste de 2px. El padding compensa el grosor para no mover la tarjeta. */

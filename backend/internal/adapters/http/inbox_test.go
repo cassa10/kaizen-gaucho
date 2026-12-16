@@ -217,9 +217,9 @@ func TestInboxSuccessBodies(t *testing.T) {
 
 	t.Run("contextos van en items", func(t *testing.T) {
 		t.Parallel()
-		fake := &fakeInbox{contexts: []inbox.Context{{ID: contextID, Code: "rock", Name: "Roca", IsSystem: true}}}
+		fake := &fakeInbox{contexts: []inbox.Context{{ID: contextID, Code: "rock", Name: "Roca", Color: inbox.ColorRed, IsSystem: true}}}
 		rec := do(NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), fake, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{}), http.MethodGet, "/api/v1/contexts", "", "", nil, map[string]string{"Authorization": bearerGood})
-		if got, want := rec.Body.String(), `{"items":[{"id":"`+contextID+`","code":"rock","name":"Roca","is_system":true}]}`+"\n"; got != want || rec.Code != http.StatusOK {
+		if got, want := rec.Body.String(), `{"items":[{"id":"`+contextID+`","code":"rock","name":"Roca","color":"red","is_system":true}]}`+"\n"; got != want || rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, body = %q", rec.Code, got)
 		}
 	})

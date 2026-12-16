@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
+import { ContextColorPicker } from "../../shared/ui/ContextColorPicker";
+import type { ContextColor } from "../../shared/lib/contextColors";
 import { strings } from "../../shared/lib/i18n";
 import { contextFailure, useCreateContext } from "./queries";
 
@@ -15,6 +17,8 @@ interface NewContextFormProps {
 /** Formulario inline para crear un contexto. Se cierra al crearlo o al cancelar. */
 export function NewContextForm({ onClose }: NewContextFormProps) {
   const [name, setName] = useState("");
+  // Sin elegir, el contexto nuevo queda en piedra (RN-51).
+  const [color, setColor] = useState<ContextColor>("stone");
   const [error, setError] = useState<string | null>(null);
   const create = useCreateContext();
   const trimmed = name.trim();
@@ -26,15 +30,18 @@ export function NewContextForm({ onClose }: NewContextFormProps) {
   function submit() {
     if (invalid || create.isPending) return;
     setError(null);
-    create.mutate(trimmed, {
-      onSuccess: (context) => {
-        announce(strings.kanban.contextCreated(context.name));
-        onClose();
+    create.mutate(
+      { name: trimmed, color },
+      {
+        onSuccess: (context) => {
+          announce(strings.kanban.contextCreated(context.name));
+          onClose();
+        },
+        onError: (failure) => {
+          setError(contextFailure(failure));
+        },
       },
-      onError: (failure) => {
-        setError(contextFailure(failure));
-      },
-    });
+    );
   }
 
   return (
@@ -65,6 +72,7 @@ export function NewContextForm({ onClose }: NewContextFormProps) {
           {strings.kanban.contextNameTooLong}
         </p>
       )}
+      <ContextColorPicker name={name} color={color} onChange={setColor} />
       {error && (
         <p role="alert" className="kanban-error">
           {error}

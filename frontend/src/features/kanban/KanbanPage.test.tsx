@@ -44,18 +44,21 @@ const BATCH: Context = {
   id: "c0000000-0000-4000-8000-000000000001",
   code: "under_10_min",
   name: "Menos de 10 min",
+  color: "green",
   is_system: true,
 };
 const CASA: Context = {
   id: "c0000000-0000-4000-8000-000000000002",
   code: "home",
   name: "Casa",
+  color: "yellow",
   is_system: true,
 };
 const TRABAJO: Context = {
   id: "c0000000-0000-4000-8000-000000000003",
   code: "work",
   name: "Trabajo",
+  color: "celeste",
   is_system: false,
 };
 
@@ -178,6 +181,17 @@ describe("KanbanPage: tablero", () => {
   beforeEach(() => {
     get.mockReset();
     post.mockReset();
+  });
+
+  it("el encabezado de cada columna muestra el contexto en su color", async () => {
+    mockBoard([group(CASA)]);
+    renderKanban();
+
+    const casa = await screen.findByRole("region", { name: "Casa" });
+    expect(casa.style.getPropertyValue("--ctx")).toBe("var(--ctx-yellow)");
+    const badge = within(casa).getByText("Casa");
+    expect(badge.className).toBe("context-badge");
+    expect(badge.style.getPropertyValue("--ctx")).toBe("var(--ctx-yellow)");
   });
 
   it("una columna por contexto, en el orden del servidor, incluida la vacía", async () => {
@@ -427,12 +441,30 @@ describe("KanbanPage: nuevo contexto", () => {
     await waitFor(() => {
       expect(screen.queryByRole("form", { name: strings.kanban.newContextForm })).toBeNull();
     });
-    expect(post).toHaveBeenCalledWith("/contexts", { body: { name: "Trabajo" } });
+    expect(post).toHaveBeenCalledWith("/contexts", { body: { name: "Trabajo", color: "stone" } });
     expect(announce).toHaveBeenCalledWith("Contexto creado: Trabajo");
     await waitFor(() => {
       expect(document.activeElement).toBe(
         screen.getByRole("button", { name: strings.kanban.newContext }),
       );
+    });
+  });
+
+  it("el color elegido viaja al crear el contexto", async () => {
+    post.mockResolvedValueOnce({
+      data: TRABAJO,
+      response: new Response(null, { status: 201 }),
+    });
+    renderKanban();
+    await screen.findByRole("heading", { level: 2 });
+    fireEvent.change(openNewContextForm(), { target: { value: "Trabajo" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Celeste" }));
+    fireEvent.click(createButton());
+
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith("/contexts", {
+        body: { name: "Trabajo", color: "celeste" },
+      });
     });
   });
 
@@ -651,6 +683,21 @@ describe("KanbanPage: mover a columna", () => {
     });
   });
 
+  it("la tarjeta movida queda en la columna nueva, cuyo color es el que hereda", async () => {
+    mockRefetch([group(BATCH, [CALL]), group(CASA)], [group(BATCH), group(CASA, [CALL])]);
+    patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    renderKanban();
+    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+
+    fireEvent.click(within(openMoveMenu(CALL.title)).getByRole("button", { name: "Casa" }));
+
+    await waitFor(() => {
+      const column = screen.getByRole("region", { name: CASA.name });
+      expect(column.contains(screen.getByText(CALL.title).closest("li"))).toBe(true);
+      expect(column.style.getPropertyValue("--ctx")).toBe("var(--ctx-yellow)");
+    });
+  });
+
   it("si la acción ya no está en el tablero tras mover, el foco va al encabezado", async () => {
     mockRefetch([group(BATCH, [CALL]), group(CASA)], [group(BATCH), group(CASA)]);
     patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
@@ -721,6 +768,7 @@ describe("KanbanPage: delegar (RN-37)", () => {
     id: "c0000000-0000-4000-8000-000000000004",
     code: "delegate",
     name: "Delegar",
+    color: "violet",
     is_system: true,
   };
   const DELEGATED = action(3, "Pedir presupuesto", DELEGAR);

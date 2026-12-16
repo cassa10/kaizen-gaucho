@@ -269,6 +269,55 @@
   min-height: 2.75rem;
 }
 
+/* Contextos como píldoras (ContextBadge pone el color). El radio cubre la fila, como en ContextColorPicker. */
+.context-pill-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.context-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  max-width: 100%;
+  min-height: var(--control-height);
+  cursor: pointer;
+}
+
+.context-pill input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.context-pill:has(:focus-visible) {
+  outline: 3px solid var(--color-celeste);
+  outline-offset: 2px;
+}
+
+.context-pill:has(:checked) .context-badge {
+  box-shadow:
+    0 0 0 2px var(--color-surface),
+    0 0 0 4px var(--color-text);
+}
+
+.context-pill svg {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+}
+
+.context-pill:has(:disabled) {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .discard {
   display: grid;
   gap: 0.5rem;

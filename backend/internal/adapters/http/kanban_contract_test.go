@@ -54,6 +54,8 @@ type fakeKanban struct {
 	gotContext   string
 	gotIDs       []string
 	gotName      string
+	gotColor     string
+	gotColorSent bool // el adaptador pasó color al caso de uso, aunque sea ""
 	gotStatus    *inbox.ProjectStatus
 	gotProject   inbound.CreateProjectCommand
 	gotProjectID string
@@ -171,15 +173,24 @@ func (f *fakeKanban) ReorderFutureProjects(_ context.Context, userID string, ids
 	return f.err
 }
 
-func (f *fakeKanban) CreateContext(_ context.Context, userID, name string) (inbox.Context, error) {
+func (f *fakeKanban) CreateContext(_ context.Context, userID, name string, color *string) (inbox.Context, error) {
 	f.calls++
-	f.gotUser, f.gotName = userID, name
+	f.gotUser, f.gotName, f.gotColor, f.gotColorSent = userID, name, "", color != nil
+	if color != nil {
+		f.gotColor = *color
+	}
 	return f.created, f.err
 }
 
-func (f *fakeKanban) RenameContext(_ context.Context, userID, contextID, name string) (inbox.Context, error) {
+func (f *fakeKanban) UpdateContext(_ context.Context, userID, contextID string, name, color *string) (inbox.Context, error) {
 	f.calls++
-	f.gotUser, f.gotContext, f.gotName = userID, contextID, name
+	f.gotUser, f.gotContext = userID, contextID
+	if name != nil {
+		f.gotName = *name
+	}
+	if color != nil {
+		f.gotColor = *color
+	}
 	return f.created, f.err
 }
 
@@ -604,7 +615,7 @@ func TestContractKanban(t *testing.T) {
 	ctx := context.Background()
 
 	group := kanban.Group{
-		Context: inbox.Context{ID: contextID, Code: "rock", Name: "Roca", IsSystem: true},
+		Context: inbox.Context{ID: contextID, Code: "rock", Name: "Roca", Color: inbox.ColorRed, IsSystem: true},
 		Actions: []inbox.NextAction{{ID: nextActionID, Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo"}},
 	}
 	seg, proj := kanbanSegmentID, kanbanProjectID
@@ -766,11 +777,18 @@ func TestContractKanban(t *testing.T) {
 		// Un solo id no cumple minItems 2 del spec: el servidor también lo rechaza.
 		{name: "lote 422 cantidad fuera de rango", method: http.MethodPost, path: "/api/v1/next-actions/batch-done", ctype: validJSON, body: `{"ids":["` + nextActionID + `"]}`, fake: &fakeKanban{err: kanban.ErrInvalidBatch}, invalidReq: true, wantStatus: 422},
 		{name: "lote 422 id no es uuid", method: http.MethodPost, path: "/api/v1/next-actions/batch-done", ctype: validJSON, body: `{"ids":["` + nextActionID + `","abc"]}`, fake: &fakeKanban{}, wantStatus: 422},
-		{name: "crear contexto 201", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: `{"name":"Taller"}`, fake: &fakeKanban{created: inbox.Context{ID: contextID, Code: kanban.CustomContextCode(contextID), Name: "Taller"}}, wantStatus: 201},
+		{name: "crear contexto 201", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: `{"name":"Taller"}`, fake: &fakeKanban{created: inbox.Context{ID: contextID, Code: kanban.CustomContextCode(contextID), Name: "Taller", Color: inbox.ColorStone}}, wantStatus: 201},
+		{name: "crear contexto con color 201", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: `{"name":"Taller","color":"celeste"}`, fake: &fakeKanban{created: inbox.Context{ID: contextID, Code: kanban.CustomContextCode(contextID), Name: "Taller", Color: inbox.ColorCeleste}}, wantStatus: 201},
+		{name: "crear contexto 422 color fuera de la paleta", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: `{"name":"Taller","color":"pink"}`, fake: &fakeKanban{err: kanban.ErrInvalidContextColor}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("color", 1)},
+		// El spec no admite "" (enum sin vacío): la petición es inválida y el servidor la rechaza con 422 en color, sin dejarla en stone.
+		{name: "crear contexto 422 color vacío", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: `{"name":"Taller","color":""}`, fake: &fakeKanban{err: kanban.ErrInvalidContextColor}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("color", 1)},
 		{name: "crear contexto 422 nombre vacío", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: `{"name":""}`, fake: &fakeKanban{err: kanban.ErrInvalidContextName}, invalidReq: true, wantStatus: 422},
 		{name: "crear contexto 422 nombre de 61 caracteres", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: longName, fake: &fakeKanban{err: kanban.ErrInvalidContextName}, wantStatus: 422},
 		{name: "crear contexto 400 JSON malformado", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: `{"name":`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
-		{name: "renombrar contexto 200", method: http.MethodPatch, path: "/api/v1/contexts/" + contextID, ctype: validJSON, body: `{"name":"Taller"}`, fake: &fakeKanban{created: inbox.Context{ID: contextID, Code: kanban.CustomContextCode(contextID), Name: "Taller"}}, wantStatus: 200},
+		{name: "renombrar contexto 200", method: http.MethodPatch, path: "/api/v1/contexts/" + contextID, ctype: validJSON, body: `{"name":"Taller"}`, fake: &fakeKanban{created: inbox.Context{ID: contextID, Code: kanban.CustomContextCode(contextID), Name: "Taller", Color: inbox.ColorStone}}, wantStatus: 200},
+		{name: "cambiar color 200", method: http.MethodPatch, path: "/api/v1/contexts/" + contextID, ctype: validJSON, body: `{"color":"violet"}`, fake: &fakeKanban{created: inbox.Context{ID: contextID, Code: kanban.CustomContextCode(contextID), Name: "Taller", Color: inbox.ColorViolet}}, wantStatus: 200},
+		{name: "cambiar color 422 fuera de la paleta", method: http.MethodPatch, path: "/api/v1/contexts/" + contextID, ctype: validJSON, body: `{"color":"pink"}`, fake: &fakeKanban{err: kanban.ErrInvalidContextColor}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("color", 1)},
+		{name: "PATCH 422 sin nombre ni color", method: http.MethodPatch, path: "/api/v1/contexts/" + contextID, ctype: validJSON, body: `{}`, fake: &fakeKanban{err: kanban.ErrInvalidContextUpdate}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("name", 1)},
 		{name: "renombrar contexto 404 ajeno o inexistente", method: http.MethodPatch, path: "/api/v1/contexts/" + contextID, ctype: validJSON, body: `{"name":"Taller"}`, fake: &fakeKanban{err: inbox.ErrContextNotFound}, wantProb: "context-not-found", wantStatus: 404},
 		{name: "renombrar contexto 409 predefinido", method: http.MethodPatch, path: "/api/v1/contexts/" + contextID, ctype: validJSON, body: `{"name":"Taller"}`, fake: &fakeKanban{err: kanban.ErrSystemContext}, wantProb: "context-system", wantStatus: 409},
 		{name: "renombrar contexto 422 nombre vacío", method: http.MethodPatch, path: "/api/v1/contexts/" + contextID, ctype: validJSON, body: `{"name":""}`, fake: &fakeKanban{err: kanban.ErrInvalidContextName}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("name", 1)},
@@ -1113,7 +1131,7 @@ func TestKanbanActionFields(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			fake := &fakeKanban{groups: []kanban.Group{{Context: inbox.Context{ID: contextID, Code: "rock", Name: "Roca", IsSystem: true}, Actions: []inbox.NextAction{tt.action}}}}
+			fake := &fakeKanban{groups: []kanban.Group{{Context: inbox.Context{ID: contextID, Code: "rock", Name: "Roca", Color: inbox.ColorRed, IsSystem: true}, Actions: []inbox.NextAction{tt.action}}}}
 			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
 			rec := do(h, http.MethodGet, "/api/v1/kanban", "", "", nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != http.StatusOK {
@@ -1269,8 +1287,32 @@ func TestKanbanPassesParsedInput(t *testing.T) {
 		{
 			name: "crear contexto pasa el nombre", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: `{"name":"Taller"}`, wantStatus: 201,
 			check: func(t *testing.T, f *fakeKanban) {
-				if f.gotName != "Taller" {
-					t.Fatalf("nombre = %q, want Taller", f.gotName)
+				if f.gotName != "Taller" || f.gotColorSent {
+					t.Fatalf("nombre = %q, color enviado = %v; want Taller y sin color (el servicio lo pone en stone)", f.gotName, f.gotColorSent)
+				}
+			},
+		},
+		{
+			name: "crear contexto pasa el color vacío sin cambiarlo", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: `{"name":"Taller","color":""}`, wantStatus: 201,
+			check: func(t *testing.T, f *fakeKanban) {
+				if !f.gotColorSent || f.gotColor != "" {
+					t.Fatalf("color enviado = %v, color = %q; want \"\" explícito (el servicio lo rechaza)", f.gotColorSent, f.gotColor)
+				}
+			},
+		},
+		{
+			name: "crear contexto con color pasa nombre y color", method: http.MethodPost, path: "/api/v1/contexts", ctype: validJSON, body: `{"name":"Taller","color":"celeste"}`, wantStatus: 201,
+			check: func(t *testing.T, f *fakeKanban) {
+				if f.gotName != "Taller" || f.gotColor != "celeste" {
+					t.Fatalf("nombre = %q, color = %q; want Taller y celeste", f.gotName, f.gotColor)
+				}
+			},
+		},
+		{
+			name: "cambiar color pasa el id del path y el color, sin nombre", method: http.MethodPatch, path: "/api/v1/contexts/" + contextID, ctype: validJSON, body: `{"color":"violet"}`, wantStatus: 200,
+			check: func(t *testing.T, f *fakeKanban) {
+				if f.gotContext != contextID || f.gotColor != "violet" || f.gotName != "" {
+					t.Fatalf("contexto = %q, color = %q, nombre = %q; want %q, violet y vacío", f.gotContext, f.gotColor, f.gotName, contextID)
 				}
 			},
 		},
