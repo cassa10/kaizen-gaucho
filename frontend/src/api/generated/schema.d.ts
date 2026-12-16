@@ -794,6 +794,13 @@ export interface components {
              * @description Fecha para hoy en RFC 3339 UTC: inicio del día en la zona del usuario. Null: la acción no está en Para hoy.
              */
             action_date?: string | null;
+            /** @description Persona responsable en las tarjetas delegadas del tablero. */
+            delegated_to?: string;
+            /**
+             * Format: date-time
+             * @description Seguimiento de la delegación en el tablero, en RFC 3339 UTC, incluso si es futuro.
+             */
+            follow_up_date?: string;
             /** @description Algún día/Tal vez (RN-45): la acción espera un mejor momento y queda fuera del tablero, de Para hoy y de En Espera. Se ve en GET /someday y en el detalle del proyecto. */
             someday: boolean;
         };

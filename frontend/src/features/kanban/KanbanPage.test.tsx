@@ -103,14 +103,16 @@ function mockGets({
   board,
   filters = [ok(NO_FILTERS)],
   someday = [[]],
+  projects = [],
   today,
   timezone,
 }: {
   board: (Group[] | Reply)[];
   filters?: Reply[];
+  projects?: { id: string; title: string }[];
   // Cada GET /someday responde el siguiente turno; el último se repite.
   someday?: (Action[] | Reply)[];
-  // Acciones de Para hoy según GET /today. Sin valor, /today falla y la tarjeta usa action_date.
+  // Acciones de Para hoy según GET /today. Sin valor, /today falla y Para hoy se deshabilita.
   today?: Action[];
   // Zona de GET /me, que solo se pide con la sesión iniciada. Sin valor responde 404: la tarjeta no marca Para mañana.
   timezone?: string;
@@ -137,7 +139,7 @@ function mockGets({
     if (path === "/segments") {
       return Promise.resolve(ok({ segments: [{ id: SEGMENT_ID, name: "Laboral" }] }));
     }
-    if (path === "/projects") return Promise.resolve(ok({ projects: [] }));
+    if (path === "/projects") return Promise.resolve(ok({ projects }));
     if (path === "/today") {
       if (!today)
         return Promise.resolve({ data: undefined, response: new Response(null, { status: 404 }) });
@@ -154,7 +156,10 @@ function mockGets({
 }
 
 function mockBoard(groups: Group[]) {
-  mockGets({ board: [groups] });
+  mockGets({
+    board: [groups],
+    today: groups.flatMap((g) => g.actions).filter((a) => a.action_date === "2026-12-09"),
+  });
 }
 
 function problem(code: string, status: number) {
@@ -202,15 +207,30 @@ describe("KanbanPage: tablero", () => {
     post.mockReset();
   });
 
+  it("muestra la fecha de la cuenta y el proyecto solo en su tarjeta", async () => {
+    mockGets({
+      board: [[group(BATCH, [{ ...CALL, project_id: "p1" }, BUY])]],
+      projects: [{ id: "p1", title: "Estudio Sur" }],
+      today: [],
+    });
+    renderKanban();
+    expect(await screen.findByText(/9 de diciembre de 2026/)).toHaveProperty(
+      "dateTime",
+      "2026-12-09",
+    );
+    expect((await screen.findByText(CALL.title)).closest("li")?.textContent).toContain(
+      "Estudio Sur",
+    );
+    expect(screen.getByText(BUY.title).closest("li")?.textContent).not.toContain("Estudio Sur");
+  });
+
   it("el encabezado de cada columna muestra el contexto en su color", async () => {
     mockBoard([group(CASA)]);
     renderKanban();
 
     const casa = await screen.findByRole("region", { name: "Casa" });
     expect(casa.style.getPropertyValue("--ctx")).toBe("var(--ctx-yellow)");
-    const badge = within(casa).getByText("Casa");
-    expect(badge.className).toBe("context-badge");
-    expect(badge.style.getPropertyValue("--ctx")).toBe("var(--ctx-yellow)");
+    expect(within(casa).getByRole("heading", { name: "Casa" })).toBeTruthy();
   });
 
   it("una columna por contexto, en el orden del servidor, incluida la vacía", async () => {
@@ -642,7 +662,27 @@ function boardRequests() {
   return get.mock.calls.filter(([path]) => path === "/kanban");
 }
 
+function showActions(title: string) {
+  const button = screen.getByRole("button", { name: strings.kanban.actionsFor(title) });
+  fireEvent.click(button);
+  // jsdom oculta [popover] pero no implementa popovertarget. El E2E verifica la apertura real.
+  const menu = document.getElementById(button.getAttribute("popovertarget") ?? "");
+  if (menu && !("showPopover" in HTMLElement.prototype)) {
+    menu.style.display = "block";
+    menu.hidePopover = () => {
+      menu.style.display = "none";
+    };
+  }
+}
+
+async function cardAction(title: string, name: string) {
+  await screen.findByRole("button", { name: strings.kanban.actionsFor(title) });
+  showActions(title);
+  return screen.getByRole("button", { name });
+}
+
 function openMoveMenu(title: string) {
+  showActions(title);
   fireEvent.click(screen.getByRole("button", { name: strings.kanban.moveFor(title) }));
   return screen.getByRole("dialog", { name: strings.kanban.moveDialogTitle });
 }
@@ -672,7 +712,7 @@ describe("KanbanPage: mover a columna", () => {
     mockBoard([group(BATCH, [CALL]), group(CASA)]);
     patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
     renderKanban();
-    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    await screen.findByRole("button", { name: strings.kanban.actionsFor(CALL.title) });
 
     fireEvent.click(within(openMoveMenu(CALL.title)).getByRole("button", { name: "Casa" }));
 
@@ -689,7 +729,7 @@ describe("KanbanPage: mover a columna", () => {
     mockRefetch([group(BATCH, [CALL]), group(CASA)], [group(BATCH), group(CASA, [CALL])]);
     patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
     renderKanban();
-    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    await screen.findByRole("button", { name: strings.kanban.actionsFor(CALL.title) });
 
     fireEvent.click(within(openMoveMenu(CALL.title)).getByRole("button", { name: "Casa" }));
 
@@ -706,7 +746,7 @@ describe("KanbanPage: mover a columna", () => {
     mockRefetch([group(BATCH, [CALL]), group(CASA)], [group(BATCH), group(CASA, [CALL])]);
     patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
     renderKanban();
-    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    await screen.findByRole("button", { name: strings.kanban.actionsFor(CALL.title) });
 
     fireEvent.click(within(openMoveMenu(CALL.title)).getByRole("button", { name: "Casa" }));
 
@@ -721,7 +761,7 @@ describe("KanbanPage: mover a columna", () => {
     mockRefetch([group(BATCH, [CALL]), group(CASA)], [group(BATCH), group(CASA)]);
     patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
     renderKanban();
-    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    await screen.findByRole("button", { name: strings.kanban.actionsFor(CALL.title) });
 
     fireEvent.click(within(openMoveMenu(CALL.title)).getByRole("button", { name: "Casa" }));
 
@@ -740,7 +780,7 @@ describe("KanbanPage: mover a columna", () => {
       response: new Response(null, { status }),
     });
     renderKanban();
-    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    await screen.findByRole("button", { name: strings.kanban.actionsFor(CALL.title) });
 
     fireEvent.click(within(openMoveMenu(CALL.title)).getByRole("button", { name: "Casa" }));
 
@@ -754,14 +794,16 @@ describe("KanbanPage: mover a columna", () => {
   it("Esc y Cancelar cierran el menú y devuelven el foco al botón que lo abrió", async () => {
     mockBoard([group(BATCH, [CALL]), group(CASA)]);
     renderKanban();
-    const opener = await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    const opener = await screen.findByRole("button", {
+      name: strings.kanban.actionsFor(CALL.title),
+    });
 
-    fireEvent.click(opener);
+    openMoveMenu(CALL.title);
     fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(opener);
 
-    fireEvent.click(opener);
+    openMoveMenu(CALL.title);
     fireEvent.click(screen.getByRole("button", { name: strings.kanban.cancel }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(opener);
@@ -771,7 +813,7 @@ describe("KanbanPage: mover a columna", () => {
   it("Tab no sale del menú: del último botón vuelve al primero", async () => {
     mockBoard([group(BATCH, [CALL]), group(CASA), group(TRABAJO)]);
     renderKanban();
-    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    await screen.findByRole("button", { name: strings.kanban.actionsFor(CALL.title) });
 
     const dialog = openMoveMenu(CALL.title);
     const buttons = within(dialog).getAllByRole("button");
@@ -809,7 +851,7 @@ describe("KanbanPage: delegar (RN-37)", () => {
   it("elegir Delegar en el menú abre el diálogo con foco en la persona y no mueve", async () => {
     mockBoard([group(BATCH, [CALL]), group(DELEGAR)]);
     renderKanban();
-    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    await screen.findByRole("button", { name: strings.kanban.actionsFor(CALL.title) });
 
     chooseFromMenu(CALL.title, DELEGAR.name);
 
@@ -834,7 +876,7 @@ describe("KanbanPage: delegar (RN-37)", () => {
   it("Delegar queda deshabilitado hasta tener persona y fecha", async () => {
     mockBoard([group(BATCH, [CALL]), group(DELEGAR)]);
     renderKanban();
-    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    await screen.findByRole("button", { name: strings.kanban.actionsFor(CALL.title) });
     chooseFromMenu(CALL.title, DELEGAR.name);
     const dialog = await screen.findByRole("dialog", { name: strings.kanban.delegateDialogTitle });
     const person = within(dialog).getByLabelText(strings.delegation.delegatedToLabel);
@@ -855,7 +897,7 @@ describe("KanbanPage: delegar (RN-37)", () => {
     mockRefetch([group(BATCH, [CALL]), group(DELEGAR)], [group(BATCH), group(DELEGAR, [CALL])]);
     patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
     renderKanban();
-    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    await screen.findByRole("button", { name: strings.kanban.actionsFor(CALL.title) });
     chooseFromMenu(CALL.title, DELEGAR.name);
     const dialog = await screen.findByRole("dialog", { name: strings.kanban.delegateDialogTitle });
     fireEvent.change(within(dialog).getByLabelText(strings.delegation.delegatedToLabel), {
@@ -889,7 +931,7 @@ describe("KanbanPage: delegar (RN-37)", () => {
       response: new Response(null, { status: 422 }),
     });
     renderKanban();
-    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    await screen.findByRole("button", { name: strings.kanban.actionsFor(CALL.title) });
     chooseFromMenu(CALL.title, DELEGAR.name);
     const dialog = await screen.findByRole("dialog", { name: strings.kanban.delegateDialogTitle });
     fireEvent.change(within(dialog).getByLabelText(strings.delegation.delegatedToLabel), {
@@ -911,7 +953,7 @@ describe("KanbanPage: delegar (RN-37)", () => {
   it("Cancelar cierra sin llamar a la red, la tarjeta sigue en su columna y el foco vuelve a ella", async () => {
     mockBoard([group(BATCH, [CALL]), group(DELEGAR)]);
     renderKanban();
-    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    await screen.findByRole("button", { name: strings.kanban.actionsFor(CALL.title) });
     chooseFromMenu(CALL.title, DELEGAR.name);
     const dialog = await screen.findByRole("dialog", { name: strings.kanban.delegateDialogTitle });
 
@@ -930,7 +972,7 @@ describe("KanbanPage: delegar (RN-37)", () => {
   it("Esc cierra el diálogo como Cancelar y no mueve", async () => {
     mockBoard([group(BATCH, [CALL]), group(DELEGAR)]);
     renderKanban();
-    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    await screen.findByRole("button", { name: strings.kanban.actionsFor(CALL.title) });
     chooseFromMenu(CALL.title, DELEGAR.name);
     await screen.findByRole("dialog", { name: strings.kanban.delegateDialogTitle });
 
@@ -943,7 +985,7 @@ describe("KanbanPage: delegar (RN-37)", () => {
   it("Tab no sale del diálogo: del último control vuelve a la persona, y Shift+Tab al revés", async () => {
     mockBoard([group(BATCH, [CALL]), group(DELEGAR)]);
     renderKanban();
-    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    await screen.findByRole("button", { name: strings.kanban.actionsFor(CALL.title) });
     chooseFromMenu(CALL.title, DELEGAR.name);
     const dialog = await screen.findByRole("dialog", { name: strings.kanban.delegateDialogTitle });
     const person = within(dialog).getByLabelText(strings.delegation.delegatedToLabel);
@@ -961,7 +1003,7 @@ describe("KanbanPage: delegar (RN-37)", () => {
     mockBoard([group(BATCH), group(CASA), group(DELEGAR, [DELEGATED])]);
     patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
     renderKanban();
-    await screen.findByRole("button", { name: strings.kanban.moveFor(DELEGATED.title) });
+    await screen.findByRole("button", { name: strings.kanban.actionsFor(DELEGATED.title) });
 
     chooseFromMenu(DELEGATED.title, CASA.name);
 
@@ -978,8 +1020,9 @@ describe("KanbanPage: delegar (RN-37)", () => {
   it("una tarjeta de Delegar no ofrece Para hoy, pero sí mover", async () => {
     mockBoard([group(BATCH, [CALL]), group(DELEGAR, [DELEGATED])]);
     renderKanban();
-    await screen.findByRole("button", { name: strings.today.toggleFor(CALL.title) });
+    await cardAction(CALL.title, strings.today.toggleFor(CALL.title));
 
+    showActions(DELEGATED.title);
     expect(
       screen.queryByRole("button", { name: strings.today.toggleFor(DELEGATED.title) }),
     ).toBeNull();
@@ -1001,15 +1044,21 @@ describe("KanbanPage: Para hoy", () => {
     mockBoard([group(BATCH, [{ ...CALL, action_date: TODAY_DATE }, BUY]), group(CASA)]);
     renderKanban();
 
-    const marked = await screen.findByRole("button", {
-      name: strings.today.toggleFor(CALL.title),
-    });
+    const marked = await cardAction(CALL.title, strings.today.toggleFor(CALL.title));
     expect(marked.getAttribute("aria-pressed")).toBe("true");
     // El estado también se ve como texto, no solo por color.
     expect(marked.textContent).toBe(strings.today.marked);
-    const unmarked = screen.getByRole("button", { name: strings.today.toggleFor(BUY.title) });
+    const unmarked = await cardAction(BUY.title, strings.today.toggleFor(BUY.title));
     expect(unmarked.getAttribute("aria-pressed")).toBe("false");
     expect(unmarked.textContent).toBe(strings.today.label);
+  });
+
+  it("sin /today no confunde una fecha futura con hoy", async () => {
+    mockGets({ board: [[group(BATCH, [{ ...BUY, action_date: "2026-12-10T03:00:00Z" }])]] });
+    renderKanban();
+    const toggle = await cardAction(BUY.title, strings.today.toggleFor(BUY.title));
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle).toHaveProperty("disabled", true);
   });
 
   it("una acción con fecha futura no va marcada Para hoy (RN-53)", async () => {
@@ -1018,13 +1067,11 @@ describe("KanbanPage: Para hoy", () => {
     mockGets({ board: [[group(BATCH, [today, tomorrow]), group(CASA)]], today: [today] });
     renderKanban();
 
-    const future = await screen.findByRole("button", {
-      name: strings.today.toggleFor(BUY.title),
-    });
+    const future = await cardAction(BUY.title, strings.today.toggleFor(BUY.title));
     await waitFor(() => {
       expect(future.getAttribute("aria-pressed")).toBe("false");
     });
-    const marked = screen.getByRole("button", { name: strings.today.toggleFor(CALL.title) });
+    const marked = await cardAction(CALL.title, strings.today.toggleFor(CALL.title));
     expect(marked.getAttribute("aria-pressed")).toBe("true");
   });
 
@@ -1033,9 +1080,7 @@ describe("KanbanPage: Para hoy", () => {
     patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
     renderKanban();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: strings.today.toggleFor(BUY.title) }),
-    );
+    fireEvent.click(await cardAction(BUY.title, strings.today.toggleFor(BUY.title)));
 
     await waitFor(() => {
       expect(patch).toHaveBeenCalledTimes(1);
@@ -1051,9 +1096,7 @@ describe("KanbanPage: Para hoy", () => {
     patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
     renderKanban();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: strings.today.toggleFor(CALL.title) }),
-    );
+    fireEvent.click(await cardAction(CALL.title, strings.today.toggleFor(CALL.title)));
 
     await waitFor(() => {
       expect(patch).toHaveBeenCalledTimes(1);
@@ -1072,9 +1115,7 @@ describe("KanbanPage: Para hoy", () => {
     });
     renderKanban();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: strings.today.toggleFor(CALL.title) }),
-    );
+    fireEvent.click(await cardAction(CALL.title, strings.today.toggleFor(CALL.title)));
 
     expect(await screen.findByRole("alert")).toHaveProperty(
       "textContent",
@@ -1090,9 +1131,7 @@ describe("KanbanPage: Para hoy", () => {
     });
     renderKanban();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: strings.today.toggleFor(CALL.title) }),
-    );
+    fireEvent.click(await cardAction(CALL.title, strings.today.toggleFor(CALL.title)));
 
     expect(await screen.findByRole("alert")).toHaveProperty(
       "textContent",
@@ -1106,9 +1145,7 @@ describe("KanbanPage: Para hoy", () => {
     const { queryClient } = renderKanban();
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: strings.today.toggleFor(BUY.title) }),
-    );
+    fireEvent.click(await cardAction(BUY.title, strings.today.toggleFor(BUY.title)));
 
     await waitFor(() => {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: DAILY_PLANS_KEY });
@@ -1126,9 +1163,7 @@ describe("KanbanPage: Para hoy", () => {
     });
     renderKanban();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: strings.today.toggleFor(CALL.title) }),
-    );
+    fireEvent.click(await cardAction(CALL.title, strings.today.toggleFor(CALL.title)));
 
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", message);
   });
@@ -1147,7 +1182,7 @@ describe("KanbanPage: Para mañana", () => {
   };
 
   function toggle(title: string) {
-    return screen.findByRole("button", { name: strings.today.tomorrow.toggleFor(title) });
+    return cardAction(title, strings.today.tomorrow.toggleFor(title));
   }
 
   beforeEach(() => {
@@ -1180,9 +1215,7 @@ describe("KanbanPage: Para mañana", () => {
     // El estado también se ve como texto, no solo por color.
     expect(marked.textContent).toBe(strings.today.tomorrow.marked);
     for (const other of [BUY, later]) {
-      const unmarked = screen.getByRole("button", {
-        name: strings.today.tomorrow.toggleFor(other.title),
-      });
+      const unmarked = await cardAction(other.title, strings.today.tomorrow.toggleFor(other.title));
       expect(unmarked.getAttribute("aria-pressed")).toBe("false");
       expect(unmarked.textContent).toBe(strings.today.tomorrow.label);
     }
@@ -1207,7 +1240,11 @@ describe("KanbanPage: Para mañana", () => {
     patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
     renderKanban();
 
-    fireEvent.click(await toggle(BUY.title));
+    const button = await toggle(BUY.title);
+    await waitFor(() => {
+      expect(button).toHaveProperty("disabled", false);
+    });
+    fireEvent.click(button);
 
     await waitFor(() => {
       expect(patch).toHaveBeenCalledTimes(1);
@@ -1250,7 +1287,11 @@ describe("KanbanPage: Para mañana", () => {
     });
     renderKanban();
 
-    fireEvent.click(await toggle(CALL.title));
+    const button = await toggle(CALL.title);
+    await waitFor(() => {
+      expect(button).toHaveProperty("disabled", false);
+    });
+    fireEvent.click(button);
 
     expect(await screen.findByRole("alert")).toHaveProperty(
       "textContent",
@@ -1267,6 +1308,7 @@ describe("KanbanPage: Para mañana", () => {
     });
     renderKanban();
     await toggle(CALL.title);
+    showActions(delegated.title);
 
     expect(
       screen.queryByRole("button", { name: strings.today.tomorrow.toggleFor(delegated.title) }),
@@ -1295,9 +1337,7 @@ describe("KanbanPage: Algún día/Tal vez", () => {
     const { queryClient } = renderKanban();
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: strings.kanban.someday.sendFor(CALL.title) }),
-    );
+    fireEvent.click(await cardAction(CALL.title, strings.kanban.someday.sendFor(CALL.title)));
 
     await waitFor(() => {
       expect(patch).toHaveBeenCalledTimes(1);
@@ -1330,11 +1370,9 @@ describe("KanbanPage: Algún día/Tal vez", () => {
     mockBoard([group(BATCH, [CALL]), group({ ...TRABAJO, code: "delegate" }, [delegated])]);
     renderKanban();
 
+    expect(await cardAction(CALL.title, strings.kanban.someday.sendFor(CALL.title))).toBeTruthy();
     expect(
-      await screen.findByRole("button", { name: strings.kanban.someday.sendFor(CALL.title) }),
-    ).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: strings.kanban.someday.sendFor(delegated.title) }),
+      await cardAction(delegated.title, strings.kanban.someday.sendFor(delegated.title)),
     ).toBeTruthy();
   });
 
@@ -1343,15 +1381,31 @@ describe("KanbanPage: Algún día/Tal vez", () => {
     patch.mockResolvedValueOnce(fail(500));
     renderKanban();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: strings.kanban.someday.sendFor(CALL.title) }),
-    );
+    fireEvent.click(await cardAction(CALL.title, strings.kanban.someday.sendFor(CALL.title)));
 
     expect(await screen.findByRole("alert")).toHaveProperty(
       "textContent",
       strings.kanban.someday.error,
     );
     expect(screen.getByText(CALL.title)).toBeTruthy();
+  });
+
+  it("reúne el contexto activo y la espera en una sola sección plegada", async () => {
+    const context = { ...CASA, code: "someday_maybe", name: strings.kanban.someday.title };
+    mockGets({
+      board: [[group(context, [action(18, "Idea activa", context)])]],
+      someday: [[PARKED]],
+    });
+    renderKanban();
+    await screen.findByText("Idea activa");
+    const toggle = screen.getByRole("button", { name: context.name });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(screen.getByRole("heading", { name: /Activas en este contexto/ })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /En espera/ })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: strings.kanban.someday.reactivateFor(PARKED.title) }),
+    ).toBeTruthy();
   });
 
   it("la lista muestra las acciones de Algún día con su cantidad", async () => {
@@ -1393,6 +1447,7 @@ describe("KanbanPage: Algún día/Tal vez", () => {
     patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
     renderKanban();
 
+    fireEvent.click(screen.getByRole("button", { name: strings.kanban.someday.title }));
     fireEvent.click(
       await screen.findByRole("button", {
         name: strings.kanban.someday.reactivateFor(PARKED.title),
@@ -1424,6 +1479,7 @@ describe("KanbanPage: Algún día/Tal vez", () => {
     patch.mockResolvedValueOnce(fail(409, "already-done"));
     renderKanban();
 
+    fireEvent.click(screen.getByRole("button", { name: strings.kanban.someday.title }));
     fireEvent.click(
       await screen.findByRole("button", {
         name: strings.kanban.someday.reactivateFor(PARKED.title),
@@ -1529,7 +1585,9 @@ describe("KanbanPage: arrastre", () => {
     mockBoard([group(BATCH, [CALL]), group(CASA)]);
     patch.mockImplementationOnce(() => new Promise<never>(() => undefined));
     renderKanban();
-    const opener = await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+    const opener = await screen.findByRole("button", {
+      name: strings.kanban.actionsFor(CALL.title),
+    });
 
     fireEvent.click(within(openMoveMenu(CALL.title)).getByRole("button", { name: "Casa" }));
 

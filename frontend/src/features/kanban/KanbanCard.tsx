@@ -1,10 +1,12 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type RefObject } from "react";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { ContextBadge } from "../../shared/ui/ContextBadge";
+import { Icon } from "../../shared/ui/Icon";
 import { keepTabInside } from "../../shared/lib/modal";
 import { useMe } from "../auth/queries";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
-import { addDays, wallClock } from "../inbox/time";
+import { addDays, formatInstantDay, wallClock } from "../inbox/time";
 import { useSetToday, useToday } from "../today/queries";
 import type { MoveRequest } from "./dnd";
 import { todayFailure } from "./queries";
@@ -15,6 +17,7 @@ type Context = components["schemas"]["Context"];
 
 interface KanbanCardProps {
   action: Action;
+  projectTitle: string | undefined;
   // Todas las columnas del tablero: el menú ofrece las demás.
   columns: Context[];
   selection?: { checked: boolean; onToggle: () => void };
@@ -23,12 +26,13 @@ interface KanbanCardProps {
   focused: boolean;
   onFocused: () => void;
   onMove: (request: MoveRequest) => void;
-  onSomeday: () => void;
+  onSomeday: (id: string, someday: true) => void;
 }
 
 /** Tarjeta de una acción. Se arrastra desde su asa; el menú "Mover a columna…" es la vía de teclado. */
 export function KanbanCard({
   action,
+  projectTitle,
   columns,
   selection,
   moving,
@@ -37,6 +41,9 @@ export function KanbanCard({
   onMove,
   onSomeday,
 }: KanbanCardProps) {
+  const [choosing, setChoosing] = useState(false);
+  const menuId = useId();
+  const menuButton = useRef<HTMLButtonElement>(null);
   const cardRef = useRef<HTMLLIElement>(null);
   const handleRef = useRef<HTMLSpanElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -44,10 +51,8 @@ export function KanbanCard({
   useDraggableCard(cardRef, handleRef, action.id, action.context_id, setDragging, moving);
   const setToday = useSetToday();
   const today = useToday();
-  // Para hoy lo decide el servidor (/today, ADR-0011): una fecha futura, como la del plan de mañana (RN-53), no cuenta. Mientras /today no llega, vale tener fecha.
-  const inToday = today.data
-    ? today.data.actions.some((item) => item.id === action.id)
-    : action.action_date != null;
+  // Una fecha futura tampoco cuenta como hoy mientras carga el día de la cuenta.
+  const inToday = today.data?.actions.some((item) => item.id === action.id) ?? false;
   // Para mañana: el día local de la acción es el siguiente al de /today. Mientras /today o /me no llegan, no se marca.
   const timeZone = useMe().data?.timezone;
   const inTomorrow =
@@ -91,22 +96,70 @@ export function KanbanCard({
         ) : (
           <p className="kanban-card-title">{action.title}</p>
         )}
-        <div className="kanban-card-controls">
-          <MoveMenu
-            title={action.title}
-            options={options}
+        {inDelegate && action.delegated_to && (
+          <p className="kanban-follow">
+            {action.delegated_to}
+            {timeZone && action.follow_up_date && (
+              <>
+                {" "}
+                · {strings.kanban.followUp}{" "}
+                <time dateTime={action.follow_up_date}>
+                  {formatInstantDay(action.follow_up_date, timeZone)}
+                </time>
+              </>
+            )}
+          </p>
+        )}
+        {projectTitle && (
+          <p className="kanban-project">
+            <Icon name="folder" />
+            {projectTitle}
+          </p>
+        )}
+        {!inDelegate && (inToday || inTomorrow) && (
+          <span className="kanban-day">
+            {inToday ? strings.today.label : strings.today.tomorrow.label}
+          </span>
+        )}
+        <button
+          type="button"
+          className="kanban-more"
+          disabled={moving}
+          ref={menuButton}
+          popoverTarget={menuId}
+          aria-label={strings.kanban.actionsFor(action.title)}
+        >
+          <Icon name="more" />
+        </button>
+        <div
+          id={menuId}
+          popover="auto"
+          className="kanban-card-menu"
+          onClick={(event) => {
+            if ((event.target as HTMLElement).closest("button")) {
+              event.currentTarget.hidePopover();
+              menuButton.current?.focus();
+            }
+          }}
+        >
+          <button
+            type="button"
+            className="kanban-move"
             disabled={moving}
-            onChoose={(toContextId) => {
-              onMove({ actionId: action.id, fromContextId: action.context_id, toContextId });
+            aria-label={strings.kanban.moveFor(action.title)}
+            onClick={() => {
+              setChoosing(true);
             }}
-          />
+          >
+            {strings.kanban.move}
+          </button>
           {!inDelegate && (
             <button
               type="button"
               className="kanban-today"
               aria-pressed={inToday}
               aria-label={strings.today.toggleFor(action.title)}
-              disabled={moving || setToday.isPending}
+              disabled={moving || !today.data || setToday.isPending}
               onClick={() => {
                 setToday.mutate({ id: action.id, today: !inToday });
               }}
@@ -120,7 +173,7 @@ export function KanbanCard({
               className="kanban-today"
               aria-pressed={inTomorrow}
               aria-label={strings.today.tomorrow.toggleFor(action.title)}
-              disabled={moving || setToday.isPending}
+              disabled={moving || !today.data || !timeZone || setToday.isPending}
               onClick={() => {
                 setToday.mutate({ id: action.id, tomorrow: !inTomorrow });
               }}
@@ -133,11 +186,26 @@ export function KanbanCard({
             className="kanban-move"
             disabled={moving}
             aria-label={strings.kanban.someday.sendFor(action.title)}
-            onClick={onSomeday}
+            onClick={() => {
+              onSomeday(action.id, true);
+            }}
           >
             {strings.kanban.someday.send}
           </button>
         </div>
+        {choosing && (
+          <MoveDialog
+            options={options}
+            returnFocusTo={menuButton}
+            onChoose={(toContextId) => {
+              setChoosing(false);
+              onMove({ actionId: action.id, fromContextId: action.context_id, toContextId });
+            }}
+            onCancel={() => {
+              setChoosing(false);
+            }}
+          />
+        )}
         {setToday.isError && (
           <p role="alert" className="kanban-error">
             {todayFailure(setToday.error)}
@@ -145,47 +213,6 @@ export function KanbanCard({
         )}
       </div>
     </li>
-  );
-}
-
-interface MoveMenuProps {
-  title: string;
-  options: Context[];
-  disabled: boolean;
-  onChoose: (contextId: string) => void;
-}
-
-function MoveMenu({ title, options, disabled, onChoose }: MoveMenuProps) {
-  const [open, setOpen] = useState(false);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  return (
-    <>
-      <button
-        ref={buttonRef}
-        type="button"
-        className="kanban-move"
-        disabled={disabled}
-        aria-label={strings.kanban.moveFor(title)}
-        onClick={() => {
-          setOpen(true);
-        }}
-      >
-        {strings.kanban.move}
-      </button>
-      {open && (
-        <MoveDialog
-          options={options}
-          returnFocusTo={buttonRef}
-          onChoose={(contextId) => {
-            setOpen(false);
-            onChoose(contextId);
-          }}
-          onCancel={() => {
-            setOpen(false);
-          }}
-        />
-      )}
-    </>
   );
 }
 
@@ -236,7 +263,7 @@ function MoveDialog({ options, returnFocusTo, onChoose, onCancel }: MoveDialogPr
                 onChoose(context.id);
               }}
             >
-              {context.name}
+              <ContextBadge name={context.name} color={context.color} />
             </button>
           </li>
         ))}
