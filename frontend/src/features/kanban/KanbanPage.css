@@ -125,7 +125,8 @@
   max-width: 18rem;
   scroll-snap-align: start;
   padding: 0.75rem;
-  background: var(--color-sunken);
+  /* Tinte suave del color del contexto (RN-51); --ctx lo pone la columna. */
+  background: color-mix(in oklab, var(--ctx) 12%, var(--color-surface));
   border: 1px solid var(--color-line);
   border-radius: var(--radius);
   /* Contorno fuera del flujo: marcar el destino no mueve nada. Dentro del borde para no cortarlo el scroll del tablero. */

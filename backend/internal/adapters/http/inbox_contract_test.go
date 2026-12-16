@@ -75,7 +75,7 @@ func TestContractInbox(t *testing.T) {
 		{name: "procesar 200 acción siguiente en Delegar", method: http.MethodPost, path: itemPath, ctype: validJSON, body: `{"outcome":"next_action","segment_id":"` + kanbanSegmentID + `","context_id":"` + contextID + `","delegated_to":"Ana","follow_up_date":"2026-12-20"}`, fake: &fakeInbox{item: processed(inbox.OutcomeNextAction)}, wantStatus: 200},
 		{name: "procesar 422 persona de 201 caracteres", method: http.MethodPost, path: itemPath, ctype: validJSON, body: `{"outcome":"next_action","segment_id":"` + kanbanSegmentID + `","context_id":"` + contextID + `","delegated_to":"` + strings.Repeat("a", 201) + `","follow_up_date":"2026-12-20"}`, fake: &fakeInbox{err: inbox.ErrInvalidDelegatedTo}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
 		{name: "procesar 422 fecha de seguimiento con otro formato", method: http.MethodPost, path: itemPath, ctype: validJSON, body: `{"outcome":"next_action","segment_id":"` + kanbanSegmentID + `","context_id":"` + contextID + `","delegated_to":"Ana","follow_up_date":"20/12/2026"}`, fake: &fakeInbox{err: inbox.ErrInvalidFollowUpDate}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
-		{name: "contextos 200", method: http.MethodGet, path: "/api/v1/contexts", fake: &fakeInbox{contexts: []inbox.Context{{ID: contextID, Code: "rock", Name: "Roca", IsSystem: true}}}, wantStatus: 200},
+		{name: "contextos 200", method: http.MethodGet, path: "/api/v1/contexts", fake: &fakeInbox{contexts: []inbox.Context{{ID: contextID, Code: "rock", Name: "Roca", Color: inbox.ColorRed, IsSystem: true}}}, wantStatus: 200},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
+import type { ContextColor } from "../../shared/lib/contextColors";
 import { strings } from "../../shared/lib/i18n";
 import { CONTEXTS_KEY, HttpError } from "../inbox/queries";
 
@@ -125,8 +126,8 @@ export function useProjects() {
 export function useCreateContext() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (name: string) => {
-      const { data, error, response } = await api.POST("/contexts", { body: { name } });
+    mutationFn: async ({ name, color }: { name: string; color: ContextColor }) => {
+      const { data, error, response } = await api.POST("/contexts", { body: { name, color } });
       if (!data) throw problemError(response.status, error);
       return data;
     },

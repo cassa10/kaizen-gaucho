@@ -16,6 +16,7 @@ const paths = {
   logout: "M11 3H5q-2 0-2 2v14q0 2 2 2h6M9 12h13m-5-5 5 5-5 5",
   next: "m9 5 7 7-7 7",
   external: "M14 3h7v7m0-7L10 14m0-9H4v15h15v-6",
+  check: "M5 12.5l4.5 4.5L19 7.5",
 };
 export function Icon({ name }: { name: keyof typeof paths }) {
   return (

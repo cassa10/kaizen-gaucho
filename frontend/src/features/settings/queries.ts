@@ -77,18 +77,21 @@ export function useDeleteSegment() {
   });
 }
 
-export function useRenameContext() {
+export function useUpdateContext() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, name }: { id: string; name: string }) => {
+    mutationFn: async ({
+      id,
+      ...body
+    }: { id: string } & components["schemas"]["ContextUpdateRequest"]) => {
       const { data, error, response } = await api.PATCH("/contexts/{id}", {
         params: { path: { id } },
-        body: { name },
+        body,
       });
       if (!data) throw problemError(response.status, error);
       return data;
     },
-    // El nombre sale en el Kanban, Para hoy y las columnas: se vuelve a pedir todo, también tras un 404 (lista vieja).
+    // El nombre y el color salen en el Kanban, Para hoy y las columnas: se vuelve a pedir todo, también tras un 404 (lista vieja).
     onSettled: () => queryClient.invalidateQueries(),
   });
 }

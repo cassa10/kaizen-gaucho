@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { ContextBadge } from "../../shared/ui/ContextBadge";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { useSetSomeday } from "../projects/queries";
 import { DelegateDialog } from "./DelegateDialog";
@@ -310,12 +311,13 @@ function KanbanColumn({ context, count, onMove, children }: KanbanColumnProps) {
     <section
       ref={ref}
       className="kanban-column"
+      style={{ "--ctx": `var(--ctx-${context.color})` } as CSSProperties}
       aria-labelledby={headingId}
       data-drop-target={over ? "" : undefined}
     >
       <header className="kanban-column-head">
         <h2 id={headingId} className="kanban-column-title">
-          {context.name}
+          <ContextBadge name={context.name} color={context.color} />
         </h2>
         <span className="kanban-count">{count}</span>
       </header>

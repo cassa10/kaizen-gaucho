@@ -90,8 +90,14 @@ function mockAccount({
         ? Promise.resolve({
             data: {
               items: [
-                { id: CONTEXT_ID, code: "casa", name: "Casa", is_system: true },
-                { id: DELEGATE_CONTEXT_ID, code: "delegate", name: "Delegar", is_system: true },
+                { id: CONTEXT_ID, code: "casa", name: "Casa", color: "yellow", is_system: true },
+                {
+                  id: DELEGATE_CONTEXT_ID,
+                  code: "delegate",
+                  name: "Delegar",
+                  color: "violet",
+                  is_system: true,
+                },
               ],
             },
             response: new Response(),

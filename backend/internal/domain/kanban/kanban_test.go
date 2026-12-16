@@ -48,6 +48,21 @@ func TestValidateContextName(t *testing.T) {
 	}
 }
 
+func TestValidateContextColor(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"red", "green", "yellow", "celeste", "violet", "leather", "stone"} {
+		got, err := ValidateContextColor(key)
+		if err != nil || string(got) != key {
+			t.Fatalf("ValidateContextColor(%q) = %q, %v; want la misma clave", key, got, err)
+		}
+	}
+	for _, raw := range []string{"", "RED", " red", "#ff0000", "blue", "stone\x00"} {
+		if _, err := ValidateContextColor(raw); !errors.Is(err, ErrInvalidContextColor) {
+			t.Fatalf("ValidateContextColor(%q) err = %v, want ErrInvalidContextColor", raw, err)
+		}
+	}
+}
+
 func TestValidateSegmentName(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

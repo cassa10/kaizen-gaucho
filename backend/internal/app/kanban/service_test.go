@@ -254,16 +254,16 @@ func TestBatchDoneReturnsRepoErrors(t *testing.T) {
 	}
 }
 
-// El contexto propio se guarda al final de la lista del usuario, con código custom_<id>. El de otro usuario no cambia.
+// El contexto propio se guarda al final de la lista del usuario, con código custom_<id> y, sin color, stone (RN-51). El de otro usuario no cambia.
 func TestCreateContextStoresCustomContextAtEnd(t *testing.T) {
 	t.Parallel()
 	f := fixture()
 	svc, _ := newService(f)
-	got, err := svc.CreateContext(context.Background(), userA, "  Casa de mamá  ")
+	got, err := svc.CreateContext(context.Background(), userA, "  Casa de mamá  ", nil)
 	if err != nil {
 		t.Fatalf("CreateContext: %v", err)
 	}
-	want := inbox.Context{ID: "new-1", Code: "custom_new-1", Name: "Casa de mamá"}
+	want := inbox.Context{ID: "new-1", Code: "custom_new-1", Name: "Casa de mamá", Color: inbox.ColorStone}
 	if got != want {
 		t.Fatalf("context = %+v, want %+v", got, want)
 	}
@@ -279,16 +279,46 @@ func TestCreateContextStoresCustomContextAtEnd(t *testing.T) {
 	}
 }
 
+// Con color, el contexto nuevo lo guarda tal cual; cualquiera de la paleta vale.
+func TestCreateContextStoresChosenColor(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	violet := "violet"
+	got, err := svc.CreateContext(context.Background(), userA, "Casa", &violet)
+	if err != nil {
+		t.Fatalf("CreateContext: %v", err)
+	}
+	if got.Color != inbox.ColorViolet || f.ctxByUser[userA][2].Color != inbox.ColorViolet {
+		t.Fatalf("color = %q, guardado = %q, want violet", got.Color, f.ctxByUser[userA][2].Color)
+	}
+}
+
 func TestCreateContextValidatesNameBeforeTouchingRepo(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"", "   ", "Casa\x00", strings.Repeat("a", 61)} {
 		f := fixture()
 		svc, _ := newService(f)
-		if _, err := svc.CreateContext(context.Background(), userA, name); !errors.Is(err, kanban.ErrInvalidContextName) {
+		if _, err := svc.CreateContext(context.Background(), userA, name, nil); !errors.Is(err, kanban.ErrInvalidContextName) {
 			t.Fatalf("CreateContext(%q) err = %v, want ErrInvalidContextName", name, err)
 		}
 		if f.seeded != 0 || len(f.ctxByUser[userA]) != 2 {
 			t.Fatalf("nombre inválido tocó el repo: seeded=%d contextos=%d", f.seeded, len(f.ctxByUser[userA]))
+		}
+	}
+}
+
+// Un color fuera de la paleta, el vacío incluido, se rechaza antes de tocar el repo.
+func TestCreateContextValidatesColorBeforeTouchingRepo(t *testing.T) {
+	t.Parallel()
+	for _, color := range []string{"", "pink", "RED", "#ff0000"} {
+		f := fixture()
+		svc, _ := newService(f)
+		if _, err := svc.CreateContext(context.Background(), userA, "Casa", &color); !errors.Is(err, kanban.ErrInvalidContextColor) {
+			t.Fatalf("CreateContext(color %q) err = %v, want ErrInvalidContextColor", color, err)
+		}
+		if f.seeded != 0 || len(f.ctxByUser[userA]) != 2 {
+			t.Fatalf("color inválido tocó el repo: seeded=%d contextos=%d", f.seeded, len(f.ctxByUser[userA]))
 		}
 	}
 }
@@ -309,7 +339,7 @@ func TestCreateContextErrors(t *testing.T) {
 			f := fixture()
 			svc, ids := newService(f)
 			tt.setup(f, ids)
-			if _, err := svc.CreateContext(context.Background(), userA, "Casa"); !errors.Is(err, errBoom) {
+			if _, err := svc.CreateContext(context.Background(), userA, "Casa", nil); !errors.Is(err, errBoom) {
 				t.Fatalf("err = %v, want errBoom", err)
 			}
 		})
@@ -318,7 +348,7 @@ func TestCreateContextErrors(t *testing.T) {
 
 // addOwnContext agrega un contexto propio de A; useOwnContext le pone una acción, que lo deja en uso.
 func addOwnContext(f *fakeRepo) {
-	f.addContext(userA, inbox.Context{ID: "ctx-propio", Code: "custom_ctx-propio", Name: "Taller"})
+	f.addContext(userA, inbox.Context{ID: "ctx-propio", Code: "custom_ctx-propio", Name: "Taller", Color: inbox.ColorStone})
 }
 
 func useOwnContext(f *fakeRepo) {
@@ -327,51 +357,53 @@ func useOwnContext(f *fakeRepo) {
 
 // Un contexto propio de B: A no lo ve, así que responde como inexistente (RN-19).
 func addForeignContext(f *fakeRepo) {
-	f.addContext(userB, inbox.Context{ID: "ctx-ajeno-propio", Code: "custom_ctx-ajeno-propio", Name: "Ajeno"})
+	f.addContext(userB, inbox.Context{ID: "ctx-ajeno-propio", Code: "custom_ctx-ajeno-propio", Name: "Ajeno", Color: inbox.ColorStone})
 }
 
-// Renombrar cambia el nombre, deja el código y devuelve el contexto (RN-42).
-func TestRenameContextChangesNameKeepsCode(t *testing.T) {
+// Cambiar el nombre deja el código y el color, y devuelve el contexto (RN-42).
+func TestUpdateContextChangesNameKeepsCode(t *testing.T) {
 	t.Parallel()
 	f := fixture()
 	addOwnContext(f)
 	svc, _ := newService(f)
-	got, err := svc.RenameContext(context.Background(), userA, "ctx-propio", "  Casa de mamá  ")
+	name := "  Casa de mamá  "
+	got, err := svc.UpdateContext(context.Background(), userA, "ctx-propio", &name, nil)
 	if err != nil {
-		t.Fatalf("RenameContext: %v", err)
+		t.Fatalf("UpdateContext: %v", err)
 	}
-	want := inbox.Context{ID: "ctx-propio", Code: "custom_ctx-propio", Name: "Casa de mamá"}
+	want := inbox.Context{ID: "ctx-propio", Code: "custom_ctx-propio", Name: "Casa de mamá", Color: inbox.ColorStone}
 	if got != want || f.ctxByUser[userA][2] != want {
 		t.Fatalf("contexto = %+v, guardado = %+v, want %+v", got, f.ctxByUser[userA][2], want)
 	}
 }
 
 // Una acción que usa el contexto no impide renombrarlo (RN-42): el nombre cambia y el código sigue.
-func TestRenameContextAllowedWhenInUse(t *testing.T) {
+func TestUpdateContextAllowedWhenInUse(t *testing.T) {
 	t.Parallel()
 	f := fixture()
 	addOwnContext(f)
 	useOwnContext(f)
 	svc, _ := newService(f)
-	got, err := svc.RenameContext(context.Background(), userA, "ctx-propio", "Casa")
+	name := "Casa"
+	got, err := svc.UpdateContext(context.Background(), userA, "ctx-propio", &name, nil)
 	if err != nil {
-		t.Fatalf("RenameContext en uso: %v", err)
+		t.Fatalf("UpdateContext en uso: %v", err)
 	}
-	if want := (inbox.Context{ID: "ctx-propio", Code: "custom_ctx-propio", Name: "Casa"}); got != want {
+	if want := (inbox.Context{ID: "ctx-propio", Code: "custom_ctx-propio", Name: "Casa", Color: inbox.ColorStone}); got != want {
 		t.Fatalf("contexto = %+v, want %+v", got, want)
 	}
 }
 
 // El nombre se valida antes de tocar el repo: si no, la búsqueda fallida daría otro error.
-func TestRenameContextValidatesNameBeforeTouchingRepo(t *testing.T) {
+func TestUpdateContextValidatesNameBeforeTouchingRepo(t *testing.T) {
 	t.Parallel()
 	f := fixture()
 	addOwnContext(f)
 	f.fail["FindContext"] = errBoom
 	svc, _ := newService(f)
 	for _, name := range []string{"", "   ", "Casa\x00", strings.Repeat("a", 61)} {
-		if _, err := svc.RenameContext(context.Background(), userA, "ctx-propio", name); !errors.Is(err, kanban.ErrInvalidContextName) {
-			t.Fatalf("RenameContext(%q) err = %v, want ErrInvalidContextName", name, err)
+		if _, err := svc.UpdateContext(context.Background(), userA, "ctx-propio", &name, nil); !errors.Is(err, kanban.ErrInvalidContextName) {
+			t.Fatalf("UpdateContext(%q) err = %v, want ErrInvalidContextName", name, err)
 		}
 	}
 	if got := f.ctxByUser[userA][2].Name; got != "Taller" {
@@ -379,7 +411,81 @@ func TestRenameContextValidatesNameBeforeTouchingRepo(t *testing.T) {
 	}
 }
 
-func TestRenameContextErrors(t *testing.T) {
+// El color se valida antes de tocar el repo. Vacío no vale al cambiar: el por defecto es solo al crear.
+func TestUpdateContextValidatesColorBeforeTouchingRepo(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	addOwnContext(f)
+	f.fail["FindContext"] = errBoom
+	svc, _ := newService(f)
+	for _, color := range []string{"", "pink", "RED"} {
+		if _, err := svc.UpdateContext(context.Background(), userA, "ctx-propio", nil, &color); !errors.Is(err, kanban.ErrInvalidContextColor) {
+			t.Fatalf("UpdateContext(color %q) err = %v, want ErrInvalidContextColor", color, err)
+		}
+	}
+	if got := f.ctxByUser[userA][2].Color; got != inbox.ColorStone {
+		t.Fatalf("color = %q, want stone sin cambios", got)
+	}
+}
+
+// Sin nombre ni color no hay nada que cambiar: responde kanban.ErrInvalidContextUpdate sin tocar el repo.
+func TestUpdateContextNeedsNameOrColor(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	addOwnContext(f)
+	f.fail["FindContext"] = errBoom
+	svc, _ := newService(f)
+	if _, err := svc.UpdateContext(context.Background(), userA, "ctx-propio", nil, nil); !errors.Is(err, kanban.ErrInvalidContextUpdate) {
+		t.Fatalf("err = %v, want ErrInvalidContextUpdate", err)
+	}
+}
+
+// El color se cambia también en un predefinido: no es un renombrado (RN-42, RN-51).
+func TestUpdateContextChangesColorOfSystemContext(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	color := "violet"
+	got, err := svc.UpdateContext(context.Background(), userA, "ctx-rock", nil, &color)
+	if err != nil {
+		t.Fatalf("UpdateContext color en predefinido: %v", err)
+	}
+	want := inbox.Context{ID: "ctx-rock", Code: "rock", Name: "Roca", Color: inbox.ColorViolet, IsSystem: true}
+	if got != want || f.ctxByUser[userA][0] != want {
+		t.Fatalf("predefinido = %+v, guardado = %+v, want %+v", got, f.ctxByUser[userA][0], want)
+	}
+}
+
+// Un predefinido no se renombra, ni siquiera junto con un color: no queda nada a medias (RN-42).
+func TestUpdateContextSystemWithNameKeepsColor(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	name, color := "Casa", "violet"
+	if _, err := svc.UpdateContext(context.Background(), userA, "ctx-rock", &name, &color); !errors.Is(err, kanban.ErrSystemContext) {
+		t.Fatalf("err = %v, want ErrSystemContext", err)
+	}
+	if got := f.ctxByUser[userA][0]; got.Color != inbox.ColorRed || got.Name != "Roca" {
+		t.Fatalf("predefinido = %+v, want Roca y red sin cambios", got)
+	}
+}
+
+// Cambiar el color de un contexto ajeno responde como inexistente (RN-19).
+func TestUpdateContextColorOfOtherUserIsNotFound(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	addForeignContext(f)
+	svc, _ := newService(f)
+	color := "violet"
+	if _, err := svc.UpdateContext(context.Background(), userA, "ctx-ajeno-propio", nil, &color); !errors.Is(err, inbox.ErrContextNotFound) {
+		t.Fatalf("err = %v, want ErrContextNotFound", err)
+	}
+	if got := f.ctxByUser[userB][1]; got.Color != inbox.ColorStone {
+		t.Fatalf("contexto ajeno = %+v, want stone sin cambios", got)
+	}
+}
+
+func TestUpdateContextErrors(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name      string
@@ -390,9 +496,9 @@ func TestRenameContextErrors(t *testing.T) {
 	}{
 		{name: "ajeno responde como inexistente", contextID: "ctx-ajeno-propio", setup: addForeignContext, want: inbox.ErrContextNotFound},
 		{name: "inexistente", contextID: "no-existe", want: inbox.ErrContextNotFound},
-		{name: "predefinido", contextID: "ctx-rock", want: kanban.ErrSystemContext},
-		{name: "borrado antes de guardar", contextID: "ctx-propio", fail: map[string]error{"RenameContext": kanban.ErrNotFound}, want: inbox.ErrContextNotFound},
-		{name: "guardar falla", contextID: "ctx-propio", fail: map[string]error{"RenameContext": errBoom}, want: errBoom},
+		{name: "predefinido con nombre", contextID: "ctx-rock", want: kanban.ErrSystemContext},
+		{name: "borrado antes de guardar", contextID: "ctx-propio", fail: map[string]error{"UpdateContext": kanban.ErrNotFound}, want: inbox.ErrContextNotFound},
+		{name: "guardar falla", contextID: "ctx-propio", fail: map[string]error{"UpdateContext": errBoom}, want: errBoom},
 		{name: "buscar falla", contextID: "ctx-propio", fail: map[string]error{"FindContext": errBoom}, want: errBoom},
 	}
 	for _, tt := range tests {
@@ -407,7 +513,8 @@ func TestRenameContextErrors(t *testing.T) {
 				f.fail[op] = err
 			}
 			svc, _ := newService(f)
-			if _, err := svc.RenameContext(context.Background(), userA, tt.contextID, "Casa"); !errors.Is(err, tt.want) {
+			name := "Casa"
+			if _, err := svc.UpdateContext(context.Background(), userA, tt.contextID, &name, nil); !errors.Is(err, tt.want) {
 				t.Fatalf("err = %v, want %v", err, tt.want)
 			}
 		})

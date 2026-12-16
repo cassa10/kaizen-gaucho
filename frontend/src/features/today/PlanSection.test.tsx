@@ -87,12 +87,14 @@ const NEXT_CONTEXT = {
   id: "c0000000-0000-4000-8000-000000000001",
   code: "next",
   name: "Siguientes",
+  color: "green",
   is_system: true,
 };
 const DELEGATE_CONTEXT = {
   id: "c0000000-0000-4000-8000-000000000002",
   code: "delegate",
   name: "Delegar",
+  color: "violet",
   is_system: true,
 };
 

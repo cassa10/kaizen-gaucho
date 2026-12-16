@@ -34,7 +34,7 @@ func registerInbox(mux chi.Router, logger *slog.Logger, svc inbound.Inbox, kanba
 	mux.Post("/api/v1/inbox-items/{id}/process", h.process)
 	mux.Get("/api/v1/contexts", h.contexts)
 	mux.Post("/api/v1/contexts", h.createContext)
-	mux.Patch("/api/v1/contexts/{id}", h.renameContext)
+	mux.Patch("/api/v1/contexts/{id}", h.updateContext)
 	mux.Delete("/api/v1/contexts/{id}", h.deleteContext)
 	mux.Get("/api/v1/segments", h.segments)
 	mux.Post("/api/v1/segments", h.createSegment)
@@ -85,6 +85,7 @@ type contextBody struct {
 	ID       string `json:"id"`
 	Code     string `json:"code"`
 	Name     string `json:"name"`
+	Color    string `json:"color"`
 	IsSystem bool   `json:"is_system"`
 }
 
@@ -165,7 +166,7 @@ func (h *inboxHandler) contexts(w http.ResponseWriter, r *http.Request) {
 	}
 	body := listBody[contextBody]{Items: make([]contextBody, 0, len(cs))}
 	for _, c := range cs {
-		body.Items = append(body.Items, contextBody{ID: c.ID, Code: c.Code, Name: c.Name, IsSystem: c.IsSystem})
+		body.Items = append(body.Items, contextBody{ID: c.ID, Code: c.Code, Name: c.Name, Color: string(c.Color), IsSystem: c.IsSystem})
 	}
 	writeJSON(w, http.StatusOK, body)
 }

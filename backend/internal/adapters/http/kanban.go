@@ -160,9 +160,16 @@ type reorderProjectsRequest struct {
 	IDs []string `json:"ids"`
 }
 
-// contextRequest es el nombre de un contexto propio: lo usan el alta y el renombrado.
-type contextRequest struct {
-	Name string `json:"name"`
+// contextCreateRequest: el nombre es obligatorio; el color, opcional. Ausente y null llegan nil y quedan en el por defecto; "" llega explícito y es inválido (RN-51).
+type contextCreateRequest struct {
+	Name  string  `json:"name"`
+	Color *string `json:"color"`
+}
+
+// contextUpdateRequest: nombre y color son opcionales. Ausente y null llegan nil; que venga alguno lo decide el caso de uso (kanban.ErrInvalidContextUpdate).
+type contextUpdateRequest struct {
+	Name  *string `json:"name"`
+	Color *string `json:"color"`
 }
 
 // segmentRequest es el nombre de un segmento: lo usan el alta y el renombrado.
@@ -563,11 +570,11 @@ func (h *inboxHandler) batchDone(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *inboxHandler) createContext(w http.ResponseWriter, r *http.Request) {
-	var body contextRequest
+	var body contextCreateRequest
 	if !readJSONBody(w, r, &body) {
 		return
 	}
-	c, err := h.kanban.CreateContext(r.Context(), userIDFrom(r.Context()), body.Name)
+	c, err := h.kanban.CreateContext(r.Context(), userIDFrom(r.Context()), body.Name, body.Color)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -575,12 +582,12 @@ func (h *inboxHandler) createContext(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toContextBody(c))
 }
 
-func (h *inboxHandler) renameContext(w http.ResponseWriter, r *http.Request) {
-	var body contextRequest
+func (h *inboxHandler) updateContext(w http.ResponseWriter, r *http.Request) {
+	var body contextUpdateRequest
 	if !readJSONBody(w, r, &body) {
 		return
 	}
-	c, err := h.kanban.RenameContext(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"), body.Name)
+	c, err := h.kanban.UpdateContext(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"), body.Name, body.Color)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -694,7 +701,7 @@ func canonicalUUID(s string) (string, bool) {
 }
 
 func toContextBody(c inbox.Context) contextBody {
-	return contextBody{ID: c.ID, Code: c.Code, Name: c.Name, IsSystem: c.IsSystem}
+	return contextBody{ID: c.ID, Code: c.Code, Name: c.Name, Color: string(c.Color), IsSystem: c.IsSystem}
 }
 
 func toNextActionBody(a inbox.NextAction) nextActionBody {
@@ -723,6 +730,10 @@ func kanbanFieldError(err error) (fieldError, bool) {
 	switch {
 	case errors.Is(err, kanban.ErrInvalidContextName), errors.Is(err, kanban.ErrInvalidSegmentName):
 		return fieldError{Field: "name", Message: "Escribí entre 1 y 60 caracteres."}, true
+	case errors.Is(err, kanban.ErrInvalidContextColor):
+		return fieldError{Field: "color", Message: "Elegí uno de los siete colores de la paleta."}, true
+	case errors.Is(err, kanban.ErrInvalidContextUpdate):
+		return fieldError{Field: "name", Message: "Enviá un nombre, un color o los dos."}, true
 	case errors.Is(err, kanban.ErrSegmentNameTaken):
 		return fieldError{Field: "name", Message: "Ya tenés un segmento con ese nombre."}, true
 	case errors.Is(err, kanban.ErrInvalidBatch):

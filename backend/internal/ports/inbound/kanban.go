@@ -74,9 +74,10 @@ type Kanban interface {
 	// Someday devuelve las acciones abiertas del usuario en Algún día (RN-45), por created_at e id.
 	Someday(ctx context.Context, userID string) ([]inbox.NextAction, error)
 	BatchDone(ctx context.Context, userID string, ids []string) error
-	CreateContext(ctx context.Context, userID, name string) (inbox.Context, error)
-	// RenameContext cambia el nombre de un contexto propio; el código no cambia y una acción que lo use no lo bloquea (RN-42). Un nombre inválido responde kanban.ErrInvalidContextName; lo ajeno o inexistente, inbox.ErrContextNotFound (RN-19); un predefinido, kanban.ErrSystemContext.
-	RenameContext(ctx context.Context, userID, contextID, name string) (inbox.Context, error)
+	// CreateContext guarda un contexto propio. Sin color (nil) queda en el por defecto (RN-51); uno fuera de la paleta, "" incluido, responde kanban.ErrInvalidContextColor.
+	CreateContext(ctx context.Context, userID, name string, color *string) (inbox.Context, error)
+	// UpdateContext cambia el nombre y/o el color de un contexto; nil no toca ese campo y los dos nil responden kanban.ErrInvalidContextUpdate. El código no cambia y una acción que lo use no lo bloquea (RN-42). Un nombre inválido responde kanban.ErrInvalidContextName; un color fuera de la paleta, kanban.ErrInvalidContextColor; lo ajeno o inexistente, inbox.ErrContextNotFound (RN-19); un predefinido con nombre, kanban.ErrSystemContext.
+	UpdateContext(ctx context.Context, userID, contextID string, name, color *string) (inbox.Context, error)
 	// DeleteContext borra un contexto propio (RN-42). Lo ajeno o inexistente responde inbox.ErrContextNotFound; un predefinido, kanban.ErrSystemContext; uno que usa una acción, kanban.ErrContextInUse.
 	DeleteContext(ctx context.Context, userID, contextID string) error
 	// CreateSegment guarda un segmento propio al final de la lista del usuario. Un nombre inválido responde kanban.ErrInvalidSegmentName (422).

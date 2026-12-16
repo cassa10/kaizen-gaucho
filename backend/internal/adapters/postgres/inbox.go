@@ -65,8 +65,8 @@ func (r InboxRepository) EnsureDefaults(ctx context.Context, userID string) erro
 			return fmt.Errorf("generar id: %w", err)
 		}
 		if _, err := r.pool.Exec(ctx,
-			`INSERT INTO contexts (id, user_id, code, name, sort_order, is_system) VALUES ($1, $2, $3, $4, $5, true) ON CONFLICT DO NOTHING`,
-			id, userID, c.Code, c.Name, c.SortOrder); err != nil {
+			`INSERT INTO contexts (id, user_id, code, name, color, sort_order, is_system) VALUES ($1, $2, $3, $4, $5, $6, true) ON CONFLICT DO NOTHING`,
+			id, userID, c.Code, c.Name, c.Color, c.SortOrder); err != nil {
 			return fmt.Errorf("sembrar contexto: %w", err)
 		}
 	}
@@ -176,7 +176,7 @@ func processFKError(err error) error {
 
 func (r InboxRepository) ListContexts(ctx context.Context, userID string) ([]inbox.Context, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id::text, code, name, is_system FROM contexts WHERE user_id = $1 ORDER BY sort_order, id`, userID)
+		`SELECT id::text, code, name, color, is_system FROM contexts WHERE user_id = $1 ORDER BY sort_order, id`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("listar contextos: %w", err)
 	}
@@ -193,7 +193,7 @@ func (r InboxRepository) FindContext(ctx context.Context, userID, id string) (in
 		return inbox.Context{}, inbox.ErrNotFound
 	}
 	rows, err := r.pool.Query(ctx,
-		`SELECT id::text, code, name, is_system FROM contexts WHERE id = $2 AND user_id = $1`, userID, cid)
+		`SELECT id::text, code, name, color, is_system FROM contexts WHERE id = $2 AND user_id = $1`, userID, cid)
 	if err != nil {
 		return inbox.Context{}, fmt.Errorf("buscar contexto: %w", err)
 	}
@@ -268,7 +268,7 @@ func scanItem(row pgx.CollectableRow) (inbox.Item, error) {
 
 func scanContext(row pgx.CollectableRow) (inbox.Context, error) {
 	var c inbox.Context
-	err := row.Scan(&c.ID, &c.Code, &c.Name, &c.IsSystem)
+	err := row.Scan(&c.ID, &c.Code, &c.Name, &c.Color, &c.IsSystem)
 	return c, err
 }
 

@@ -1,3 +1,16 @@
+import type { ContextColor } from "./contextColors";
+
+// Sin nombre para un color, el tipo no compila: el selector pone uno por cada opción de la paleta.
+const contextColorNames = {
+  red: "Rojo",
+  green: "Verde",
+  yellow: "Amarillo",
+  celeste: "Celeste",
+  violet: "Violeta",
+  leather: "Cuero",
+  stone: "Piedra",
+} as const satisfies Record<ContextColor, string>;
+
 export const strings = {
   appName: "Kaizen Gaucho",
   session: {
@@ -35,6 +48,13 @@ export const strings = {
     backHome: "Volver al inicio",
   },
   theme: { label: "Apariencia", light: "Claro", dark: "Oscuro", system: "Sistema" },
+  contextColors: {
+    label: "Color",
+    groupFor: (name: string) => `Color de ${name}`,
+    preview: "Vista previa",
+    previewEmpty: "Sin nombre",
+    ...contextColorNames,
+  },
   shell: {
     more: "Más",
     weeklyReview: "Revisión semanal",
@@ -472,9 +492,9 @@ export const strings = {
       title: "Contextos",
       loading: "Cargando tus contextos…",
       loadError: "No pudimos cargar los contextos por ahora. Volvé a intentarlo en un momento.",
-      systemNote: "Los predefinidos no se renombran ni se borran.",
+      systemNote: "Los predefinidos no se renombran ni se borran, pero sí se les cambia el color.",
       rowLabel: (name: string) => `Nombre de ${name}`,
-      renamed: "Contexto renombrado.",
+      saved: "Contexto guardado.",
       delete: "Borrar",
       deleteLabel: (name: string) => `Borrar el contexto ${name}`,
       deleteTitle: (name: string) => `¿Borrar el contexto ${name}?`,

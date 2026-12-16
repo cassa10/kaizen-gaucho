@@ -478,7 +478,7 @@ func TestKanbanInsertContext(t *testing.T) {
 	insert := func(name string) string {
 		t.Helper()
 		id := e.newID()
-		if err := repo.InsertContext(ctx, u.ID, inbox.Context{ID: id, Code: kanban.CustomContextCode(id), Name: name}); err != nil {
+		if err := repo.InsertContext(ctx, u.ID, inbox.Context{ID: id, Code: kanban.CustomContextCode(id), Name: name, Color: inbox.ColorStone}); err != nil {
 			t.Fatalf("InsertContext: %v", err)
 		}
 		return id
@@ -2058,7 +2058,7 @@ func TestKanbanInsertActionVsDeleteContextConcurrent(t *testing.T) {
 	repo, segs := seededKanban(t, e, u.ID)
 	proj := newProject(t, e, u.ID, segs[0].ID)
 	custom := e.newID()
-	if err := repo.InsertContext(ctx, u.ID, inbox.Context{ID: custom, Code: "propio", Name: "Propio"}); err != nil {
+	if err := repo.InsertContext(ctx, u.ID, inbox.Context{ID: custom, Code: "propio", Name: "Propio", Color: inbox.ColorStone}); err != nil {
 		t.Fatalf("InsertContext: %v", err)
 	}
 

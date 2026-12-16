@@ -1,16 +1,19 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import type { components } from "../../api/generated/schema";
+import { ContextBadge } from "../../shared/ui/ContextBadge";
+import { ContextColorPicker } from "../../shared/ui/ContextColorPicker";
+import type { ContextColor } from "../../shared/lib/contextColors";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
 import { HttpError, useContexts } from "../inbox/queries";
 import { isValidName } from "./SegmentsSection";
 import { useFocusInvalid } from "./useFocusInvalid";
-import { useDeleteContext, useRenameContext } from "./queries";
+import { useDeleteContext, useUpdateContext } from "./queries";
 
 type Context = components["schemas"]["Context"];
 
-/** Texto de un fallo al renombrar o borrar. Los 409 y el 404 tienen el suyo; un 422 de nombre trae su motivo; lo demás, el genérico. */
+/** Texto de un fallo al guardar o borrar. Los 409 y el 404 tienen el suyo; un 422 de nombre o de color trae su motivo; lo demás, el genérico. */
 function failureText(error: unknown, generic: string): string {
   if (!error) return "";
   if (error instanceof HttpError) {
@@ -18,11 +21,12 @@ function failureText(error: unknown, generic: string): string {
     if (error.code === "context-system") return strings.settings.contexts.errors.system;
     if (error.code === "context-not-found") return strings.settings.contexts.errors.gone;
     if (error.fields.name !== undefined) return error.fields.name;
+    if (error.fields.color !== undefined) return error.fields.color;
   }
   return generic;
 }
 
-/** Contextos del usuario. Los predefinidos se listan sin acciones; los propios se renombran y se borran si ninguna acción los usa (RN-42). */
+/** Contextos del usuario. Los predefinidos solo cambian de color; los propios se renombran y se borran si ninguna acción los usa (RN-42, RN-51). */
 export function ContextsSection() {
   const id = useId();
   const contexts = useContexts();
@@ -47,19 +51,15 @@ export function ContextsSection() {
         <>
           <p>{strings.settings.contexts.systemNote}</p>
           <ul className="settings-list">
-            {contexts.data.map((context) =>
-              context.is_system ? (
-                <li key={context.id}>{context.name}</li>
-              ) : (
-                <CustomContextRow
-                  key={context.id}
-                  context={context}
-                  onDeleted={() => {
-                    setDeletions((count) => count + 1);
-                  }}
-                />
-              ),
-            )}
+            {contexts.data.map((context) => (
+              <ContextRow
+                key={context.id}
+                context={context}
+                onDeleted={() => {
+                  setDeletions((count) => count + 1);
+                }}
+              />
+            ))}
           </ul>
         </>
       )}
@@ -67,28 +67,45 @@ export function ContextsSection() {
   );
 }
 
-interface CustomContextRowProps {
+interface ContextRowProps {
   context: Context;
   onDeleted: () => void;
 }
 
-function CustomContextRow({ context, onDeleted }: CustomContextRowProps) {
+/** Fila de un contexto. El predefinido solo cambia de color; el propio cambia nombre y color en el mismo formulario. */
+function ContextRow({ context, onDeleted }: ContextRowProps) {
   const id = useId();
   const [name, setName] = useState(context.name);
+  const [color, setColor] = useState<ContextColor>(context.color);
+  // Lo último guardado (o lo que trajo la lista al montar). El borrador se compara con esto y no con la lista: un renombre de otro dispositivo que llegue en un refetch no se pisa.
+  const [saved, setSaved] = useState({ name: context.name, color: context.color });
   const [deleting, setDeleting] = useState(false);
   const deleteButton = useRef<HTMLButtonElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
-  const rename = useRenameContext();
-  useFocusInvalid(formRef, rename.error);
+  const update = useUpdateContext();
+  useFocusInvalid(formRef, update.error);
   const trimmed = name.trim();
-  const valid = isValidName(trimmed);
+  // Un predefinido no manda nombre: no hay nada que validar.
+  const valid = context.is_system || isValidName(trimmed);
+  // Solo viaja lo que el usuario cambió respecto de lo guardado: el nombre de la lista puede ser un renombre de otro dispositivo.
+  const renamed = !context.is_system && trimmed !== saved.name;
+  const recolored = color !== saved.color;
+  const changed = renamed || recolored;
   const hint = !valid && name !== "" ? strings.settings.contexts.nameLength : "";
-  const message = hint || failureText(rename.error, strings.settings.contexts.errors.save);
+  // Solo un error del nombre marca el campo (y lleva el foco): un 422 de color o un 409 quedan en el aviso.
+  const nameInvalid =
+    hint !== "" || (update.error instanceof HttpError && update.error.fields.name !== undefined);
+  const message = hint || failureText(update.error, strings.settings.contexts.errors.save);
 
   // mutateAsync y no mutate: el refetch de onSettled puede desmontar la fila antes de que corran onSuccess/onError. 404: aviso al lector de pantalla y foco al título.
   async function submit() {
     try {
-      await rename.mutateAsync({ id: context.id, name: trimmed });
+      const updated = await update.mutateAsync({
+        id: context.id,
+        ...(renamed ? { name: trimmed } : {}),
+        ...(recolored ? { color } : {}),
+      });
+      setSaved({ name: updated.name, color: updated.color });
     } catch (error) {
       if (error instanceof HttpError && error.code === "context-not-found") {
         announce(strings.settings.contexts.errors.gone);
@@ -99,53 +116,63 @@ function CustomContextRow({ context, onDeleted }: CustomContextRowProps) {
 
   return (
     <li>
+      <ContextBadge name={context.name} color={context.color} />
       <form
         ref={formRef}
         className="settings-segment-form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (valid && !rename.isPending) void submit();
+          if (valid && changed && !update.isPending) void submit();
         }}
         onChange={() => {
-          if (rename.isError) rename.reset();
+          if (update.isError) update.reset();
         }}
       >
-        <div className="settings-field">
-          <label htmlFor={`${id}-name`}>{strings.settings.contexts.rowLabel(context.name)}</label>
-          <input
-            id={`${id}-name`}
-            type="text"
-            autoComplete="off"
-            value={name}
-            aria-invalid={message !== ""}
-            aria-describedby={`${id}-error`}
-            onChange={(event) => {
-              setName(event.target.value);
-            }}
-          />
-          <p id={`${id}-error`} role="alert" className="settings-error">
-            {message}
-          </p>
-        </div>
+        {!context.is_system && (
+          <div className="settings-field">
+            <label htmlFor={`${id}-name`}>{strings.settings.contexts.rowLabel(context.name)}</label>
+            <input
+              id={`${id}-name`}
+              type="text"
+              autoComplete="off"
+              value={name}
+              aria-invalid={nameInvalid}
+              aria-describedby={nameInvalid ? `${id}-error` : undefined}
+              onChange={(event) => {
+                setName(event.target.value);
+              }}
+            />
+          </div>
+        )}
+        <ContextColorPicker name={context.name} color={color} onChange={setColor} preview={false} />
+        <p id={`${id}-error`} role="alert" className="settings-error">
+          {message}
+        </p>
         <div className="settings-segment-actions">
-          <button type="submit" className="settings-primary" disabled={!valid || rename.isPending}>
-            {rename.isPending ? strings.inbox.saving : strings.inbox.save}
-          </button>
           <button
-            type="button"
-            className="settings-secondary"
-            ref={deleteButton}
-            aria-label={strings.settings.contexts.deleteLabel(context.name)}
-            disabled={rename.isPending}
-            onClick={() => {
-              setDeleting(true);
-            }}
+            type="submit"
+            className="settings-primary"
+            disabled={!valid || !changed || update.isPending}
           >
-            {strings.settings.contexts.delete}
+            {update.isPending ? strings.inbox.saving : strings.inbox.save}
           </button>
+          {!context.is_system && (
+            <button
+              type="button"
+              className="settings-secondary"
+              ref={deleteButton}
+              aria-label={strings.settings.contexts.deleteLabel(context.name)}
+              disabled={update.isPending}
+              onClick={() => {
+                setDeleting(true);
+              }}
+            >
+              {strings.settings.contexts.delete}
+            </button>
+          )}
         </div>
         {/* Contenedor siempre montado: los lectores de pantalla anuncian el texto que se agrega. */}
-        <p role="status">{rename.isSuccess ? strings.settings.contexts.renamed : ""}</p>
+        <p role="status">{update.isSuccess ? strings.settings.contexts.saved : ""}</p>
       </form>
       {deleting && (
         <DeleteContextDialog

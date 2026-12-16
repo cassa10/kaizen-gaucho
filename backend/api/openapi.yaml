@@ -280,7 +280,7 @@ paths:
           $ref: "#/components/responses/Problem"
     post:
       operationId: createContext
-      summary: Crea un contexto propio del usuario. Exige Content-Type application/json.
+      summary: Crea un contexto propio del usuario. Exige Content-Type application/json. Sin color, queda en stone (RN-51).
       security:
         - bearerAuth: []
       requestBody:
@@ -288,7 +288,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ContextNameRequest"
+              $ref: "#/components/schemas/ContextCreateRequest"
       responses:
         "201":
           description: Contexto propio creado.
@@ -299,7 +299,7 @@ paths:
         "400":
           $ref: "#/components/responses/Problem"
         "422":
-          description: "El nombre queda vacío, supera 60 caracteres tras recortar o contiene NUL."
+          description: "El nombre queda vacío, supera 60 caracteres tras recortar o contiene NUL: code validation-error con field name. Un color fuera de la paleta: code validation-error con field color."
           content:
             application/problem+json:
               schema:
@@ -310,8 +310,8 @@ paths:
           $ref: "#/components/responses/Problem"
   /contexts/{id}:
     patch:
-      operationId: renameContext
-      summary: Cambia el nombre de un contexto propio del usuario. El código no cambia. Exige Content-Type application/json. Un id ajeno o inexistente responde 404 (RN-19).
+      operationId: updateContext
+      summary: Cambia el nombre y/o el color de un contexto del usuario. El código no cambia. Exige Content-Type application/json. El nombre solo se cambia en un contexto propio; el color, en cualquiera (RN-42, RN-51). Un id ajeno o inexistente responde 404 (RN-19).
       security:
         - bearerAuth: []
       parameters:
@@ -321,10 +321,10 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ContextNameRequest"
+              $ref: "#/components/schemas/ContextUpdateRequest"
       responses:
         "200":
-          description: Contexto con el nombre nuevo.
+          description: Contexto con los cambios.
           content:
             application/json:
               schema:
@@ -338,7 +338,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: "code context-system si es un predefinido (RN-42). Renombrar no se bloquea aunque una acción lo use."
+          description: "code context-system si se pide un nombre para un predefinido (RN-42). Cambiar el nombre no se bloquea aunque una acción lo use."
           content:
             application/problem+json:
               schema:
@@ -346,7 +346,7 @@ paths:
         "413":
           $ref: "#/components/responses/Problem"
         "422":
-          description: "El nombre queda vacío, supera 60 caracteres tras recortar o contiene NUL: code validation-error con errors[] y field name."
+          description: "El nombre queda vacío, supera 60 caracteres tras recortar o contiene NUL: code validation-error con errors[] y field name. Un color fuera de la paleta: field color. Sin name ni color: field name."
           content:
             application/problem+json:
               schema:
@@ -1449,9 +1449,13 @@ components:
         processed_at:
           type: string
           format: date-time
+    ContextColor:
+      type: string
+      description: "Clave de la paleta de un contexto (RN-51). Se guarda la clave, no un hex; cada interfaz pone su color."
+      enum: [red, green, yellow, celeste, violet, leather, stone]
     Context:
       type: object
-      required: [id, code, name, is_system]
+      required: [id, code, name, color, is_system]
       properties:
         id:
           type: string
@@ -1460,6 +1464,8 @@ components:
           type: string
         name:
           type: string
+        color:
+          $ref: "#/components/schemas/ContextColor"
         is_system:
           type: boolean
     ContextList:
@@ -1470,7 +1476,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Context"
-    ContextNameRequest:
+    ContextCreateRequest:
       type: object
       additionalProperties: false
       required: [name]
@@ -1479,6 +1485,19 @@ components:
           type: string
           minLength: 1
           description: "Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 60 caracteres; si no, 422. Un NUL (\\u0000) se rechaza con 422."
+        color:
+          $ref: "#/components/schemas/ContextColor"
+    ContextUpdateRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: "Igual que el nombre del alta. Solo en un contexto propio: en un predefinido, 409 context-system."
+        color:
+          $ref: "#/components/schemas/ContextColor"
     Segment:
       type: object
       required: [id, name]
