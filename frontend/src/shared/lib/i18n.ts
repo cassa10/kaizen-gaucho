@@ -34,7 +34,10 @@ export const strings = {
     title: "No encontramos esta página",
     backHome: "Volver al inicio",
   },
+  theme: { label: "Apariencia", light: "Claro", dark: "Oscuro", system: "Sistema" },
   shell: {
+    more: "Más",
+    weeklyReview: "Revisión semanal",
     nav: "Principal",
     inbox: "Inbox",
     today: "Hoy",

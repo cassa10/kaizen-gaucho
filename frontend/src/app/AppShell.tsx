@@ -1,4 +1,8 @@
 import { useRef, useState, type MouseEvent } from "react";
+import { flushSync } from "react-dom";
+import { useIsDesktop } from "../shared/lib/useIsDesktop";
+import { ThemePicker } from "../shared/ui/ThemePicker";
+import { Icon } from "../shared/ui/Icon";
 import { NavLink, Outlet, useLocation } from "react-router";
 import logoUrl from "../../../assets/brand/kaizen-gaucho-logo.webp";
 import { Greeting } from "../features/auth/Greeting";
@@ -20,11 +24,38 @@ function ownGuideUrl(url: string | null | undefined): string | undefined {
   }
 }
 
+const secondary = [
+  ["projects", "/proyectos"],
+  ["reminders", "/recordatorios"],
+  ["review", "/revision"],
+  ["settings", "/configuracion"],
+] as const;
+
+function Brand() {
+  return (
+    <div className="app-brand">
+      <span aria-hidden="true" style={{ maskImage: `url(${logoUrl})` }} />
+      {strings.appName}
+    </div>
+  );
+}
+
 /** Marco de la app privada: barra lateral en escritorio, barra inferior y botón "+" en móvil. */
 export function AppShell() {
   const inbox = useInboxItems();
   const settings = useSettings();
-  const { pathname } = useLocation();
+  const { pathname, key } = useLocation();
+  const desktop = useIsDesktop();
+  const [moreFrom, setMoreFrom] = useState<string | null>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const moreTitle = useRef<HTMLHeadingElement>(null);
+  const moreOpen = moreFrom === key && !desktop;
+  if (moreFrom !== null && !moreOpen) setMoreFrom(null);
+
+  function closeMore() {
+    setMoreFrom(null);
+    moreButton.current?.focus();
+  }
   // El diálogo queda atado a la ruta donde se abrió: al navegar (p. ej. Atrás) se cierra solo.
   const [captureFrom, setCaptureFrom] = useState<string | null>(null);
   const captureOpen = captureFrom === pathname;
@@ -35,6 +66,10 @@ export function AppShell() {
 
   // En el Inbox se enfoca el campo y se lo pulsa; en el resto de las pantallas se abre el diálogo.
   function openCapture(event: MouseEvent<HTMLElement>) {
+    if (moreOpen)
+      flushSync(() => {
+        setMoreFrom(null);
+      });
     if (pathname === "/") {
       const input = document.getElementById(CAPTURE_INPUT_ID);
       if (!input) return;
@@ -48,20 +83,54 @@ export function AppShell() {
     setCaptureFrom(pathname);
   }
 
+  const guide = (
+    <>
+      <Icon name="guide" />
+      {strings.shell.guide}
+      {!desktop && guideUrl && <Icon name="external" />}
+    </>
+  );
+  const sections = (
+    <>
+      {secondary.map(([name, to]) => (
+        <NavLink key={name} to={to} className="app-nav-item">
+          <Icon name={name} />
+          {name === "review" && !desktop ? strings.shell.weeklyReview : strings.shell[name]}
+          {!desktop && <Icon name="next" />}
+        </NavLink>
+      ))}
+      {guideUrl ? (
+        <a
+          href={guideUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="app-nav-item app-nav-guide"
+        >
+          {guide}
+        </a>
+      ) : (
+        <button type="button" disabled className="app-nav-item app-nav-guide">
+          {guide}
+        </button>
+      )}
+    </>
+  );
   return (
-    <div className="app-shell">
+    <div
+      className="app-shell"
+      onKeyDown={(event) => {
+        if (moreOpen && event.key === "Escape") closeMore();
+      }}
+    >
       <aside className="app-sidebar">
-        <div className="app-brand">
-          <img src={logoUrl} alt="" width={72} height={72} />
-          <span>{strings.appName}</span>
-        </div>
+        {desktop && <Brand />}
         <button type="button" className="app-capture" onClick={openCapture}>
           {strings.shell.capture}
         </button>
         <nav aria-label={strings.shell.nav} className="app-nav">
           <NavLink to="/" end className="app-nav-item">
+            <Icon name="inbox" />
             {strings.shell.inbox}
-            {/* El espacio hace que el nombre accesible sea "Inbox 3", no "Inbox3". */}
             {inbox.data && (
               <>
                 {" "}
@@ -70,54 +139,68 @@ export function AppShell() {
             )}
           </NavLink>
           <NavLink to="/hoy" className="app-nav-item">
+            <Icon name="today" />
             {strings.shell.today}
           </NavLink>
+          <button
+            type="button"
+            className="app-fab"
+            aria-label={strings.shell.captureFab}
+            onClick={openCapture}
+          >
+            +
+          </button>
           <NavLink to="/kanban" className="app-nav-item">
+            <Icon name="kanban" />
             {strings.shell.kanban}
           </NavLink>
-          <NavLink to="/proyectos" className="app-nav-item">
-            {strings.shell.projects}
-          </NavLink>
-          <NavLink to="/recordatorios" className="app-nav-item">
-            {strings.shell.reminders}
-          </NavLink>
-          <NavLink to="/revision" className="app-nav-item">
-            {strings.shell.review}
-          </NavLink>
-          <NavLink to="/configuracion" className="app-nav-item">
-            {strings.shell.settings}
-          </NavLink>
-          {guideUrl ? (
-            <a
-              href={guideUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="app-nav-item app-nav-guide"
-            >
-              {strings.shell.guide}
-            </a>
+          {desktop ? (
+            sections
           ) : (
-            <button type="button" disabled className="app-nav-item is-disabled app-nav-guide">
-              {strings.shell.guide}
+            <button
+              type="button"
+              ref={moreButton}
+              className="app-nav-item"
+              aria-expanded={moreOpen}
+              onClick={() => {
+                if (moreOpen) closeMore();
+                else {
+                  flushSync(() => {
+                    setMoreFrom(key);
+                  });
+                  moreTitle.current?.focus();
+                }
+              }}
+            >
+              <Icon name="more" />
+              {strings.shell.more}
             </button>
           )}
         </nav>
       </aside>
       <main className="app-main">
         <header className="app-session">
+          {!desktop && <Brand />}
+          <ThemePicker compact />
           <Greeting />
-          <LogoutButton />
+          {desktop && <LogoutButton />}
         </header>
-        <Outlet />
+        {moreOpen && (
+          <section className="app-more">
+            <h1 tabIndex={-1} ref={moreTitle}>
+              {strings.shell.more}
+            </h1>
+            <nav aria-label={strings.shell.more}>
+              {sections}
+              <LogoutButton />
+            </nav>
+          </section>
+        )}
+        {/* Conservamos el formulario y lo sacamos del recorrido del teclado mientras se ve Más. */}
+        <div hidden={moreOpen}>
+          <Outlet />
+        </div>
       </main>
-      <button
-        type="button"
-        className="app-fab"
-        aria-label={strings.shell.captureFab}
-        onClick={openCapture}
-      >
-        +
-      </button>
       {captureOpen && (
         <CaptureDialog
           returnFocusTo={openerRef}

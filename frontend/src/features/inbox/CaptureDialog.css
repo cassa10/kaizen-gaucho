@@ -83,8 +83,8 @@
 
 .capture-dialog-save {
   color: #fff;
-  background: var(--color-green);
-  border: 1px solid var(--color-green);
+  background: var(--color-primary);
+  border: 1px solid var(--color-primary);
 }
 
 .capture-dialog-save:disabled {

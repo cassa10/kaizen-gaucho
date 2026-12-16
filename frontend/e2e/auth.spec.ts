@@ -58,6 +58,38 @@ test.describe("sesión privada", () => {
     await expect(page.getByLabel("Email")).toBeVisible();
   });
 
+  test("Sistema sigue al dispositivo y la elección manual sobrevive a la recarga en móvil", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await signIn(page);
+    const body = page.locator("body");
+    const background = () =>
+      page.evaluate<string>("getComputedStyle(document.body).backgroundColor");
+    const light = await background();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect.poll(background).not.toBe(light);
+    const dark = await background();
+    await page.getByRole("link", { name: "Configuración" }).click();
+    const header = page.locator("header");
+    await page.getByText("Claro", { exact: true }).click();
+    await expect(header.getByRole("radio", { name: "Claro" })).toBeChecked();
+    await expect(body).toHaveCSS("background-color", light);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await expect(header.getByRole("radio", { name: "Claro" })).toBeChecked();
+    await expect(body).toHaveCSS("background-color", light);
+    await header.getByRole("radio", { name: "Sistema" }).check();
+    await expect(body).toHaveCSS("background-color", dark);
+    await page.getByRole("button", { name: "Más" }).click();
+    await page.getByRole("link", { name: "Proyectos" }).click();
+    await expect(page).toHaveURL(/\/proyectos$/);
+    await expect(page.getByRole("button", { name: "Más" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+
   test("reusar un refresh rotado revoca la familia", async ({ page, context }) => {
     // Login por API: el contexto recibe la cookie sin pasar por la pantalla. El login por UI ya lo cubre el test anterior.
     const login = await page.request.post("/api/v1/auth/login", {

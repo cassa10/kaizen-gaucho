@@ -33,7 +33,7 @@
   font: inherit;
   font-size: 1rem;
   color: var(--color-text);
-  background: #fff;
+  background: var(--color-surface);
   border: 1px solid var(--color-text);
   border-radius: 0.5rem;
 }
@@ -43,7 +43,7 @@
   font: inherit;
   font-weight: 600;
   color: #fff;
-  background: var(--color-green);
+  background: var(--color-primary);
   border: 0;
   border-radius: 0.5rem;
   cursor: pointer;
@@ -58,7 +58,7 @@
 .login-error {
   margin: 0;
   padding: 0.5rem 0.75rem;
-  background: #fff;
+  background: var(--color-surface);
   border-inline-start: 4px solid var(--color-yellow);
 }
 

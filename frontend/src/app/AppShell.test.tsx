@@ -66,6 +66,62 @@ describe("AppShell", () => {
     expect(today.getAttribute("href")).toBe("/hoy");
   });
 
+  describe("navegación móvil", () => {
+    beforeEach(() => {
+      const media = window.matchMedia("(min-width: 48rem)");
+      Object.defineProperty(media, "matches", { value: false });
+      vi.spyOn(window, "matchMedia").mockReturnValue(media);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("Más conserva el borrador, muestra las secciones y devuelve el foco con Escape", async () => {
+      renderShell("https://example.test/guia");
+      await screen.findByRole("link", { name: "Inbox 1" });
+      const input = screen.getByPlaceholderText(strings.inbox.capturePlaceholder);
+      fireEvent.change(input, { target: { value: "Pendiente" } });
+      const more = screen.getByRole("button", { name: strings.shell.more });
+      expect(screen.queryByRole("link", { name: strings.shell.projects })).toBeNull();
+      fireEvent.click(more);
+      const heading = screen.getByRole("heading", { name: strings.shell.more });
+      expect(document.activeElement).toBe(heading);
+      const nav = within(screen.getByRole("navigation", { name: strings.shell.more }));
+      expect(nav.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
+        "/proyectos",
+        "/recordatorios",
+        "/revision",
+        "/configuracion",
+        "https://example.test/guia",
+      ]);
+      expect(nav.getByRole("button", { name: strings.session.logout })).toBeTruthy();
+      fireEvent.keyDown(heading, { key: "Escape" });
+      expect(document.activeElement).toBe(more);
+      expect(more.getAttribute("aria-expanded")).toBe("false");
+      expect(screen.getByDisplayValue("Pendiente")).toBe(input);
+    });
+
+    it("la captura desde Más vuelve al campo del Inbox y la guía sin URL queda deshabilitada", async () => {
+      vi.stubEnv("VITE_GUIDE_URL", "");
+      try {
+        renderShell();
+        await screen.findByRole("link", { name: "Inbox 1" });
+        fireEvent.click(screen.getByRole("button", { name: strings.shell.more }));
+        expect(screen.getByRole("button", { name: strings.shell.guide })).toHaveProperty(
+          "disabled",
+          true,
+        );
+        fireEvent.click(screen.getByRole("button", { name: strings.shell.captureFab }));
+        expect(document.activeElement).toBe(
+          screen.getByPlaceholderText(strings.inbox.capturePlaceholder),
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+  });
+
   describe("Guía Kaizen (VITE_GUIDE_URL)", () => {
     afterEach(() => {
       vi.unstubAllEnvs();

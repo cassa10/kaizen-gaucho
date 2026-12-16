@@ -5,6 +5,19 @@ export function Greeting() {
   const me = useMe();
 
   if (me.isPending) return <p role="status">{strings.home.loadingGreeting}</p>;
-  if (me.isError) return <p role="status">{strings.home.greetingError}</p>;
-  return <p>{strings.home.greeting(me.data.display_name)}</p>;
+  if (me.isError || !me.data.display_name) return <p role="status">{strings.home.greetingError}</p>;
+  const name = me.data.display_name;
+  const initials = name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => word.charAt(0))
+    .join("")
+    .toUpperCase();
+  return (
+    <p className="app-greeting" title={name}>
+      <span aria-hidden="true">{initials}</span>
+      <span>{strings.home.greeting(name)}</span>
+    </p>
+  );
 }
