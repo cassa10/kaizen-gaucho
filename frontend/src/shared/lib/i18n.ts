@@ -371,9 +371,10 @@ export const strings = {
       pickSecondary: "Elegí una secundaria",
       pickerLoading: "Cargando tus acciones…",
       pickerError: "No pudimos cargar tus acciones por ahora. Volvé a intentarlo en un momento.",
-      pickerEmpty:
+      pickerEmpty: "No tenés acciones abiertas para elegir.",
+      rockPickerEmpty:
         "No hay acciones abiertas en el contexto Roca. Pasá las que quieras a Roca desde el",
-      pickerEmptyLink: "tablero",
+      rockPickerEmptyLink: "tablero",
       cancel: "Cancelar",
       ritual: {
         progress: (done: number, total: number) => `${String(done)} / ${String(total)}`,

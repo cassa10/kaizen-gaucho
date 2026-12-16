@@ -371,10 +371,35 @@ describe("PlanSection", () => {
     fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
     const picker = await screen.findByRole("group", { name: plan.pickRock });
 
-    expect(await within(picker).findByText(plan.pickerEmpty, { exact: false })).toBeTruthy();
+    expect(await within(picker).findByText(plan.rockPickerEmpty, { exact: false })).toBeTruthy();
     expect(
-      within(picker).getByRole("link", { name: plan.pickerEmptyLink }).getAttribute("href"),
+      within(picker).getByRole("link", { name: plan.rockPickerEmptyLink }).getAttribute("href"),
     ).toBe("/kanban");
+  });
+
+  it("el listado de secundarias ofrece acciones de otros contextos, no solo las de Roca", async () => {
+    serve([view(TODAY, { rock: CALL })]);
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
+    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+
+    expect(await within(picker).findByRole("button", { name: OTHER.title })).toBeTruthy();
+  });
+
+  it("sin acciones para elegir, el listado de secundarias avisa sin enlace al tablero", async () => {
+    serve([view(TODAY, { rock: CALL })]);
+    get.mockImplementation((path, options) => {
+      if (path === "/kanban") return Promise.resolve(ok({ groups: [] }));
+      return Promise.resolve(ok(view(pathDate(options))));
+    });
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
+    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+
+    expect(await within(picker).findByText(plan.pickerEmpty)).toBeTruthy();
+    expect(within(picker).queryByRole("link")).toBeNull();
   });
 
   it("guardar el plan refresca el tablero y Hoy, porque la Roca pasa al contexto Roca", async () => {

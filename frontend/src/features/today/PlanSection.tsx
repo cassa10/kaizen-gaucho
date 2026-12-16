@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { ContextBadge } from "../../shared/ui/ContextBadge";
+import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { HttpError } from "../inbox/queries";
 import { formatDay } from "../inbox/time";
 import { ROCK_CONTEXT_CODE, useKanban } from "../kanban/queries";
@@ -325,6 +326,7 @@ function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
       {picking && (
         <ActionPicker
           title={picking === "rock" ? copy.pickRock : copy.pickSecondary}
+          onlyRock={picking === "rock"}
           excluded={new Set([...(plan.rock ? [plan.rock.id] : []), ...secondaryIds])}
           disabled={busy}
           returnFocusTo={openerRef}
@@ -396,6 +398,8 @@ function PlanItemRow({ item, disabled, onRemove }: PlanItemRowProps) {
 
 interface ActionPickerProps {
   title: string;
+  /** Selector de la Roca: solo acciones del contexto Roca (RN-52). Las secundarias ofrecen cualquiera. */
+  onlyRock: boolean;
   excluded: ReadonlySet<string>;
   /** Con un guardado en vuelo no se puede elegir: Cancelar sigue activo. */
   disabled: boolean;
@@ -404,9 +408,10 @@ interface ActionPickerProps {
   onCancel: () => void;
 }
 
-/** Acciones abiertas del contexto Roca en el tablero (la misma consulta de Kanban), sin recordatorios (RN-35), que todavía no están en el plan. */
+/** Acciones abiertas del tablero (la misma consulta de Kanban), sin recordatorios ni delegadas (RN-35, RN-38), que todavía no están en el plan; para la Roca, solo las del contexto Roca (RN-52). */
 function ActionPicker({
   title,
+  onlyRock,
   excluded,
   disabled,
   returnFocusTo,
@@ -426,7 +431,11 @@ function ActionPicker({
   }, [returnFocusTo]);
 
   const actions = (board.data ?? [])
-    .filter((group) => group.context.code === ROCK_CONTEXT_CODE)
+    .filter((group) =>
+      onlyRock
+        ? group.context.code === ROCK_CONTEXT_CODE
+        : group.context.code !== DELEGATE_CONTEXT_CODE,
+    )
     .flatMap((group) => group.actions.map((action) => ({ action, context: group.context })))
     .filter(({ action }) => !action.done && !action.is_reminder && !excluded.has(action.id));
 
@@ -443,7 +452,13 @@ function ActionPicker({
       )}
       {board.data && actions.length === 0 && (
         <p className="plan-hint">
-          {copy.pickerEmpty} <Link to="/kanban">{copy.pickerEmptyLink}</Link>.
+          {onlyRock ? (
+            <>
+              {copy.rockPickerEmpty} <Link to="/kanban">{copy.rockPickerEmptyLink}</Link>.
+            </>
+          ) : (
+            copy.pickerEmpty
+          )}
         </p>
       )}
       {actions.length > 0 && (
