@@ -57,8 +57,11 @@ test("Kanban: arrastrar con touch, mover con teclado, delegar a futuro y reactiv
   await expect(card).toBeFocused();
   await page.setViewportSize({ width: 1240, height: 900 });
   await expect(prev).toBeVisible();
-  if (await prev.isEnabled()) await prev.click();
-  await expect(rock).toBeInViewport();
+  // Al cambiar el ancho el tablero se reacomoda: reintentar hasta ver entera la cabecera de Roca.
+  await expect(async () => {
+    if (await prev.isEnabled()) await prev.click();
+    await expect(rock.getByRole("heading")).toBeInViewport({ ratio: 1, timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
   await dragTouch(page, card.locator(".kanban-grip"), rock, rock.getByRole("heading"));
   await expect(rock.getByText(title)).toBeVisible();
   await expect(card).toBeFocused();
