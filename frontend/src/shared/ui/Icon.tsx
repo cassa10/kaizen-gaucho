@@ -1,0 +1,36 @@
+const paths = {
+  light:
+    "M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0ZM12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2",
+  dark: "M21 14a9.5 9.5 0 0 1-11-11 9.4 9.4 0 1 0 11 11Z",
+  system: "M4 3h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2ZM12 17v4m-5 0h10",
+  inbox: "M2 13l4-9h12l4 9v6q0 1-2 1H4q-2 0-2-1ZM2 13h6l2 3h4l2-3h6",
+  today: "M4 5h16q2 0 2 2v13q0 1-2 1H4q-2 0-2-1V7q0-2 2-2ZM7 2v5m10-5v5M2 10h20",
+  kanban: "M3 4h18v12q0 3-3 3h-2q-2 0-2-3V4M3 4v14q0 3 3 3h2q2 0 2-3V4",
+  projects: "M2 8l10-6 10 6-10 6ZM2 12l10 6 10-6M2 16l10 6 10-6",
+  reminders: "M5 10a7 7 0 0 1 14 0c0 4 1 5 2 7H3c1-2 2-3 2-7ZM10 20q2 4 4 0M12 3V1",
+  review: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM7.5 12l3 3 6-6",
+  settings:
+    "M10 2h4l.7 2.7 2 .9 2.6-1.1 2.1 3.6-2 2v3.8l2 2-2.1 3.6-2.6-1.1-2 .9L14 22h-4l-.7-2.7-2-.9-2.6 1.1-2.1-3.6 2-2v-3.8l-2-2 2.1-3.6 2.6 1.1 2-.9ZM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z",
+  guide: "M12 6Q8 2 2 5v15q6-3 10 1 4-4 10-1V5q-6-3-10 1Zm0 0v15",
+  more: "M3 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0m8 0a1 1 0 1 0 2 0 1 1 0 1 0-2 0m8 0a1 1 0 1 0 2 0 1 1 0 1 0-2 0",
+  logout: "M11 3H5q-2 0-2 2v14q0 2 2 2h6M9 12h13m-5-5 5 5-5 5",
+  next: "m9 5 7 7-7 7",
+  external: "M14 3h7v7m0-7L10 14m0-9H4v15h15v-6",
+};
+export function Icon({ name }: { name: keyof typeof paths }) {
+  return (
+    <svg
+      width="22"
+      height="22"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={paths[name]} />
+    </svg>
+  );
+}

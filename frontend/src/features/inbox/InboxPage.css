@@ -77,7 +77,7 @@
 
 .decision-save {
   color: #fff;
-  background: var(--color-green);
+  background: var(--color-primary);
 }
 
 .capture-button:disabled,

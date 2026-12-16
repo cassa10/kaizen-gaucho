@@ -7,6 +7,7 @@ import { useSettings, useUpdateSettings, useUpdateTimezone, type UserSettings } 
 import { ContextsSection } from "./ContextsSection";
 import { SegmentsSection } from "./SegmentsSection";
 import { useFocusInvalid } from "./useFocusInvalid";
+import { ThemePicker } from "../../shared/ui/ThemePicker";
 import "./SettingsPage.css";
 
 // Lunes primero. El valor es el día de time.Weekday: 0 domingo.
@@ -25,6 +26,7 @@ export function SettingsPage() {
   return (
     <div className="settings">
       <h1 className="settings-title">{strings.settings.title}</h1>
+      <ThemePicker />
       {loading && !loadFailed && <p role="status">{strings.settings.loading}</p>}
       {loadFailed && (
         <p role="alert" className="settings-error">

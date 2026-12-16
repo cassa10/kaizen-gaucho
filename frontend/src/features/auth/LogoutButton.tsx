@@ -1,3 +1,4 @@
+import { Icon } from "../../shared/ui/Icon";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
@@ -38,6 +39,7 @@ export function LogoutButton() {
           void logout();
         }}
       >
+        <Icon name="logout" />
         {strings.session.logout}
       </button>
       {failed && <p role="alert">{strings.session.logoutError}</p>}

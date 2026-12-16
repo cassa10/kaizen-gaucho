@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useIsDesktop } from "../../shared/lib/useIsDesktop";
 import { flushSync } from "react-dom";
 import { keepTabInside } from "../../shared/lib/modal";
 import { useMe } from "../auth/queries";
@@ -30,7 +31,6 @@ type ProjectStatus = NonNullable<InboxBody["project_status"]>;
 
 const OUTCOMES: Outcome[] = ["done_now", "next_action", "project", "reminder", "discarded"];
 const PROJECT_STATUSES: ProjectStatus[] = ["active", "future"];
-const DESKTOP_QUERY = "(min-width: 48rem)";
 
 interface Fields {
   // null: todavía no se eligió; rige el segmento por defecto (ver resolved en el panel).
@@ -54,18 +54,6 @@ const EMPTY_FIELDS: Fields = {
   warn: String(DEFAULT_WARN_BEFORE_HOURS),
   delegation: { delegatedTo: "", followUpDate: "" },
 };
-
-function subscribeDesktop(onChange: () => void): () => void {
-  const media = window.matchMedia(DESKTOP_QUERY);
-  media.addEventListener("change", onChange);
-  return () => {
-    media.removeEventListener("change", onChange);
-  };
-}
-
-function useIsDesktop(): boolean {
-  return useSyncExternalStore(subscribeDesktop, () => window.matchMedia(DESKTOP_QUERY).matches);
-}
 
 function isComplete(outcome: Outcome | null, fields: ResolvedFields, delegate: boolean): boolean {
   switch (outcome) {
