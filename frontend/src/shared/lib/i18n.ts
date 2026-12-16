@@ -153,6 +153,10 @@ export const strings = {
     },
     actionsFor: (title: string) => `Acciones de "${title}"`,
     followUp: "Seguimiento",
+    previousContext: "Contexto anterior",
+    nextContext: "Contexto siguiente",
+    contextRange: (from: number, to: number, total: number) =>
+      `Contextos ${String(from)}–${String(to)} de ${String(total)}`,
     activeContext: "Activas en este contexto",
     waitingGroup: "En espera",
     move: "Mover a columna…",

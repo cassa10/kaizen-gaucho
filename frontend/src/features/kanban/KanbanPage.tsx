@@ -73,6 +73,34 @@ export function KanbanPage() {
   const pendingSomedayId = setSomeday.isPending ? setSomeday.variables.id : null;
   const groups = board.data;
   const regular = groups?.filter((g) => g.context.code !== SOMEDAY_CODE);
+  const boardRef = useRef<HTMLDivElement>(null);
+  const count = regular?.length ?? 0;
+  const [visible, setVisible] = useState(0);
+  const [start, setStart] = useState(0);
+
+  useEffect(() => {
+    const element = boardRef.current;
+    if (!desktop || !element || !count || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      // Distribuir el ancho en columnas enteras de al menos 13 rem.
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      setVisible(Math.max(1, Math.floor(entry.contentRect.width / (13 * rem))));
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [desktop, count]);
+
+  const overflow = desktop && visible > 0 && count > visible;
+  const firstVisible = Math.min(start, Math.max(0, count - visible));
+
+  function scrollColumns(direction: number) {
+    const element = boardRef.current;
+    if (!element || !overflow) return;
+    element.scrollBy({ left: (direction * element.clientWidth) / visible });
+  }
+
   const somedayGroup = groups?.find((g) => g.context.code === SOMEDAY_CODE);
   const first = regular?.find((g) => g.actions.length)?.context.id ?? regular?.[0]?.context.id;
   const contexts = groups?.map((group) => group.context) ?? [];
@@ -205,7 +233,7 @@ export function KanbanPage() {
 
   return (
     <div className="kanban">
-      <div className="kanban-head">
+      <header className="kanban-head">
         <h1 ref={headingRef} tabIndex={-1} className="kanban-title">
           {strings.kanban.title}
         </h1>
@@ -216,7 +244,7 @@ export function KanbanPage() {
             )}
           </time>
         )}
-      </div>
+      </header>
       <KanbanFilterBar />
       <div className="kanban-tools">
         {!creating && (
@@ -232,6 +260,35 @@ export function KanbanPage() {
           </button>
         )}
         {creating && <NewContextForm onClose={closeNewContext} />}
+        {overflow && (
+          <div className="kanban-scroll">
+            <button
+              type="button"
+              aria-label={strings.kanban.previousContext}
+              aria-controls="kanban-board"
+              disabled={firstVisible === 0}
+              onClick={() => {
+                scrollColumns(-1);
+              }}
+            >
+              <Icon name="next" />
+            </button>
+            <span aria-live="polite" aria-atomic="true">
+              {strings.kanban.contextRange(firstVisible + 1, firstVisible + visible, count)}
+            </span>
+            <button
+              type="button"
+              aria-label={strings.kanban.nextContext}
+              aria-controls="kanban-board"
+              disabled={firstVisible + visible >= count}
+              onClick={() => {
+                scrollColumns(1);
+              }}
+            >
+              <Icon name="next" />
+            </button>
+          </div>
+        )}
       </div>
       {board.isPending && !filters.isError && <p role="status">{strings.kanban.loading}</p>}
       {(board.isError || filters.isError) && (
@@ -266,7 +323,18 @@ export function KanbanPage() {
         </p>
       )}
       {regular && (
-        <div className="kanban-board">
+        <div
+          className="kanban-board"
+          ref={boardRef}
+          id="kanban-board"
+          style={{ "--visible": visible || 1 } as CSSProperties}
+          onScroll={({ currentTarget }) => {
+            if (currentTarget.clientWidth)
+              setStart(
+                Math.round((currentTarget.scrollLeft * visible) / currentTarget.clientWidth),
+              );
+          }}
+        >
           {regular.map((group) => {
             const { context, actions } = group;
             const open = desktop || (expanded[context.id] ?? context.id === first);

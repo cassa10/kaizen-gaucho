@@ -22,6 +22,19 @@ test("Kanban: mover con teclado, delegar a futuro y reactivar en móvil", async 
   await expect(row).toHaveCount(0);
   await page.getByRole("link", { name: "Kanban" }).click();
 
+  const next = page.getByRole("button", { name: "Contexto siguiente" });
+  const prev = page.getByRole("button", { name: "Contexto anterior" });
+  await page.setViewportSize({ width: 1240, height: 900 });
+  await expect(page.getByText(/Contextos 1–4 de /)).toBeVisible();
+  await expect(prev).toBeDisabled();
+  await next.press("Enter");
+  await expect(page.getByText(/Contextos 2–5 de /)).toBeVisible();
+  await prev.click();
+  await expect(prev).toBeDisabled();
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await expect(next).toBeHidden();
+  await page.setViewportSize({ width: 1240, height: 900 });
+
   const more = page.getByRole("button", { name: `Acciones de "${title}"` });
   const move = page.getByRole("button", { name: /Mover a columna/ });
   await more.press("Enter");
@@ -56,6 +69,7 @@ test("Kanban: mover con teclado, delegar a futuro y reactivar en móvil", async 
   await expect(card).toContainText("2099");
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(next).toBeHidden();
   const section = page.getByRole("button", { name: "Algún día/Tal vez", exact: true });
   await expect(section).toHaveAttribute("aria-expanded", "false");
   await more.click();
