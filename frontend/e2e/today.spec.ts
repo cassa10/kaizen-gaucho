@@ -76,7 +76,7 @@ test.describe("hoy", () => {
 
     const decision = page.getByRole("region", { name: "¿Qué hacemos con esto?" });
     await decision.getByRole("button", { name: "Próxima acción" }).click();
-    await decision.getByRole("combobox", { name: "Contexto" }).selectOption({ label: "Delegar" });
+    await decision.getByRole("radio", { name: "Delegar" }).check();
     const segment = decision.getByRole("combobox", { name: "Segmento" });
     await expect(segment.locator("option").nth(1)).toBeAttached();
     await segment.selectOption({ index: 1 });

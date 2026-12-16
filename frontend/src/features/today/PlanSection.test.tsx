@@ -345,6 +345,26 @@ describe("PlanSection", () => {
     expect(within(picker).queryByRole("button", { name: SENT.title })).toBeNull();
   });
 
+  it("cada opción del listado muestra su contexto en su color y su segmento", async () => {
+    serve([view(TODAY, { rock: CALL })]);
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
+    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+    const option = await within(picker).findByRole("button", { name: SLIDES.title });
+
+    const badges = within(picker).getAllByText(NEXT_CONTEXT.name);
+    expect(badges.length).toBeGreaterThan(0);
+    for (const badge of badges) {
+      expect(badge.className).toBe("context-badge");
+      expect(badge.style.getPropertyValue("--ctx")).toBe("var(--ctx-green)");
+    }
+    // El nombre accesible de la opción sigue siendo la acción; contexto y segmento van en la descripción.
+    const description = document.getElementById(option.getAttribute("aria-describedby") ?? "");
+    expect(description?.textContent).toContain(NEXT_CONTEXT.name);
+    expect(description?.textContent).toContain("Laboral");
+  });
+
   it("agregar una secundaria manda el plan completo con la nueva al final", async () => {
     serve([view(TODAY, { rock: CALL, secondary: [BILLS] })]);
     renderPlan();

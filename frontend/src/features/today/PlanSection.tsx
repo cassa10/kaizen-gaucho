@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { ContextBadge } from "../../shared/ui/ContextBadge";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { HttpError } from "../inbox/queries";
 import { formatDay } from "../inbox/time";
@@ -426,8 +427,8 @@ function ActionPicker({
 
   const actions = (board.data ?? [])
     .filter((group) => group.context.code !== DELEGATE_CONTEXT_CODE)
-    .flatMap((group) => group.actions)
-    .filter((action) => !action.done && !action.is_reminder && !excluded.has(action.id));
+    .flatMap((group) => group.actions.map((action) => ({ action, context: group.context })))
+    .filter(({ action }) => !action.done && !action.is_reminder && !excluded.has(action.id));
 
   return (
     <div role="group" aria-labelledby={`${id}-heading`} className="plan-picker">
@@ -443,21 +444,29 @@ function ActionPicker({
       {board.data && actions.length === 0 && <p className="plan-hint">{copy.pickerEmpty}</p>}
       {actions.length > 0 && (
         <ul className="plan-list">
-          {actions.map((action) => (
-            <li key={action.id} className="plan-pick-row">
-              <button
-                type="button"
-                className="plan-button plan-pick"
-                disabled={disabled}
-                onClick={() => {
-                  onPick(action);
-                }}
-              >
-                {action.title}
-              </button>
-              {action.segment_name && <span className="plan-hint">{action.segment_name}</span>}
-            </li>
-          ))}
+          {actions.map(({ action, context }) => {
+            // El nombre de la opción es solo la acción; contexto y segmento van en su descripción.
+            const metaId = `${id}-${action.id}`;
+            return (
+              <li key={action.id} className="plan-pick-row">
+                <button
+                  type="button"
+                  className="plan-button plan-pick"
+                  disabled={disabled}
+                  aria-describedby={metaId}
+                  onClick={() => {
+                    onPick(action);
+                  }}
+                >
+                  {action.title}
+                </button>
+                <span id={metaId} className="plan-pick-meta">
+                  <ContextBadge name={context.name} color={context.color} />
+                  {action.segment_name && <span className="plan-hint">{action.segment_name}</span>}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       )}
       <button type="button" className="plan-button" onClick={onCancel}>

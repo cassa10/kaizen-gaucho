@@ -110,10 +110,8 @@ test.describe("inbox", () => {
     await expect(row(second)).toBeVisible();
     await row(second).click();
     await decision.getByRole("button", { name: "Próxima acción" }).click();
-    const context = decision.getByRole("combobox", { name: "Contexto" });
-    // La primera opción real es la 1: la 0 es el placeholder. Espera a que los contextos carguen.
-    await expect(context.locator("option").nth(1)).toBeAttached();
-    await context.selectOption({ index: 1 });
+    // Espera a que los contextos carguen y elige el primero.
+    await decision.getByRole("group", { name: "Contexto" }).getByRole("radio").first().check();
     await pickSegment(decision);
     await decision.getByRole("button", { name: "Guardar" }).click();
     await expect(row(second)).toHaveCount(0);
@@ -130,7 +128,7 @@ test.describe("inbox", () => {
     const date = nextWeek();
 
     await decision.getByRole("button", { name: "Recordatorio" }).click();
-    await decision.getByRole("combobox", { name: "Contexto" }).selectOption({ label: "Compu" });
+    await decision.getByRole("radio", { name: "Compu" }).check();
     await pickSegment(decision);
     await decision.getByLabel("Fecha").fill(date);
     // exact: "Avisar (horas antes)" también contiene "hora".

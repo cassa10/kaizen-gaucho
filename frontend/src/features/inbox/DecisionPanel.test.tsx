@@ -124,6 +124,11 @@ function choose(label: string) {
   fireEvent.click(screen.getByRole("button", { name: label }));
 }
 
+// Los contextos son píldoras con radio: se eligen por su nombre.
+function chooseContext(name: string) {
+  fireEvent.click(screen.getByRole("radio", { name }));
+}
+
 // Las opciones llegan con la consulta de segmentos: sin esperarlas, el cambio no encuentra valor.
 async function chooseSegment() {
   await screen.findByRole("option", { name: "Trabajo" });
@@ -239,11 +244,9 @@ describe("DecisionPanel", () => {
     );
 
     // Sin segmento Guardar sigue deshabilitado, aunque haya contexto, y no hay segmento preseleccionado.
-    await screen.findByRole("option", { name: "Casa" });
+    await screen.findByRole("radio", { name: "Casa" });
     expect(screen.getByLabelText(strings.inbox.segmentLabel)).toHaveProperty("value", "");
-    fireEvent.change(screen.getByLabelText(strings.inbox.contextLabel), {
-      target: { value: CONTEXT_ID },
-    });
+    chooseContext("Casa");
     expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
       "disabled",
       true,
@@ -253,6 +256,35 @@ describe("DecisionPanel", () => {
       "disabled",
       false,
     );
+    save();
+
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith("/inbox-items/{id}/process", {
+        ...processPath(ITEM_ID),
+        body: { outcome: "next_action", segment_id: SEGMENT_ID, context_id: CONTEXT_ID },
+      });
+    });
+  });
+
+  it("cada contexto va con su color y el elegido es el que se envía", async () => {
+    post.mockResolvedValueOnce({
+      data: { ...processed, outcome: "next_action" },
+      response: new Response(null, { status: 200 }),
+    });
+    renderPanel();
+    choose(strings.inbox.outcomes.next_action);
+    await chooseSegment();
+    await screen.findByRole("radio", { name: "Casa" });
+
+    expect(screen.getByRole("group", { name: strings.inbox.contextLabel })).toBeTruthy();
+    expect(
+      screen.getByText("Casa", { selector: ".context-badge" }).style.getPropertyValue("--ctx"),
+    ).toBe("var(--ctx-yellow)");
+    expect(
+      screen.getByText("Delegar", { selector: ".context-badge" }).style.getPropertyValue("--ctx"),
+    ).toBe("var(--ctx-violet)");
+    chooseContext("Casa");
+    expect(screen.getByRole("radio", { name: "Casa" })).toHaveProperty("checked", true);
     save();
 
     await waitFor(() => {
@@ -277,7 +309,7 @@ describe("DecisionPanel", () => {
     mockAccount({ defaultSegment: "99999999-9999-4999-8999-999999999999" });
     renderPanel();
     choose(strings.inbox.outcomes.next_action);
-    await screen.findByRole("option", { name: "Casa" });
+    await screen.findByRole("radio", { name: "Casa" });
 
     expect(screen.getByLabelText(strings.inbox.segmentLabel)).toHaveProperty("value", "");
   });
@@ -319,10 +351,8 @@ describe("DecisionPanel", () => {
     choose(strings.inbox.outcomes.reminder);
     await chooseSegment();
     // Las opciones llegan con la consulta de contextos: sin esperarlas, el cambio no encuentra valor.
-    await screen.findByRole("option", { name: "Casa" });
-    fireEvent.change(screen.getByLabelText(strings.inbox.contextLabel), {
-      target: { value: CONTEXT_ID },
-    });
+    await screen.findByRole("radio", { name: "Casa" });
+    chooseContext("Casa");
     fireEvent.change(screen.getByLabelText(strings.inbox.dateLabel), {
       target: { value: "2026-12-15" },
     });
@@ -360,18 +390,16 @@ describe("DecisionPanel", () => {
     const saveButton = () => screen.getByRole("button", { name: strings.inbox.save });
 
     // Próxima acción con segmento elegido y el contexto que se pasa (Casa o Delegar).
-    async function chooseNextAction(contextId: string) {
+    async function chooseNextAction(contextName: string) {
       choose(strings.inbox.outcomes.next_action);
       await chooseSegment();
-      await screen.findByRole("option", { name: "Delegar" });
-      fireEvent.change(screen.getByLabelText(strings.inbox.contextLabel), {
-        target: { value: contextId },
-      });
+      await screen.findByRole("radio", { name: "Delegar" });
+      chooseContext(contextName);
     }
 
     it("con Delegar pide persona y fecha, y Guardar exige las dos", async () => {
       renderPanel();
-      await chooseNextAction(DELEGATE_CONTEXT_ID);
+      await chooseNextAction("Delegar");
       expect(delegatedTo()).toHaveProperty("required", true);
       expect(followUp()).toHaveProperty("required", true);
       expect(saveButton()).toHaveProperty("disabled", true);
@@ -393,7 +421,7 @@ describe("DecisionPanel", () => {
         response: new Response(null, { status: 200 }),
       });
       renderPanel();
-      await chooseNextAction(DELEGATE_CONTEXT_ID);
+      await chooseNextAction("Delegar");
       fireEvent.change(delegatedTo(), { target: { value: "  Ana  " } });
       fireEvent.change(followUp(), { target: { value: "2026-12-20" } });
       save();
@@ -418,12 +446,10 @@ describe("DecisionPanel", () => {
         response: new Response(null, { status: 200 }),
       });
       renderPanel();
-      await chooseNextAction(DELEGATE_CONTEXT_ID);
+      await chooseNextAction("Delegar");
       expect(delegatedTo()).toBeTruthy();
 
-      fireEvent.change(screen.getByLabelText(strings.inbox.contextLabel), {
-        target: { value: CONTEXT_ID },
-      });
+      chooseContext("Casa");
       expect(screen.queryByLabelText(strings.delegation.delegatedToLabel)).toBeNull();
       expect(screen.queryByLabelText(strings.delegation.followUpLabel)).toBeNull();
       save();
@@ -444,16 +470,16 @@ describe("DecisionPanel", () => {
       choose(strings.inbox.outcomes.reminder);
       await chooseSegment();
 
-      expect(await screen.findByRole("option", { name: "Delegar" })).toHaveProperty(
+      expect(await screen.findByRole("radio", { name: "Delegar" })).toHaveProperty(
         "disabled",
         true,
       );
-      expect(screen.getByRole("option", { name: "Casa" })).toHaveProperty("disabled", false);
+      expect(screen.getByRole("radio", { name: "Casa" })).toHaveProperty("disabled", false);
     });
 
     it("al pasar a recordatorio con Delegar elegido, el contexto se limpia y Guardar no habilita", async () => {
       renderPanel();
-      await chooseNextAction(DELEGATE_CONTEXT_ID);
+      await chooseNextAction("Delegar");
       choose(strings.inbox.outcomes.reminder);
       fireEvent.change(screen.getByLabelText(strings.inbox.dateLabel), {
         target: { value: "2026-12-15" },
@@ -462,7 +488,7 @@ describe("DecisionPanel", () => {
         target: { value: "10:30" },
       });
 
-      expect(screen.getByLabelText<HTMLSelectElement>(strings.inbox.contextLabel).value).toBe("");
+      expect(screen.queryByRole("radio", { checked: true })).toBeNull();
       expect(saveButton()).toHaveProperty("disabled", true);
     });
   });
@@ -472,10 +498,8 @@ describe("DecisionPanel", () => {
     async function fillReminder() {
       choose(strings.inbox.outcomes.reminder);
       await chooseSegment();
-      await screen.findByRole("option", { name: "Casa" });
-      fireEvent.change(screen.getByLabelText(strings.inbox.contextLabel), {
-        target: { value: CONTEXT_ID },
-      });
+      await screen.findByRole("radio", { name: "Casa" });
+      chooseContext("Casa");
       fireEvent.change(screen.getByLabelText(strings.inbox.dateLabel), {
         target: { value: "2026-12-15" },
       });
@@ -578,10 +602,8 @@ describe("DecisionPanel", () => {
     renderPanel();
     choose(strings.inbox.outcomes.reminder);
     await chooseSegment();
-    await screen.findByRole("option", { name: "Casa" });
-    fireEvent.change(screen.getByLabelText(strings.inbox.contextLabel), {
-      target: { value: CONTEXT_ID },
-    });
+    await screen.findByRole("radio", { name: "Casa" });
+    chooseContext("Casa");
     fireEvent.change(screen.getByLabelText(strings.inbox.dateLabel), {
       target: { value: "2026-12-15" },
     });
@@ -683,9 +705,9 @@ describe("DecisionPanel", () => {
     renderPanel();
     choose(strings.inbox.outcomes.next_action);
     await chooseSegment();
-    await screen.findByRole("option", { name: "Casa" });
-    const context = screen.getByLabelText(strings.inbox.contextLabel);
-    fireEvent.change(context, { target: { value: CONTEXT_ID } });
+    await screen.findByRole("radio", { name: "Casa" });
+    const context = screen.getByRole("radio", { name: "Casa" });
+    fireEvent.click(context);
     const before = contextCalls();
 
     save();
@@ -697,7 +719,7 @@ describe("DecisionPanel", () => {
     await waitFor(() => {
       expect(contextCalls()).toBeGreaterThan(before);
     });
-    expect(context).toHaveProperty("value", "");
+    expect(context).toHaveProperty("checked", false);
     expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
       "disabled",
       true,
@@ -712,9 +734,9 @@ describe("DecisionPanel", () => {
     renderPanel();
     choose(strings.inbox.outcomes.next_action);
     await chooseSegment();
-    await screen.findByRole("option", { name: "Casa" });
-    const context = screen.getByLabelText(strings.inbox.contextLabel);
-    fireEvent.change(context, { target: { value: CONTEXT_ID } });
+    await screen.findByRole("radio", { name: "Casa" });
+    const context = screen.getByRole("radio", { name: "Casa" });
+    fireEvent.click(context);
 
     save();
 
@@ -722,7 +744,7 @@ describe("DecisionPanel", () => {
       "textContent",
       strings.inbox.errors.save,
     );
-    expect(context).toHaveProperty("value", CONTEXT_ID);
+    expect(context).toHaveProperty("checked", true);
   });
 
   it("mientras guarda, los destinos quedan deshabilitados", async () => {
