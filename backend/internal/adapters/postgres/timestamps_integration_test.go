@@ -208,7 +208,7 @@ func TestSealsAfterLockSavePlan(t *testing.T) {
 
 	holder, pid := lockRow(t, e, "daily_plans", "user_id = $1 AND plan_date = $2", p.user.ID, planDate)
 	releasedAt, err := lockedCall(t, e, holder, pid, func(c context.Context) error {
-		return p.repo.SavePlan(c, p.user.ID, dailyplan.Plan{ID: e.newID(), Date: planDate, RockID: &a, Ritual: dailyplan.Ritual{Calendar: true, NextActions: true}})
+		return p.repo.SavePlan(c, p.user.ID, dailyplan.Plan{ID: e.newID(), Date: planDate, RockID: &a, Ritual: dailyplan.Ritual{Calendar: true, NextActions: true}}, planActionDate)
 	})
 	if err != nil {
 		t.Fatalf("SavePlan: %v", err)

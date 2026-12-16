@@ -304,6 +304,26 @@ describe("PlanSection", () => {
     expect(screen.queryByRole("group", { name: plan.pickRock })).toBeNull();
   });
 
+  it("guardar el plan refresca Hoy y el tablero: el backend fija la fecha de las acciones nuevas (RN-53)", async () => {
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    serve();
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
+    const picker = await screen.findByRole("group", { name: plan.pickRock });
+    fireEvent.click(await within(picker).findByRole("button", { name: CALL.title }));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      const keys = invalidate.mock.calls.map(([filters]) => filters?.queryKey);
+      expect(keys).toContainEqual(["today"]);
+      expect(keys).toContainEqual(["kanban"]);
+    });
+    invalidate.mockRestore();
+  });
+
   it("el listado también pide las acciones de proyectos En Pausa (RN-46)", async () => {
     serve();
     renderPlan();

@@ -45,8 +45,9 @@ func datePtr(day string) *time.Time {
 
 // savedCall es lo que el servicio le pide al repo para guardar un plan.
 type savedCall struct {
-	userID string
-	plan   dailyplan.Plan
+	userID     string
+	plan       dailyplan.Plan
+	actionDate time.Time
 }
 
 // fakeRepo guarda todo en memoria y filtra por usuario como la base. fail inyecta un error por operación (nombre del método).
@@ -121,11 +122,11 @@ func (f *fakeRepo) PlanActions(_ context.Context, userID string, ids []string) (
 }
 
 // SavePlan guarda la llamada y reemplaza el plan del usuario en esa fecha, como el upsert de la base.
-func (f *fakeRepo) SavePlan(_ context.Context, userID string, p dailyplan.Plan) error {
+func (f *fakeRepo) SavePlan(_ context.Context, userID string, p dailyplan.Plan, actionDate time.Time) error {
 	if err := f.fail["SavePlan"]; err != nil {
 		return err
 	}
-	f.saved = append(f.saved, savedCall{userID: userID, plan: p})
+	f.saved = append(f.saved, savedCall{userID: userID, plan: p, actionDate: actionDate})
 	f.putPlan(userID, p)
 	return nil
 }

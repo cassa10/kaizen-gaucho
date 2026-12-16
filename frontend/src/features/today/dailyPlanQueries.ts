@@ -45,7 +45,7 @@ export function usePutDailyPlan(date: string) {
     // El plan guardado vuelve en la respuesta: la próxima edición parte de él sin esperar al GET.
     onSuccess: (saved) => {
       queryClient.setQueryData(DAILY_PLAN_KEY(date), saved);
-      // El backend pasa la Roca principal al contexto Roca en el mismo PUT: el tablero y Hoy quedan viejos.
+      // El backend pasa la Roca principal al contexto Roca y fija la fecha de las acciones nuevas en el mismo PUT (RN-52, RN-53): el tablero y Hoy quedan viejos.
       void queryClient.invalidateQueries({ queryKey: KANBAN_KEY });
       void queryClient.invalidateQueries({ queryKey: TODAY_KEY });
     },

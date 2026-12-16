@@ -362,7 +362,7 @@ export interface paths {
         };
         /** Plan del día del usuario para una fecha local (RN-35): la Roca, las secundarias y el ritual. Acepta cualquier fecha válida. Sin plan guardado responde 200 con el plan vacío. */
         get: operations["getDailyPlan"];
-        /** Guarda el plan del día completo (RN-35). Es idempotente: reemplaza el plan de la fecha. Solo se edita el de hoy y el de mañana en la zona horaria del usuario. Exige Content-Type application/json. En la misma transacción, la Roca pasa al contexto rock (RN-52); las secundarias no cambian de contexto. */
+        /** Guarda el plan del día completo (RN-35). Es idempotente: reemplaza el plan de la fecha. Solo se edita el de hoy y el de mañana en la zona horaria del usuario. Exige Content-Type application/json. En la misma transacción, la Roca pasa al contexto rock (RN-52) y las acciones que no estaban en el plan guardado quedan con action_date = esa fecha (RN-53); las secundarias no cambian de contexto. */
         put: operations["putDailyPlan"];
         post?: never;
         delete?: never;

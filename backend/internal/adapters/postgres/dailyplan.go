@@ -67,7 +67,8 @@ func (r DailyPlanRepository) PlanActions(ctx context.Context, userID string, ids
 
 // SavePlan crea o reemplaza el plan de p.Date en una transacción: upsert del plan (conserva el id que ya tenía; p.ID se usa solo al crear) y reemplazo de sus ítems. Orden de locks: el plan y después sus acciones por id. created_at y updated_at de un plan nuevo son el mismo instante (una CTE). El updated_at de un plan existente es clock_timestamp() en el ON CONFLICT: ese camino toma el bloqueo de la fila antes de evaluar el SET, así que el instante es posterior a la espera. Con now() sería el inicio de la transacción, anterior a la espera.
 // Las acciones se revalidan adentro, con FOR UPDATE: una acción que se hace o se borra a la vez espera al commit, así que no hay ventana entre revisar y guardar. Una ajena o inexistente es kanban.ErrNotFound (RN-19); un recordatorio o una delegada, siempre; una hecha o en Algún día (RN-45), si no estaba ya en el plan guardado: dailyplan.ErrActionNotPlannable.
-func (r DailyPlanRepository) SavePlan(ctx context.Context, userID string, p dailyplan.Plan) error {
+// Al final, las acciones nuevas en el plan toman action_date = actionDate (RN-53), en la misma transacción.
+func (r DailyPlanRepository) SavePlan(ctx context.Context, userID string, p dailyplan.Plan, actionDate time.Time) error {
 	p, ok := canonicalActions(p)
 	if !ok {
 		return kanban.ErrNotFound
@@ -134,6 +135,14 @@ func (r DailyPlanRepository) SavePlan(ctx context.Context, userID string, p dail
 			`UPDATE next_actions SET context_id = c.id, delegated_to = NULL, follow_up_date = NULL, updated_at = clock_timestamp() FROM contexts c WHERE c.user_id = $1 AND c.code = 'rock' AND next_actions.user_id = $1 AND next_actions.id = $2 AND next_actions.done = false AND next_actions.someday = false AND next_actions.context_id <> c.id`,
 			userID, *p.RockID); err != nil {
 			return fmt.Errorf("mover la Roca a su contexto: %w", err)
+		}
+	}
+	// Las acciones nuevas en el plan (saved es el plan previo, leído con el plan bloqueado) quedan para ese día (RN-53): pisan su action_date. Ya están bloqueadas y revalidadas arriba: abiertas, sin Algún día, ni recordatorios ni delegadas. Una que ya tiene esa fecha no se toca (updated_at queda como estaba).
+	if added := p.AddedIDs(saved); len(added) > 0 {
+		if _, err := tx.Exec(ctx,
+			`UPDATE next_actions SET action_date = $3, updated_at = clock_timestamp() WHERE user_id = $1 AND id = ANY($2::uuid[]) AND action_date IS DISTINCT FROM $3`,
+			userID, added, actionDate); err != nil {
+			return fmt.Errorf("fijar la fecha de las acciones del plan: %w", err)
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {

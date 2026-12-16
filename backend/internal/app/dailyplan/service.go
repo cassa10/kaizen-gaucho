@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 )
@@ -45,7 +46,7 @@ func (s *Service) Get(ctx context.Context, userID, date string) (dailyplan.View,
 	return dailyplan.NewView(plan, found, local.Format(time.DateOnly), loc), nil
 }
 
-// Put reemplaza el plan de la fecha. Valida en orden: fecha, que sea hoy o mañana del usuario, las reglas del plan y que las acciones se puedan planear (las que ya estaban en el plan guardado se mantienen aunque estén hechas). El id del plan es el del primer guardado: el repo conserva el que ya tenía.
+// Put reemplaza el plan de la fecha. Valida en orden: fecha, que sea hoy o mañana del usuario, las reglas del plan y que las acciones se puedan planear (las que ya estaban en el plan guardado se mantienen aunque estén hechas). El id del plan es el del primer guardado: el repo conserva el que ya tenía. Las acciones nuevas en el plan quedan con action_date = inicio de la fecha del plan en la zona del usuario (RN-53, ADR-0014).
 func (s *Service) Put(ctx context.Context, userID, date string, input inbound.DailyPlanInput) (dailyplan.View, error) {
 	if err := dailyplan.ValidateDate(date); err != nil {
 		return dailyplan.View{}, err
@@ -62,6 +63,10 @@ func (s *Service) Put(ctx context.Context, userID, date string, input inbound.Da
 	if err := plan.Validate(); err != nil {
 		return dailyplan.View{}, err
 	}
+	actionDate, err := kanban.StartOfDay(date, loc)
+	if err != nil {
+		return dailyplan.View{}, fmt.Errorf("inicio del día del plan: %w", err)
+	}
 	saved, err := s.repo.GetPlan(ctx, userID, date)
 	if err != nil {
 		return dailyplan.View{}, fmt.Errorf("leer plan: %w", err)
@@ -76,8 +81,14 @@ func (s *Service) Put(ctx context.Context, userID, date string, input inbound.Da
 	if plan.ID, err = s.ids.New(); err != nil {
 		return dailyplan.View{}, fmt.Errorf("generar id: %w", err)
 	}
-	if err := s.repo.SavePlan(ctx, userID, plan); err != nil {
+	if err := s.repo.SavePlan(ctx, userID, plan, actionDate); err != nil {
 		return dailyplan.View{}, fmt.Errorf("guardar plan: %w", err)
+	}
+	// El repo fijó la fecha de las acciones nuevas (RN-53): la vista las mide con la fecha que quedó guardada.
+	for _, id := range plan.AddedIDs(saved) {
+		a := found[id]
+		a.ActionDate = &actionDate
+		found[id] = a
 	}
 	return dailyplan.NewView(plan, found, local.Format(time.DateOnly), loc), nil
 }
