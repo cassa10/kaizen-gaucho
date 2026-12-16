@@ -30,15 +30,13 @@ describe("Apariencia", () => {
     expect(localStorage.getItem("kaizen.theme")).toBe("dark");
     fireEvent.click(screen.getByText("Claro"));
     expect(header.getByRole("radio", { name: "Claro" })).toHaveProperty("checked", true);
-    expect(document.documentElement.style.colorScheme).toBe("light");
+    expect(document.documentElement.dataset.theme).toBe("light");
   });
 
   it.each(["light", "dark", "system"])("restaura %s al iniciar", (value) => {
     localStorage.setItem("kaizen.theme", value);
     initializeTheme();
-    expect(document.documentElement.style.colorScheme).toBe(
-      value === "system" ? "light dark" : value,
-    );
+    expect(document.documentElement.dataset.theme).toBe(value);
   });
 
   it("con almacenamiento bloqueado se puede elegir el tema durante la sesión", () => {
@@ -50,8 +48,8 @@ describe("Apariencia", () => {
     initializeTheme();
     render(<ThemePicker />);
     fireEvent.click(screen.getByText("Oscuro"));
-    expect(document.documentElement.style.colorScheme).toBe("dark");
+    expect(document.documentElement.dataset.theme).toBe("dark");
     fireEvent.click(screen.getByText("Sistema"));
-    expect(document.documentElement.style.colorScheme).toBe("light dark");
+    expect(document.documentElement.dataset.theme).toBe("system");
   });
 });

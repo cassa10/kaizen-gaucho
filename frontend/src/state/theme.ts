@@ -7,8 +7,7 @@ const listeners = new Set<() => void>();
 
 function apply(theme: Theme) {
   current = theme;
-  // En Sistema, el navegador sigue los cambios del dispositivo sin recargar.
-  document.documentElement.style.colorScheme = theme === "system" ? "light dark" : theme;
+  document.documentElement.dataset.theme = theme;
   listeners.forEach((listener) => {
     listener();
   });
