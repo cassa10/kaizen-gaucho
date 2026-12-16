@@ -13,6 +13,8 @@ type SettingsInput struct {
 	NotebookLMURL    string
 	// MaxSecondaries nil conserva el máximo guardado: el PUT sin el campo no lo cambia.
 	MaxSecondaries *int
+	// Si se omite, se conserva el límite de historial guardado.
+	ReviewHistoryWeeks *int
 }
 
 // Settings son los casos de uso de las preferencias del usuario (RN-39 y RN-40). Reciben el user_id del token.

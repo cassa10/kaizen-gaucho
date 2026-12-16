@@ -36,7 +36,7 @@ func TestWeeklyReviewRoundTrip(t *testing.T) {
 	u := e.newUser(identidad.RoleMember)
 	repo := newWeeklyReviewRepo(e)
 
-	got, err := repo.ListReviews(ctx, u.ID)
+	got, err := repo.ListReviews(ctx, u.ID, "2026-12-07", "2026-12-14", false)
 	if err != nil || got == nil || len(got) != 0 {
 		t.Fatalf("ListReviews sin revisiones = %#v, %v; want lista vacía", got, err)
 	}
@@ -54,7 +54,7 @@ func TestWeeklyReviewRoundTrip(t *testing.T) {
 			t.Fatalf("Upsert %s: %v", r.WeekStart, err)
 		}
 	}
-	got, err = repo.ListReviews(ctx, u.ID)
+	got, err = repo.ListReviews(ctx, u.ID, "2026-12-07", "2026-12-14", false)
 	if want := []weeklyreview.Review{newer, older}; err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("ListReviews = %+v, %v; want %+v", got, err, want)
 	}
@@ -78,7 +78,7 @@ func TestWeeklyReviewUpsertReplacesGoals(t *testing.T) {
 	}
 	want := second
 	want.ID = firstID
-	got, err := repo.ListReviews(ctx, u.ID)
+	got, err := repo.ListReviews(ctx, u.ID, "2026-12-07", "2026-12-14", false)
 	if err != nil || !reflect.DeepEqual(got, []weeklyreview.Review{want}) {
 		t.Fatalf("ListReviews = %+v, %v; want %+v", got, err, want)
 	}
@@ -91,7 +91,7 @@ func TestWeeklyReviewUpsertReplacesGoals(t *testing.T) {
 		t.Fatalf("tercer Upsert: %v", err)
 	}
 	third.ID = firstID
-	got, err = repo.ListReviews(ctx, u.ID)
+	got, err = repo.ListReviews(ctx, u.ID, "2026-12-07", "2026-12-14", false)
 	if err != nil || !reflect.DeepEqual(got, []weeklyreview.Review{third}) || e.countGoals(u.ID) != 0 {
 		t.Fatalf("ListReviews = %+v, %v; want %+v sin metas", got, err, third)
 	}
@@ -109,7 +109,7 @@ func TestWeeklyReviewIsolatedByUser(t *testing.T) {
 		t.Fatalf("Upsert de A: %v", err)
 	}
 
-	if got, err := repo.ListReviews(ctx, b.ID); err != nil || len(got) != 0 {
+	if got, err := repo.ListReviews(ctx, b.ID, "2026-12-07", "2026-12-14", false); err != nil || len(got) != 0 {
 		t.Fatalf("ListReviews de B = %+v, %v; want vacío", got, err)
 	}
 	revB := weeklyreview.Review{ID: e.newID(), WeekStart: "2026-12-07", Goals: []weeklyreview.Goal{{Title: "De B", Progress: 5}}}
@@ -120,10 +120,10 @@ func TestWeeklyReviewIsolatedByUser(t *testing.T) {
 	stolen := weeklyreview.Review{ID: revA.ID, WeekStart: "2026-12-14", Goals: []weeklyreview.Goal{{Title: "Robada"}}}
 	requireSQLState(t, repo.Upsert(ctx, b.ID, stolen), "23505")
 
-	if got, err := repo.ListReviews(ctx, a.ID); err != nil || !reflect.DeepEqual(got, []weeklyreview.Review{revA}) {
+	if got, err := repo.ListReviews(ctx, a.ID, "2026-12-07", "2026-12-14", false); err != nil || !reflect.DeepEqual(got, []weeklyreview.Review{revA}) {
 		t.Fatalf("ListReviews de A = %+v, %v; want %+v", got, err, revA)
 	}
-	if got, err := repo.ListReviews(ctx, b.ID); err != nil || !reflect.DeepEqual(got, []weeklyreview.Review{revB}) {
+	if got, err := repo.ListReviews(ctx, b.ID, "2026-12-07", "2026-12-14", false); err != nil || !reflect.DeepEqual(got, []weeklyreview.Review{revB}) {
 		t.Fatalf("ListReviews de B = %+v, %v; want %+v", got, err, revB)
 	}
 }
@@ -188,7 +188,7 @@ func TestWeeklyReviewConstraints(t *testing.T) {
 	tooMany := review
 	tooMany.Goals = []weeklyreview.Goal{{Title: "a"}, {Title: "b"}, {Title: "c"}, {Title: "d"}}
 	requireSQLState(t, repo.Upsert(ctx, a.ID, tooMany), "23514")
-	if got, err := repo.ListReviews(ctx, a.ID); err != nil || !reflect.DeepEqual(got, []weeklyreview.Review{review}) {
+	if got, err := repo.ListReviews(ctx, a.ID, "2026-12-07", "2026-12-14", false); err != nil || !reflect.DeepEqual(got, []weeklyreview.Review{review}) {
 		t.Fatalf("ListReviews tras la cuarta meta = %+v, %v; want la revisión original", got, err)
 	}
 }
@@ -205,22 +205,70 @@ func TestWeeklyReviewWeekday(t *testing.T) {
 	if got, err := repo.ReviewWeekday(ctx, a.ID); err != nil || got != nil {
 		t.Fatalf("ReviewWeekday sin fila = %v, %v; want nil", got, err)
 	}
-	if err := cfg.Save(ctx, a.ID, settings.Settings{}, nil); err != nil {
+	if err := cfg.Save(ctx, a.ID, settings.Settings{}, nil, nil); err != nil {
 		t.Fatalf("Save vacío: %v", err)
 	}
 	if got, err := repo.ReviewWeekday(ctx, a.ID); err != nil || got != nil {
 		t.Fatalf("ReviewWeekday sin Revisión semanal = %v, %v; want nil", got, err)
 	}
 
-	if err := cfg.Save(ctx, a.ID, settings.Settings{WeeklyReview: &settings.WeeklyReview{Weekday: time.Sunday, Time: "18:00"}}, nil); err != nil {
+	if err := cfg.Save(ctx, a.ID, settings.Settings{WeeklyReview: &settings.WeeklyReview{Weekday: time.Sunday, Time: "18:00"}}, nil, nil); err != nil {
 		t.Fatalf("Save de A: %v", err)
 	}
-	if err := cfg.Save(ctx, b.ID, settings.Settings{WeeklyReview: &settings.WeeklyReview{Weekday: time.Wednesday, Time: "09:00"}}, nil); err != nil {
+	if err := cfg.Save(ctx, b.ID, settings.Settings{WeeklyReview: &settings.WeeklyReview{Weekday: time.Wednesday, Time: "09:00"}}, nil, nil); err != nil {
 		t.Fatalf("Save de B: %v", err)
 	}
 	for userID, want := range map[string]time.Weekday{a.ID: time.Sunday, b.ID: time.Wednesday} {
 		if got, err := repo.ReviewWeekday(ctx, userID); err != nil || got == nil || *got != want {
 			t.Fatalf("ReviewWeekday de %s = %v, %v; want %v", userID, got, err, want)
 		}
+	}
+}
+
+func TestReviewHistoryLimit(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	a, b := e.newUser(identidad.RoleMember), e.newUser(identidad.RoleMember)
+	repo := newWeeklyReviewRepo(e)
+	cfg := NewSettingsRepository(e.pool)
+	var saved []weeklyreview.Review
+	current := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	for i := 1; i >= -22; i-- {
+		if i == -1 {
+			continue
+		} // Sin revisión la semana anterior.
+		r := weeklyreview.Review{ID: e.newID(), WeekStart: current.AddDate(0, 0, 7*i).Format(time.DateOnly), Checklist: weeklyreview.Checklist{InboxEmpty: true, ProjectsNextAction: true, WaitingReviewed: true, PausedReviewed: true, GoalsReviewed: true}, Goals: []weeklyreview.Goal{{Title: "A", Progress: 25}, {Title: "B", Progress: 50}, {Title: "C", Progress: 75}}}
+		if err := repo.Upsert(ctx, a.ID, r); err != nil {
+			t.Fatal(err)
+		}
+		saved = append(saved, r)
+	}
+	check := func(want []weeklyreview.Review, only bool) {
+		t.Helper()
+		got, err := repo.ListReviews(ctx, a.ID, "2026-12-09", "2026-12-16", only)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("recibí %d revisiones, esperaba %d completas: %v", len(got), len(want), err)
+		}
+	}
+	check(saved[:8], false)
+	check(saved[1:2], true)
+	for _, limit := range []int{1, 20} {
+		if err := cfg.Save(ctx, a.ID, settings.Settings{}, nil, &limit); err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.Save(ctx, a.ID, settings.Settings{}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := cfg.Get(ctx, a.ID); err != nil || st.ReviewHistoryWeeks != limit {
+			t.Fatalf("límite de A: %+v %v", st, err)
+		}
+		if st, err := cfg.Get(ctx, b.ID); err != nil || st.ReviewHistoryWeeks != 6 {
+			t.Fatalf("límite de B: %+v %v", st, err)
+		}
+		check(saved[:limit+2], false)
+	}
+	got, err := repo.ListReviews(ctx, a.ID, "2026-12-02", "2026-12-09", true)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("actual sin revisión: %+v %v", got, err)
 	}
 }

@@ -15,11 +15,13 @@ const VALIDATION_CODE = "validation-error";
 const WEEK_NOT_EDITABLE_CODE = "week-not-editable";
 
 /** Revisiones guardadas, más reciente primero, y las dos semanas editables (RN-48, RN-49). */
-export function useWeeklyReviews() {
+export function useWeeklyReviews(scope?: "current") {
   return useQuery({
-    queryKey: WEEKLY_REVIEWS_KEY,
+    queryKey: scope ? [...WEEKLY_REVIEWS_KEY, scope] : WEEKLY_REVIEWS_KEY,
     queryFn: async () => {
-      const { data, response } = await api.GET("/weekly-reviews");
+      const { data, response } = scope
+        ? await api.GET("/weekly-reviews", { params: { query: { scope } } })
+        : await api.GET("/weekly-reviews");
       if (!data) throw new HttpError(response.status);
       return data;
     },

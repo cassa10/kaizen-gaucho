@@ -84,7 +84,12 @@ func (r reviewChecklistRequest) toChecklist(errs []fieldError) (weeklyreview.Che
 
 // listWeeklyReviews devuelve las revisiones guardadas del usuario y las semanas que puede editar.
 func (h *inboxHandler) listWeeklyReviews(w http.ResponseWriter, r *http.Request) {
-	list, err := h.weeklyReviews.List(r.Context(), userIDFrom(r.Context()))
+	scope := r.URL.Query().Get("scope")
+	if scope != "" && scope != "current" {
+		writeValidation(w, r, []fieldError{{Field: "scope", Message: "Usá current o dejá el parámetro sin enviar."}})
+		return
+	}
+	list, err := h.weeklyReviews.List(r.Context(), userIDFrom(r.Context()), scope == "current")
 	if err != nil {
 		h.fail(w, r, err)
 		return

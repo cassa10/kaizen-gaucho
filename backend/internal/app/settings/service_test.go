@@ -24,7 +24,7 @@ func TestGetWithoutRowIsDefault(t *testing.T) {
 	t.Parallel()
 	svc := newService(newFakeRepo())
 	got, err := svc.Get(context.Background(), userA)
-	if err != nil || !reflect.DeepEqual(got, settings.Settings{MaxSecondaries: 5}) {
+	if err != nil || !reflect.DeepEqual(got, settings.Settings{MaxSecondaries: 5, ReviewHistoryWeeks: 6}) {
 		t.Fatalf("Get = %+v, %v; want todo en nil y máximo 5", got, err)
 	}
 }
@@ -39,7 +39,7 @@ func TestGetReturnsSavedSettings(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("Get = %+v, %v; want %+v", got, err, want)
 	}
-	if got, _ := svc.Get(context.Background(), userB); !reflect.DeepEqual(got, settings.Settings{MaxSecondaries: 5}) {
+	if got, _ := svc.Get(context.Background(), userB); !reflect.DeepEqual(got, settings.Settings{MaxSecondaries: 5, ReviewHistoryWeeks: 6}) {
 		t.Fatalf("Get(userB) = %+v; las preferencias de otro usuario no se leen", got)
 	}
 }
@@ -63,12 +63,36 @@ func TestSaveStoresValidatedSettings(t *testing.T) {
 		NotebookLMURL:    "  https://notebooklm.google.com/x  ",
 	}
 	got, err := newService(repo).Save(context.Background(), userA, in)
-	want := settings.Settings{DefaultSegmentID: ptr("seg-1"), WeeklyReview: &settings.WeeklyReview{Weekday: time.Sunday, Time: "09:05"}, NotebookLMURL: ptr("https://notebooklm.google.com/x"), MaxSecondaries: 5}
+	want := settings.Settings{DefaultSegmentID: ptr("seg-1"), WeeklyReview: &settings.WeeklyReview{Weekday: time.Sunday, Time: "09:05"}, NotebookLMURL: ptr("https://notebooklm.google.com/x"), MaxSecondaries: 5, ReviewHistoryWeeks: 6}
 	if err != nil || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(repo.rows[userA], want) {
 		t.Fatalf("Save = %+v, %v; guardado %+v; want %+v", got, err, repo.rows[userA], want)
 	}
 	if _, ok := repo.rows[userB]; ok {
 		t.Fatalf("Save de userA tocó a userB")
+	}
+}
+
+func TestReviewHistoryWeeks(t *testing.T) {
+	repo := newFakeRepo()
+	svc := newService(repo)
+	ctx := context.Background()
+	for _, n := range []int{1, 20} {
+		got, err := svc.Save(ctx, userA, inbound.SettingsInput{ReviewHistoryWeeks: &n})
+		if err != nil || got.ReviewHistoryWeeks != n {
+			t.Fatalf("guardar %d: %+v %v", n, got, err)
+		}
+		got, err = svc.Save(ctx, userA, inbound.SettingsInput{})
+		if err != nil || got.ReviewHistoryWeeks != n {
+			t.Fatalf("omitir límite: %+v %v", got, err)
+		}
+	}
+	for _, n := range []int{0, 21} {
+		if _, err := svc.Save(ctx, userA, inbound.SettingsInput{ReviewHistoryWeeks: &n}); !errors.Is(err, settings.ErrInvalidReviewHistoryWeeks) {
+			t.Fatalf("límite %d: %v", n, err)
+		}
+	}
+	if repo.saves != 4 {
+		t.Fatal("se guardó un límite inválido")
 	}
 }
 

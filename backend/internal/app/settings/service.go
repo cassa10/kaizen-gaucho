@@ -48,6 +48,9 @@ func (s *Service) Save(ctx context.Context, userID string, in inbound.SettingsIn
 			return settings.Settings{}, err
 		}
 	}
+	if n := in.ReviewHistoryWeeks; n != nil && (*n < 1 || *n > 20) {
+		return settings.Settings{}, settings.ErrInvalidReviewHistoryWeeks
+	}
 	cur, err := s.repo.Get(ctx, userID)
 	if err != nil {
 		return settings.Settings{}, fmt.Errorf("leer preferencias: %w", err)
@@ -62,8 +65,11 @@ func (s *Service) Save(ctx context.Context, userID string, in inbound.SettingsIn
 			}
 		}
 	}
-	st := settings.Settings{DefaultSegmentID: in.DefaultSegmentID, WeeklyReview: in.WeeklyReview, NotebookLMURL: url, MaxSecondaries: limit}
-	if err := s.repo.Save(ctx, userID, st, in.MaxSecondaries); err != nil {
+	st := settings.Settings{DefaultSegmentID: in.DefaultSegmentID, WeeklyReview: in.WeeklyReview, NotebookLMURL: url, MaxSecondaries: limit, ReviewHistoryWeeks: cur.ReviewHistoryWeeks}
+	if in.ReviewHistoryWeeks != nil {
+		st.ReviewHistoryWeeks = *in.ReviewHistoryWeeks
+	}
+	if err := s.repo.Save(ctx, userID, st, in.MaxSecondaries, in.ReviewHistoryWeeks); err != nil {
 		return settings.Settings{}, fmt.Errorf("guardar preferencias: %w", err)
 	}
 	return st, nil

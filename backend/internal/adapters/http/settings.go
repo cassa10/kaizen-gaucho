@@ -16,10 +16,11 @@ import (
 
 // settingsBody son las preferencias del usuario. Lo no configurado va en null.
 type settingsBody struct {
-	DefaultSegmentID *string           `json:"default_segment_id"`
-	WeeklyReview     *weeklyReviewBody `json:"weekly_review"`
-	NotebookLMURL    *string           `json:"notebooklm_url"`
-	MaxSecondaries   int               `json:"max_secondaries"`
+	DefaultSegmentID   *string           `json:"default_segment_id"`
+	WeeklyReview       *weeklyReviewBody `json:"weekly_review"`
+	NotebookLMURL      *string           `json:"notebooklm_url"`
+	MaxSecondaries     int               `json:"max_secondaries"`
+	ReviewHistoryWeeks int               `json:"review_history_weeks"`
 }
 
 type weeklyReviewBody struct {
@@ -27,12 +28,13 @@ type weeklyReviewBody struct {
 	Time    string `json:"time"`
 }
 
-// settingsRequest: los tres campos son obligatorios (el PUT reemplaza las preferencias); max_secondaries es opcional: ausente conserva el guardado. RawMessage distingue ausente de null.
+// settingsRequest: los tres campos son obligatorios (el PUT reemplaza las preferencias); los límites son opcionales y se conservan si se omiten. RawMessage distingue ausente de null.
 type settingsRequest struct {
-	DefaultSegmentID json.RawMessage `json:"default_segment_id"`
-	WeeklyReview     json.RawMessage `json:"weekly_review"`
-	NotebookLMURL    json.RawMessage `json:"notebooklm_url"`
-	MaxSecondaries   json.RawMessage `json:"max_secondaries"`
+	DefaultSegmentID   json.RawMessage `json:"default_segment_id"`
+	WeeklyReview       json.RawMessage `json:"weekly_review"`
+	NotebookLMURL      json.RawMessage `json:"notebooklm_url"`
+	MaxSecondaries     json.RawMessage `json:"max_secondaries"`
+	ReviewHistoryWeeks json.RawMessage `json:"review_history_weeks"`
 }
 
 // weeklyReviewRequest: los dos campos son obligatorios; *int y *string distinguen la ausencia del 0 (domingo) y del "".
@@ -41,7 +43,7 @@ type weeklyReviewRequest struct {
 	Time    *string `json:"time"`
 }
 
-// getSettings devuelve las preferencias del usuario. Sin nada guardado, todo en null.
+// getSettings devuelve las preferencias del usuario. Sin fila usa los límites por defecto.
 func (h *inboxHandler) getSettings(w http.ResponseWriter, r *http.Request) {
 	st, err := h.settings.Get(r.Context(), userIDFrom(r.Context()))
 	if err != nil {
@@ -67,7 +69,8 @@ func (h *inboxHandler) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.NotebookLMURL, errs = nullableString(errs, "notebooklm_url", body.NotebookLMURL)
-	in.MaxSecondaries, errs = maxSecondariesFrom(errs, body.MaxSecondaries)
+	in.MaxSecondaries, errs = optionalInt(errs, body.MaxSecondaries, "max_secondaries", maxSecondariesMessage)
+	in.ReviewHistoryWeeks, errs = optionalInt(errs, body.ReviewHistoryWeeks, "review_history_weeks", historyWeeksMessage)
 	if len(errs) > 0 {
 		writeValidation(w, r, errs)
 		return
@@ -111,23 +114,25 @@ func nullableString(errs []fieldError, field string, raw json.RawMessage) (strin
 	return v, errs
 }
 
-// maxSecondariesFrom lee max_secondaries: ausente es nil (conserva el guardado). Null, texto o decimal son 422 en max_secondaries; el rango 0 a 25 lo valida el caso de uso.
-func maxSecondariesFrom(errs []fieldError, raw json.RawMessage) (*int, []fieldError) {
+// optionalInt distingue un límite omitido de null o de un valor no entero.
+func optionalInt(errs []fieldError, raw json.RawMessage, field, message string) (*int, []fieldError) {
 	if raw == nil {
 		return nil, errs
 	}
 	var v int
 	if string(raw) == "null" || json.Unmarshal(raw, &v) != nil {
-		return nil, append(errs, fieldError{Field: "max_secondaries", Message: maxSecondariesMessage})
+		return nil, append(errs, fieldError{Field: field, Message: message})
 	}
 	return &v, errs
 }
+
+const historyWeeksMessage = "Tiene que ser un entero de 1 a 20."
 
 // maxSecondariesMessage es el texto de max_secondaries fuera de tipo o de rango.
 const maxSecondariesMessage = "Tiene que ser un entero de 0 a 25."
 
 func toSettingsBody(st settings.Settings) settingsBody {
-	b := settingsBody{DefaultSegmentID: st.DefaultSegmentID, NotebookLMURL: st.NotebookLMURL, MaxSecondaries: st.MaxSecondaries}
+	b := settingsBody{DefaultSegmentID: st.DefaultSegmentID, NotebookLMURL: st.NotebookLMURL, MaxSecondaries: st.MaxSecondaries, ReviewHistoryWeeks: st.ReviewHistoryWeeks}
 	if st.WeeklyReview != nil {
 		b.WeeklyReview = &weeklyReviewBody{Weekday: int(st.WeeklyReview.Weekday), Time: st.WeeklyReview.Time}
 	}
@@ -143,6 +148,8 @@ func settingsFieldError(err error) (fieldError, bool) {
 		return fieldError{Field: "weekly_review.time", Message: "La hora tiene que ser HH:MM de 24 horas, por ejemplo 18:30."}, true
 	case errors.Is(err, settings.ErrInvalidNotebookLMURL):
 		return fieldError{Field: "notebooklm_url", Message: "El enlace tiene que ser una URL https de hasta 2048 caracteres."}, true
+	case errors.Is(err, settings.ErrInvalidReviewHistoryWeeks):
+		return fieldError{Field: "review_history_weeks", Message: historyWeeksMessage}, true
 	case errors.Is(err, settings.ErrInvalidMaxSecondaries):
 		return fieldError{Field: "max_secondaries", Message: maxSecondariesMessage}, true
 	}

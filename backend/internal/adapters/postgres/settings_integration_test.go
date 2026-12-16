@@ -29,7 +29,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	repo := NewSettingsRepository(e.pool)
 
 	got, err := repo.Get(ctx, u.ID)
-	if err != nil || !reflect.DeepEqual(got, settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries}) {
+	if err != nil || !reflect.DeepEqual(got, settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries, ReviewHistoryWeeks: 6}) {
 		t.Fatalf("Get sin fila = %+v, %v; want vacío y máximo 5", got, err)
 	}
 
@@ -37,9 +37,9 @@ func TestSettingsRoundTrip(t *testing.T) {
 		DefaultSegmentID: &segs[0].ID,
 		WeeklyReview:     &settings.WeeklyReview{Weekday: time.Monday, Time: "09:05"},
 		NotebookLMURL:    ptr(notebookURL),
-		MaxSecondaries:   3,
+		MaxSecondaries:   3, ReviewHistoryWeeks: 6,
 	}
-	if err := repo.Save(ctx, u.ID, want, nil); err != nil {
+	if err := repo.Save(ctx, u.ID, want, nil, nil); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 	got, err = repo.Get(ctx, u.ID)
@@ -48,11 +48,11 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 
 	// Sin maxSecondaries, el máximo guardado (3) queda como estaba.
-	if err := repo.Save(ctx, u.ID, settings.Settings{}, nil); err != nil {
+	if err := repo.Save(ctx, u.ID, settings.Settings{}, nil, nil); err != nil {
 		t.Fatalf("Save vacío: %v", err)
 	}
 	got, err = repo.Get(ctx, u.ID)
-	if err != nil || !reflect.DeepEqual(got, settings.Settings{MaxSecondaries: 3}) {
+	if err != nil || !reflect.DeepEqual(got, settings.Settings{MaxSecondaries: 3, ReviewHistoryWeeks: 6}) {
 		t.Fatalf("Get tras guardar vacío = %+v, %v; want todo nil y máximo 3", got, err)
 	}
 }
@@ -66,12 +66,12 @@ func TestSettingsForeignSegmentRejected(t *testing.T) {
 	_, segs := seededKanban(t, e, u.ID)
 	_, otherSegs := seededKanban(t, e, other.ID)
 	repo := NewSettingsRepository(e.pool)
-	if err := repo.Save(ctx, u.ID, settings.Settings{DefaultSegmentID: &segs[1].ID}, nil); err != nil {
+	if err := repo.Save(ctx, u.ID, settings.Settings{DefaultSegmentID: &segs[1].ID}, nil, nil); err != nil {
 		t.Fatalf("Save propio: %v", err)
 	}
 
 	for _, id := range []string{otherSegs[0].ID, e.newID()} {
-		err := repo.Save(ctx, u.ID, settings.Settings{DefaultSegmentID: &id, NotebookLMURL: ptr(notebookURL)}, nil)
+		err := repo.Save(ctx, u.ID, settings.Settings{DefaultSegmentID: &id, NotebookLMURL: ptr(notebookURL)}, nil, nil)
 		if !errors.Is(err, settings.ErrSegmentNotFound) {
 			t.Fatalf("Save con segmento %s: err = %v, want ErrSegmentNotFound", id, err)
 		}
@@ -91,19 +91,19 @@ func TestSettingsIsolatedByUser(t *testing.T) {
 	_, segsA := seededKanban(t, e, a.ID)
 	_, segsB := seededKanban(t, e, b.ID)
 	repo := NewSettingsRepository(e.pool)
-	savedA := settings.Settings{DefaultSegmentID: &segsA[0].ID, WeeklyReview: &settings.WeeklyReview{Weekday: time.Tuesday, Time: "10:00"}, NotebookLMURL: ptr(notebookURL)}
-	if err := repo.Save(ctx, a.ID, savedA, nil); err != nil {
+	savedA := settings.Settings{ReviewHistoryWeeks: 6, DefaultSegmentID: &segsA[0].ID, WeeklyReview: &settings.WeeklyReview{Weekday: time.Tuesday, Time: "10:00"}, NotebookLMURL: ptr(notebookURL)}
+	if err := repo.Save(ctx, a.ID, savedA, nil, nil); err != nil {
 		t.Fatalf("Save A: %v", err)
 	}
 
-	if got, err := repo.Get(ctx, b.ID); err != nil || !reflect.DeepEqual(got, settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries}) {
+	if got, err := repo.Get(ctx, b.ID); err != nil || !reflect.DeepEqual(got, settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries, ReviewHistoryWeeks: 6}) {
 		t.Fatalf("Get de B = %+v, %v; want vacío y máximo 5", got, err)
 	}
-	if err := repo.Save(ctx, b.ID, settings.Settings{DefaultSegmentID: &segsA[0].ID}, nil); !errors.Is(err, settings.ErrSegmentNotFound) {
+	if err := repo.Save(ctx, b.ID, settings.Settings{DefaultSegmentID: &segsA[0].ID}, nil, nil); !errors.Is(err, settings.ErrSegmentNotFound) {
 		t.Fatalf("Save de B con segmento de A: err = %v, want ErrSegmentNotFound", err)
 	}
-	savedB := settings.Settings{DefaultSegmentID: &segsB[1].ID}
-	if err := repo.Save(ctx, b.ID, savedB, nil); err != nil {
+	savedB := settings.Settings{ReviewHistoryWeeks: 6, DefaultSegmentID: &segsB[1].ID}
+	if err := repo.Save(ctx, b.ID, savedB, nil, nil); err != nil {
 		t.Fatalf("Save de B con su segmento: %v", err)
 	}
 	if got, err := repo.Get(ctx, a.ID); err != nil || !reflect.DeepEqual(got, savedA) {
@@ -117,7 +117,7 @@ func TestSettingsIsolatedByUser(t *testing.T) {
 // Una FK rota que no es la del segmento (acá, la cuenta no existe) no es ErrSegmentNotFound: sigue como error de la base.
 func TestSettingsOtherForeignKeyStaysDBError(t *testing.T) {
 	e := newTestEnv(t)
-	err := NewSettingsRepository(e.pool).Save(context.Background(), e.newID(), settings.Settings{}, nil)
+	err := NewSettingsRepository(e.pool).Save(context.Background(), e.newID(), settings.Settings{}, nil, nil)
 	requireSQLState(t, err, "23503")
 	if errors.Is(err, settings.ErrSegmentNotFound) {
 		t.Fatalf("FK de user_id traducida a ErrSegmentNotFound: %v", err)
@@ -135,7 +135,7 @@ func TestSettingsKeepKanbanFilters(t *testing.T) {
 		t.Fatalf("SaveFilters: %v", err)
 	}
 
-	if err := repo.Save(ctx, u.ID, settings.Settings{NotebookLMURL: ptr(notebookURL)}, nil); err != nil {
+	if err := repo.Save(ctx, u.ID, settings.Settings{NotebookLMURL: ptr(notebookURL)}, nil, nil); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 	f, err := krepo.Filters(ctx, u.ID)
@@ -202,20 +202,20 @@ func TestSettingsMaxSecondariesAndPlanCounts(t *testing.T) {
 	}
 
 	three, zero := 3, 0
-	if err := repo.Save(ctx, p.user.ID, settings.Settings{MaxSecondaries: three}, &three); err != nil {
+	if err := repo.Save(ctx, p.user.ID, settings.Settings{MaxSecondaries: three}, &three, nil); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 	if got, err := repo.Get(ctx, p.user.ID); err != nil || got.MaxSecondaries != 3 {
 		t.Fatalf("Get tras guardar 3 = %+v, %v; want máximo 3", got, err)
 	}
 	// Sin maxSecondaries el 3 queda como estaba; con 0 se guarda el 0, que es un máximo válido.
-	if err := repo.Save(ctx, p.user.ID, settings.Settings{}, nil); err != nil {
+	if err := repo.Save(ctx, p.user.ID, settings.Settings{}, nil, nil); err != nil {
 		t.Fatalf("Save sin máximo: %v", err)
 	}
 	if got, err := repo.Get(ctx, p.user.ID); err != nil || got.MaxSecondaries != 3 {
 		t.Fatalf("Get tras guardar sin máximo = %+v, %v; want máximo 3", got, err)
 	}
-	if err := repo.Save(ctx, p.user.ID, settings.Settings{}, &zero); err != nil {
+	if err := repo.Save(ctx, p.user.ID, settings.Settings{}, &zero, nil); err != nil {
 		t.Fatalf("Save con 0: %v", err)
 	}
 	if got, err := repo.Get(ctx, p.user.ID); err != nil || got.MaxSecondaries != 0 {

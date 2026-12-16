@@ -14,15 +14,18 @@ const maxNotebookLMURLRunes = 2048
 // DefaultMaxSecondaries es el tope de acciones secundarias del plan del día sin preferencia guardada (migración 00023).
 const DefaultMaxSecondaries = 5
 
+const DefaultReviewHistoryWeeks = 6
+
 // maxSecondariesLimit es el tope más alto que se puede elegir; el más bajo es 0.
 const maxSecondariesLimit = 25
 
-// Settings son las preferencias del usuario. Lo que no está configurado va en nil; MaxSecondaries siempre tiene valor.
+// Settings son las preferencias del usuario. Lo que no está configurado va en nil; los límites siempre tienen valor.
 type Settings struct {
-	DefaultSegmentID *string
-	WeeklyReview     *WeeklyReview
-	NotebookLMURL    *string
-	MaxSecondaries   int
+	DefaultSegmentID   *string
+	WeeklyReview       *WeeklyReview
+	NotebookLMURL      *string
+	MaxSecondaries     int
+	ReviewHistoryWeeks int
 }
 
 // ValidateMaxSecondaries exige un tope de 0 a 25 acciones secundarias.

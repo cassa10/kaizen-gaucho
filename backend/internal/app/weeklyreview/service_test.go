@@ -18,7 +18,7 @@ import (
 func TestListWeeksDefaultToMonday(t *testing.T) {
 	t.Parallel()
 	svc, _ := newService(fixture())
-	got, err := svc.List(context.Background(), userA)
+	got, err := svc.List(context.Background(), userA, false)
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -45,7 +45,7 @@ func TestListWeeksUseReviewWeekday(t *testing.T) {
 			f := fixture()
 			f.weekdays[userA] = weekdayPtr(tt.weekday)
 			svc, _ := newService(f)
-			got, err := svc.List(context.Background(), userA)
+			got, err := svc.List(context.Background(), userA, false)
 			if err != nil {
 				t.Fatalf("List: %v", err)
 			}
@@ -71,7 +71,7 @@ func TestListWeeksUseUserTimezone(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			svc := NewService(fixture(), &fakeIDs{}, clock.Fake{T: tt.at})
-			got, err := svc.List(context.Background(), userA)
+			got, err := svc.List(context.Background(), userA, false)
 			if err != nil {
 				t.Fatalf("List: %v", err)
 			}
@@ -94,7 +94,7 @@ func TestListReturnsOnlyOwnReviews(t *testing.T) {
 	f.reviews[userA] = own
 	f.reviews[userB] = []weeklyreview.Review{{ID: "r3", WeekStart: "2026-12-07"}}
 	svc, _ := newService(f)
-	got, err := svc.List(context.Background(), userA)
+	got, err := svc.List(context.Background(), userA, false)
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestListAndPutFailWhenUserContextFails(t *testing.T) {
 			f := fixture()
 			tt.setup(f)
 			svc, _ := newService(f)
-			_, listErr := svc.List(context.Background(), userA)
+			_, listErr := svc.List(context.Background(), userA, false)
 			_, putErr := svc.Put(context.Background(), userA, "2026-12-07", inbound.WeeklyReviewInput{})
 			for op, err := range map[string]error{"List": listErr, "Put": putErr} {
 				if err == nil || (tt.wantErr != nil && !errors.Is(err, tt.wantErr)) {
@@ -143,7 +143,7 @@ func TestListFailsWhenListingFails(t *testing.T) {
 	f := fixture()
 	f.fail["ListReviews"] = errBoom
 	svc, _ := newService(f)
-	if _, err := svc.List(context.Background(), userA); !errors.Is(err, errBoom) {
+	if _, err := svc.List(context.Background(), userA, false); !errors.Is(err, errBoom) {
 		t.Fatalf("List: err = %v, want errBoom", err)
 	}
 }
@@ -208,7 +208,7 @@ func TestPutReplacesTheWeek(t *testing.T) {
 	if _, err := svc.Put(ctx, userA, "2026-12-07", second); err != nil {
 		t.Fatalf("segundo Put: %v", err)
 	}
-	list, err := svc.List(ctx, userA)
+	list, err := svc.List(ctx, userA, false)
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}

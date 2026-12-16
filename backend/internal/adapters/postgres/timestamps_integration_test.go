@@ -275,14 +275,14 @@ func TestSealsAfterLockSettingsSave(t *testing.T) {
 	e := newTestEnv(t)
 	u := e.newUser(identidad.RoleMember)
 	repo := NewSettingsRepository(e.pool)
-	if err := repo.Save(context.Background(), u.ID, settings.Settings{}, nil); err != nil {
+	if err := repo.Save(context.Background(), u.ID, settings.Settings{}, nil, nil); err != nil {
 		t.Fatalf("Save inicial: %v", err)
 	}
 
 	url := "https://notebooklm.google.com/"
 	holder, pid := lockRow(t, e, "user_settings", "user_id = $1", u.ID)
 	releasedAt, err := lockedCall(t, e, holder, pid, func(c context.Context) error {
-		return repo.Save(c, u.ID, settings.Settings{NotebookLMURL: &url}, nil)
+		return repo.Save(c, u.ID, settings.Settings{NotebookLMURL: &url}, nil, nil)
 	})
 	if err != nil {
 		t.Fatalf("Save: %v", err)
