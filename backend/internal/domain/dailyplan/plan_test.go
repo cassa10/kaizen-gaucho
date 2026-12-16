@@ -38,7 +38,7 @@ func TestValidateAcceptsValidPlans(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if err := tt.plan.Validate(); err != nil {
+			if err := tt.plan.Validate(2); err != nil {
 				t.Fatalf("Validate = %v, want nil", err)
 			}
 		})
@@ -61,7 +61,7 @@ func TestValidateRejectsInvalidPlans(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if err := tt.plan.Validate(); !errors.Is(err, tt.want) {
+			if err := tt.plan.Validate(2); !errors.Is(err, tt.want) {
 				t.Fatalf("Validate = %v, want %v", err, tt.want)
 			}
 		})
@@ -252,4 +252,108 @@ func TestNewViewSkipsMissingActions(t *testing.T) {
 	if got.Rock != nil || len(got.Secondary) != 1 || got.Secondary[0].ID != "b" {
 		t.Fatalf("NewView = %+v, want sin Roca y solo la secundaria b", got)
 	}
+}
+
+// El tope lo pone el usuario: con cinco, cinco secundarias son válidas y seis no; con cero, ninguna.
+func TestValidateUsesUserMax(t *testing.T) {
+	t.Parallel()
+	five := Plan{SecondaryIDs: []string{"a", "b", "c", "d", "e"}}
+	if err := five.Validate(5); err != nil {
+		t.Fatalf("Validate(5) con cinco = %v, want nil", err)
+	}
+	if err := five.Validate(4); !errors.Is(err, ErrTooManySecondaries) {
+		t.Fatalf("Validate(4) con cinco = %v, want ErrTooManySecondaries", err)
+	}
+	if err := (Plan{SecondaryIDs: []string{"a"}}).Validate(0); !errors.Is(err, ErrTooManySecondaries) {
+		t.Fatalf("Validate(0) con una = %v, want ErrTooManySecondaries", err)
+	}
+	if err := (Plan{RockID: ptr("r")}).Validate(0); err != nil {
+		t.Fatalf("Validate(0) solo Roca = %v, want nil", err)
+	}
+}
+
+// AddAction: ya en el plan no cambia; contexto rock sin Roca es la Roca (aunque el máximo sea 0); si no, secundaria hasta el máximo; lleno devuelve ErrPlanFull y el plan igual.
+func TestAddAction(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		plan    Plan
+		id      string
+		isRock  bool
+		max     int
+		want    Plan
+		wantErr error
+	}{
+		{name: "plan vacío, contexto normal: secundaria", plan: Plan{}, id: "a", max: 5, want: Plan{SecondaryIDs: []string{"a"}}},
+		{name: "contexto rock sin Roca: es la Roca", plan: Plan{SecondaryIDs: []string{"b"}}, id: "a", isRock: true, max: 5, want: Plan{RockID: ptr("a"), SecondaryIDs: []string{"b"}}},
+		{name: "contexto rock con Roca: secundaria", plan: Plan{RockID: ptr("r")}, id: "a", isRock: true, max: 5, want: Plan{RockID: ptr("r"), SecondaryIDs: []string{"a"}}},
+		{name: "contexto rock con máximo 0 y sin Roca: es la Roca", plan: Plan{}, id: "a", isRock: true, max: 0, want: Plan{RockID: ptr("a")}},
+		{name: "ya es la Roca: no cambia", plan: Plan{RockID: ptr("a")}, id: "a", max: 5, want: Plan{RockID: ptr("a")}},
+		{name: "ya es secundaria: no cambia, aunque el plan esté lleno", plan: Plan{SecondaryIDs: []string{"a", "b"}}, id: "a", max: 2, want: Plan{SecondaryIDs: []string{"a", "b"}}},
+		{name: "lleno de secundarias: ErrPlanFull", plan: Plan{RockID: ptr("r"), SecondaryIDs: []string{"b", "c"}}, id: "a", max: 2, want: Plan{RockID: ptr("r"), SecondaryIDs: []string{"b", "c"}}, wantErr: ErrPlanFull},
+		{name: "máximo 0 y contexto normal: ErrPlanFull", plan: Plan{}, id: "a", max: 0, wantErr: ErrPlanFull},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := tt.plan.AddAction(tt.id, tt.isRock, tt.max)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("AddAction err = %v, want %v", err, tt.wantErr)
+			}
+			if !samePlan(got, tt.want) {
+				t.Fatalf("AddAction = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// AddAction no escribe en el slice del plan original: el receptor queda como estaba.
+func TestAddActionDoesNotMutateReceiver(t *testing.T) {
+	t.Parallel()
+	base := make([]string, 1, 4)
+	base[0] = "b"
+	plan := Plan{SecondaryIDs: base}
+	if _, err := plan.AddAction("a", false, 5); err != nil {
+		t.Fatalf("AddAction: %v", err)
+	}
+	if len(plan.SecondaryIDs) != 1 || plan.SecondaryIDs[0] != "b" || plan.RockID != nil {
+		t.Fatalf("el receptor cambió: %+v", plan)
+	}
+}
+
+// RemoveAction: quita la Roca (el plan queda sin Roca) o una secundaria; una acción ausente no cambia nada. No escribe en el slice del original.
+func TestRemoveAction(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		plan Plan
+		id   string
+		want Plan
+	}{
+		{name: "quita la Roca", plan: Plan{RockID: ptr("a"), SecondaryIDs: []string{"b"}}, id: "a", want: Plan{SecondaryIDs: []string{"b"}}},
+		{name: "quita una secundaria", plan: Plan{RockID: ptr("a"), SecondaryIDs: []string{"b", "c"}}, id: "b", want: Plan{RockID: ptr("a"), SecondaryIDs: []string{"c"}}},
+		{name: "acción ausente: no cambia", plan: Plan{RockID: ptr("a"), SecondaryIDs: []string{"b"}}, id: "z", want: Plan{RockID: ptr("a"), SecondaryIDs: []string{"b"}}},
+		{name: "plan vacío", plan: Plan{}, id: "a", want: Plan{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tt.plan.RemoveAction(tt.id); !samePlan(got, tt.want) {
+				t.Fatalf("RemoveAction = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+	original := Plan{SecondaryIDs: []string{"b", "c"}}
+	_ = original.RemoveAction("b")
+	if !slices.Equal(original.SecondaryIDs, []string{"b", "c"}) {
+		t.Fatalf("RemoveAction tocó el original: %v", original.SecondaryIDs)
+	}
+}
+
+// samePlan compara la Roca y las secundarias; nil y lista vacía son iguales.
+func samePlan(a, b Plan) bool {
+	if (a.RockID == nil) != (b.RockID == nil) || (a.RockID != nil && *a.RockID != *b.RockID) {
+		return false
+	}
+	return slices.Equal(a.SecondaryIDs, b.SecondaryIDs)
 }

@@ -8,7 +8,8 @@ import { KANBAN_KEY, problemError, TODAY_KEY } from "../kanban/queries";
 type DailyPlanInput = components["schemas"]["DailyPlanInput"];
 
 // El plan de cada fecha tiene su clave: nada del plan se mezcla con ["today"] ni ["kanban"].
-export const DAILY_PLAN_KEY = (date: string) => ["daily-plan", date];
+export const DAILY_PLANS_KEY = ["daily-plan"];
+export const DAILY_PLAN_KEY = (date: string) => [...DAILY_PLANS_KEY, date];
 const VALIDATION_CODE = "validation-error";
 const DATE_NOT_EDITABLE_CODE = "plan-date-not-editable";
 const NOT_PLANNABLE_CODE = "action-not-plannable";

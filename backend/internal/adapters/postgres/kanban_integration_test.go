@@ -1378,8 +1378,8 @@ func setReminder(t *testing.T, e *testEnv, actionID string) {
 	}
 }
 
-// SetActionDate fija o quita la fecha "para hoy" de una acción propia. Lo ajeno o inexistente es ErrNotFound, la hecha ErrAlreadyDone y un recordatorio con fecha ErrReminderNotTodayable; ninguno escribe. Quitar la fecha de un recordatorio sí se permite.
-func TestKanbanSetActionDate(t *testing.T) {
+// SetActionDay fija o quita la fecha "para hoy" de una acción propia (sin planes: add y remove nil). Lo ajeno o inexistente es ErrNotFound, la hecha ErrAlreadyDone y un recordatorio con fecha ErrReminderNotTodayable; ninguno escribe. Quitar la fecha de un recordatorio sí se permite.
+func TestKanbanSetActionDay(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
 	today := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
@@ -1392,8 +1392,9 @@ func TestKanbanSetActionDate(t *testing.T) {
 
 	t.Run("ajena o inexistente: ErrNotFound y no escribe", func(t *testing.T) {
 		ajena := newAction(t, e, other.ID, "Ajena", otherComputer, otherSegs[0].ID, nil)
-		for _, id := range []string{ajena, e.newID()} {
-			if err := repo.SetActionDate(ctx, u.ID, id, &today); !errors.Is(err, kanban.ErrNotFound) {
+		// Un id que no es uuid no existe: ErrNotFound y no un error de la base (RN-19).
+		for _, id := range []string{ajena, e.newID(), "no-es-uuid"} {
+			if err := repo.SetActionDay(ctx, u.ID, id, &today, nil, nil, ""); !errors.Is(err, kanban.ErrNotFound) {
 				t.Fatalf("id %s: err = %v, want ErrNotFound", id, err)
 			}
 		}
@@ -1404,7 +1405,7 @@ func TestKanbanSetActionDate(t *testing.T) {
 	t.Run("hecha: ErrAlreadyDone y no escribe", func(t *testing.T) {
 		a := newAction(t, e, u.ID, "Hecha", computer, segs[0].ID, nil)
 		setDone(t, e, a)
-		if err := repo.SetActionDate(ctx, u.ID, a, &today); !errors.Is(err, kanban.ErrAlreadyDone) {
+		if err := repo.SetActionDay(ctx, u.ID, a, &today, nil, nil, ""); !errors.Is(err, kanban.ErrAlreadyDone) {
 			t.Fatalf("err = %v, want ErrAlreadyDone", err)
 		}
 		if d := readActionDate(t, e, a); d != nil {
@@ -1414,25 +1415,25 @@ func TestKanbanSetActionDate(t *testing.T) {
 	t.Run("recordatorio: con fecha es ErrReminderNotTodayable; quitar la fecha sí", func(t *testing.T) {
 		r := newAction(t, e, u.ID, "Recordatorio", computer, segs[0].ID, nil)
 		setReminder(t, e, r)
-		if err := repo.SetActionDate(ctx, u.ID, r, &today); !errors.Is(err, kanban.ErrReminderNotTodayable) {
+		if err := repo.SetActionDay(ctx, u.ID, r, &today, nil, nil, ""); !errors.Is(err, kanban.ErrReminderNotTodayable) {
 			t.Fatalf("err = %v, want ErrReminderNotTodayable", err)
 		}
 		if d := readActionDate(t, e, r); d != nil {
 			t.Fatalf("fecha = %s, want sin fecha", *d)
 		}
-		if err := repo.SetActionDate(ctx, u.ID, r, nil); err != nil {
+		if err := repo.SetActionDay(ctx, u.ID, r, nil, nil, nil, ""); err != nil {
 			t.Fatalf("quitar la fecha de un recordatorio: %v", err)
 		}
 	})
 	t.Run("marcar para hoy y quitar", func(t *testing.T) {
 		a := newAction(t, e, u.ID, "Para hoy", computer, segs[0].ID, nil)
-		if err := repo.SetActionDate(ctx, u.ID, a, &today); err != nil {
+		if err := repo.SetActionDay(ctx, u.ID, a, &today, nil, nil, ""); err != nil {
 			t.Fatalf("marcar para hoy: %v", err)
 		}
 		if d := readActionDate(t, e, a); d == nil || !d.Equal(today) {
 			t.Fatalf("fecha = %v, want %s", d, today)
 		}
-		if err := repo.SetActionDate(ctx, u.ID, a, nil); err != nil {
+		if err := repo.SetActionDay(ctx, u.ID, a, nil, nil, nil, ""); err != nil {
 			t.Fatalf("quitar de hoy: %v", err)
 		}
 		if d := readActionDate(t, e, a); d != nil {

@@ -30,7 +30,12 @@ function renderShell(notebooklmUrl: string | null = null) {
     }
     if (path === "/settings") {
       return Promise.resolve({
-        data: { default_segment_id: null, weekly_review: null, notebooklm_url: notebooklmUrl },
+        data: {
+          default_segment_id: null,
+          weekly_review: null,
+          notebooklm_url: notebooklmUrl,
+          max_secondaries: 5,
+        },
         response: new Response(),
       });
     }
@@ -215,7 +220,12 @@ describe("AppShell", () => {
       }
       if (path === "/settings") {
         return Promise.resolve({
-          data: { default_segment_id: null, weekly_review: null, notebooklm_url: null },
+          data: {
+            default_segment_id: null,
+            weekly_review: null,
+            notebooklm_url: null,
+            max_secondaries: 5,
+          },
           response: new Response(),
         });
       }

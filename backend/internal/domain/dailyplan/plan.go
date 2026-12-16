@@ -1,4 +1,4 @@
-// Package dailyplan tiene las reglas del plan del día (RN-35): una Roca, hasta dos secundarias y el ritual de la mañana. Sin imports de infraestructura.
+// Package dailyplan tiene las reglas del plan del día (RN-35): una Roca, hasta el máximo de secundarias del usuario y el ritual de la mañana. Sin imports de infraestructura.
 package dailyplan
 
 import (
@@ -44,11 +44,8 @@ type View struct {
 	Ritual    Ritual
 }
 
-// maxSecondaries es el tope de acciones secundarias de un plan.
-const maxSecondaries = 2
-
-// Validate exige hasta dos secundarias, sin repetir y distintas de la Roca, y que el tiempo libre vaya con el calendario. El plan vacío es válido.
-func (p Plan) Validate() error {
+// Validate exige hasta maxSecondaries secundarias, sin repetir y distintas de la Roca, y que el tiempo libre vaya con el calendario. El plan vacío es válido.
+func (p Plan) Validate(maxSecondaries int) error {
 	if p.Ritual.FreeTime && !p.Ritual.Calendar {
 		return ErrFreeTimeWithoutCalendar
 	}
@@ -74,6 +71,31 @@ func (p Plan) ActionIDs() []string {
 		return p.SecondaryIDs
 	}
 	return append([]string{*p.RockID}, p.SecondaryIDs...)
+}
+
+// AddAction suma la acción al plan (Para hoy y Para mañana, issue #172). Si ya está, no cambia. Con contexto rock y sin Roca, es la Roca; si no, va al final de las secundarias. Sin lugar entre las secundarias, ErrPlanFull y el plan vuelve igual. No toca el slice del receptor.
+func (p Plan) AddAction(id string, isRockContext bool, maxSecondaries int) (Plan, error) {
+	if slices.Contains(p.ActionIDs(), id) {
+		return p, nil
+	}
+	if isRockContext && p.RockID == nil {
+		p.RockID = &id
+		return p, nil
+	}
+	if len(p.SecondaryIDs) >= maxSecondaries {
+		return p, ErrPlanFull
+	}
+	p.SecondaryIDs = append(slices.Clone(p.SecondaryIDs), id)
+	return p, nil
+}
+
+// RemoveAction quita la acción de la Roca o de las secundarias; si era la Roca, el plan queda sin Roca. Si no está, no cambia. No toca el slice del receptor.
+func (p Plan) RemoveAction(id string) Plan {
+	if p.RockID != nil && *p.RockID == id {
+		p.RockID = nil
+	}
+	p.SecondaryIDs = slices.DeleteFunc(slices.Clone(p.SecondaryIDs), func(s string) bool { return s == id })
+	return p
 }
 
 // AddedIDs son las acciones del plan que no estaban en el plan guardado saved, con la Roca primero. Pasar de Roca a secundaria, o al revés, no la vuelve nueva (RN-53).

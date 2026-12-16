@@ -389,3 +389,36 @@ func TestPutErrors(t *testing.T) {
 		})
 	}
 }
+
+// El tope de secundarias es el del usuario (max_secondaries): con cinco entran tres; con cero, ninguna. Un error al leerlo sube sin guardar.
+func TestPutUsesUserMaxSecondaries(t *testing.T) {
+	t.Parallel()
+	three := inbound.DailyPlanInput{SecondaryIDs: []string{"act-hoy", "act-vencida", "act-libre"}}
+	tests := []struct {
+		name    string
+		setup   func(f *fakeRepo)
+		wantErr error
+	}{
+		{name: "con cinco entran tres", setup: func(f *fakeRepo) { f.maxSecondaries = 5 }},
+		{name: "con cero no entra ninguna", setup: func(f *fakeRepo) { f.maxSecondaries = 0 }, wantErr: dailyplan.ErrTooManySecondaries},
+		{name: "leer el máximo falla", setup: func(f *fakeRepo) { f.fail["MaxSecondaries"] = errBoom }, wantErr: errBoom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			tt.setup(f)
+			svc, _ := newService(f)
+			_, err := svc.Put(context.Background(), userA, "2026-12-09", three)
+			if tt.wantErr == nil && err != nil {
+				t.Fatalf("Put: %v", err)
+			}
+			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Put err = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr != nil && len(f.saved) != 0 {
+				t.Fatalf("rechazado pero guardó: %+v", f.saved)
+			}
+		})
+	}
+}

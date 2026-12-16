@@ -327,8 +327,11 @@ export const strings = {
       marked: "✓ Para mañana",
     },
     errors: {
-      set: "No pudimos cambiar Para hoy. Probá de nuevo.",
+      set: "No pudimos cambiar la fecha de la acción. Probá de nuevo.",
       reminderNotTodayable: "Un recordatorio no se puede marcar para hoy ni para mañana.",
+      planFull: "El plan de ese día ya tiene el máximo de secundarias.",
+      notPlannable:
+        "Esa acción no se puede marcar: las delegadas y las de Algún día/Tal vez no van al plan.",
     },
     waiting: {
       title: "En Espera",
@@ -362,11 +365,11 @@ export const strings = {
       loading: "Cargando el plan…",
       saving: "Guardando…",
       loadError: "No pudimos cargar el plan por ahora. Volvé a intentarlo en un momento.",
-      rock: "Roca",
+      rock: (count: number) => `Roca (${String(count)}/1)`,
       noRock: "Todavía no elegiste la Roca.",
       chooseRock: "Elegir Roca",
       chooseAnotherRock: "Elegir otra Roca",
-      secondary: "Secundarias",
+      secondary: (count: number, max: number) => `Secundarias (${String(count)}/${String(max)})`,
       noSecondary: "Sin secundarias.",
       addSecondary: "Agregar secundaria",
       done: "Hecha",
@@ -397,14 +400,15 @@ export const strings = {
           `Elegiste "${next}", pero la Roca de este día ya es "${current}". ¿Qué hacemos?`,
         replace: "Reemplazar",
         useSecondary: "Usar como secundaria",
-        secondaryFull: "Ya tenés 2 secundarias: no hay lugar para otra.",
+        secondaryFull: "El plan ya tiene el máximo de secundarias: no hay lugar para otra.",
         cancel: "Cancelar",
       },
       errors: {
         save: "No pudimos guardar el plan. Probá de nuevo.",
         notEditable: "Ese plan ya no se puede editar: solo se editan hoy y mañana.",
-        // El servidor no dice cuál: una acción nueva está hecha o es un recordatorio.
-        notPlannable: "Alguna acción ya no se puede planear: está hecha o es un recordatorio.",
+        // El servidor no dice cuál: una acción nueva está hecha, es un recordatorio, delegada o está en Algún día.
+        notPlannable:
+          "Alguna acción ya no se puede planear: está hecha, es un recordatorio, delegada o está en Algún día/Tal vez.",
         notFound: "Alguna acción ya no existe. Elegí otra y probá de nuevo.",
         invalid: (reason: string) => `Revisá el plan: ${reason}`,
       },
@@ -522,6 +526,7 @@ export const strings = {
       title: "Preferencias",
       defaultSegment: "Segmento por defecto",
       noDefaultSegment: "Sin segmento por defecto",
+      maxSecondaries: "Máximo de acciones secundarias del plan",
       weeklyReview: "Revisión semanal",
       weekday: "Día",
       noWeeklyReview: "Sin definir",
@@ -539,6 +544,8 @@ export const strings = {
       preferences: "No pudimos guardar las preferencias. Probá de nuevo.",
       invalid: (names: string) => `No pudimos guardar. Revisá: ${names}.`,
       segmentGone: "Ese segmento ya no existe. Elegí otro.",
+      planExceedsMaxSecondaries:
+        "Tu plan de hoy o de mañana tiene más secundarias: ajustalo primero.",
     },
   },
 } as const;

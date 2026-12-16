@@ -257,7 +257,11 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, weeklyreview.ErrWeekNotEditable):
 		writeProblem(w, r, http.StatusUnprocessableEntity, "week-not-editable", "Solo se edita la revisión de la semana actual y la de la próxima.")
 	case errors.Is(err, dailyplan.ErrActionNotPlannable):
-		writeProblem(w, r, http.StatusUnprocessableEntity, "action-not-plannable", "Una acción hecha o un recordatorio no se pueden planear.")
+		writeProblem(w, r, http.StatusUnprocessableEntity, "action-not-plannable", "Una acción hecha, un recordatorio, una delegada o de Algún día no se puede planear.")
+	case errors.Is(err, dailyplan.ErrPlanFull):
+		writeProblem(w, r, http.StatusUnprocessableEntity, "plan-full", "El plan del día no tiene lugar para otra acción secundaria.")
+	case errors.Is(err, settings.ErrPlanExceedsMaxSecondaries):
+		writeProblem(w, r, http.StatusUnprocessableEntity, "plan-exceeds-max-secondaries", "El plan de hoy o de mañana tiene más acciones secundarias que el máximo elegido.")
 	default:
 		h.logger.Error("inbox request failed", "request_id", requestIDFrom(r.Context()), "err", err)
 		writeProblem(w, r, http.StatusInternalServerError, "internal-error", "Error interno.")

@@ -8,6 +8,7 @@ import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { HttpError } from "../inbox/queries";
 import { addDays, formatDay } from "../inbox/time";
 import { ROCK_CONTEXT_CODE, useKanban } from "../kanban/queries";
+import { DEFAULT_MAX_SECONDARY, useSettings } from "../settings/queries";
 import { planFailure, useDailyPlan, usePutDailyPlan } from "./dailyPlanQueries";
 import { SecondRockDialog } from "./SecondRockDialog";
 import "./PlanSection.css";
@@ -21,7 +22,6 @@ type KanbanFilters = components["schemas"]["KanbanFilters"];
 type PickedAction = Pick<components["schemas"]["NextAction"], "id" | "title">;
 
 const PLAN_TITLE_ID = "today-plan";
-const MAX_SECONDARY = 2;
 // El orden es el del ritual. free_time va indentada bajo calendar.
 const RITUAL_STEPS: RitualStep[] = [
   "calendar",
@@ -55,7 +55,7 @@ interface PlanSectionProps {
   ritualSlot?: HTMLDivElement | null;
 }
 
-/** Plan del día: una Roca, hasta dos secundarias y el ritual de la mañana. Se edita el de hoy y el de mañana. */
+/** Plan del día: una Roca, hasta el máximo de secundarias del usuario y el ritual de la mañana. Se edita el de hoy y el de mañana. */
 export function PlanSection({ today, ritualSlot }: PlanSectionProps) {
   // La fecha que se mira se queda aunque "hoy" avance (pestaña abierta de un día a otro): pasa a solo lectura.
   const [date, setDate] = useState(today);
@@ -128,6 +128,7 @@ interface PlanEditorProps extends PlanBodyProps {
 
 function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
   const put = usePutDailyPlan(date);
+  const maxSecondary = useSettings().data?.max_secondaries ?? DEFAULT_MAX_SECONDARY;
   const [ritualOpen, setRitualOpen] = useState(false);
   const ritualId = useId();
   const completedSteps = RITUAL_STEPS.filter((step) => plan.ritual[step]).length;
@@ -248,7 +249,7 @@ function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
     >
       {!editable && <p className="plan-hint">{copy.readOnly}</p>}
       <div className="plan-block plan-rock">
-        <h3 className="plan-subtitle">{copy.rock}</h3>
+        <h3 className="plan-subtitle">{copy.rock(plan.rock ? 1 : 0)}</h3>
         {plan.rock ? (
           <PlanItemRow
             item={plan.rock}
@@ -280,7 +281,7 @@ function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
       <div className="plan-block">
         {/* tabIndex -1: al terminar un guardado el foco cae acá si el control que lo pidió desapareció. */}
         <h3 ref={secondaryTitleRef} tabIndex={-1} className="plan-subtitle">
-          {copy.secondary}
+          {copy.secondary(plan.secondary.length, maxSecondary)}
         </h3>
         {plan.secondary.length === 0 ? (
           <p className="plan-hint">{copy.noSecondary}</p>
@@ -303,7 +304,7 @@ function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
             ))}
           </ul>
         )}
-        {editable && plan.secondary.length < MAX_SECONDARY && (
+        {editable && plan.secondary.length < maxSecondary && (
           <button
             type="button"
             className="plan-button"
@@ -344,7 +345,7 @@ function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
         <SecondRockDialog
           currentTitle={plan.rock.title}
           nextTitle={candidate.title}
-          secondaryFull={plan.secondary.length >= MAX_SECONDARY}
+          secondaryFull={plan.secondary.length >= maxSecondary}
           returnFocusTo={openerRef}
           onReplace={() => {
             setCandidate(null);

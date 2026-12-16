@@ -52,15 +52,23 @@ type savedCall struct {
 
 // fakeRepo guarda todo en memoria y filtra por usuario como la base. fail inyecta un error por operación (nombre del método).
 type fakeRepo struct {
-	fail      map[string]error
-	timezones map[string]string
-	plans     map[string]dailyplan.Plan // clave: usuario y fecha
-	actions   []inbox.NextAction
-	saved     []savedCall
+	fail           map[string]error
+	timezones      map[string]string
+	plans          map[string]dailyplan.Plan // clave: usuario y fecha
+	actions        []inbox.NextAction
+	saved          []savedCall
+	maxSecondaries int // el tope del usuario; por defecto 2, como antes del ajuste
 }
 
 func newFakeRepo() *fakeRepo {
-	return &fakeRepo{fail: map[string]error{}, timezones: map[string]string{}, plans: map[string]dailyplan.Plan{}}
+	return &fakeRepo{fail: map[string]error{}, timezones: map[string]string{}, plans: map[string]dailyplan.Plan{}, maxSecondaries: 2}
+}
+
+func (f *fakeRepo) MaxSecondaries(_ context.Context, _ string) (int, error) {
+	if err := f.fail["MaxSecondaries"]; err != nil {
+		return 0, err
+	}
+	return f.maxSecondaries, nil
 }
 
 // fixture arma al usuario A en Buenos Aires con una acción abierta vencida, una de hoy, una hecha, un recordatorio y una delegada; y una acción abierta del usuario B.

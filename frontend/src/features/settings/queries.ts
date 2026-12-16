@@ -6,8 +6,11 @@ import { problemError, SEGMENTS_KEY } from "../kanban/queries";
 import { WEEKLY_REVIEWS_KEY } from "../review/queries";
 
 export type UserSettings = components["schemas"]["UserSettings"];
+type UserSettingsInput = components["schemas"]["UserSettingsInput"];
 
 const SETTINGS_KEY = ["settings"];
+// Máximo de secundarias que el servidor manda sin preferencias guardadas: el plan lo usa mientras no llega.
+export const DEFAULT_MAX_SECONDARY = 5;
 
 export function useSettings() {
   return useQuery({
@@ -23,7 +26,7 @@ export function useSettings() {
 export function useUpdateSettings() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (settings: UserSettings) => {
+    mutationFn: async (settings: UserSettingsInput) => {
       const { data, error, response } = await api.PUT("/settings", { body: settings });
       if (!data) throw problemError(response.status, error);
       return data;

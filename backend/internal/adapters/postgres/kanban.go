@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"time"
 
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
@@ -469,38 +471,115 @@ func (r KanbanRepository) MoveAction(ctx context.Context, userID, actionID, cont
 	return nil
 }
 
-// SetActionDate fija o quita action_date en una transacción. El FOR UPDATE bloquea la acción: lo ajeno o inexistente es kanban.ErrNotFound (RN-19), la hecha kanban.ErrAlreadyDone y un recordatorio con fecha kanban.ErrReminderNotTodayable. Ningún error escribe. updated_at es clock_timestamp(), leído después del bloqueo.
-func (r KanbanRepository) SetActionDate(ctx context.Context, userID, actionID string, date *time.Time) error {
+// SetActionDay fija o quita action_date y sincroniza los planes del día en una transacción (issue #172). Mismo orden de locks que SavePlan: primero los planes de add y de remove por fecha asc (el de add se crea con newPlanID si falta; el de remove que no existe no se crea) y después, con un solo FOR UPDATE ORDER BY id, la acción y las de esos planes. Lo ajeno o inexistente es kanban.ErrNotFound (RN-19), la hecha kanban.ErrAlreadyDone, un recordatorio con fecha kanban.ErrReminderNotTodayable y una delegada o de Algún día con fecha dailyplan.ErrActionNotPlannable. La acción entra como Roca si es del contexto rock y el plan no tiene Roca; si no, como secundaria, con dailyplan.ErrPlanFull si no hay lugar. Un plan que no cambia no se reescribe. Ningún error escribe. updated_at de la acción es clock_timestamp(), leído después del bloqueo.
+func (r KanbanRepository) SetActionDay(ctx context.Context, userID, actionID string, date *time.Time, add *string, remove []string, newPlanID string) error {
+	cid, ok := canonicalID(actionID)
+	if !ok {
+		return kanban.ErrNotFound
+	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("abrir transacción: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
-	var done, reminder bool
+	days := slices.Clone(remove)
+	if add != nil {
+		days = append(days, *add)
+	}
+	slices.Sort(days)
+	// Los planes primero, por fecha. El de add se crea si falta; ON CONFLICT DO NOTHING no bloquea una fila que ya existe, así que el SELECT FOR UPDATE la toma en cualquier caso.
+	for _, day := range days {
+		if add != nil && day == *add {
+			if _, err := tx.Exec(ctx,
+				`WITH sello AS (SELECT clock_timestamp() AS ts) INSERT INTO daily_plans (id, user_id, plan_date, created_at, updated_at) VALUES ($2, $1, $3::date, (SELECT ts FROM sello), (SELECT ts FROM sello)) ON CONFLICT (user_id, plan_date) DO NOTHING`,
+				userID, newPlanID, day); err != nil {
+				return fmt.Errorf("guardar plan: %w", err)
+			}
+		}
+		if _, err := tx.Exec(ctx,
+			`SELECT 1 FROM daily_plans WHERE user_id = $1 AND plan_date = $2::date FOR UPDATE`, userID, day); err != nil {
+			return fmt.Errorf("bloquear plan: %w", err)
+		}
+	}
+	plans := make([]dailyplan.Plan, 0, len(days))
+	ids := []string{cid}
+	for _, day := range days {
+		plan, err := readPlan(ctx, tx, userID, day)
+		if err != nil {
+			return err
+		}
+		plans = append(plans, plan)
+		ids = append(ids, plan.ActionIDs()...)
+	}
+	// Después, la acción y las de esos planes con un solo FOR UPDATE ORDER BY id. Los ítems no cambian mientras los planes estén bloqueados.
+	if _, err := tx.Exec(ctx,
+		`SELECT 1 FROM next_actions WHERE user_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE`, userID, ids); err != nil {
+		return fmt.Errorf("bloquear acciones: %w", err)
+	}
+
+	var done, reminder, someday, delegated, rock bool
 	err = tx.QueryRow(ctx,
-		`SELECT done, is_reminder FROM next_actions WHERE id = $2 AND user_id = $1 FOR UPDATE`, userID, actionID).Scan(&done, &reminder)
+		`SELECT na.done, na.is_reminder, na.someday, na.delegated_to IS NOT NULL, c.code = 'rock' FROM next_actions na JOIN contexts c ON c.id = na.context_id AND c.user_id = na.user_id WHERE na.id = $2 AND na.user_id = $1`,
+		userID, cid).Scan(&done, &reminder, &someday, &delegated, &rock)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return kanban.ErrNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("bloquear acción: %w", err)
+		return fmt.Errorf("leer acción: %w", err)
 	}
 	if done {
 		return kanban.ErrAlreadyDone
 	}
-	if reminder && date != nil {
-		return kanban.ErrReminderNotTodayable
+	if date != nil {
+		if reminder {
+			return kanban.ErrReminderNotTodayable
+		}
+		if someday || delegated {
+			return dailyplan.ErrActionNotPlannable
+		}
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE next_actions SET action_date = $3, updated_at = clock_timestamp() WHERE user_id = $1 AND id = $2`,
-		userID, actionID, date); err != nil {
+		userID, cid, date); err != nil {
 		return fmt.Errorf("fijar fecha: %w", err)
+	}
+
+	limit, err := maxSecondaries(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	for _, plan := range plans {
+		if plan.ID == "" { // sin plan no hay nada que quitar
+			continue
+		}
+		var next dailyplan.Plan
+		if add != nil && plan.Date == *add {
+			if next, err = plan.AddAction(cid, rock, limit); err != nil {
+				return err
+			}
+		} else {
+			next = plan.RemoveAction(cid)
+		}
+		if sameItems(plan, next) { // la acción ya estaba o no estaba: el plan no cambia
+			continue
+		}
+		if err := writePlanItems(ctx, tx, userID, plan.ID, next); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE daily_plans SET updated_at = clock_timestamp() WHERE user_id = $1 AND id = $2`, userID, plan.ID); err != nil {
+			return fmt.Errorf("sellar plan: %w", err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("confirmar fecha: %w", err)
 	}
 	return nil
+}
+
+// sameItems dice si dos planes tienen la misma Roca y las mismas secundarias, en el mismo orden.
+func sameItems(a, b dailyplan.Plan) bool {
+	return reflect.DeepEqual(a.RockID, b.RockID) && slices.Equal(a.SecondaryIDs, b.SecondaryIDs)
 }
 
 // SetSomeday marca o reactiva la acción como Algún día (RN-45) en una transacción. El FOR UPDATE bloquea la acción: lo ajeno o inexistente es kanban.ErrNotFound (RN-19) y la hecha kanban.ErrAlreadyDone. Solo cambia la marca: action_date, contexto y recordatorio quedan como estaban. updated_at es clock_timestamp(), leído después del bloqueo.

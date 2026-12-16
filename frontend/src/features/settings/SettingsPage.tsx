@@ -15,6 +15,8 @@ const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 const ZONES = Intl.supportedValuesOf("timeZone");
 // 404 cuando el segmento por defecto no existe o es de otro usuario (RN-19).
 const SEGMENT_NOT_FOUND_CODE = "segment-not-found";
+// 422 cuando el plan de hoy o el de mañana tiene más secundarias que el máximo pedido (no guarda nada).
+const PLAN_EXCEEDS_CODE = "plan-exceeds-max-secondaries";
 
 /** Zona horaria y preferencias de la cuenta. Cada formulario se monta con sus datos ya cargados. */
 export function SettingsPage() {
@@ -133,11 +135,14 @@ function PreferencesForm({ settings }: { settings: UserSettings }) {
   );
   const [time, setTime] = useState(settings.weekly_review?.time ?? "");
   const [notebooklmUrl, setNotebooklmUrl] = useState(settings.notebooklm_url ?? "");
+  const [maxSecondaries, setMaxSecondaries] = useState(String(settings.max_secondaries));
   useFocusInvalid(formRef, save.error);
   // Día y hora van juntos (RN-39): sin el que falta no se guarda, y el campo lo dice.
   const dayMissing = weekday === "" && time !== "";
   const hourMissing = weekday !== "" && time === "";
-  const incomplete = dayMissing || hourMissing;
+  // Un máximo vacío no es 0: sin número no se guarda.
+  const maxMissing = maxSecondaries === "";
+  const incomplete = dayMissing || hourMissing || maxMissing;
   const fields: Partial<Record<string, string>> =
     save.error instanceof HttpError ? save.error.fields : {};
   const segmentGone =
@@ -145,6 +150,11 @@ function PreferencesForm({ settings }: { settings: UserSettings }) {
       ? strings.settings.errors.segmentGone
       : undefined;
   const segmentError = fields.default_segment_id ?? segmentGone;
+  const planExceeds =
+    save.error instanceof HttpError && save.error.code === PLAN_EXCEEDS_CODE
+      ? strings.settings.errors.planExceedsMaxSecondaries
+      : undefined;
+  const maxSecondariesError = fields.max_secondaries ?? planExceeds;
   const weekdayError =
     fields["weekly_review.weekday"] ??
     (dayMissing ? strings.settings.preferences.dayRequired : undefined);
@@ -153,6 +163,7 @@ function PreferencesForm({ settings }: { settings: UserSettings }) {
     (hourMissing ? strings.settings.preferences.hourRequired : undefined);
   const names = namesOf([
     [strings.settings.preferences.defaultSegment, segmentError],
+    [strings.settings.preferences.maxSecondaries, maxSecondariesError],
     [strings.settings.preferences.weeklyReview, fields.weekly_review],
     [strings.settings.preferences.weekday, weekdayError],
     [strings.settings.preferences.time, timeError],
@@ -161,11 +172,12 @@ function PreferencesForm({ settings }: { settings: UserSettings }) {
 
   function submit() {
     if (incomplete || save.isPending) return;
-    // Siempre las tres: sin segmento, sin revisión o sin enlace van como null.
+    // Siempre las cuatro: sin segmento, sin revisión o sin enlace van como null.
     save.mutate({
       default_segment_id: segmentId || null,
       weekly_review: weekday === "" ? null : { weekday: Number(weekday), time },
       notebooklm_url: notebooklmUrl || null,
+      max_secondaries: Number(maxSecondaries),
     });
   }
 
@@ -207,6 +219,28 @@ function PreferencesForm({ settings }: { settings: UserSettings }) {
         )}
         <p id={`${id}-segment-error`} className="settings-error">
           {segmentError}
+        </p>
+      </div>
+      <div className="settings-field">
+        <label htmlFor={`${id}-max-secondaries`}>
+          {strings.settings.preferences.maxSecondaries}
+        </label>
+        <input
+          id={`${id}-max-secondaries`}
+          type="number"
+          required
+          min={0}
+          max={25}
+          step={1}
+          value={maxSecondaries}
+          aria-invalid={maxSecondariesError !== undefined}
+          aria-describedby={`${id}-max-secondaries-error`}
+          onChange={(event) => {
+            setMaxSecondaries(event.target.value);
+          }}
+        />
+        <p id={`${id}-max-secondaries-error`} className="settings-error">
+          {maxSecondariesError}
         </p>
       </div>
       <fieldset className="settings-group" aria-describedby={`${id}-review-error`}>

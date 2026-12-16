@@ -74,7 +74,7 @@ func run() error {
 	inboxSvc := inbox.NewService(postgres.NewInboxRepository(pool, ids.Generator{}), ids.Generator{}, clk)
 	kanbanSvc := kanban.NewService(postgres.NewKanbanRepository(pool, ids.Generator{}), ids.Generator{}, clk)
 	dailyPlanSvc := dailyplan.NewService(postgres.NewDailyPlanRepository(pool, ids.Generator{}), ids.Generator{}, clk)
-	settingsSvc := settings.NewService(postgres.NewSettingsRepository(pool))
+	settingsSvc := settings.NewService(postgres.NewSettingsRepository(pool), clk)
 	weeklyReviewSvc := weeklyreview.NewService(postgres.NewWeeklyReviewRepository(pool, ids.Generator{}), ids.Generator{}, clk)
 
 	srv := &http.Server{

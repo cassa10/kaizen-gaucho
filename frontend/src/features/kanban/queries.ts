@@ -27,6 +27,8 @@ type Problem = components["schemas"]["Problem"];
 // Los 422 de validación llevan validation-error y el campo inválido va en errors[]. Otros 422 traen su propio code.
 const VALIDATION_CODE = "validation-error";
 const REMINDER_NOT_TODAYABLE_CODE = "reminder-not-todayable";
+const PLAN_FULL_CODE = "plan-full";
+const ACTION_NOT_PLANNABLE_CODE = "action-not-plannable";
 const NOT_FOUND_CODE = "not-found";
 const ALREADY_DONE_CODE = "already-done";
 
@@ -225,10 +227,13 @@ export function batchFailure(error: unknown): string {
   return strings.kanban.errors.batch;
 }
 
-/** Aviso de un Para hoy que no se pudo fijar. El recordatorio tiene su propio texto (422 reminder-not-todayable). */
+/** Aviso de un Para hoy o de un Para mañana que no se pudo fijar. El recordatorio, la acción no planeable y el plan lleno tienen su propio texto (422); el resto cae en el texto neutral. */
 export function todayFailure(error: unknown): string {
-  if (error instanceof HttpError && error.code === REMINDER_NOT_TODAYABLE_CODE) {
-    return strings.today.errors.reminderNotTodayable;
+  if (error instanceof HttpError) {
+    if (error.code === REMINDER_NOT_TODAYABLE_CODE)
+      return strings.today.errors.reminderNotTodayable;
+    if (error.code === PLAN_FULL_CODE) return strings.today.errors.planFull;
+    if (error.code === ACTION_NOT_PLANNABLE_CODE) return strings.today.errors.notPlannable;
   }
   return strings.today.errors.set;
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
@@ -119,10 +120,13 @@ type completeCall struct {
 	userID, actionID string
 }
 
-// dateCall es lo que el servicio le pide al repo para fijar o quitar la fecha "para hoy" de una acción.
+// dateCall es lo que el servicio le pide al repo para fijar o quitar la fecha "para hoy" o "para mañana" de una acción y sincronizar sus planes.
 type dateCall struct {
 	userID, actionID string
 	date             *time.Time
+	add              *string
+	remove           []string
+	planID           string
 }
 
 func newFakeRepo() *fakeRepo {
@@ -398,9 +402,9 @@ func (f *fakeRepo) TodayActions(_ context.Context, userID string, before time.Ti
 	return out, nil
 }
 
-// SetActionDate aplica el contrato del puerto: ajena o inexistente es kanban.ErrNotFound, hecha es kanban.ErrAlreadyDone y un recordatorio con fecha es kanban.ErrReminderNotTodayable (quitar la fecha siempre se permite). Guarda la llamada solo si escribe.
-func (f *fakeRepo) SetActionDate(_ context.Context, userID, actionID string, date *time.Time) error {
-	if err := f.err("SetActionDate"); err != nil {
+// SetActionDay aplica el contrato del puerto a la acción: ajena o inexistente es kanban.ErrNotFound, hecha es kanban.ErrAlreadyDone, un recordatorio con fecha es kanban.ErrReminderNotTodayable y una delegada o de Algún día con fecha es dailyplan.ErrActionNotPlannable (quitar la fecha siempre se permite). Los planes no los modela: guarda la llamada (fecha, planes y id nuevo) solo si escribe.
+func (f *fakeRepo) SetActionDay(_ context.Context, userID, actionID string, date *time.Time, add *string, remove []string, newPlanID string) error {
+	if err := f.err("SetActionDay"); err != nil {
 		return err
 	}
 	for i, a := range f.actions {
@@ -410,8 +414,10 @@ func (f *fakeRepo) SetActionDate(_ context.Context, userID, actionID string, dat
 				return kanban.ErrAlreadyDone
 			case a.na.IsReminder && date != nil:
 				return kanban.ErrReminderNotTodayable
+			case date != nil && (a.na.Someday || a.na.Delegation != nil):
+				return dailyplan.ErrActionNotPlannable
 			}
-			f.dateSets = append(f.dateSets, dateCall{userID: userID, actionID: actionID, date: date})
+			f.dateSets = append(f.dateSets, dateCall{userID: userID, actionID: actionID, date: date, add: add, remove: remove, planID: newPlanID})
 			f.actions[i].na.ActionDate = date
 			return nil
 		}

@@ -39,8 +39,8 @@ type KanbanRepository interface {
 	UserTimezone(ctx context.Context, userID string) (string, error)
 	// TodayActions devuelve las Acciones Siguientes abiertas del usuario que no son recordatorios, Algún día (RN-45) ni del contexto Delegar, y tienen action_date < before, en orden de action_date, created_at e id. before es el corte exclusivo: el inicio de mañana en la zona del usuario (Para hoy) o el del próximo lunes (En Espera) (ADR-0014).
 	TodayActions(ctx context.Context, userID string, before time.Time) ([]kanban.TodayAction, error)
-	// SetActionDate fija la fecha "para hoy" (action_date) de la acción del usuario, o la quita si date es nil. Devuelve kanban.ErrNotFound si no existe o es de otro usuario, kanban.ErrAlreadyDone si ya está hecha y kanban.ErrReminderNotTodayable si es un recordatorio.
-	SetActionDate(ctx context.Context, userID, actionID string, date *time.Time) error
+	// SetActionDay fija (date no nil) o quita (nil) la fecha "para hoy" o "para mañana" (action_date) de la acción del usuario y sincroniza los planes del día en una transacción. add es la fecha del plan donde entra la acción: si no existe, se crea con newPlanID; remove son las fechas de las que sale, y un plan que no existe no se crea. Devuelve kanban.ErrNotFound si no existe o es de otro usuario, kanban.ErrAlreadyDone si ya está hecha, kanban.ErrReminderNotTodayable si es un recordatorio con fecha, dailyplan.ErrActionNotPlannable si con fecha es delegada o Algún día, y dailyplan.ErrPlanFull si no entra como secundaria. Ningún error escribe.
+	SetActionDay(ctx context.Context, userID, actionID string, date *time.Time, add *string, remove []string, newPlanID string) error
 	// OpenReminders devuelve los recordatorios abiertos (is_reminder y no hechos) del usuario que no son de Algún día (RN-45). El vencimiento y el orden los pone el app.
 	OpenReminders(ctx context.Context, userID string) ([]kanban.ReminderView, error)
 	// SetSomeday marca (true) o reactiva (false) la acción del usuario como Algún día (RN-45). Solo cambia la marca. Devuelve kanban.ErrNotFound si no existe o es de otro usuario y kanban.ErrAlreadyDone si ya está hecha.

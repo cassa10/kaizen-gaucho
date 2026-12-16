@@ -46,7 +46,7 @@ func (s *Service) Get(ctx context.Context, userID, date string) (dailyplan.View,
 	return dailyplan.NewView(plan, found, local.Format(time.DateOnly), loc), nil
 }
 
-// Put reemplaza el plan de la fecha. Valida en orden: fecha, que sea hoy o mañana del usuario, las reglas del plan y que las acciones se puedan planear (las que ya estaban en el plan guardado se mantienen aunque estén hechas). El id del plan es el del primer guardado: el repo conserva el que ya tenía. Las acciones nuevas en el plan quedan con action_date = inicio de la fecha del plan en la zona del usuario (RN-53, ADR-0014).
+// Put reemplaza el plan de la fecha. Valida en orden: fecha, que sea hoy o mañana del usuario, las reglas del plan (con el máximo de secundarias del usuario, max_secondaries) y que las acciones se puedan planear (las que ya estaban en el plan guardado se mantienen aunque estén hechas). El id del plan es el del primer guardado: el repo conserva el que ya tenía. Las acciones nuevas en el plan quedan con action_date = inicio de la fecha del plan en la zona del usuario (RN-53, ADR-0014).
 func (s *Service) Put(ctx context.Context, userID, date string, input inbound.DailyPlanInput) (dailyplan.View, error) {
 	if err := dailyplan.ValidateDate(date); err != nil {
 		return dailyplan.View{}, err
@@ -60,7 +60,11 @@ func (s *Service) Put(ctx context.Context, userID, date string, input inbound.Da
 		return dailyplan.View{}, err
 	}
 	plan := dailyplan.Plan{Date: date, RockID: input.RockID, SecondaryIDs: input.SecondaryIDs, Ritual: input.Ritual}
-	if err := plan.Validate(); err != nil {
+	maxSecondaries, err := s.repo.MaxSecondaries(ctx, userID)
+	if err != nil {
+		return dailyplan.View{}, fmt.Errorf("leer máximo de secundarias: %w", err)
+	}
+	if err := plan.Validate(maxSecondaries); err != nil {
 		return dailyplan.View{}, err
 	}
 	actionDate, err := kanban.StartOfDay(date, loc)

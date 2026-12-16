@@ -378,9 +378,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Preferencias del usuario (RN-39 y RN-40). Sin nada guardado, las tres en null. */
+        /** Preferencias del usuario (RN-39 y RN-40). Sin nada guardado, las tres en null y max_secondaries en 5. */
         get: operations["getSettings"];
-        /** Guarda las preferencias del usuario completas: reemplaza las anteriores (RN-39 y RN-40). Exige Content-Type application/json. */
+        /** Guarda las preferencias del usuario completas: reemplaza las anteriores (RN-39 y RN-40), salvo max_secondaries, que es opcional: sin él conserva el guardado. Exige Content-Type application/json. */
         put: operations["updateSettings"];
         post?: never;
         delete?: never;
@@ -536,6 +536,21 @@ export interface components {
             weekly_review: components["schemas"]["WeeklyReview"] | null;
             /** @description Enlace https propio de NotebookLM (RN-40). Los espacios de los extremos se recortan antes del límite de 2048 caracteres. Null o texto vacío: sin enlace. */
             notebooklm_url: string | null;
+            /** @description Máximo de acciones secundarias del plan del día, de 0 a 25 (por defecto 5). */
+            max_secondaries: number;
+        };
+        UserSettingsInput: {
+            /**
+             * Format: uuid
+             * @description Segmento por defecto. Null: sin segmento. Tiene que ser del usuario; uno ajeno o inexistente responde 404 (RN-19).
+             */
+            default_segment_id: string | null;
+            /** @description Revisión semanal (RN-39). Null: sin revisión. */
+            weekly_review: components["schemas"]["WeeklyReview"] | null;
+            /** @description Enlace https propio de NotebookLM (RN-40). Los espacios de los extremos se recortan antes del límite de 2048 caracteres. Null o texto vacío: sin enlace. */
+            notebooklm_url: string | null;
+            /** @description Máximo de acciones secundarias del plan del día, de 0 a 25 (por defecto 5). Sin el campo, conserva el guardado. Bajarlo por debajo de las secundarias del plan de hoy o de mañana responde 422 (plan-exceeds-max-secondaries). */
+            max_secondaries?: number;
         };
         Health: {
             /** @enum {string} */
@@ -893,7 +908,7 @@ export interface components {
              * @description Acción de la Roca. Null: sin Roca. Tiene que ser una acción propia, abierta, que no sea recordatorio ni delegada; una ajena o inexistente responde 404 (RN-19).
              */
             rock_id: string | null;
-            /** @description Acciones secundarias, hasta 2, sin repetir y sin la Roca; si no, 422. Mismas reglas de elegibilidad que la Roca. */
+            /** @description Acciones secundarias, hasta el máximo del usuario (max_secondaries, de 0 a 25; por defecto 5), sin repetir y sin la Roca; si no, 422. Mismas reglas de elegibilidad que la Roca. */
             secondary_ids: string[];
             ritual: components["schemas"]["DailyPlanRitual"];
         };
@@ -1019,9 +1034,9 @@ export interface components {
              * @description Contexto nuevo de la acción. Uno ajeno o inexistente responde 404 (RN-19).
              */
             context_id?: string;
-            /** @description true: la acción va a Para hoy con la fecha de hoy del usuario. false: la quita. Un recordatorio no va a hoy: 422 (reminder-not-todayable). */
+            /** @description true: la acción va a Para hoy con la fecha de hoy del usuario y entra al plan de hoy (como Roca si es del contexto Rock y el plan no tiene Roca; si no, como secundaria), y sale del plan de mañana. false: la quita de Para hoy y del plan de hoy. Un recordatorio no va a hoy: 422 (reminder-not-todayable). Una delegada o de Algún día no va a hoy: 422 (action-not-plannable). Sin lugar entre las secundarias del plan de hoy: 422 (plan-full). En los 422 no cambia nada. */
             today?: boolean;
-            /** @description true: la acción queda con la fecha de mañana del usuario (Para mañana) y no toca ningún plan del día. false: le quita la fecha, igual que today false. Un recordatorio no va a mañana: 422 (reminder-not-todayable). */
+            /** @description true: la acción queda con la fecha de mañana del usuario (Para mañana) y entra al plan de mañana con la misma regla que today; no toca el plan de hoy. false: le quita la fecha y la saca de los planes de hoy y de mañana. Un recordatorio no va a mañana: 422 (reminder-not-todayable). Una delegada o de Algún día no va a mañana: 422 (action-not-plannable). Sin lugar entre las secundarias del plan de mañana: 422 (plan-full). En los 422 no cambia nada. */
             tomorrow?: boolean;
             /** @description true: la acción va a Algún día/Tal vez (RN-45) y sale del tablero, de Para hoy y de En Espera. false: la reactiva. Solo cambia la marca: action_date, contexto y recordatorio quedan como estaban. Sirve con y sin proyecto. */
             someday?: boolean;
@@ -2215,7 +2230,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description code validation-error con errors[]: la fecha no es AAAA-MM-DD válida; falta rock_id, secondary_ids o ritual; algún id no es uuid; hay más de dos secundarias, repetidas o la Roca entre ellas; free_time sin calendar. code plan-date-not-editable: la fecha no es hoy ni mañana. code action-not-plannable: una acción nueva está hecha, es un recordatorio, es una delegada o está en Algún día (RN-45); una hecha o en Algún día que ya estaba en el plan se acepta. */
+            /** @description code validation-error con errors[]: la fecha no es AAAA-MM-DD válida; falta rock_id, secondary_ids o ritual; algún id no es uuid; hay más secundarias que el máximo del usuario, repetidas o la Roca entre ellas; free_time sin calendar. code plan-date-not-editable: la fecha no es hoy ni mañana. code action-not-plannable: una acción nueva está hecha, es un recordatorio, es una delegada o está en Algún día (RN-45); una hecha o en Algún día que ya estaba en el plan se acepta. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2257,7 +2272,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UserSettings"];
+                "application/json": components["schemas"]["UserSettingsInput"];
             };
         };
         responses: {
@@ -2281,7 +2296,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description code validation-error con errors[]: falta una de las tres preferencias; default_segment_id no es uuid; weekly_review no es un objeto con día y hora, o trae un día fuera de 0 a 6 o una hora que no es HH:MM; notebooklm_url no es una URL https absoluta de hasta 2048 caracteres. */
+            /** @description code validation-error con errors[]: falta una de las tres preferencias; default_segment_id no es uuid; weekly_review no es un objeto con día y hora, o trae un día fuera de 0 a 6 o una hora que no es HH:MM; notebooklm_url no es una URL https absoluta de hasta 2048 caracteres; max_secondaries no es un entero de 0 a 25. code plan-exceeds-max-secondaries: el plan de hoy o el de mañana tiene más secundarias que el máximo pedido; no se guarda nada. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2502,7 +2517,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description El id de la ruta o context_id no son uuid; o no viene exactamente uno de context_id, today, tomorrow, reminder y someday (ninguno o más de uno), o viene delegated_to o follow_up_date sin context_id: code validation-error con errors[]. En reminder, reminder_at ausente o sin RFC 3339 con offset, o warn_before_hours ausente o fuera de 0..720: code validation-error, campos reminder.reminder_at y reminder.warn_before_hours en errors[]. Un recordatorio con today true: code reminder-not-todayable, campo today en errors[]; con tomorrow true, igual pero con el campo tomorrow. Reprogramar una acción que no es recordatorio: code not-a-reminder. Mover a Delegar (RN-37) sin persona: code validation-error, campo delegated_to en errors[]; sin fecha de seguimiento: campo follow_up_date. Con los campos fuera de Delegar, o un recordatorio a Delegar: code validation-error, campo delegated_to en errors[]. Una persona inválida también va en delegated_to; una fecha de seguimiento mal formada, en follow_up_date. */
+            /** @description El id de la ruta o context_id no son uuid; o no viene exactamente uno de context_id, today, tomorrow, reminder y someday (ninguno o más de uno), o viene delegated_to o follow_up_date sin context_id: code validation-error con errors[]. En reminder, reminder_at ausente o sin RFC 3339 con offset, o warn_before_hours ausente o fuera de 0..720: code validation-error, campos reminder.reminder_at y reminder.warn_before_hours en errors[]. Un recordatorio con today true: code reminder-not-todayable, campo today en errors[]; con tomorrow true, igual pero con el campo tomorrow. Reprogramar una acción que no es recordatorio: code not-a-reminder. Mover a Delegar (RN-37) sin persona: code validation-error, campo delegated_to en errors[]; sin fecha de seguimiento: campo follow_up_date. Con los campos fuera de Delegar, o un recordatorio a Delegar: code validation-error, campo delegated_to en errors[]. Una persona inválida también va en delegated_to; una fecha de seguimiento mal formada, en follow_up_date. Con today o tomorrow true, una acción delegada o de Algún día: code action-not-plannable. Con today o tomorrow true y sin lugar entre las secundarias del plan de ese día: code plan-full; en ambos casos no cambia nada. */
             422: {
                 headers: {
                     [name: string]: unknown;

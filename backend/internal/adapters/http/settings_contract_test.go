@@ -20,8 +20,10 @@ const (
 	settingsPath = "/api/v1/settings"
 	notebookURL  = "https://notebooklm.google.com/notebook/abc"
 	// settingsFull trae las tres preferencias con valores distintos de null: un campo mal mapeado falla. El enlace va con espacios para ver que se manda sin recortar.
-	settingsFull  = `{"default_segment_id":"` + kanbanSegmentID + `","weekly_review":{"weekday":1,"time":"18:30"},"notebooklm_url":"  ` + notebookURL + `  "}`
+	settingsFull  = `{"default_segment_id":"` + kanbanSegmentID + `","weekly_review":{"weekday":1,"time":"18:30"},"notebooklm_url":"  ` + notebookURL + `  ","max_secondaries":4}`
 	settingsEmpty = `{"default_segment_id":null,"weekly_review":null,"notebooklm_url":null}`
+	// settingsEmptyResponse es el vacío que responde la API: sin nada guardado, el máximo de secundarias queda en su valor por defecto.
+	settingsEmptyResponse = `{"default_segment_id":null,"weekly_review":null,"notebooklm_url":null,"max_secondaries":5}`
 )
 
 // fakeSettings graba lo que recibe y devuelve lo configurado.
@@ -64,7 +66,7 @@ type settingsContract struct {
 // fullSettingsBody es la respuesta de las preferencias de settingsFull, campo por campo.
 func fullSettingsBody() settingsBody {
 	seg := kanbanSegmentID
-	return settingsBody{DefaultSegmentID: &seg, WeeklyReview: &weeklyReviewBody{Weekday: 1, Time: "18:30"}, NotebookLMURL: ptrString(notebookURL)}
+	return settingsBody{DefaultSegmentID: &seg, WeeklyReview: &weeklyReviewBody{Weekday: 1, Time: "18:30"}, NotebookLMURL: ptrString(notebookURL), MaxSecondaries: 4}
 }
 
 func ptrString(s string) *string { return &s }
@@ -72,7 +74,7 @@ func ptrString(s string) *string { return &s }
 // fullSettings son las preferencias que devuelve el caso de uso para settingsFull.
 func fullSettings() settings.Settings {
 	seg := kanbanSegmentID
-	return settings.Settings{DefaultSegmentID: &seg, WeeklyReview: &settings.WeeklyReview{Weekday: time.Monday, Time: "18:30"}, NotebookLMURL: ptrString(notebookURL)}
+	return settings.Settings{DefaultSegmentID: &seg, WeeklyReview: &settings.WeeklyReview{Weekday: time.Monday, Time: "18:30"}, NotebookLMURL: ptrString(notebookURL), MaxSecondaries: 4}
 }
 
 // checkFullSettingsBody exige que la respuesta traiga las preferencias de settingsFull.
@@ -87,28 +89,28 @@ func checkFullSettingsBody(t *testing.T, _ *fakeSettings, body string) {
 	}
 }
 
-// checkEmptySettingsBody exige las tres preferencias en null, no ausentes: el cliente las lee siempre.
+// checkEmptySettingsBody exige las tres preferencias en null, no ausentes, y el máximo por defecto: el cliente las lee siempre.
 func checkEmptySettingsBody(t *testing.T, _ *fakeSettings, body string) {
 	t.Helper()
-	if strings.TrimSpace(body) != settingsEmpty {
-		t.Fatalf("body = %s, want %s", body, settingsEmpty)
+	if strings.TrimSpace(body) != settingsEmptyResponse {
+		t.Fatalf("body = %s, want %s", body, settingsEmptyResponse)
 	}
 }
 
 // checkSettingsInput exige que el caso de uso reciba el user_id del token y las preferencias del cuerpo, sin recortar el enlace.
 func checkSettingsInput(t *testing.T, f *fakeSettings, _ string) {
 	t.Helper()
-	seg := kanbanSegmentID
-	want := inbound.SettingsInput{DefaultSegmentID: &seg, WeeklyReview: &settings.WeeklyReview{Weekday: time.Monday, Time: "18:30"}, NotebookLMURL: "  " + notebookURL + "  "}
+	seg, four := kanbanSegmentID, 4
+	want := inbound.SettingsInput{DefaultSegmentID: &seg, WeeklyReview: &settings.WeeklyReview{Weekday: time.Monday, Time: "18:30"}, NotebookLMURL: "  " + notebookURL + "  ", MaxSecondaries: &four}
 	if f.gotUser != "user-1" || !reflect.DeepEqual(f.gotIn, want) {
 		t.Fatalf("user = %q, entrada = %+v; want user-1 y %+v", f.gotUser, f.gotIn, want)
 	}
 }
 
-// checkEmptySettingsInput exige que el vacío llegue como nil en las tres preferencias.
+// checkEmptySettingsInput exige que el vacío llegue como nil en las tres preferencias, y sin max_secondaries: el caso de uso conserva el guardado.
 func checkEmptySettingsInput(t *testing.T, f *fakeSettings, _ string) {
 	t.Helper()
-	if f.gotIn.DefaultSegmentID != nil || f.gotIn.WeeklyReview != nil || f.gotIn.NotebookLMURL != "" {
+	if f.gotIn.DefaultSegmentID != nil || f.gotIn.WeeklyReview != nil || f.gotIn.NotebookLMURL != "" || f.gotIn.MaxSecondaries != nil {
 		t.Fatalf("entrada = %+v, want vacía", f.gotIn)
 	}
 }
@@ -145,15 +147,25 @@ func TestContractSettings(t *testing.T) {
 	tests := []settingsContract{
 		{name: "obtener 200", method: http.MethodGet, fake: &fakeSettings{st: fullSettings()}, wantStatus: 200, check: checkFullSettingsBody},
 		// Sin nada guardado, las tres en null.
-		{name: "obtener 200 sin preferencias", method: http.MethodGet, fake: &fakeSettings{}, wantStatus: 200, check: checkEmptySettingsBody},
+		{name: "obtener 200 sin preferencias", method: http.MethodGet, fake: &fakeSettings{st: settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries}}, wantStatus: 200, check: checkEmptySettingsBody},
 		{name: "guardar 200", method: http.MethodPut, body: settingsFull, fake: &fakeSettings{st: fullSettings()}, wantStatus: 200, check: func(t *testing.T, f *fakeSettings, body string) {
 			checkFullSettingsBody(t, f, body)
 			checkSettingsInput(t, f, body)
 		}},
-		{name: "guardar 200 vacío borra todo", method: http.MethodPut, body: settingsEmpty, fake: &fakeSettings{}, wantStatus: 200, check: func(t *testing.T, f *fakeSettings, body string) {
+		{name: "guardar 200 vacío borra todo", method: http.MethodPut, body: settingsEmpty, fake: &fakeSettings{st: settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries}}, wantStatus: 200, check: func(t *testing.T, f *fakeSettings, body string) {
 			checkEmptySettingsBody(t, f, body)
 			checkEmptySettingsInput(t, f, body)
 		}},
+		{name: "guardar 422 max_secondaries no es entero", method: http.MethodPut, body: `{"default_segment_id":null,"weekly_review":null,"notebooklm_url":null,"max_secondaries":"cinco"}`, fake: &fakeSettings{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: func(t *testing.T, f *fakeSettings, body string) {
+			checkSettingsFieldError("max_secondaries")(t, f, body)
+			wantsNoSettingsCall(t, f, body)
+		}},
+		{name: "guardar 422 max_secondaries null", method: http.MethodPut, body: `{"default_segment_id":null,"weekly_review":null,"notebooklm_url":null,"max_secondaries":null}`, fake: &fakeSettings{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: func(t *testing.T, f *fakeSettings, body string) {
+			checkSettingsFieldError("max_secondaries")(t, f, body)
+			wantsNoSettingsCall(t, f, body)
+		}},
+		{name: "guardar 422 max_secondaries fuera de 0 a 25", method: http.MethodPut, body: `{"default_segment_id":null,"weekly_review":null,"notebooklm_url":null,"max_secondaries":26}`, fake: &fakeSettings{err: settings.ErrInvalidMaxSecondaries}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: checkSettingsFieldError("max_secondaries")},
+		{name: "guardar 422 plan de hoy o de mañana con más secundarias que el máximo", method: http.MethodPut, body: `{"default_segment_id":null,"weekly_review":null,"notebooklm_url":null,"max_secondaries":1}`, fake: &fakeSettings{err: settings.ErrPlanExceedsMaxSecondaries}, wantProb: "plan-exceeds-max-secondaries", wantStatus: 422},
 		{name: "guardar 404 segmento ajeno o inexistente", method: http.MethodPut, body: settingsFull, fake: &fakeSettings{err: settings.ErrSegmentNotFound}, wantProb: "segment-not-found", wantStatus: 404},
 		{name: "guardar 422 default_segment_id no es uuid", method: http.MethodPut, body: `{"default_segment_id":"abc","weekly_review":null,"notebooklm_url":null}`, fake: &fakeSettings{}, wantProb: "validation-error", wantStatus: 422, check: func(t *testing.T, f *fakeSettings, body string) {
 			checkSettingsFieldError("default_segment_id")(t, f, body)

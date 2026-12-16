@@ -31,7 +31,12 @@ const CONTEXTS = [
   },
 ];
 const NOTEBOOK = "https://notebooklm.google.com/notebook/abc";
-const NONE: UserSettings = { default_segment_id: null, weekly_review: null, notebooklm_url: null };
+const NONE: UserSettings = {
+  default_segment_id: null,
+  weekly_review: null,
+  notebooklm_url: null,
+  max_secondaries: 5,
+};
 
 function ok(data: unknown) {
   // El mock no tipa el cuerpo de cada ruta: el tipo real lo fija el cliente generado.
@@ -48,6 +53,19 @@ function fail(status: number, errors: { field: string; message: string }[]) {
       errors,
     },
     response: new Response(null, { status }),
+  };
+}
+
+/** 422 que manda el servidor cuando el plan de hoy o el de mañana tiene más secundarias que el máximo pedido. */
+function planExceeds() {
+  return {
+    error: {
+      type: "https://kaicho.jocasforge.com.ar/problems/plan-exceeds-max-secondaries",
+      title: "Problem",
+      status: 422,
+      code: "plan-exceeds-max-secondaries",
+    },
+    response: new Response(null, { status: 422 }),
   };
 }
 
@@ -135,6 +153,7 @@ describe("SettingsPage", () => {
       default_segment_id: SEGMENT.id,
       weekly_review: { weekday: 1, time: "08:30" },
       notebooklm_url: NOTEBOOK,
+      max_secondaries: 5,
     });
     renderPage();
     await segmentsLoaded();
@@ -190,7 +209,83 @@ describe("SettingsPage", () => {
     expect(calls("/segments")).toBe(2);
   });
 
-  it("guarda las preferencias con las tres claves y pasa el domingo como 0", async () => {
+  it("muestra el máximo de secundarias guardado y lo manda con las demás preferencias", async () => {
+    mockApi({ ...NONE, max_secondaries: 3 });
+    put.mockResolvedValueOnce(ok({ ...NONE, max_secondaries: 4 }));
+    renderPage();
+    await segmentsLoaded();
+    const max = screen.getByLabelText(strings.settings.preferences.maxSecondaries);
+    expect(max).toHaveProperty("value", "3");
+
+    fireEvent.change(max, { target: { value: "4" } });
+    fireEvent.click(saveIn(preferencesForm()));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith("/settings", {
+        body: {
+          default_segment_id: null,
+          weekly_review: null,
+          notebooklm_url: null,
+          max_secondaries: 4,
+        },
+      });
+    });
+  });
+
+  it("un máximo vacío no se manda como 0: el formulario no guarda", async () => {
+    mockApi();
+    renderPage();
+    await segmentsLoaded();
+
+    fireEvent.change(screen.getByLabelText(strings.settings.preferences.maxSecondaries), {
+      target: { value: "" },
+    });
+    // submit directo: el navegador no bloquea por el required, así que la guarda es la de la página.
+    fireEvent.submit(preferencesForm());
+
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("un máximo que el servidor rechaza se marca en su campo y el aviso lo nombra", async () => {
+    mockApi();
+    put.mockResolvedValueOnce(
+      fail(422, [{ field: "max_secondaries", message: "El máximo va de 0 a 25." }]),
+    );
+    renderPage();
+    await segmentsLoaded();
+
+    fireEvent.click(saveIn(preferencesForm()));
+
+    const max = screen.getByLabelText(strings.settings.preferences.maxSecondaries);
+    await waitFor(() => {
+      expect(errorOf(max)).toBe("El máximo va de 0 a 25.");
+    });
+    expect(max.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(max);
+    expect(within(preferencesForm()).getByRole("alert").textContent).toBe(
+      strings.settings.errors.invalid(strings.settings.preferences.maxSecondaries),
+    );
+  });
+
+  it("si el plan de hoy o de mañana tiene más secundarias, el máximo avisa que hay que ajustarlo primero", async () => {
+    mockApi();
+    put.mockResolvedValueOnce(planExceeds());
+    renderPage();
+    await segmentsLoaded();
+
+    fireEvent.click(saveIn(preferencesForm()));
+
+    const max = screen.getByLabelText(strings.settings.preferences.maxSecondaries);
+    await waitFor(() => {
+      expect(errorOf(max)).toBe(strings.settings.errors.planExceedsMaxSecondaries);
+    });
+    expect(max.getAttribute("aria-invalid")).toBe("true");
+    expect(within(preferencesForm()).getByRole("alert").textContent).toBe(
+      strings.settings.errors.invalid(strings.settings.preferences.maxSecondaries),
+    );
+  });
+
+  it("guarda las preferencias con todas sus claves y pasa el domingo como 0", async () => {
     mockApi();
     put.mockResolvedValueOnce(ok(NONE));
     renderPage();
@@ -216,6 +311,7 @@ describe("SettingsPage", () => {
           default_segment_id: SEGMENT.id,
           weekly_review: { weekday: 0, time: "19:00" },
           notebooklm_url: NOTEBOOK,
+          max_secondaries: 5,
         },
       });
     });
@@ -254,6 +350,7 @@ describe("SettingsPage", () => {
       default_segment_id: SEGMENT.id,
       weekly_review: { weekday: 5, time: "07:00" },
       notebooklm_url: NOTEBOOK,
+      max_secondaries: 5,
     });
     put.mockResolvedValueOnce(ok(NONE));
     renderPage();
@@ -276,7 +373,12 @@ describe("SettingsPage", () => {
 
     await waitFor(() => {
       expect(put).toHaveBeenCalledWith("/settings", {
-        body: { default_segment_id: null, weekly_review: null, notebooklm_url: null },
+        body: {
+          default_segment_id: null,
+          weekly_review: null,
+          notebooklm_url: null,
+          max_secondaries: 5,
+        },
       });
     });
   });
@@ -329,6 +431,7 @@ describe("SettingsPage", () => {
       default_segment_id: null,
       weekly_review: { weekday: 1, time: "08:30" },
       notebooklm_url: null,
+      max_secondaries: 5,
     });
     put.mockResolvedValueOnce(
       fail(422, [
@@ -363,7 +466,12 @@ describe("SettingsPage", () => {
   });
 
   it("si el segmento por defecto ya no existe (404), lo marca, enfoca el select y el aviso lo nombra", async () => {
-    mockApi({ default_segment_id: SEGMENT.id, weekly_review: null, notebooklm_url: null });
+    mockApi({
+      default_segment_id: SEGMENT.id,
+      weekly_review: null,
+      notebooklm_url: null,
+      max_secondaries: 5,
+    });
     put.mockResolvedValueOnce(segmentGone());
     renderPage();
     await segmentsLoaded();
@@ -382,7 +490,12 @@ describe("SettingsPage", () => {
   });
 
   it("si se borra el segmento por defecto, el formulario lo suelta y guarda sin él", async () => {
-    mockApi({ default_segment_id: SEGMENT.id, weekly_review: null, notebooklm_url: null });
+    mockApi({
+      default_segment_id: SEGMENT.id,
+      weekly_review: null,
+      notebooklm_url: null,
+      max_secondaries: 5,
+    });
     del.mockImplementationOnce(() => {
       // El servidor deja el segmento por defecto en null al borrarlo (ON DELETE SET NULL).
       mockApi(NONE, ZONE, []);
@@ -407,7 +520,12 @@ describe("SettingsPage", () => {
     fireEvent.click(saveIn(preferencesForm()));
     await waitFor(() => {
       expect(put).toHaveBeenCalledWith("/settings", {
-        body: { default_segment_id: null, weekly_review: null, notebooklm_url: null },
+        body: {
+          default_segment_id: null,
+          weekly_review: null,
+          notebooklm_url: null,
+          max_secondaries: 5,
+        },
       });
     });
   });

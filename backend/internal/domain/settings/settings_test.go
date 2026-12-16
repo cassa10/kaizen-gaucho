@@ -84,3 +84,27 @@ func longURL(n int) string {
 	const prefix = "https://notebooklm.google.com/"
 	return prefix + strings.Repeat("a", n-len(prefix))
 }
+
+// El tope de secundarias va de 0 a 25; fuera de ese rango no se guarda.
+func TestValidateMaxSecondaries(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		n       int
+		wantErr error
+	}{
+		{name: "cero", n: 0},
+		{name: "valor por defecto", n: DefaultMaxSecondaries},
+		{name: "veinticinco", n: 25},
+		{name: "negativo", n: -1, wantErr: ErrInvalidMaxSecondaries},
+		{name: "veintiséis", n: 26, wantErr: ErrInvalidMaxSecondaries},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if err := ValidateMaxSecondaries(tt.n); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ValidateMaxSecondaries(%d) = %v, want %v", tt.n, err, tt.wantErr)
+			}
+		})
+	}
+}

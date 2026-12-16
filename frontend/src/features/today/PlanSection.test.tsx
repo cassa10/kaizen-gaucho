@@ -144,11 +144,12 @@ function pathDate(options: unknown): string {
   return (options as { params: { path: { date: string } } }).params.path.date;
 }
 
-/** Un servidor mínimo: el GET devuelve lo último que guardó el PUT. planReply fuerza la respuesta del GET del plan. */
-function serve(saved: PlanView[] = [], planReply?: unknown) {
+/** Un servidor mínimo: el GET devuelve lo último que guardó el PUT. planReply fuerza la respuesta del GET del plan. maxSecondaries es el máximo de las preferencias. */
+function serve(saved: PlanView[] = [], planReply?: unknown, maxSecondaries = 5) {
   const plans = new Map(saved.map((entry) => [entry.date, entry]));
   get.mockImplementation((path, options) => {
     if (path === "/kanban") return Promise.resolve(boardReply());
+    if (path === "/settings") return Promise.resolve(ok({ max_secondaries: maxSecondaries }));
     if (planReply !== undefined) return Promise.resolve(planReply);
     const date = pathDate(options);
     return Promise.resolve(ok(plans.get(date) ?? view(date)));
@@ -270,6 +271,22 @@ describe("PlanSection", () => {
     expect(checkbox(plan.ritual.waiting).checked).toBe(false);
   });
 
+  it("los encabezados cuentan la Roca y las secundarias contra su límite", async () => {
+    serve([view(TODAY, { rock: CALL, secondary: [BILLS, SLIDES] })]);
+    renderPlan();
+
+    expect(await screen.findByRole("heading", { name: "Roca (1/1)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Secundarias (2/5)" })).toBeTruthy();
+  });
+
+  it("el límite de secundarias es el máximo del usuario, y sin Roca el encabezado marca 0/1", async () => {
+    serve([view(TODAY, { secondary: [BILLS] })], undefined, 3);
+    renderPlan();
+
+    expect(await screen.findByRole("heading", { name: "Secundarias (1/3)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Roca (0/1)" })).toBeTruthy();
+  });
+
   it("la fecha del plan viene como AAAA-MM-DD y el día y la clave son los de hoy", async () => {
     serve([], ok(view(TODAY, { rock: CALL })));
     renderPlan();
@@ -384,6 +401,7 @@ describe("PlanSection", () => {
           }),
         );
       }
+      if (path === "/settings") return Promise.resolve(ok({ max_secondaries: 5 }));
       return Promise.resolve(ok(view(pathDate(options))));
     });
     renderPlan();
@@ -411,6 +429,7 @@ describe("PlanSection", () => {
     serve([view(TODAY, { rock: CALL })]);
     get.mockImplementation((path, options) => {
       if (path === "/kanban") return Promise.resolve(ok({ groups: [] }));
+      if (path === "/settings") return Promise.resolve(ok({ max_secondaries: 5 }));
       return Promise.resolve(ok(view(pathDate(options))));
     });
     renderPlan();
@@ -500,12 +519,46 @@ describe("PlanSection", () => {
     expectPut(TODAY, { rock_id: CALL.id, secondary_ids: [BILLS.id, SLIDES.id], ritual: NO_RITUAL });
   });
 
-  it("con dos secundarias no se ofrece una tercera", async () => {
-    serve([view(TODAY, { rock: CALL, secondary: [BILLS, SLIDES] })]);
+  it("con dos secundarias y máximo 2 no se ofrece una tercera", async () => {
+    serve([view(TODAY, { rock: CALL, secondary: [BILLS, SLIDES] })], undefined, 2);
     renderPlan();
 
     expect(await screen.findByText(SLIDES.title)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: plan.addSecondary })).toBeNull();
+    // El máximo llega con las preferencias: se espera a que lleguen antes de afirmar que no está.
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: plan.addSecondary })).toBeNull();
+    });
+  });
+
+  it("el máximo viene de las preferencias: con máximo 1 y una secundaria no se ofrece otra", async () => {
+    serve([view(TODAY, { rock: CALL, secondary: [BILLS] })], undefined, 1);
+    renderPlan();
+
+    expect(await screen.findByText(BILLS.title)).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: plan.addSecondary })).toBeNull();
+    });
+  });
+
+  it("con máximo 3 se agrega una tercera secundaria y después ya no se ofrece más", async () => {
+    serve([view(TODAY, { rock: CALL, secondary: [BILLS, SLIDES] })], undefined, 3);
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
+    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+    fireEvent.click(await within(picker).findByRole("button", { name: DESK.title }));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(1);
+    });
+    expectPut(TODAY, {
+      rock_id: CALL.id,
+      secondary_ids: [BILLS.id, SLIDES.id, DESK.id],
+      ritual: NO_RITUAL,
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: plan.addSecondary })).toBeNull();
+    });
   });
 
   it("quitar la Roca manda el plan sin Roca y con las mismas secundarias", async () => {
@@ -533,8 +586,8 @@ describe("PlanSection", () => {
   });
 
   describe("segunda Roca", () => {
-    async function pickSecondRock(saved: PlanView) {
-      serve([saved]);
+    async function pickSecondRock(saved: PlanView, maxSecondaries = 5) {
+      serve([saved], undefined, maxSecondaries);
       renderPlan();
       fireEvent.click(await screen.findByRole("button", { name: plan.chooseAnotherRock }));
       const picker = await screen.findByRole("group", { name: plan.pickRock });
@@ -614,13 +667,15 @@ describe("PlanSection", () => {
     });
 
     it("con dos secundarias, Usar como secundaria queda deshabilitada y Reemplazar sigue", async () => {
-      const dialog = await pickSecondRock(view(TODAY, { rock: CALL, secondary: [BILLS, DESK] }));
+      const dialog = await pickSecondRock(view(TODAY, { rock: CALL, secondary: [BILLS, DESK] }), 2);
 
-      expect(
-        within(dialog).getByRole<HTMLButtonElement>("button", {
-          name: plan.secondRock.useSecondary,
-        }).disabled,
-      ).toBe(true);
+      await waitFor(() => {
+        expect(
+          within(dialog).getByRole<HTMLButtonElement>("button", {
+            name: plan.secondRock.useSecondary,
+          }).disabled,
+        ).toBe(true);
+      });
       fireEvent.click(within(dialog).getByRole("button", { name: plan.secondRock.replace }));
 
       await waitFor(() => {
@@ -780,6 +835,8 @@ describe("PlanSection", () => {
     expect(await screen.findByText(plan.readOnly)).toBeTruthy();
     expect(screen.getByText(CALL.title)).toBeTruthy();
     expect(screen.getByText(BILLS.title)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Roca (1/1)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Secundarias (1/5)" })).toBeTruthy();
     for (const name of [
       plan.chooseRock,
       plan.chooseAnotherRock,
@@ -966,7 +1023,7 @@ describe("PlanSection", () => {
   });
 
   describe("foco al terminar de guardar", () => {
-    const secondaryHeading = () => screen.getByRole("heading", { name: plan.secondary });
+    const secondaryHeading = () => screen.getByRole("heading", { name: /^Secundarias/ });
 
     it("si el control que pidió guardar desaparece (Quitar), el foco pasa al encabezado Secundarias", async () => {
       serve([view(TODAY, { rock: CALL, secondary: [BILLS] })]);
@@ -989,7 +1046,7 @@ describe("PlanSection", () => {
     });
 
     it("al llegar a dos secundarias desaparece Agregar secundaria y el foco pasa al encabezado", async () => {
-      serve([view(TODAY, { rock: CALL, secondary: [BILLS] })]);
+      serve([view(TODAY, { rock: CALL, secondary: [BILLS] })], undefined, 2);
       const release = holdNextPut();
       renderPlan();
 

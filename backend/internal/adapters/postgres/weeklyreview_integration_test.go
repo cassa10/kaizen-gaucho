@@ -205,17 +205,17 @@ func TestWeeklyReviewWeekday(t *testing.T) {
 	if got, err := repo.ReviewWeekday(ctx, a.ID); err != nil || got != nil {
 		t.Fatalf("ReviewWeekday sin fila = %v, %v; want nil", got, err)
 	}
-	if err := cfg.Save(ctx, a.ID, settings.Settings{}); err != nil {
+	if err := cfg.Save(ctx, a.ID, settings.Settings{}, nil); err != nil {
 		t.Fatalf("Save vacío: %v", err)
 	}
 	if got, err := repo.ReviewWeekday(ctx, a.ID); err != nil || got != nil {
 		t.Fatalf("ReviewWeekday sin Revisión semanal = %v, %v; want nil", got, err)
 	}
 
-	if err := cfg.Save(ctx, a.ID, settings.Settings{WeeklyReview: &settings.WeeklyReview{Weekday: time.Sunday, Time: "18:00"}}); err != nil {
+	if err := cfg.Save(ctx, a.ID, settings.Settings{WeeklyReview: &settings.WeeklyReview{Weekday: time.Sunday, Time: "18:00"}}, nil); err != nil {
 		t.Fatalf("Save de A: %v", err)
 	}
-	if err := cfg.Save(ctx, b.ID, settings.Settings{WeeklyReview: &settings.WeeklyReview{Weekday: time.Wednesday, Time: "09:00"}}); err != nil {
+	if err := cfg.Save(ctx, b.ID, settings.Settings{WeeklyReview: &settings.WeeklyReview{Weekday: time.Wednesday, Time: "09:00"}}, nil); err != nil {
 		t.Fatalf("Save de B: %v", err)
 	}
 	for userID, want := range map[string]time.Weekday{a.ID: time.Sunday, b.ID: time.Wednesday} {
