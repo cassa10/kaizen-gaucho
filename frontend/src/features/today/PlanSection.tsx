@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
@@ -55,10 +56,12 @@ function emptyPlan(date: string): DailyPlanView {
 interface PlanSectionProps {
   /** Hoy del usuario, como lo manda el servidor en /today (ADR-0011): el cliente no calcula hoy. */
   today: string;
+  /** En escritorio el ritual va junto a En Espera, con el mismo estado del plan. */
+  ritualSlot?: HTMLDivElement | null;
 }
 
 /** Plan del día: una Roca, hasta dos secundarias y el ritual de la mañana. Se edita el de hoy y el de mañana. */
-export function PlanSection({ today }: PlanSectionProps) {
+export function PlanSection({ today, ritualSlot }: PlanSectionProps) {
   // La fecha que se mira se queda aunque "hoy" avance (pestaña abierta de un día a otro): pasa a solo lectura.
   const [date, setDate] = useState(today);
   const tomorrow = addDays(today, 1);
@@ -92,7 +95,12 @@ export function PlanSection({ today }: PlanSectionProps) {
       </div>
       <p className="plan-date">{copy.forDate(formatDay(date))}</p>
       {/* La clave reinicia el listado, el modal y el aviso al cambiar de día. */}
-      <PlanBody key={date} date={date} editable={date === today || date === tomorrow} />
+      <PlanBody
+        key={date}
+        date={date}
+        editable={date === today || date === tomorrow}
+        ritualSlot={ritualSlot}
+      />
     </section>
   );
 }
@@ -100,14 +108,16 @@ export function PlanSection({ today }: PlanSectionProps) {
 interface PlanBodyProps {
   date: string;
   editable: boolean;
+  ritualSlot?: HTMLDivElement | null;
 }
 
-function PlanBody({ date, editable }: PlanBodyProps) {
+function PlanBody({ date, editable, ritualSlot }: PlanBodyProps) {
   const planQuery = useDailyPlan(date);
   // Un 404 es un usuario sin fila: se ve como un plan vacío, no como un error.
   const notFound = planQuery.error instanceof HttpError && planQuery.error.status === 404;
   const plan = planQuery.data ?? (notFound ? emptyPlan(date) : undefined);
-  if (plan) return <PlanEditor date={date} editable={editable} plan={plan} />;
+  if (plan)
+    return <PlanEditor date={date} editable={editable} plan={plan} ritualSlot={ritualSlot} />;
   return planQuery.isError ? (
     <p role="alert" className="plan-error">
       {copy.loadError}
@@ -121,8 +131,11 @@ interface PlanEditorProps extends PlanBodyProps {
   plan: DailyPlanView;
 }
 
-function PlanEditor({ date, editable, plan }: PlanEditorProps) {
+function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
   const put = usePutDailyPlan(date);
+  const [ritualOpen, setRitualOpen] = useState(false);
+  const ritualId = useId();
+  const completedSteps = RITUAL_STEPS.filter((step) => plan.ritual[step]).length;
   const [picking, setPicking] = useState<"rock" | "secondary" | null>(null);
   const [candidate, setCandidate] = useState<PickedAction | null>(null);
   // El botón que abrió el listado o el modal: ahí vuelve el foco al cerrarse.
@@ -178,6 +191,58 @@ function PlanEditor({ date, editable, plan }: PlanEditorProps) {
     else save({ rock_id: action.id });
   }
 
+  const ritual = (
+    <div className="plan-ritual-panel" aria-busy={busy}>
+      <h3 className="plan-ritual-heading">
+        <button
+          type="button"
+          className="plan-ritual-toggle"
+          aria-labelledby={`${ritualId}-title`}
+          aria-describedby={`${ritualId}-count`}
+          aria-expanded={ritualOpen}
+          aria-controls={ritualId}
+          onClick={() => {
+            setRitualOpen(!ritualOpen);
+          }}
+        >
+          <span id={`${ritualId}-title`}>{copy.ritual.legend}</span>
+          <span className="plan-ritual-progress">
+            <span id={`${ritualId}-count`}>
+              {copy.ritual.progress(completedSteps, RITUAL_STEPS.length)}
+            </span>
+            <progress
+              className="today-progress"
+              value={completedSteps}
+              max={RITUAL_STEPS.length}
+              aria-hidden="true"
+            />
+          </span>
+        </button>
+      </h3>
+      <div id={ritualId} hidden={!ritualOpen}>
+        <fieldset className="plan-ritual">
+          <legend className="plan-visually-hidden">{copy.ritual.legend}</legend>
+          {RITUAL_STEPS.map((step) => (
+            <label
+              key={step}
+              className={step === "free_time" ? "plan-step plan-step-sub" : "plan-step"}
+            >
+              <input
+                type="checkbox"
+                checked={plan.ritual[step]}
+                disabled={!editable || busy || (step === "free_time" && !plan.ritual.calendar)}
+                onChange={(event) => {
+                  toggleStep(step, event.target.checked);
+                }}
+              />
+              {copy.ritual[step]}
+            </label>
+          ))}
+        </fieldset>
+      </div>
+    </div>
+  );
+
   return (
     <div
       className="plan-body"
@@ -187,7 +252,7 @@ function PlanEditor({ date, editable, plan }: PlanEditorProps) {
       }}
     >
       {!editable && <p className="plan-hint">{copy.readOnly}</p>}
-      <div className="plan-block">
+      <div className="plan-block plan-rock">
         <h3 className="plan-subtitle">{copy.rock}</h3>
         {plan.rock ? (
           <PlanItemRow
@@ -268,25 +333,7 @@ function PlanEditor({ date, editable, plan }: PlanEditorProps) {
           }}
         />
       )}
-      <fieldset className="plan-ritual">
-        <legend className="plan-subtitle">{copy.ritual.legend}</legend>
-        {RITUAL_STEPS.map((step) => (
-          <label
-            key={step}
-            className={step === "free_time" ? "plan-step plan-step-sub" : "plan-step"}
-          >
-            <input
-              type="checkbox"
-              checked={plan.ritual[step]}
-              disabled={!editable || busy || (step === "free_time" && !plan.ritual.calendar)}
-              onChange={(event) => {
-                toggleStep(step, event.target.checked);
-              }}
-            />
-            {copy.ritual[step]}
-          </label>
-        ))}
-      </fieldset>
+      {ritualSlot ? createPortal(ritual, ritualSlot) : ritual}
       {busy && (
         <p role="status" className="plan-hint">
           {copy.saving}

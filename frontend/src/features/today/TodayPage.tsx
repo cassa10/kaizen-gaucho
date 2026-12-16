@@ -1,4 +1,4 @@
-import { useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
@@ -28,10 +28,24 @@ const OVERDUE_ID = "today-overdue";
 const DUE_TODAY_ID = "today-due";
 const WAITING_ID = "today-waiting";
 const GOALS_ID = "today-goals";
+const WIDE_TODAY = "(min-width: 64rem)";
+
+function subscribeWideToday(onChange: () => void) {
+  const media = window.matchMedia(WIDE_TODAY);
+  media.addEventListener("change", onChange);
+  return () => {
+    media.removeEventListener("change", onChange);
+  };
+}
 
 /** Para hoy: vencidas arriba, las de hoy abajo. El vencimiento lo decide el servidor (ADR-0011). */
 export function TodayPage() {
   const today = useToday();
+  const wide = useSyncExternalStore(
+    subscribeWideToday,
+    () => window.matchMedia(WIDE_TODAY).matches,
+  );
+  const [ritualSlot, setRitualSlot] = useState<HTMLDivElement | null>(null);
   const setToday = useSetToday();
   const actions = today.data?.actions ?? [];
   const waiting = today.data?.waiting ?? [];
@@ -53,39 +67,48 @@ export function TodayPage() {
           <time dateTime={today.data.date}>{formatDay(today.data.date)}</time>
         </p>
       )}
-      {today.data && <PlanSection today={today.data.date} />}
-      {today.data && <GoalsSection />}
-      {today.data && actions.length === 0 && waiting.length === 0 && (
-        <p className="today-empty">{strings.today.empty}</p>
-      )}
-      {overdue.length > 0 && (
-        <TodaySection
-          id={OVERDUE_ID}
-          title={strings.today.earlier}
-          actions={overdue}
-          removingId={removingId}
-          onRemove={(id) => {
-            setToday.mutate({ id, today: false });
-          }}
-        />
-      )}
-      {dueToday.length > 0 && (
-        <TodaySection
-          id={DUE_TODAY_ID}
-          title={strings.today.label}
-          actions={dueToday}
-          removingId={removingId}
-          onRemove={(id) => {
-            setToday.mutate({ id, today: false });
-          }}
-        />
-      )}
-      {waiting.length > 0 && <WaitingSection items={waiting} />}
-      {setToday.isError && (
-        <p role="alert" className="today-error">
-          {strings.today.errors.set}
-        </p>
-      )}
+      <div className="today-layout">
+        <div className="today-main">
+          {today.data && (
+            <PlanSection today={today.data.date} ritualSlot={wide ? ritualSlot : null} />
+          )}
+          {today.data && actions.length === 0 && waiting.length === 0 && (
+            <p className="today-empty">{strings.today.empty}</p>
+          )}
+          {overdue.length > 0 && (
+            <TodaySection
+              id={OVERDUE_ID}
+              title={strings.today.earlier}
+              actions={overdue}
+              removingId={removingId}
+              onRemove={(id) => {
+                setToday.mutate({ id, today: false });
+              }}
+            />
+          )}
+          {dueToday.length > 0 && (
+            <TodaySection
+              id={DUE_TODAY_ID}
+              title={strings.today.label}
+              actions={dueToday}
+              removingId={removingId}
+              onRemove={(id) => {
+                setToday.mutate({ id, today: false });
+              }}
+            />
+          )}
+          {setToday.isError && (
+            <p role="alert" className="today-error">
+              {strings.today.errors.set}
+            </p>
+          )}
+        </div>
+        <div className="today-tracking">
+          {wide && <div ref={setRitualSlot} className="today-ritual-slot" />}
+          {waiting.length > 0 && <WaitingSection items={waiting} />}
+          {today.data && <GoalsSection />}
+        </div>
+      </div>
     </div>
   );
 }
@@ -109,9 +132,15 @@ function GoalsSection() {
       ) : (
         <ul className="today-list">
           {goals.map((goal, index) => (
-            <li key={index} className="today-row">
+            <li key={index} className="today-row today-goal">
               <p className="today-row-title">{goal.title}</p>
               <span className="today-row-meta">{strings.today.goals.progress(goal.progress)}</span>
+              <progress
+                className="today-progress"
+                aria-label={goal.title}
+                value={goal.progress}
+                max={100}
+              />
             </li>
           ))}
         </ul>
@@ -318,31 +347,33 @@ function WaitingRow({
   onComplete,
 }: WaitingRowProps) {
   return (
-    <li className="today-row">
+    <li className="today-row today-waiting-row">
       <div className="today-row-body">
         <p className="today-row-title">{item.title}</p>
         <span className="today-row-meta">{meta}</span>
       </div>
-      {onReschedule && (
+      <div className="today-waiting-actions">
+        {onReschedule && (
+          <button
+            type="button"
+            className="today-button"
+            disabled={rescheduleDisabled}
+            aria-label={strings.today.waiting.rescheduleFor(item.title)}
+            onClick={onReschedule}
+          >
+            {strings.today.waiting.reschedule}
+          </button>
+        )}
         <button
           type="button"
           className="today-button"
-          disabled={rescheduleDisabled}
-          aria-label={strings.today.waiting.rescheduleFor(item.title)}
-          onClick={onReschedule}
+          disabled={completing}
+          aria-label={strings.today.waiting.completeFor(item.title)}
+          onClick={onComplete}
         >
-          {strings.today.waiting.reschedule}
+          {strings.today.waiting.complete}
         </button>
-      )}
-      <button
-        type="button"
-        className="today-button"
-        disabled={completing}
-        aria-label={strings.today.waiting.completeFor(item.title)}
-        onClick={onComplete}
-      >
-        {strings.today.waiting.complete}
-      </button>
+      </div>
     </li>
   );
 }

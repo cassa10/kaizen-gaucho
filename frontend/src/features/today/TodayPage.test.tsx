@@ -316,6 +316,12 @@ describe("TodayPage", () => {
         `Cerrar el informe${strings.today.goals.progress(40)}`,
         `Ordenar el archivo${strings.today.goals.progress(100)}`,
       ]);
+      expect(
+        within(screen.getByRole("region", { name: strings.today.goals.title })).getByRole(
+          "progressbar",
+          { name: "Cerrar el informe" },
+        ),
+      ).toHaveProperty("value", 40);
       expect(within(goals).queryByRole("link")).toBeNull();
     });
 

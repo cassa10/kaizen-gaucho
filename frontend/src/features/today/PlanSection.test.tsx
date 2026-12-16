@@ -168,6 +168,12 @@ function button(name: string) {
   return screen.getByRole("button", { name });
 }
 
+async function openRitual() {
+  const toggle = await screen.findByRole("button", { name: plan.ritual.legend });
+  fireEvent.click(toggle);
+  return toggle;
+}
+
 function checkbox(name: string) {
   return screen.getByRole<HTMLInputElement>("checkbox", { name });
 }
@@ -209,6 +215,12 @@ describe("PlanSection", () => {
     expect(screen.getByRole("region", { name: plan.title })).toBeTruthy();
     expect(button(plan.addSecondary)).toBeTruthy();
     expect(screen.getByText(plan.forDate(formatDay(TODAY)))).toBeTruthy();
+    const toggle = await screen.findByRole("button", { name: plan.ritual.legend });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("0 / 6");
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+
+    fireEvent.click(toggle);
     expect(screen.getAllByRole("checkbox")).toHaveLength(6);
     for (const box of screen.getAllByRole<HTMLInputElement>("checkbox")) {
       expect(box.checked).toBe(false);
@@ -231,6 +243,8 @@ describe("PlanSection", () => {
     expect(button(plan.chooseAnotherRock)).toBeTruthy();
     expect(screen.queryByRole("button", { name: plan.chooseRock })).toBeNull();
     expect(button(plan.addSecondary)).toBeTruthy();
+    const toggle = await openRitual();
+    expect(toggle.textContent).toContain("2 / 6");
     expect(checkbox(plan.ritual.calendar).checked).toBe(true);
     expect(checkbox(plan.ritual.inbox).checked).toBe(true);
     expect(checkbox(plan.ritual.waiting).checked).toBe(false);
@@ -483,6 +497,7 @@ describe("PlanSection", () => {
       renderPlan();
 
       await screen.findByRole("button", { name: plan.chooseRock });
+      await openRitual();
       expect(checkbox(plan.ritual.free_time).disabled).toBe(true);
       expect(checkbox(plan.ritual.calendar).disabled).toBe(false);
 
@@ -499,6 +514,7 @@ describe("PlanSection", () => {
       ]);
       renderPlan();
 
+      await openRitual();
       fireEvent.click(await screen.findByRole("checkbox", { name: plan.ritual.waiting }));
 
       await waitFor(() => {
@@ -509,12 +525,51 @@ describe("PlanSection", () => {
         secondary_ids: [BILLS.id],
         ritual: { ...NO_RITUAL, inbox: true, waiting: true },
       });
+      await waitFor(() => {
+        expect(button(plan.ritual.legend).textContent).toContain("2 / 6");
+      });
+    });
+
+    it("muestra seis pasos guardados y reinicia el plegado al cambiar de fecha", async () => {
+      serve([
+        view(TODAY, {
+          ritual: {
+            calendar: true,
+            free_time: true,
+            inbox: true,
+            waiting: true,
+            weekly_priorities: true,
+            next_actions: true,
+          },
+        }),
+      ]);
+      renderPlan();
+
+      const toggle = await openRitual();
+      expect(toggle.textContent).toContain("6 / 6");
+      const panelId = toggle.getAttribute("aria-controls") ?? "";
+      expect(document.getElementById(panelId)?.hidden).toBe(false);
+      fireEvent.click(toggle);
+      expect(document.getElementById(panelId)?.hidden).toBe(true);
+      expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+      fireEvent.click(toggle);
+
+      fireEvent.click(button(plan.tomorrow));
+      const tomorrow = await screen.findByRole("button", { name: plan.ritual.legend });
+      expect(tomorrow.getAttribute("aria-expanded")).toBe("false");
+      expect(tomorrow.textContent).toContain("0 / 6");
+      fireEvent.click(button(plan.today));
+      const today = await screen.findByRole("button", { name: plan.ritual.legend });
+      expect(today.getAttribute("aria-expanded")).toBe("false");
+      expect(today.textContent).toContain("6 / 6");
+      expect(put).not.toHaveBeenCalled();
     });
 
     it("destildar el calendario destilda también el tiempo libre: el servidor rechaza lo contrario", async () => {
       serve([view(TODAY, { ritual: { ...NO_RITUAL, calendar: true, free_time: true } })]);
       renderPlan();
 
+      await openRitual();
       fireEvent.click(await screen.findByRole("checkbox", { name: plan.ritual.calendar }));
 
       await waitFor(() => {
@@ -591,6 +646,7 @@ describe("PlanSection", () => {
     ]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
+    await openRitual();
     for (const box of screen.getAllByRole<HTMLInputElement>("checkbox")) {
       expect(box.disabled).toBe(true);
     }
@@ -620,6 +676,7 @@ describe("PlanSection", () => {
       serve([view(TODAY, { rock: CALL })]);
       put.mockResolvedValueOnce(reply);
       renderPlan();
+      await openRitual();
       fireEvent.click(await screen.findByRole("checkbox", { name: plan.ritual.waiting }));
       return screen.findByRole("alert");
     }
@@ -628,6 +685,9 @@ describe("PlanSection", () => {
       const alert = await toggleWaitingWith(failure(422, "action-not-plannable"));
 
       expect(alert.textContent).toBe(plan.errors.notPlannable);
+      const toggle = button(plan.ritual.legend);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(toggle.textContent).toContain("0 / 6");
       await waitFor(() => {
         expect(checkbox(plan.ritual.waiting).checked).toBe(false);
       });
@@ -667,6 +727,7 @@ describe("PlanSection", () => {
       const release = holdNextPut();
       renderPlan();
 
+      await openRitual();
       fireEvent.click(await screen.findByRole("checkbox", { name: plan.ritual.waiting }));
 
       expect(await screen.findByText(plan.saving)).toBeTruthy();
@@ -696,6 +757,7 @@ describe("PlanSection", () => {
       const release = holdNextPut();
       renderPlan();
 
+      await openRitual();
       fireEvent.click(await screen.findByRole("checkbox", { name: plan.ritual.waiting }));
       await screen.findByText(plan.saving);
       // Con el PUT en vuelo no se puede tocar nada: el clic no arma otro PUT.
@@ -729,6 +791,7 @@ describe("PlanSection", () => {
       fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
       const picker = await screen.findByRole("group", { name: plan.pickSecondary });
       await within(picker).findByRole("button", { name: SLIDES.title });
+      await openRitual();
       fireEvent.click(checkbox(plan.ritual.calendar));
       await screen.findByText(plan.saving);
 
@@ -808,6 +871,7 @@ describe("PlanSection", () => {
       const release = holdNextPut();
       renderPlan();
 
+      await openRitual();
       const waiting = await screen.findByRole<HTMLInputElement>("checkbox", {
         name: plan.ritual.waiting,
       });

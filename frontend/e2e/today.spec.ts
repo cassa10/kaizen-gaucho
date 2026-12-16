@@ -12,6 +12,50 @@ if (!hasCredentials && process.env.CI) {
 test.describe("hoy", () => {
   test.skip(!hasCredentials, "Faltan E2E_EMAIL o E2E_PASSWORD: se saltea el flujo de Hoy.");
 
+  test("el ritual se abre con teclado y conserva el avance por fecha", async ({ page }) => {
+    await page.goto("/login");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Contraseña").fill(password);
+    await page.getByRole("button", { name: "Entrar" }).click();
+    await page.getByRole("link", { name: "Hoy" }).click();
+
+    const ritual = page.getByRole("button", { name: "Ritual de la mañana" });
+    const plan = page.getByRole("region", { name: "Plan del día" });
+    const today = plan.getByRole("button", { name: "Hoy", exact: true });
+    const tomorrow = plan.getByRole("button", { name: "Mañana", exact: true });
+    const step = page.getByRole("checkbox", { name: /procesar el inbox/i });
+    await expect(ritual).toHaveAttribute("aria-expanded", "false");
+    await expect(step).toBeHidden();
+    await ritual.focus();
+    await ritual.press("Enter");
+    await expect(ritual).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("checkbox").first()).toBeFocused();
+    const todayChecked = await step.isChecked();
+
+    await tomorrow.click();
+    await expect(ritual).toHaveAttribute("aria-expanded", "false");
+    await ritual.click();
+    await expect(step).toBeEnabled();
+    const tomorrowChecked = await step.isChecked();
+    await step.click();
+    await expect(step).toBeChecked({ checked: !tomorrowChecked });
+    await expect(step).toBeEnabled();
+
+    await today.click();
+    await ritual.click();
+    await expect(step).toBeChecked({ checked: todayChecked });
+
+    await page.reload();
+    await tomorrow.click();
+    await expect(ritual).toHaveAttribute("aria-expanded", "false");
+    await ritual.click();
+    await expect(step).toBeChecked({ checked: !tomorrowChecked });
+    await step.click();
+    await expect(step).toBeChecked({ checked: tomorrowChecked });
+    await expect(step).toBeEnabled();
+  });
+
   test("procesar una nota como Delegar la muestra en En Espera sin recargar", async ({ page }) => {
     const title = `Pedir presupuesto ${String(Date.now())}`;
     await page.goto("/login");

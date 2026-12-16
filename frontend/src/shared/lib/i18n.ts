@@ -328,7 +328,7 @@ export const strings = {
       progress: (n: number) => `${String(n)} %`,
     },
     plan: {
-      title: "Plan",
+      title: "Plan del día",
       day: "Día del plan",
       today: "Hoy",
       tomorrow: "Mañana",
@@ -354,6 +354,7 @@ export const strings = {
       pickerEmpty: "No tenés acciones abiertas para elegir.",
       cancel: "Cancelar",
       ritual: {
+        progress: (done: number, total: number) => `${String(done)} / ${String(total)}`,
         legend: "Ritual de la mañana",
         calendar: "Mirar el calendario de hoy y de mañana",
         free_time: "¿Cuánto tiempo libre tenés?",
