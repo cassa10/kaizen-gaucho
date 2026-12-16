@@ -87,6 +87,8 @@ export const strings = {
     captureForm: "Capturar",
     save: "Guardar",
     saving: "Guardando…",
+    backToList: "Volver a la lista",
+    saveDecision: "Guardar decisión",
     decisionTitle: "¿Qué hacemos con esto?",
     decisionEmpty: "Elegí un ítem para decidir qué hacemos con él.",
     close: "Cerrar",

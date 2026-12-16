@@ -2,7 +2,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useIsDesktop } from "../../shared/lib/useIsDesktop";
 import { flushSync } from "react-dom";
-import { keepTabInside } from "../../shared/lib/modal";
 import { useMe } from "../auth/queries";
 import {
   DELEGATE_CONTEXT_CODE,
@@ -32,6 +31,13 @@ type Outcome = InboxBody["outcome"];
 type ProjectStatus = NonNullable<InboxBody["project_status"]>;
 
 const OUTCOMES: Outcome[] = ["done_now", "next_action", "project", "reminder", "discarded"];
+const outcomeIcons = {
+  done_now: "review",
+  next_action: "arrow",
+  project: "projects",
+  reminder: "reminders",
+  discarded: "trash",
+} as const;
 const PROJECT_STATUSES: ProjectStatus[] = ["active", "future"];
 
 interface Fields {
@@ -125,7 +131,7 @@ interface DecisionPanelProps {
   onClose: () => void;
 }
 
-/** Panel de decisión: columna en escritorio y hoja modal (dialog) en móvil. El padre lo remonta por ítem. */
+/** Panel de decisión: columna en escritorio y vista propia en móvil. El padre lo remonta por ítem. */
 export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
   const desktop = useIsDesktop();
   const me = useMe();
@@ -137,18 +143,15 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [fields, setFields] = useState<Fields>(EMPTY_FIELDS);
   const [confirming, setConfirming] = useState(false);
-  const sheetRef = useRef<HTMLDialogElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
-  // Ítem procesado: su fila sale de la lista y el foco no vuelve a ella.
-  const processedRef = useRef(false);
   const pending = decision.isPending;
   const timeZone = me.data?.timezone;
   const needsContext = outcome === "next_action" || outcome === "reminder";
   const needsSegment = needsContext || outcome === "project";
   // Delegar (RN-37) se reconoce por el código del contexto elegido. Un recordatorio no pide persona ni fecha.
-  const delegate =
-    contexts.data?.find((context) => context.id === fields.contextId)?.code ===
-    DELEGATE_CONTEXT_CODE;
+  const selectedContext = contexts.data?.find((context) => context.id === fields.contextId);
+  const delegate = selectedContext?.code === DELEGATE_CONTEXT_CODE;
   const needsDelegation = outcome === "next_action" && delegate;
   // Sin segmentos o contextos, o sin zona de la cuenta para el recordatorio, Guardar no tiene cómo mandar el destino.
   const blocked =
@@ -163,22 +166,9 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
     segmentId: segments.data?.some((segment) => segment.id === picked) ? picked : "",
   };
 
-  // En móvil, showModal deja inerte el resto de la app y Esc va al navegador. Al cerrar, el foco vuelve a la fila que abrió la hoja, o al título de la lista si el ítem se procesó.
   useEffect(() => {
-    if (desktop || !item) return;
-    const sheet = sheetRef.current;
-    const opener = document.activeElement;
-    sheet?.showModal();
-    return () => {
-      sheet?.close();
-      const back = processedRef.current ? null : opener;
-      const target =
-        back instanceof HTMLElement && back.isConnected
-          ? back
-          : document.getElementById(LIST_TITLE_ID);
-      target?.focus();
-    };
-  }, [desktop, item]);
+    if (item) headingRef.current?.focus();
+  }, [item]);
 
   function chooseOutcome(next: Outcome) {
     setOutcome(next);
@@ -188,10 +178,12 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
     if (next === "reminder" && delegate) setFields((prev) => ({ ...prev, contextId: "" }));
   }
 
-  // En escritorio no hay hoja que devuelva el foco: el botón que lo tenía sale del DOM, así que va al título de la lista.
-  function closeItem() {
-    if (desktop) document.getElementById(LIST_TITLE_ID)?.focus();
-    onClose();
+  function closeItem(processed = false) {
+    // En móvil la fila vuelve a estar visible después de desmontar la decisión.
+    flushSync(onClose);
+    const row =
+      !desktop && !processed && item ? document.getElementById(`inbox-row-${item.id}`) : null;
+    (row ?? document.getElementById(LIST_TITLE_ID))?.focus();
   }
 
   function send() {
@@ -202,10 +194,9 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
       { id: item.id, body },
       {
         onSuccess: () => {
-          processedRef.current = true;
           // Un recordatorio nuevo entra en la lista de Recordatorios.
           void queryClient.invalidateQueries({ queryKey: REMINDERS_KEY });
-          closeItem();
+          closeItem(true);
         },
         onError: (error) => {
           // El contexto o el segmento ya no existe: se borra la elección para que Guardar exija otro.
@@ -229,12 +220,43 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
 
   if (!desktop && !item) return null;
 
-  const content = (
-    <>
+  return (
+    <section
+      className="decision"
+      aria-labelledby="decision-title"
+      onKeyDown={(event) => {
+        if (desktop || event.key !== "Escape" || pending) return;
+        // El primer Escape le corresponde al selector abierto.
+        if (event.currentTarget.querySelector("select:is(:open)")) return;
+        closeItem();
+      }}
+    >
+      {!desktop && (
+        <button
+          className="decision-back"
+          type="button"
+          disabled={pending}
+          onClick={() => {
+            closeItem();
+          }}
+        >
+          <Icon name="arrow" />
+          {strings.inbox.backToList}
+        </button>
+      )}
       <div className="decision-head">
-        <h2 id="decision-title">{strings.inbox.decisionTitle}</h2>
-        {item && (
-          <button type="button" className="decision-close" onClick={closeItem}>
+        <h2 ref={headingRef} tabIndex={-1} id="decision-title">
+          {strings.inbox.decisionTitle}
+        </h2>
+        {desktop && item && (
+          <button
+            type="button"
+            className="decision-close"
+            disabled={pending}
+            onClick={() => {
+              closeItem();
+            }}
+          >
             {strings.inbox.close}
           </button>
         )}
@@ -254,6 +276,7 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
                   chooseOutcome(value);
                 }}
               >
+                <Icon name={outcomeIcons[value]} />
                 {strings.inbox.outcomes[value]}
               </button>
             ))}
@@ -286,32 +309,42 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
             </div>
           )}
           {needsContext && (
-            <fieldset className="field">
-              <legend>{strings.inbox.contextLabel}</legend>
-              <div className="context-pill-options">
+            <div className="field">
+              <label htmlFor="inbox-context">{strings.inbox.contextLabel}</label>
+              <select
+                id="inbox-context"
+                value={fields.contextId}
+                onChange={(event) => {
+                  const contextId = event.target.value;
+                  setFields((prev) => ({ ...prev, contextId }));
+                }}
+              >
+                <button type="button" aria-hidden="true">
+                  {selectedContext ? (
+                    <ContextBadge name={selectedContext.name} color={selectedContext.color} />
+                  ) : (
+                    strings.inbox.contextPlaceholder
+                  )}
+                </button>
+                <option value="" disabled>
+                  {strings.inbox.contextPlaceholder}
+                </option>
                 {contexts.data?.map((context) => (
-                  <label key={context.id} className="context-pill">
-                    <input
-                      type="radio"
-                      name="inbox-context"
-                      value={context.id}
-                      checked={fields.contextId === context.id}
-                      disabled={outcome === "reminder" && context.code === DELEGATE_CONTEXT_CODE}
-                      onChange={() => {
-                        setFields((prev) => ({ ...prev, contextId: context.id }));
-                      }}
-                    />
+                  <option
+                    key={context.id}
+                    value={context.id}
+                    disabled={outcome === "reminder" && context.code === DELEGATE_CONTEXT_CODE}
+                  >
                     <ContextBadge name={context.name} color={context.color} />
-                    {fields.contextId === context.id && <Icon name="check" />}
-                  </label>
+                  </option>
                 ))}
-              </div>
+              </select>
               {contexts.isError && (
                 <p role="alert" className="inbox-error">
                   {strings.inbox.errors.contexts}
                 </p>
               )}
-            </fieldset>
+            </div>
           )}
           {needsDelegation && (
             <DelegationFields
@@ -431,7 +464,7 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
               disabled={!isComplete(outcome, resolved, delegate) || blocked || pending}
               onClick={save}
             >
-              {pending ? strings.inbox.saving : strings.inbox.save}
+              {pending ? strings.inbox.saving : strings.inbox.saveDecision}
             </button>
           )}
           {failure && (
@@ -443,29 +476,6 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
       ) : (
         <p>{strings.inbox.decisionEmpty}</p>
       )}
-    </>
-  );
-
-  if (desktop) {
-    return (
-      <section className="decision" aria-labelledby="decision-title">
-        {content}
-      </section>
-    );
-  }
-  return (
-    <dialog
-      ref={sheetRef}
-      className="decision"
-      aria-labelledby="decision-title"
-      onKeyDown={keepTabInside}
-      onCancel={(event) => {
-        // Esc llega como cancel: la hoja la cierra el padre, que es quien tiene el ítem elegido.
-        event.preventDefault();
-        onClose();
-      }}
-    >
-      {content}
-    </dialog>
+    </section>
   );
 }

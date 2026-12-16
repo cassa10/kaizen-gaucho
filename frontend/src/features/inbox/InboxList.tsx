@@ -1,5 +1,7 @@
 import type { components } from "../../api/generated/schema";
-import { formatAge } from "./time";
+import { Icon } from "../../shared/ui/Icon";
+import { useMe } from "../auth/queries";
+import { formatCaptureTime } from "./time";
 
 export type InboxItem = components["schemas"]["InboxItem"];
 
@@ -13,6 +15,7 @@ interface InboxListProps {
 }
 
 export function InboxList({ items, selectedId, onSelect }: InboxListProps) {
+  const timeZone = useMe().data?.timezone;
   if (items.length === 0) return null;
   return (
     <ul className="inbox-items">
@@ -20,16 +23,18 @@ export function InboxList({ items, selectedId, onSelect }: InboxListProps) {
         <li key={item.id}>
           <button
             type="button"
+            id={`inbox-row-${item.id}`}
             className="inbox-row"
             aria-pressed={item.id === selectedId}
-            onClick={(event) => {
-              // Safari no enfoca un botón al tocarlo: la fila queda enfocada para que la hoja le devuelva el foco.
-              event.currentTarget.focus();
+            onClick={() => {
               onSelect(item);
             }}
           >
             <span className="inbox-row-title">{item.title}</span>
-            <span className="inbox-row-meta">{formatAge(item.created_at)}</span>
+            <time dateTime={item.created_at} className="inbox-row-meta">
+              {formatCaptureTime(item.created_at, timeZone)}
+            </time>
+            <Icon name="next" />
           </button>
         </li>
       ))}

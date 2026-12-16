@@ -166,7 +166,7 @@ describe("InboxPage: lista", () => {
     get.mockImplementation((path) =>
       path === "/inbox-items"
         ? new Promise<never>(() => undefined)
-        : Promise.resolve({ data: { items: [] }, response: new Response() }),
+        : Promise.resolve({ data: { items: [], segments: [] }, response: new Response() }),
     );
     renderInbox();
 
@@ -186,7 +186,7 @@ describe("InboxPage: lista", () => {
             },
             response: new Response(null, { status: 500 }),
           })
-        : Promise.resolve({ data: { items: [] }, response: new Response() }),
+        : Promise.resolve({ data: { items: [], segments: [] }, response: new Response() }),
     );
     renderInbox();
 
@@ -218,8 +218,7 @@ describe("InboxPage: lista", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Llamar al contador/ }));
     const panel = screen.getByRole("region", { name: strings.inbox.decisionTitle });
     fireEvent.click(within(panel).getByRole("button", { name: strings.inbox.outcomes.done_now }));
-    // Guardar también existe en la captura: se busca dentro del panel.
-    fireEvent.click(within(panel).getByRole("button", { name: strings.inbox.save }));
+    fireEvent.click(within(panel).getByRole("button", { name: strings.inbox.saveDecision }));
 
     expect(await screen.findByText(strings.inbox.decisionEmpty)).toBeTruthy();
     expect(screen.queryByRole("button", { name: strings.inbox.outcomes.done_now })).toBeNull();
@@ -246,32 +245,32 @@ describe("InboxPage: foco en móvil", () => {
     vi.restoreAllMocks();
   });
 
-  it("al cerrar la hoja con Cerrar, el foco vuelve a la fila que la abrió", async () => {
+  it("al volver a la lista, el foco vuelve a la fila que la abrió", async () => {
     renderInbox();
     const row = await screen.findByRole("button", { name: /Llamar al contador/ });
 
     fireEvent.click(row);
-    // El foco está dentro de la hoja: si la fila lo recupera, lo hizo la restauración y no el clic en la fila.
-    const close = screen.getByRole("button", { name: strings.inbox.close });
+    // El foco está dentro del panel: si la fila lo recupera, lo hizo la restauración y no el clic en la fila.
+    const close = screen.getByRole("button", { name: strings.inbox.backToList });
     close.focus();
     expect(document.activeElement).toBe(close);
     fireEvent.click(close);
 
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("region", { name: strings.inbox.decisionTitle })).toBeNull();
     expect(document.activeElement).toBe(row);
   });
 
-  it("al cerrar la hoja con Esc (cancel nativo), el foco vuelve a la fila que la abrió", async () => {
+  it("al volver con Esc, el foco vuelve a la fila que la abrió", async () => {
     renderInbox();
     const row = await screen.findByRole("button", { name: /Llamar al contador/ });
 
     fireEvent.click(row);
-    const close = screen.getByRole("button", { name: strings.inbox.close });
+    const close = screen.getByRole("button", { name: strings.inbox.backToList });
     close.focus();
     expect(document.activeElement).toBe(close);
-    fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+    fireEvent.keyDown(close, { key: "Escape" });
 
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("region", { name: strings.inbox.decisionTitle })).toBeNull();
     expect(document.activeElement).toBe(row);
   });
 
@@ -291,15 +290,15 @@ describe("InboxPage: foco en móvil", () => {
     renderInbox();
 
     fireEvent.click(await screen.findByRole("button", { name: /Llamar al contador/ }));
-    const sheet = screen.getByRole("dialog");
-    fireEvent.click(within(sheet).getByRole("button", { name: strings.inbox.outcomes.done_now }));
-    fireEvent.click(within(sheet).getByRole("button", { name: strings.inbox.save }));
+    const panel = screen.getByRole("region", { name: strings.inbox.decisionTitle });
+    fireEvent.click(within(panel).getByRole("button", { name: strings.inbox.outcomes.done_now }));
+    fireEvent.click(within(panel).getByRole("button", { name: strings.inbox.saveDecision }));
 
     const title = screen.getByRole("heading", { level: 1, name: strings.inbox.title });
     await waitFor(() => {
       expect(document.activeElement).toBe(title);
     });
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("region", { name: strings.inbox.decisionTitle })).toBeNull();
     expect(screen.queryByRole("button", { name: /Llamar al contador/ })).toBeNull();
   });
 });
@@ -329,7 +328,7 @@ describe("InboxPage: foco en escritorio", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Llamar al contador/ }));
     const panel = screen.getByRole("region", { name: strings.inbox.decisionTitle });
     fireEvent.click(within(panel).getByRole("button", { name: strings.inbox.outcomes.done_now }));
-    const saveButton = within(panel).getByRole("button", { name: strings.inbox.save });
+    const saveButton = within(panel).getByRole("button", { name: strings.inbox.saveDecision });
     // Con el clic, Guardar tiene el foco: al salir del DOM, el navegador lo devuelve al body.
     saveButton.focus();
     fireEvent.click(saveButton);

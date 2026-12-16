@@ -16,6 +16,26 @@ export function formatAge(createdAt: string, now: number = Date.now()): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** La fecha cambia a medianoche en la cuenta, aunque hayan pasado pocos minutos. */
+export function formatCaptureTime(
+  createdAt: string,
+  timeZone: string | undefined,
+  now = Date.now(),
+): string {
+  if (!timeZone) return formatAge(createdAt, now);
+  const today = wallClock(new Date(now).toISOString(), timeZone).date;
+  const { date, time } = wallClock(createdAt, timeZone);
+  if (date === today) return time;
+  if (date === addDays(today, -1)) return "Ayer";
+  const shortDate = new Intl.DateTimeFormat("es-AR", {
+    timeZone,
+    day: "numeric",
+    month: "short",
+  }).format(Date.parse(createdAt));
+  const year = date.slice(0, 4);
+  return year === today.slice(0, 4) ? shortDate : `${shortDate} ${year}`;
+}
+
 /** Minutos que la zona está por delante de UTC en ese instante. Intl no da el offset: se compara su hora de pared con UTC. */
 function offsetMinutes(timeZone: string, instant: number): number {
   const parts = new Intl.DateTimeFormat("en-US", {

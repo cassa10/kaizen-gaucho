@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { addDays, formatAge, formatDay, formatInstantDay, toRfc3339, wallClock } from "./time";
+import {
+  addDays,
+  formatAge,
+  formatCaptureTime,
+  formatDay,
+  formatInstantDay,
+  toRfc3339,
+  wallClock,
+} from "./time";
 
 const HOUR = 3_600_000;
 const NOW = Date.parse("2026-12-08T12:00:00-03:00");
@@ -11,6 +19,26 @@ describe("formatAge", () => {
     expect(formatAge(new Date(NOW - 25 * HOUR).toISOString(), NOW)).toBe("Ayer");
     expect(formatAge(new Date(NOW - 5 * 60_000).toISOString(), NOW)).toBe("Hace 5 min");
     expect(formatAge(new Date(NOW).toISOString(), NOW)).toBe("Ahora");
+  });
+});
+
+describe("formatCaptureTime", () => {
+  it("distingue hoy de ayer por la medianoche de la cuenta", () => {
+    const now = Date.parse("2026-12-09T03:01:00Z");
+    expect(formatCaptureTime("2026-12-09T03:00:00Z", BUENOS_AIRES, now)).toBe("00:00");
+    expect(formatCaptureTime("2026-12-09T02:59:00Z", BUENOS_AIRES, now)).toBe("Ayer");
+    expect(formatCaptureTime("2026-12-09T02:59:00Z", "UTC", now)).toBe("02:59");
+  });
+  it("muestra la fecha local y agrega el año si es distinto", () => {
+    expect(formatCaptureTime("2026-12-06T02:59:00Z", BUENOS_AIRES, NOW)).toMatch(/^5 dic\.?$/);
+    expect(formatCaptureTime("2026-01-01T01:00:00Z", BUENOS_AIRES, NOW)).toMatch(
+      /^31 dic\.? 2025$/,
+    );
+  });
+  it("sin zona conserva la antigüedad relativa", () => {
+    expect(formatCaptureTime(new Date(NOW - HOUR).toISOString(), undefined, NOW)).toBe(
+      formatAge(new Date(NOW - HOUR).toISOString(), NOW),
+    );
   });
 });
 
