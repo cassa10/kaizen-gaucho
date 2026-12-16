@@ -128,6 +128,14 @@ func (r DailyPlanRepository) SavePlan(ctx context.Context, userID string, p dail
 			return fmt.Errorf("guardar acción del plan: %w", err)
 		}
 	}
+	// La Roca pasa al contexto rock (RN-52) solo si es nueva en el plan (saved es el plan previo, leído con el plan bloqueado): guardar la misma Roca no la vuelve a mover. No toca hechas ni Algún día. Limpiar delegated_to/follow_up_date es defensivo: CheckPlannable ya rechaza las delegadas (RN-35). El contexto rock siempre existe y no se borra (RN-42): 0 filas actualizadas no es un error.
+	if p.RockID != nil && (saved.RockID == nil || *saved.RockID != *p.RockID) {
+		if _, err := tx.Exec(ctx,
+			`UPDATE next_actions SET context_id = c.id, delegated_to = NULL, follow_up_date = NULL, updated_at = clock_timestamp() FROM contexts c WHERE c.user_id = $1 AND c.code = 'rock' AND next_actions.user_id = $1 AND next_actions.id = $2 AND next_actions.done = false AND next_actions.someday = false AND next_actions.context_id <> c.id`,
+			userID, *p.RockID); err != nil {
+			return fmt.Errorf("mover la Roca a su contexto: %w", err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("confirmar plan: %w", err)
 	}

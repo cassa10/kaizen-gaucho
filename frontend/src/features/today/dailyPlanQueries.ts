@@ -3,7 +3,7 @@ import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { HttpError } from "../inbox/queries";
-import { problemError } from "../kanban/queries";
+import { KANBAN_KEY, problemError, TODAY_KEY } from "../kanban/queries";
 
 type DailyPlanInput = components["schemas"]["DailyPlanInput"];
 
@@ -45,6 +45,9 @@ export function usePutDailyPlan(date: string) {
     // El plan guardado vuelve en la respuesta: la próxima edición parte de él sin esperar al GET.
     onSuccess: (saved) => {
       queryClient.setQueryData(DAILY_PLAN_KEY(date), saved);
+      // El backend pasa la Roca principal al contexto Roca en el mismo PUT: el tablero y Hoy quedan viejos.
+      void queryClient.invalidateQueries({ queryKey: KANBAN_KEY });
+      void queryClient.invalidateQueries({ queryKey: TODAY_KEY });
     },
     // También tras un error: el plan se vuelve a pedir para ver lo que quedó guardado.
     onSettled: () => queryClient.invalidateQueries({ queryKey: DAILY_PLAN_KEY(date) }),

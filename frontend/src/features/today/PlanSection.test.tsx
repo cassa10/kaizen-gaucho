@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
@@ -83,11 +84,20 @@ function failure(status: number, code = "internal-error", message?: string) {
 const REMINDER = item(6, "Renovar el seguro");
 // Una delegada abierta del tablero: no es plan elegible (RN-35, RN-38) y no está en CATALOG.
 const DELEGATED = item(7, "Esperar el presupuesto");
-const NEXT_CONTEXT = {
+// Una acción abierta fuera de Roca: el listado del plan no la ofrece.
+const OTHER = item(8, "Comprar yerba");
+const ROCK_CONTEXT = {
   id: "c0000000-0000-4000-8000-000000000001",
+  code: "rock",
+  name: "Roca",
+  color: "red",
+  is_system: true,
+};
+const NEXT_CONTEXT = {
+  id: "c0000000-0000-4000-8000-000000000003",
   code: "next",
   name: "Siguientes",
-  color: "green",
+  color: "celeste",
   is_system: true,
 };
 const DELEGATE_CONTEXT = {
@@ -115,8 +125,12 @@ function boardReply() {
   return ok({
     groups: [
       {
+        context: ROCK_CONTEXT,
+        actions: [...CATALOG, REMINDER].map((entry) => boardAction(entry, ROCK_CONTEXT.id)),
+      },
+      {
         context: NEXT_CONTEXT,
-        actions: [...CATALOG, REMINDER].map((entry) => boardAction(entry, NEXT_CONTEXT.id)),
+        actions: [boardAction(OTHER, NEXT_CONTEXT.id)],
       },
       {
         context: DELEGATE_CONTEXT,
@@ -161,7 +175,11 @@ function renderPlan(today = TODAY) {
     defaultOptions: { queries: { retry: 3, retryDelay: 0 } },
   });
   function wrapper({ children }: { children: ReactNode }) {
-    return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+    return (
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      </MemoryRouter>
+    );
   }
   return render(<PlanSection today={today} />, { wrapper });
 }
@@ -320,6 +338,89 @@ describe("PlanSection", () => {
     expect(within(picker).queryByRole("button", { name: DELEGATED.title })).toBeNull();
   });
 
+  it("el listado solo ofrece acciones del contexto Roca, no las de otros contextos", async () => {
+    serve();
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
+    const picker = await screen.findByRole("group", { name: plan.pickRock });
+
+    expect(await within(picker).findByRole("button", { name: CALL.title })).toBeTruthy();
+    expect(within(picker).queryByRole("button", { name: OTHER.title })).toBeNull();
+  });
+
+  it("sin acciones en Roca el listado avisa que hay que pasarlas desde el tablero", async () => {
+    serve();
+    get.mockImplementation((path, options) => {
+      if (path === "/kanban") {
+        return Promise.resolve(
+          ok({
+            groups: [
+              {
+                context: NEXT_CONTEXT,
+                actions: [boardAction(OTHER, NEXT_CONTEXT.id)],
+              },
+            ],
+          }),
+        );
+      }
+      return Promise.resolve(ok(view(pathDate(options))));
+    });
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
+    const picker = await screen.findByRole("group", { name: plan.pickRock });
+
+    expect(await within(picker).findByText(plan.rockPickerEmpty, { exact: false })).toBeTruthy();
+    expect(
+      within(picker).getByRole("link", { name: plan.rockPickerEmptyLink }).getAttribute("href"),
+    ).toBe("/kanban");
+  });
+
+  it("el listado de secundarias ofrece acciones de otros contextos, no solo las de Roca", async () => {
+    serve([view(TODAY, { rock: CALL })]);
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
+    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+
+    expect(await within(picker).findByRole("button", { name: OTHER.title })).toBeTruthy();
+  });
+
+  it("sin acciones para elegir, el listado de secundarias avisa sin enlace al tablero", async () => {
+    serve([view(TODAY, { rock: CALL })]);
+    get.mockImplementation((path, options) => {
+      if (path === "/kanban") return Promise.resolve(ok({ groups: [] }));
+      return Promise.resolve(ok(view(pathDate(options))));
+    });
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
+    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+
+    expect(await within(picker).findByText(plan.pickerEmpty)).toBeTruthy();
+    expect(within(picker).queryByRole("link")).toBeNull();
+  });
+
+  it("guardar el plan refresca el tablero y Hoy, porque la Roca pasa al contexto Roca", async () => {
+    serve();
+    renderPlan();
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
+    const picker = await screen.findByRole("group", { name: plan.pickRock });
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    try {
+      fireEvent.click(await within(picker).findByRole("button", { name: CALL.title }));
+
+      await waitFor(() => {
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: ["kanban"] });
+      });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["today"] });
+    } finally {
+      invalidate.mockRestore();
+    }
+  });
+
   it("el listado de secundarias no ofrece delegadas (RN-38)", async () => {
     serve([view(TODAY, { rock: CALL })]);
     renderPlan();
@@ -353,15 +454,15 @@ describe("PlanSection", () => {
     const picker = await screen.findByRole("group", { name: plan.pickSecondary });
     const option = await within(picker).findByRole("button", { name: SLIDES.title });
 
-    const badges = within(picker).getAllByText(NEXT_CONTEXT.name);
+    const badges = within(picker).getAllByText(ROCK_CONTEXT.name);
     expect(badges.length).toBeGreaterThan(0);
     for (const badge of badges) {
       expect(badge.className).toBe("context-badge");
-      expect(badge.style.getPropertyValue("--ctx")).toBe("var(--ctx-green)");
+      expect(badge.style.getPropertyValue("--ctx")).toBe("var(--ctx-red)");
     }
     // El nombre accesible de la opción sigue siendo la acción; contexto y segmento van en la descripción.
     const description = document.getElementById(option.getAttribute("aria-describedby") ?? "");
-    expect(description?.textContent).toContain(NEXT_CONTEXT.name);
+    expect(description?.textContent).toContain(ROCK_CONTEXT.name);
     expect(description?.textContent).toContain("Laboral");
   });
 
