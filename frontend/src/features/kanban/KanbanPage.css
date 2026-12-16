@@ -70,15 +70,15 @@
   position: absolute;
   z-index: -1;
   inset: 0 0 0 18rem;
-  background: url("./day.png") right center / contain no-repeat;
+  background: url("./day.webp") right center / contain no-repeat;
   pointer-events: none;
 }
 :root[data-theme="dark"] .kanban-head::after {
-  background-image: url("./night.png");
+  background-image: url("./night.webp");
 }
 @media (prefers-color-scheme: dark) {
   :root[data-theme="system"] .kanban-head::after {
-    background-image: url("./night.png");
+    background-image: url("./night.webp");
   }
 }
 .kanban-tools .kanban-primary {

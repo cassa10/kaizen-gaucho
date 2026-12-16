@@ -15,7 +15,7 @@ import {
   type Project,
 } from "./queries";
 import { reorderIds, useSortableRow } from "./useRowDnd";
-import books from "./books.png";
+import books from "./books.webp";
 import "./ProjectsPage.css";
 
 type Tab = "active" | "future" | "paused";
