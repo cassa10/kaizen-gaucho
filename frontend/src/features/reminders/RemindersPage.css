@@ -1,5 +1,7 @@
 .reminders {
+  container-type: inline-size;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   align-content: start;
 }
@@ -8,12 +10,49 @@
   margin: 0;
 }
 
-.reminders-title {
+.reminders-heading h1 {
   margin: 0;
-  font-family: var(--font-display);
-  font-size: 1.75rem;
-  font-weight: 600;
-  line-height: 1.5;
+  font: 600 clamp(2.25rem, 5vw, 4rem)/1.1 var(--font-display);
+}
+
+.reminders-heading p {
+  margin-top: 0.25rem;
+  font: 1.15rem var(--font-display);
+}
+
+.reminders-heading p::first-letter {
+  text-transform: uppercase;
+}
+
+.reminders-banner {
+  display: flex;
+  align-items: center;
+  gap: 2cqi;
+  padding: 0 1.25cqi 3cqi;
+  box-sizing: border-box;
+  height: clamp(20cqi, 6rem, 26cqi);
+  border-radius: var(--radius);
+  color: var(--color-heading);
+  font: italic 700 clamp(1.35rem, 5cqi, 3rem)/1 var(--font-display);
+  background: var(--color-sunken) url("./bell-light.webp") right center / cover no-repeat;
+}
+
+:root[data-theme="dark"] .reminders-banner {
+  background-image: url("./bell-dark.webp");
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] .reminders-banner {
+    background-image: url("./bell-dark.webp");
+  }
+}
+
+.reminders-banner::before {
+  content: "";
+  height: 62%;
+  width: clamp(4px, 0.8cqi, 8px);
+  border-radius: 1rem;
+  background: light-dark(#bf9845, #edc057);
 }
 
 .reminders-empty,
@@ -30,56 +69,124 @@
 }
 
 .reminders-list {
-  display: grid;
-  gap: 0.5rem;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .reminder-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.875rem clamp(0.625rem, 2.5cqi, 1.75rem);
+  padding: clamp(1rem, 2.5cqi, 1.625rem) 0;
+  border-top: 1px solid var(--color-divider);
+}
+
+.reminder-time {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-  padding: 0.75rem 1rem;
-  background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius);
+  align-items: baseline;
+  gap: clamp(0.5rem, 1.6cqi, 1rem);
+  font-variant-numeric: tabular-nums;
+}
+
+.reminder-date {
+  width: 3.8em;
+  border-right: 1px solid var(--color-line);
+  font: 700 clamp(1rem, 2.5cqi, 1.35rem)/1.25 var(--font-display);
+  color: var(--color-heading);
+}
+
+.reminder-date span {
+  display: block;
+  font:
+    0.875rem/1.5 system-ui,
+    sans-serif;
+  color: var(--color-muted);
 }
 
 .reminder-row-body {
   display: grid;
-  gap: 0.25rem;
-  flex: 1;
-  min-width: 0;
+  justify-items: start;
+  gap: 0.375rem;
 }
 
 .reminder-row-title {
+  font: 700 clamp(1.125rem, 2.5cqi, 1.5rem)/1.15 var(--font-display);
   overflow-wrap: anywhere;
 }
 
-.reminder-row-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.75rem;
+.reminder-badge,
+.reminder-row-meta,
+.reminder-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
 }
 
-/* Próximo a vencer: neutro. El rojo de Vencido es el de Para hoy; el diseño final de ambos va en #40. */
+.reminder-row svg {
+  flex: none;
+  width: 1.2em;
+  height: 1.2em;
+}
+
 .reminder-badge {
-  padding: 0.125rem 0.5rem;
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
+  line-height: 1.3;
   font-weight: 600;
-  color: var(--color-text);
-  background: var(--color-sunken);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius);
+  padding: 0.2rem 0.625rem;
+  border-radius: 1rem;
+  color: light-dark(#714300, #ffe395);
+  background: light-dark(#ffebc8, #524115);
 }
 
 .reminder-badge-overdue {
-  color: #fff;
-  background: var(--color-destructive);
-  border-color: var(--color-danger);
+  color: light-dark(#792912, #ffd7be);
+  background: light-dark(#f4ded3, #553726);
+}
+
+.reminder-actions {
+  display: flex;
+  grid-column: 1 / -1;
+  justify-content: end;
+  gap: 0.5rem;
+  align-self: center;
+}
+
+.reminder-actions .reminder-button {
+  background: transparent;
+  padding-inline: clamp(0.375rem, 1.75cqi, 1rem);
+}
+
+.reminder-actions button:last-child {
+  background: var(--color-green-soft);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.reminder-actions button:hover:not(:disabled) {
+  border-color: var(--color-green);
+  box-shadow: inset 0 0 0 1px var(--color-green);
+}
+
+@container (max-width: 21rem) {
+  .reminder-time {
+    display: grid;
+    gap: 0.25rem;
+  }
+  .reminder-actions {
+    flex-wrap: wrap;
+  }
+}
+
+@container (min-width: 44rem) {
+  .reminder-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .reminder-actions {
+    grid-column: auto;
+    gap: 1rem;
+  }
 }
 
 .reminder-button,
