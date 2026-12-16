@@ -199,6 +199,20 @@ describe("RemindersPage", () => {
     expect(later.queryByText(strings.reminders.upcoming)).toBeNull();
   });
 
+  it("cada botón de información apunta a la ayuda de su fila con las dos acciones", async () => {
+    mockApi(remindersReply([LATER, BILL]));
+    renderPage();
+    await screen.findByText(LATER.title);
+    for (const { title } of [LATER, BILL]) {
+      const row = rowOf(title);
+      const button = within(row).getByRole("button", { name: strings.reminders.helpFor(title) });
+      const help = document.getElementById(button.getAttribute("popovertarget") ?? "");
+      expect(row.contains(help)).toBe(true);
+      expect(help?.textContent).toContain(strings.reminders.rescheduleHelp);
+      expect(help?.textContent).toContain(strings.reminders.completeHelp);
+    }
+  });
+
   describe("Completar", () => {
     it("manda POST /done y el recordatorio sale de la lista", async () => {
       mockApi(remindersReply([LATER, BILL]), remindersReply([LATER]));

@@ -83,17 +83,18 @@ export function RemindersPage() {
                 <button
                   type="button"
                   className="reminder-button"
+                  title={strings.reminders.reschedule}
                   aria-label={strings.reminders.rescheduleFor(reminder.title)}
                   onClick={(event) => {
                     reschedule(event, reminder);
                   }}
                 >
                   <Icon name="today" />
-                  {strings.reminders.reschedule}
                 </button>
                 <button
                   type="button"
-                  className="reminder-button"
+                  className="reminder-button reminder-complete"
+                  title={strings.reminders.complete}
                   disabled={completingId === reminder.id}
                   aria-label={strings.reminders.completeFor(reminder.title)}
                   onClick={() => {
@@ -101,8 +102,30 @@ export function RemindersPage() {
                   }}
                 >
                   <Icon name="check" />
-                  {strings.reminders.complete}
                 </button>
+                <button
+                  type="button"
+                  className="reminder-button reminder-info"
+                  aria-label={strings.reminders.helpFor(reminder.title)}
+                  popoverTarget={`reminder-help-${reminder.id}`}
+                >
+                  <Icon name="info" />
+                </button>
+                <div id={`reminder-help-${reminder.id}`} popover="auto" className="reminder-help">
+                  <p>
+                    <Icon name="today" />
+                    <span>
+                      <strong>{strings.reminders.reschedule}</strong>{" "}
+                      {strings.reminders.rescheduleHelp}
+                    </span>
+                  </p>
+                  <p>
+                    <Icon name="check" />
+                    <span>
+                      <strong>{strings.reminders.complete}</strong> {strings.reminders.completeHelp}
+                    </span>
+                  </p>
+                </div>
               </div>
             </li>
           ))}
