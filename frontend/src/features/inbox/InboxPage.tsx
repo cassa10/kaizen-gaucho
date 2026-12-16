@@ -13,7 +13,7 @@ export function InboxPage() {
 
   return (
     <div className="inbox">
-      <section className="inbox-list" aria-labelledby={LIST_TITLE_ID}>
+      <header>
         {/* tabIndex -1: recibe el foco por script (tras procesar en móvil), no por Tab. */}
         <h1 id={LIST_TITLE_ID} tabIndex={-1}>
           {strings.inbox.title}
@@ -25,6 +25,8 @@ export function InboxPage() {
           </p>
         )}
         {inbox.data && <p className="inbox-subtitle">{strings.inbox.count(inbox.data.count)}</p>}
+      </header>
+      <section className="inbox-list" aria-labelledby={LIST_TITLE_ID}>
         <CaptureForm />
         {inbox.data && (
           <InboxList items={inbox.data.items} selectedId={selected?.id} onSelect={setSelected} />

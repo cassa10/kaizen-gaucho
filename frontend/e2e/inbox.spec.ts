@@ -110,8 +110,7 @@ test.describe("inbox", () => {
     await expect(row(second)).toBeVisible();
     await row(second).click();
     await decision.getByRole("button", { name: "Próxima acción" }).click();
-    // Espera a que los contextos carguen y elige el primero.
-    await decision.getByRole("group", { name: "Contexto" }).getByRole("radio").first().check();
+    await decision.getByLabel("Contexto").selectOption({ label: "Compu" });
     await pickSegment(decision);
     await decision.getByRole("button", { name: "Guardar" }).click();
     await expect(row(second)).toHaveCount(0);
@@ -128,7 +127,8 @@ test.describe("inbox", () => {
     const date = nextWeek();
 
     await decision.getByRole("button", { name: "Recordatorio" }).click();
-    await decision.getByRole("radio", { name: "Compu" }).check();
+    await expect(decision.getByRole("option", { name: "Delegar" })).toBeDisabled();
+    await decision.getByLabel("Contexto").selectOption({ label: "Compu" });
     await pickSegment(decision);
     await decision.getByLabel("Fecha").fill(date);
     // exact: "Avisar (horas antes)" también contiene "hora".
@@ -221,25 +221,29 @@ test.describe("inbox", () => {
   test.describe("en móvil", () => {
     test.use({ viewport: { width: 390, height: 844 } });
 
-    test("la hoja atrapa el foco con Tab, Esc la cierra y el foco vuelve a la fila", async ({
-      page,
-    }) => {
+    test("procesar reemplaza la lista y permite volver sin perder el ítem", async ({ page }) => {
       const title = `Revisar agenda ${String(Date.now())}`;
       await signIn(page);
       await capture(page, title);
-      await row(page, title).click();
-      const sheet = page.getByRole("dialog", { name: "¿Qué hacemos con esto?" });
-      await expect(sheet).toBeVisible();
-
-      // El dialog modal deja fuera de Tab al resto de la app: el elemento enfocado siempre está dentro de la hoja.
-      for (let tab = 0; tab < 8; tab += 1) {
-        await page.keyboard.press("Tab");
-        await expect(sheet.locator(":focus")).toHaveCount(1);
-      }
-
+      const item = row(page, title);
+      await item.click();
+      const decision = decisionOf(page);
+      await expect(decision).toContainText(title);
+      await expect(item).toBeHidden();
+      await expect(page.getByRole("form", { name: "Capturar" })).toBeVisible();
+      await decision.getByRole("button", { name: "Próxima acción" }).click();
       await page.keyboard.press("Escape");
-      await expect(sheet).toHaveCount(0);
-      await expect(row(page, title)).toBeFocused();
+      await expect(item).toBeFocused();
+
+      await item.press("Enter");
+      await expect(decision.getByRole("button", { name: "Guardar decisión" })).toBeDisabled();
+      await decision.getByRole("button", { name: "Volver a la lista" }).click();
+      await expect(item).toBeFocused();
+      await item.click();
+      await decision.getByRole("button", { name: "Hecho ahora" }).click();
+      await decision.getByRole("button", { name: "Guardar decisión" }).click();
+      await expect(page.getByRole("heading", { name: "Inbox" })).toBeFocused();
+      await expect(item).toHaveCount(0);
     });
   });
 });

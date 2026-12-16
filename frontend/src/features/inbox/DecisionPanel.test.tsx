@@ -124,9 +124,11 @@ function choose(label: string) {
   fireEvent.click(screen.getByRole("button", { name: label }));
 }
 
-// Los contextos son píldoras con radio: se eligen por su nombre.
 function chooseContext(name: string) {
-  fireEvent.click(screen.getByRole("radio", { name }));
+  const option = screen.getByRole<HTMLOptionElement>("option", { name });
+  fireEvent.change(screen.getByLabelText(strings.inbox.contextLabel), {
+    target: { value: option.value },
+  });
 }
 
 // Las opciones llegan con la consulta de segmentos: sin esperarlas, el cambio no encuentra valor.
@@ -138,7 +140,7 @@ async function chooseSegment() {
 }
 
 function save() {
-  fireEvent.click(screen.getByRole("button", { name: strings.inbox.save }));
+  fireEvent.click(screen.getByRole("button", { name: strings.inbox.saveDecision }));
 }
 
 function processPath(id: string) {
@@ -228,7 +230,9 @@ describe("DecisionPanel", () => {
     cancel.focus();
     fireEvent.click(cancel);
 
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: strings.inbox.save }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: strings.inbox.saveDecision }),
+    );
   });
 
   it("Próxima acción exige segmento y contexto, y envía segment_id y context_id", async () => {
@@ -238,21 +242,21 @@ describe("DecisionPanel", () => {
     });
     renderPanel();
     choose(strings.inbox.outcomes.next_action);
-    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+    expect(screen.getByRole("button", { name: strings.inbox.saveDecision })).toHaveProperty(
       "disabled",
       true,
     );
 
     // Sin segmento Guardar sigue deshabilitado, aunque haya contexto, y no hay segmento preseleccionado.
-    await screen.findByRole("radio", { name: "Casa" });
+    await screen.findByRole("option", { name: "Casa" });
     expect(screen.getByLabelText(strings.inbox.segmentLabel)).toHaveProperty("value", "");
     chooseContext("Casa");
-    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+    expect(screen.getByRole("button", { name: strings.inbox.saveDecision })).toHaveProperty(
       "disabled",
       true,
     );
     await chooseSegment();
-    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+    expect(screen.getByRole("button", { name: strings.inbox.saveDecision })).toHaveProperty(
       "disabled",
       false,
     );
@@ -274,17 +278,18 @@ describe("DecisionPanel", () => {
     renderPanel();
     choose(strings.inbox.outcomes.next_action);
     await chooseSegment();
-    await screen.findByRole("radio", { name: "Casa" });
+    await screen.findByRole("option", { name: "Casa" });
 
-    expect(screen.getByRole("group", { name: strings.inbox.contextLabel })).toBeTruthy();
-    expect(
-      screen.getByText("Casa", { selector: ".context-badge" }).style.getPropertyValue("--ctx"),
-    ).toBe("var(--ctx-yellow)");
-    expect(
-      screen.getByText("Delegar", { selector: ".context-badge" }).style.getPropertyValue("--ctx"),
-    ).toBe("var(--ctx-violet)");
+    const select = screen.getByRole("combobox", { name: strings.inbox.contextLabel });
+    expect(screen.getByRole("option", { name: "Casa" }).style.backgroundColor).toBe(
+      "var(--ctx-yellow)",
+    );
+    expect(screen.getByRole("option", { name: "Delegar" }).style.backgroundColor).toBe(
+      "var(--ctx-violet)",
+    );
     chooseContext("Casa");
-    expect(screen.getByRole("radio", { name: "Casa" })).toHaveProperty("checked", true);
+    expect(select.style.getPropertyValue("--ctx")).toBe("var(--ctx-yellow)");
+    expect(select).toHaveProperty("value", CONTEXT_ID);
     save();
 
     await waitFor(() => {
@@ -309,7 +314,7 @@ describe("DecisionPanel", () => {
     mockAccount({ defaultSegment: "99999999-9999-4999-8999-999999999999" });
     renderPanel();
     choose(strings.inbox.outcomes.next_action);
-    await screen.findByRole("radio", { name: "Casa" });
+    await screen.findByRole("option", { name: "Casa" });
 
     expect(screen.getByLabelText(strings.inbox.segmentLabel)).toHaveProperty("value", "");
   });
@@ -321,13 +326,13 @@ describe("DecisionPanel", () => {
     });
     renderPanel();
     choose(strings.inbox.outcomes.project);
-    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+    expect(screen.getByRole("button", { name: strings.inbox.saveDecision })).toHaveProperty(
       "disabled",
       true,
     );
 
     fireEvent.click(screen.getByLabelText(strings.inbox.projectStatus.future));
-    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+    expect(screen.getByRole("button", { name: strings.inbox.saveDecision })).toHaveProperty(
       "disabled",
       true,
     );
@@ -351,14 +356,14 @@ describe("DecisionPanel", () => {
     choose(strings.inbox.outcomes.reminder);
     await chooseSegment();
     // Las opciones llegan con la consulta de contextos: sin esperarlas, el cambio no encuentra valor.
-    await screen.findByRole("radio", { name: "Casa" });
+    await screen.findByRole("option", { name: "Casa" });
     chooseContext("Casa");
     fireEvent.change(screen.getByLabelText(strings.inbox.dateLabel), {
       target: { value: "2026-12-15" },
     });
     // Sin hora todavía, el panel nombra la zona pero no calcula offset.
     expect(await screen.findByText(`Hora de ${ZONE}`)).toBeTruthy();
-    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+    expect(screen.getByRole("button", { name: strings.inbox.saveDecision })).toHaveProperty(
       "disabled",
       true,
     );
@@ -387,13 +392,13 @@ describe("DecisionPanel", () => {
       screen.getByLabelText<HTMLInputElement>(strings.delegation.delegatedToLabel);
     const followUp = () =>
       screen.getByLabelText<HTMLInputElement>(strings.delegation.followUpLabel);
-    const saveButton = () => screen.getByRole("button", { name: strings.inbox.save });
+    const saveButton = () => screen.getByRole("button", { name: strings.inbox.saveDecision });
 
     // Próxima acción con segmento elegido y el contexto que se pasa (Casa o Delegar).
     async function chooseNextAction(contextName: string) {
       choose(strings.inbox.outcomes.next_action);
       await chooseSegment();
-      await screen.findByRole("radio", { name: "Delegar" });
+      await screen.findByRole("option", { name: "Delegar" });
       chooseContext(contextName);
     }
 
@@ -470,11 +475,11 @@ describe("DecisionPanel", () => {
       choose(strings.inbox.outcomes.reminder);
       await chooseSegment();
 
-      expect(await screen.findByRole("radio", { name: "Delegar" })).toHaveProperty(
+      expect(await screen.findByRole("option", { name: "Delegar" })).toHaveProperty(
         "disabled",
         true,
       );
-      expect(screen.getByRole("radio", { name: "Casa" })).toHaveProperty("disabled", false);
+      expect(screen.getByRole("option", { name: "Casa" })).toHaveProperty("disabled", false);
     });
 
     it("al pasar a recordatorio con Delegar elegido, el contexto se limpia y Guardar no habilita", async () => {
@@ -488,7 +493,7 @@ describe("DecisionPanel", () => {
         target: { value: "10:30" },
       });
 
-      expect(screen.queryByRole("radio", { checked: true })).toBeNull();
+      expect(screen.getByLabelText(strings.inbox.contextLabel)).toHaveProperty("value", "");
       expect(saveButton()).toHaveProperty("disabled", true);
     });
   });
@@ -498,7 +503,7 @@ describe("DecisionPanel", () => {
     async function fillReminder() {
       choose(strings.inbox.outcomes.reminder);
       await chooseSegment();
-      await screen.findByRole("radio", { name: "Casa" });
+      await screen.findByRole("option", { name: "Casa" });
       chooseContext("Casa");
       fireEvent.change(screen.getByLabelText(strings.inbox.dateLabel), {
         target: { value: "2026-12-15" },
@@ -510,7 +515,7 @@ describe("DecisionPanel", () => {
     }
 
     const warnInput = () => screen.getByLabelText<HTMLInputElement>(strings.reminders.warnLabel);
-    const saveButton = () => screen.getByRole("button", { name: strings.inbox.save });
+    const saveButton = () => screen.getByRole("button", { name: strings.inbox.saveDecision });
 
     it("arranca en 24 horas y solo aparece con Recordatorio", () => {
       renderPanel();
@@ -602,7 +607,7 @@ describe("DecisionPanel", () => {
     renderPanel();
     choose(strings.inbox.outcomes.reminder);
     await chooseSegment();
-    await screen.findByRole("radio", { name: "Casa" });
+    await screen.findByRole("option", { name: "Casa" });
     chooseContext("Casa");
     fireEvent.change(screen.getByLabelText(strings.inbox.dateLabel), {
       target: { value: "2026-12-15" },
@@ -615,7 +620,7 @@ describe("DecisionPanel", () => {
       "textContent",
       strings.inbox.errors.timezone,
     );
-    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+    expect(screen.getByRole("button", { name: strings.inbox.saveDecision })).toHaveProperty(
       "disabled",
       true,
     );
@@ -631,14 +636,14 @@ describe("DecisionPanel", () => {
       "textContent",
       strings.inbox.errors.contexts,
     );
-    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+    expect(screen.getByRole("button", { name: strings.inbox.saveDecision })).toHaveProperty(
       "disabled",
       true,
     );
 
     // Hecho ahora no usa contextos: sigue disponible.
     choose(strings.inbox.outcomes.done_now);
-    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+    expect(screen.getByRole("button", { name: strings.inbox.saveDecision })).toHaveProperty(
       "disabled",
       false,
     );
@@ -654,7 +659,7 @@ describe("DecisionPanel", () => {
       strings.inbox.errors.segments,
     );
     fireEvent.click(screen.getByLabelText(strings.inbox.projectStatus.future));
-    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+    expect(screen.getByRole("button", { name: strings.inbox.saveDecision })).toHaveProperty(
       "disabled",
       true,
     );
@@ -691,7 +696,7 @@ describe("DecisionPanel", () => {
       );
     });
     expect(screen.getByLabelText(strings.inbox.segmentLabel)).toHaveProperty("value", "");
-    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+    expect(screen.getByRole("button", { name: strings.inbox.saveDecision })).toHaveProperty(
       "disabled",
       true,
     );
@@ -705,9 +710,9 @@ describe("DecisionPanel", () => {
     renderPanel();
     choose(strings.inbox.outcomes.next_action);
     await chooseSegment();
-    await screen.findByRole("radio", { name: "Casa" });
-    const context = screen.getByRole("radio", { name: "Casa" });
-    fireEvent.click(context);
+    await screen.findByRole("option", { name: "Casa" });
+    const context = screen.getByRole("option", { name: "Casa" });
+    chooseContext("Casa");
     const before = contextCalls();
 
     save();
@@ -719,8 +724,8 @@ describe("DecisionPanel", () => {
     await waitFor(() => {
       expect(contextCalls()).toBeGreaterThan(before);
     });
-    expect(context).toHaveProperty("checked", false);
-    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+    expect(context).toHaveProperty("selected", false);
+    expect(screen.getByRole("button", { name: strings.inbox.saveDecision })).toHaveProperty(
       "disabled",
       true,
     );
@@ -734,9 +739,9 @@ describe("DecisionPanel", () => {
     renderPanel();
     choose(strings.inbox.outcomes.next_action);
     await chooseSegment();
-    await screen.findByRole("radio", { name: "Casa" });
-    const context = screen.getByRole("radio", { name: "Casa" });
-    fireEvent.click(context);
+    await screen.findByRole("option", { name: "Casa" });
+    const context = screen.getByRole("option", { name: "Casa" });
+    chooseContext("Casa");
 
     save();
 
@@ -744,7 +749,7 @@ describe("DecisionPanel", () => {
       "textContent",
       strings.inbox.errors.save,
     );
-    expect(context).toHaveProperty("checked", true);
+    expect(context).toHaveProperty("selected", true);
   });
 
   it("mientras guarda, los destinos quedan deshabilitados", async () => {
@@ -841,50 +846,20 @@ describe("DecisionPanel", () => {
       vi.restoreAllMocks();
     });
 
-    it("es un dialog modal que se abre al elegir un ítem", () => {
-      const showModal = vi.spyOn(HTMLDialogElement.prototype, "showModal");
-      renderPanel();
-
-      expect(showModal).toHaveBeenCalledTimes(1);
-      const sheet = screen.getByRole("dialog", { name: strings.inbox.decisionTitle });
-      expect(sheet.tagName).toBe("DIALOG");
-    });
-
-    it("sin ítem elegido no muestra la hoja", () => {
+    it("sin selección no muestra la decisión", () => {
       renderPanel(null);
-
-      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("region", { name: strings.inbox.decisionTitle })).toBeNull();
     });
 
-    it("Esc (el cancel nativo del dialog) pide cerrar la hoja", () => {
+    it("enfoca la pregunta y permite volver sin enviar la decisión", () => {
       const { onClose } = renderPanel();
-
-      fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
-
-      expect(onClose).toHaveBeenCalledTimes(1);
-    });
-
-    it("Cerrar pide cerrar la hoja", () => {
-      const { onClose } = renderPanel();
-
-      fireEvent.click(screen.getByRole("button", { name: strings.inbox.close }));
-
-      expect(onClose).toHaveBeenCalledTimes(1);
-    });
-
-    it("Tab desde el último control vuelve al primero, y Shift+Tab al revés", () => {
-      renderPanel();
-      const sheet = screen.getByRole("dialog");
-      const close = screen.getByRole("button", { name: strings.inbox.close });
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: strings.inbox.decisionTitle }),
+      );
       choose(strings.inbox.outcomes.done_now);
-      const last = screen.getByRole("button", { name: strings.inbox.save });
-
-      last.focus();
-      fireEvent.keyDown(sheet, { key: "Tab" });
-      expect(document.activeElement).toBe(close);
-
-      fireEvent.keyDown(sheet, { key: "Tab", shiftKey: true });
-      expect(document.activeElement).toBe(last);
+      fireEvent.click(screen.getByRole("button", { name: strings.inbox.backToList }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(post).not.toHaveBeenCalled();
     });
   });
 });
