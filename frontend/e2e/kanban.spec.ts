@@ -1,37 +1,10 @@
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { dragTouch } from "./dragTouch";
+import { test, expect } from "@playwright/test";
 
 const email = process.env.E2E_EMAIL ?? "";
 const password = process.env.E2E_PASSWORD ?? "";
 
 test.use({ hasTouch: true });
-
-// Chromium recibe el gesto completo, incluido el arbitraje entre arrastre y scroll.
-async function dragTouch(page: Page, card: Locator, target: Locator, cancel = false) {
-  const grip = card.locator(".kanban-grip");
-  await grip.scrollIntoViewIfNeeded();
-  const from = await grip.boundingBox();
-  const to = await target.getByRole("heading").boundingBox();
-  if (!from || !to) throw new Error("El asa y el destino tienen que estar visibles");
-  const session = await page.context().newCDPSession(page);
-  const x = from.x + from.width / 2;
-  const y = from.y + from.height / 2;
-  await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-  for (let i = 1; i <= 6; i++) {
-    await session.send("Input.dispatchTouchEvent", {
-      type: "touchMove",
-      touchPoints: [
-        { x: x + ((to.x + to.width / 2 - x) * i) / 6, y: y + ((to.y + to.height / 2 - y) * i) / 6 },
-      ],
-    });
-  }
-  await expect(target).toHaveAttribute("data-touch-over", "");
-  await session.send("Input.dispatchTouchEvent", {
-    type: cancel ? "touchCancel" : "touchEnd",
-    touchPoints: [],
-  });
-  await session.detach();
-  await expect(page.locator("[data-touch-over],.kanban-touch-preview")).toHaveCount(0);
-}
 
 test("Kanban: arrastrar con touch, mover con teclado, delegar a futuro y reactivar en móvil", async ({
   page,
@@ -77,16 +50,16 @@ test("Kanban: arrastrar con touch, mover con teclado, delegar a futuro y reactiv
     "aria-expanded",
     "false",
   );
-  await dragTouch(page, card, batch, true);
+  await dragTouch(page, card.locator(".kanban-grip"), batch, batch.getByRole("heading"), true);
   await expect(rock.getByText(title)).toBeVisible();
-  await dragTouch(page, card, batch);
+  await dragTouch(page, card.locator(".kanban-grip"), batch, batch.getByRole("heading"));
   await expect(batch.getByText(title)).toBeVisible();
   await expect(card).toBeFocused();
   await page.setViewportSize({ width: 1240, height: 900 });
   await expect(prev).toBeVisible();
   if (await prev.isEnabled()) await prev.click();
   await expect(rock).toBeInViewport();
-  await dragTouch(page, card, rock);
+  await dragTouch(page, card.locator(".kanban-grip"), rock, rock.getByRole("heading"));
   await expect(rock.getByText(title)).toBeVisible();
   await expect(card).toBeFocused();
   const move = page.getByRole("button", { name: /Mover a columna/ });

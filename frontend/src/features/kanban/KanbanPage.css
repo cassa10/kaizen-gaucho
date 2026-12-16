@@ -492,21 +492,7 @@
     inset: -0.625rem -0.25rem -0.625rem -0.875rem;
   }
 }
-.kanban-touch-preview {
-  position: fixed;
-  z-index: 100;
-  pointer-events: none;
-  max-width: min(15rem, 75vw);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--color-green);
-  border-radius: var(--radius);
-  background: var(--color-surface);
-  color: var(--color-text);
-  box-shadow: 0 0.25rem 0.75rem #0003;
-}
+
 .kanban-card:has(.kanban-more) .kanban-card-body {
   padding-right: 2rem;
 }

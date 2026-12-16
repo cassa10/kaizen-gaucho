@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import type { components } from "../../api/generated/schema";
+import { Icon } from "../../shared/ui/Icon";
 import { strings } from "../../shared/lib/i18n";
 import { useMe } from "../auth/queries";
 import { HttpError } from "../inbox/queries";
@@ -53,68 +54,72 @@ export function PostponeSection({ detail }: { detail: ProjectDetail }) {
   return (
     <>
       <section className="project-section">
-        <h2 className="project-section-title">{copy.title}</h2>
+        <h2 className="project-section-title">
+          <Icon name="today" />
+          {copy.title}
+        </h2>
         {targetDate === null ? (
           <p className="projects-empty">{copy.noTargetDate}</p>
         ) : (
           <>
-            {timeZone !== undefined && (
-              <p>{copy.current(formatInstantDay(targetDate, timeZone))}</p>
-            )}
-            <form
-              className="project-action-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                submit();
-              }}
-            >
-              <div className="project-field">
-                <label htmlFor={`${id}-date`}>{copy.newDateLabel}</label>
-                <input
-                  id={`${id}-date`}
-                  type="date"
-                  required
-                  aria-invalid={fields.new_date !== undefined}
-                  aria-describedby={`${id}-date-error`}
-                  value={newDate}
-                  onChange={(event) => {
-                    setNewDate(event.target.value);
-                    edited();
-                  }}
-                />
-                {/* Contenedor siempre montado: los lectores de pantalla anuncian el texto que se agrega. */}
-                <p id={`${id}-date-error`} role="alert" className="project-action-error">
-                  {fields.new_date}
+            {timeZone !== undefined && <p>{formatInstantDay(targetDate, timeZone)}</p>}
+            <details>
+              <summary className="project-cancel">{copy.submit}</summary>
+              <form
+                className="project-action-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  submit();
+                }}
+              >
+                <div className="project-field">
+                  <label htmlFor={`${id}-date`}>{copy.newDateLabel}</label>
+                  <input
+                    id={`${id}-date`}
+                    type="date"
+                    required
+                    aria-invalid={fields.new_date !== undefined}
+                    aria-describedby={`${id}-date-error`}
+                    value={newDate}
+                    onChange={(event) => {
+                      setNewDate(event.target.value);
+                      edited();
+                    }}
+                  />
+                  {/* Contenedor siempre montado: los lectores de pantalla anuncian el texto que se agrega. */}
+                  <p id={`${id}-date-error`} role="alert" className="project-action-error">
+                    {fields.new_date}
+                  </p>
+                </div>
+                <div className="project-field">
+                  <label htmlFor={`${id}-reason`}>{copy.reasonLabel}</label>
+                  <textarea
+                    id={`${id}-reason`}
+                    rows={2}
+                    required
+                    aria-invalid={fields.reason !== undefined}
+                    aria-describedby={`${id}-reason-error`}
+                    value={reason}
+                    onChange={(event) => {
+                      setReason(event.target.value);
+                      edited();
+                    }}
+                  />
+                  <p id={`${id}-reason-error`} role="alert" className="project-action-error">
+                    {fields.reason}
+                  </p>
+                </div>
+                <p role="alert" className="project-action-error">
+                  {failure}
                 </p>
-              </div>
-              <div className="project-field">
-                <label htmlFor={`${id}-reason`}>{copy.reasonLabel}</label>
-                <textarea
-                  id={`${id}-reason`}
-                  rows={2}
-                  required
-                  aria-invalid={fields.reason !== undefined}
-                  aria-describedby={`${id}-reason-error`}
-                  value={reason}
-                  onChange={(event) => {
-                    setReason(event.target.value);
-                    edited();
-                  }}
-                />
-                <p id={`${id}-reason-error`} role="alert" className="project-action-error">
-                  {fields.reason}
-                </p>
-              </div>
-              <p role="alert" className="project-action-error">
-                {failure}
-              </p>
-              <p role="status">{postpone.isSuccess ? copy.saved : ""}</p>
-              <div className="project-dialog-actions">
-                <button type="submit" className="project-save" disabled={blocked}>
-                  {copy.submit}
-                </button>
-              </div>
-            </form>
+                <p role="status">{postpone.isSuccess ? copy.saved : ""}</p>
+                <div className="project-dialog-actions">
+                  <button type="submit" className="project-save" disabled={blocked}>
+                    {copy.submit}
+                  </button>
+                </div>
+              </form>
+            </details>
             {postponements.length >= NOTICE_FROM && (
               <p role="status" className="projects-note">
                 {copy.notice(postponements.length)}
@@ -125,23 +130,25 @@ export function PostponeSection({ detail }: { detail: ProjectDetail }) {
       </section>
       {timeZone !== undefined && postponements.length > 0 && (
         <section className="project-section">
-          <h2 className="project-section-title">{copy.historyTitle}</h2>
-          <ul className="projects-list">
-            {postponements.map((entry) => (
-              <li key={entry.id} className="projects-row">
-                <span>
-                  {copy.entry(
-                    formatInstantDay(entry.previous_date, timeZone),
-                    formatInstantDay(entry.new_date, timeZone),
-                  )}
-                </span>
-                <span className="projects-row-title">{entry.reason}</span>
-                <span className="projects-row-meta">
-                  {copy.postponedOn(formatInstantDay(entry.postponed_at, timeZone))}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <details>
+            <summary className="project-section-title">{copy.historyTitle}</summary>
+            <ul className="projects-list">
+              {postponements.map((entry) => (
+                <li key={entry.id} className="projects-row">
+                  <span>
+                    {copy.entry(
+                      formatInstantDay(entry.previous_date, timeZone),
+                      formatInstantDay(entry.new_date, timeZone),
+                    )}
+                  </span>
+                  <span className="projects-row-title">{entry.reason}</span>
+                  <span className="projects-row-meta">
+                    {copy.postponedOn(formatInstantDay(entry.postponed_at, timeZone))}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </details>
         </section>
       )}
     </>

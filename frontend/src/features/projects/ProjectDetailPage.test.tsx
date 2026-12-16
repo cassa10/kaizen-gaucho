@@ -205,11 +205,42 @@ describe("ProjectDetailPage: detalle y acciones", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Armar el huerto" })).toBeTruthy();
     expect(screen.getByText("1 de 2 acciones hechas")).toBeTruthy();
-    expect(await screen.findByText("Segmento: Laboral")).toBeTruthy();
+    expect(screen.getByRole("progressbar").getAttribute("value")).toBe("50");
+    const row = screen.getByText(PENDING.title).closest("li") as HTMLElement;
+    expect((await within(row).findByText(CONTEXT.name)).style.getPropertyValue("--ctx")).toBe(
+      "var(--ctx-green)",
+    );
+    expect(await screen.findByText("Laboral")).toBeTruthy();
     expect(screen.getByRole("heading", { name: strings.projectDetail.pending })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: strings.projectDetail.done })).toBeTruthy();
+    fireEvent.click(screen.getByText("Hechas (1)"));
     expect(screen.getByRole("checkbox", { name: PENDING.title })).toBeTruthy();
     expect(screen.getByRole("checkbox", { name: DONE.title })).toBeTruthy();
+  });
+
+  it("despliega información sin completar la acción", async () => {
+    serve(detail());
+    await loadDetail();
+    const info = screen.getByLabelText(strings.projectDetail.info(PENDING.title));
+    fireEvent.click(info);
+    expect(info.closest("details")?.open).toBe(true);
+    expect(screen.getByText("Segmento: Laboral")).toBeTruthy();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["completed", strings.projectDetail.complete],
+    ["archived", strings.projectDetail.archive],
+  ])("cierra como %s desde el botón", async (status, label) => {
+    serve(detail({ actions: [], actions_done: 0, actions_total: 0 }));
+    await loadDetail();
+    fireEvent.click(screen.getByRole("button", { name: strings.projectDetail.closeDialog.title }));
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    await waitFor(() => {
+      expect(patch).toHaveBeenCalledWith(
+        "/projects/{id}",
+        expectPatch({ status: status as ProjectStatus, close_open_actions: false }),
+      );
+    });
   });
 
   it("una acción Algún día/Tal vez no aparece en las pendientes", async () => {
@@ -333,6 +364,7 @@ describe("ProjectDetailPage: detalle y acciones", () => {
     serve(detail());
     await loadDetail();
 
+    fireEvent.click(screen.getByText("Hechas (1)"));
     const done = screen.getByRole("checkbox", { name: DONE.title });
     expect(done).toHaveProperty("checked", true);
     expect(done).toHaveProperty("disabled", true);
@@ -870,12 +902,16 @@ describe("ProjectDetailPage: postergar la fecha objetivo (RN-47)", () => {
     };
   }
 
+  function openPostpone() {
+    fireEvent.click(screen.getByText(copy.submit, { selector: "summary" }));
+  }
   const newDateInput = () => screen.getByLabelText<HTMLInputElement>(copy.newDateLabel);
   const reasonInput = () => screen.getByLabelText<HTMLTextAreaElement>(copy.reasonLabel);
   const postponeSubmit = () => screen.getByRole("button", { name: copy.submit });
   const fieldOf = (input: HTMLElement) => input.closest(".project-field") as HTMLElement;
 
   function fillPostpone(date: string, reason: string) {
+    openPostpone();
     fireEvent.change(newDateInput(), { target: { value: date } });
     fireEvent.change(reasonInput(), { target: { value: reason } });
   }
@@ -895,7 +931,8 @@ describe("ProjectDetailPage: postergar la fecha objetivo (RN-47)", () => {
     serve(detail({ target_date: MARCH_15 }));
     await loadDetail();
 
-    expect(await screen.findByText(copy.current("15 mar 2027"))).toBeTruthy();
+    expect(await screen.findByText("15 mar 2027")).toBeTruthy();
+    openPostpone();
     expect(newDateInput().type).toBe("date");
     expect(newDateInput().required).toBe(true);
     expect(reasonInput().required).toBe(true);
@@ -913,7 +950,7 @@ describe("ProjectDetailPage: postergar la fecha objetivo (RN-47)", () => {
   it("postergar con motivo manda POST con la fecha y el motivo recortado, y muestra el historial", async () => {
     servePostponing(detail({ target_date: MARCH_15 }));
     const { invalidate } = await loadDetail();
-    expect(screen.queryByRole("heading", { name: copy.historyTitle })).toBeNull();
+    expect(screen.queryByText(copy.historyTitle)).toBeNull();
 
     fillPostpone("2027-04-30", "  Cambió la prioridad  ");
     fireEvent.click(postponeSubmit());
@@ -924,13 +961,12 @@ describe("ProjectDetailPage: postergar la fecha objetivo (RN-47)", () => {
         body: { new_date: "2027-04-30", reason: "Cambió la prioridad" },
       });
     });
-    const history = (await screen.findByRole("heading", { name: copy.historyTitle })).closest(
-      "section",
-    ) as HTMLElement;
+    const history = (await screen.findByText(copy.historyTitle)).closest("section") as HTMLElement;
+    fireEvent.click(within(history).getByText(copy.historyTitle));
     expect(within(history).getByText(copy.entry("15 mar 2027", "30 abr 2027"))).toBeTruthy();
     expect(within(history).getByText("Cambió la prioridad")).toBeTruthy();
     expect(within(history).getByText(copy.postponedOn("10 mar 2027"))).toBeTruthy();
-    expect(screen.getByText(copy.current("30 abr 2027"))).toBeTruthy();
+    expect(screen.getByText("30 abr 2027")).toBeTruthy();
     expect(screen.getByText(copy.saved)).toBeTruthy();
     expect(newDateInput().value).toBe("");
     expect(reasonInput().value).toBe("");
@@ -942,6 +978,7 @@ describe("ProjectDetailPage: postergar la fecha objetivo (RN-47)", () => {
     await loadDetail();
 
     fillPostpone("2027-04-30", "   ");
+    openPostpone();
     expect(postponeSubmit()).toHaveProperty("disabled", true);
     fireEvent.submit(reasonInput().closest("form") as HTMLFormElement);
     fillPostpone("", "Cambió la prioridad");
@@ -1039,9 +1076,8 @@ describe("ProjectDetailPage: postergar la fecha objetivo (RN-47)", () => {
     );
     await loadDetail();
 
-    const history = (await screen.findByRole("heading", { name: copy.historyTitle })).closest(
-      "section",
-    ) as HTMLElement;
+    const history = (await screen.findByText(copy.historyTitle)).closest("section") as HTMLElement;
+    fireEvent.click(within(history).getByText(copy.historyTitle));
     const reasons = within(history)
       .getAllByRole("listitem")
       .map((item) => within(item).getByText(/motivo/).textContent);
