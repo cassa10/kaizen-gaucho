@@ -305,7 +305,7 @@
   margin-inline: auto;
   aspect-ratio: 3;
   background: light-dark(#25442e, #d4dcb4);
-  mask: url("./envelope.png") center / contain no-repeat;
+  mask: url("./envelope.webp") center / contain no-repeat;
 }
 @media (width < 48rem) {
   .inbox:has(.decision) {

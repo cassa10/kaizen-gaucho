@@ -24,6 +24,7 @@ Reglas para humanos y agentes que tocan este repo. Mínimas a propósito.
 - Ownership: toda consulta filtra por `user_id` (RN-19).
 - Versiones: solo LTS o stable con soporte activo, verificadas contra la fuente oficial. Nunca beta, RC ni EOL.
 - Sin secretos en el repo: solo variables de entorno y `.env.example` con placeholders. Excepción: las contraseñas de los roles de prueba del ambiente local (Docker, CI y e2e) pueden ir en texto plano; solo valen en ese ambiente.
+- Imágenes del frontend: los mapas de bits van en WebP (o AVIF si conviene), con la resolución del tamaño de uso. Los íconos y vectores van en SVG. Aplica cada vez que se agrega o reemplaza una imagen del frontend.
 
 ## Git y PRs
 

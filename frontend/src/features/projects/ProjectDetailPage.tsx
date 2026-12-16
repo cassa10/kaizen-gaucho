@@ -22,7 +22,7 @@ import {
   type ProjectStatus,
 } from "./queries";
 import "./ProjectsPage.css";
-import workshop from "./workshop.png";
+import workshop from "./workshop.webp";
 import "./ProjectDetailPage.css";
 
 type NextAction = components["schemas"]["NextAction"];
