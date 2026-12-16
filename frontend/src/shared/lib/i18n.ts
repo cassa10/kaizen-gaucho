@@ -321,9 +321,14 @@ export const strings = {
     removeFor: (title: string) => `Quitar de hoy "${title}"`,
     toggleFor: (title: string) => `Para hoy "${title}"`,
     marked: "✓ Para hoy",
+    tomorrow: {
+      label: "Para mañana",
+      toggleFor: (title: string) => `Para mañana "${title}"`,
+      marked: "✓ Para mañana",
+    },
     errors: {
       set: "No pudimos cambiar Para hoy. Probá de nuevo.",
-      reminderNotTodayable: "Un recordatorio no se puede marcar para hoy.",
+      reminderNotTodayable: "Un recordatorio no se puede marcar para hoy ni para mañana.",
     },
     waiting: {
       title: "En Espera",

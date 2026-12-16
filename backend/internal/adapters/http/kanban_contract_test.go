@@ -470,17 +470,29 @@ func wantsTodayInput(value bool) func(*testing.T, *fakeKanban, string) {
 	}
 }
 
-// checkTodayFieldError exige que el 422 señale el campo today: el recordatorio no va a hoy.
-func checkTodayFieldError(t *testing.T, _ *fakeKanban, body string) {
-	t.Helper()
-	var got struct {
-		Errors []fieldError `json:"errors"`
+// wantsTomorrowInput exige que el caso de uso reciba solo tomorrow, con ese valor y sin contexto ni today.
+func wantsTomorrowInput(value bool) func(*testing.T, *fakeKanban, string) {
+	return func(t *testing.T, f *fakeKanban, _ string) {
+		t.Helper()
+		if f.gotInput.ContextID != nil || f.gotInput.Today != nil || f.gotInput.Tomorrow == nil || *f.gotInput.Tomorrow != value {
+			t.Fatalf("entrada = %+v, want solo tomorrow=%v", f.gotInput, value)
+		}
 	}
-	if err := json.Unmarshal([]byte(body), &got); err != nil {
-		t.Fatalf("body no decodifica: %v", err)
-	}
-	if len(got.Errors) != 1 || got.Errors[0].Field != "today" {
-		t.Fatalf("errors = %+v, want un error en today", got.Errors)
+}
+
+// checkReminderNotTodayable exige que el 422 señale el campo field (today o tomorrow) y diga que el recordatorio no va a label ("Para hoy" o "Para mañana").
+func checkReminderNotTodayable(field, label string) func(*testing.T, *fakeKanban, string) {
+	return func(t *testing.T, _ *fakeKanban, body string) {
+		t.Helper()
+		var got struct {
+			Errors []fieldError `json:"errors"`
+		}
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("body no decodifica: %v", err)
+		}
+		if want := "Un recordatorio no va a " + label + "."; len(got.Errors) != 1 || got.Errors[0].Field != field || got.Errors[0].Message != want {
+			t.Fatalf("errors = %+v, want un error en %s: %q", got.Errors, field, want)
+		}
 	}
 }
 
@@ -498,7 +510,7 @@ func checkDelegationUpdateMessage(t *testing.T, _ *fakeKanban, body string) {
 	}
 }
 
-// checkContextFieldError exige que el 422 de un PATCH sin campos señale context_id, que es el campo que el mensaje nombra primero, y que el mensaje también nombre reminder y someday.
+// checkContextFieldError exige que el 422 de un PATCH sin campos señale context_id, que es el campo que el mensaje nombra primero, y que el mensaje también nombre tomorrow, reminder y someday.
 func checkContextFieldError(t *testing.T, _ *fakeKanban, body string) {
 	t.Helper()
 	var got struct {
@@ -507,8 +519,8 @@ func checkContextFieldError(t *testing.T, _ *fakeKanban, body string) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatalf("body no decodifica: %v", err)
 	}
-	if len(got.Errors) != 1 || got.Errors[0].Field != "context_id" || !strings.Contains(got.Errors[0].Message, "reminder") || !strings.Contains(got.Errors[0].Message, "someday") {
-		t.Fatalf("errors = %+v, want un error en context_id que nombre reminder y someday", got.Errors)
+	if len(got.Errors) != 1 || got.Errors[0].Field != "context_id" || !strings.Contains(got.Errors[0].Message, "tomorrow") || !strings.Contains(got.Errors[0].Message, "reminder") || !strings.Contains(got.Errors[0].Message, "someday") {
+		t.Fatalf("errors = %+v, want un error en context_id que nombre tomorrow, reminder y someday", got.Errors)
 	}
 }
 
@@ -721,7 +733,19 @@ func TestContractKanban(t *testing.T) {
 		{name: "actualizar 422 campos de Delegar sin context_id dice que no cuentan", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"delegated_to":"Ana","follow_up_date":"2026-12-20"}`, fake: &fakeKanban{err: kanban.ErrInvalidUpdate}, wantProb: "validation-error", wantStatus: 422, check: checkDelegationUpdateMessage},
 		{name: "fijar hoy 204", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true}`, fake: &fakeKanban{}, wantStatus: 204, check: wantsTodayInput(true)},
 		{name: "quitar de hoy 204", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":false}`, fake: &fakeKanban{}, wantStatus: 204, check: wantsTodayInput(false)},
-		{name: "fijar hoy 422 recordatorio no va a hoy", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true}`, fake: &fakeKanban{err: kanban.ErrReminderNotTodayable}, wantProb: "reminder-not-todayable", wantStatus: 422, check: checkTodayFieldError},
+		{name: "fijar hoy 422 recordatorio no va a hoy", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true}`, fake: &fakeKanban{err: kanban.ErrReminderNotTodayable}, wantProb: "reminder-not-todayable", wantStatus: 422, check: checkReminderNotTodayable("today", "Para hoy")},
+		{name: "fijar mañana 204", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"tomorrow":true}`, fake: &fakeKanban{}, wantStatus: 204, check: wantsTomorrowInput(true)},
+		{name: "quitar de mañana 204", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"tomorrow":false}`, fake: &fakeKanban{}, wantStatus: 204, check: wantsTomorrowInput(false)},
+		{name: "fijar mañana 422 recordatorio no va a mañana", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"tomorrow":true}`, fake: &fakeKanban{err: kanban.ErrReminderNotTodayable}, wantProb: "reminder-not-todayable", wantStatus: 422, check: checkReminderNotTodayable("tomorrow", "Para mañana")},
+		{name: "fijar mañana 409 acción ya hecha", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"tomorrow":true}`, fake: &fakeKanban{err: kanban.ErrAlreadyDone}, wantProb: "already-done", wantStatus: 409},
+		{name: "fijar mañana 404 acción ajena o inexistente", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"tomorrow":true}`, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
+		// today y tomorrow a la vez: el spec no lo rechaza, el caso de uso responde ErrInvalidUpdate. El check exige que el adaptador pase los dos campos.
+		{name: "actualizar 422 today y tomorrow a la vez", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true,"tomorrow":true}`, fake: &fakeKanban{err: kanban.ErrInvalidUpdate}, wantProb: "validation-error", wantStatus: 422, check: func(t *testing.T, f *fakeKanban, _ string) {
+			t.Helper()
+			if f.gotInput.Today == nil || f.gotInput.Tomorrow == nil {
+				t.Fatalf("entrada = %+v, want today y tomorrow", f.gotInput)
+			}
+		}},
 		{name: "fijar hoy 409 acción ya hecha", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true}`, fake: &fakeKanban{err: kanban.ErrAlreadyDone}, wantProb: "already-done", wantStatus: 409},
 		{name: "fijar hoy 404 acción ajena o inexistente", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true}`, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
 		// Ni context_id ni today: el caso de uso responde ErrInvalidUpdate. El spec no lo marca como inválido (no lleva minProperties): la petición pasa y el 422 lo da el servidor.

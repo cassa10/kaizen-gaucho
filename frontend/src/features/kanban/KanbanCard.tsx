@@ -2,7 +2,9 @@ import { useEffect, useEffectEvent, useId, useRef, useState, type RefObject } fr
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { keepTabInside } from "../../shared/lib/modal";
+import { useMe } from "../auth/queries";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
+import { addDays, wallClock } from "../inbox/time";
 import { useSetToday, useToday } from "../today/queries";
 import type { MoveRequest } from "./dnd";
 import { todayFailure } from "./queries";
@@ -46,6 +48,13 @@ export function KanbanCard({
   const inToday = today.data
     ? today.data.actions.some((item) => item.id === action.id)
     : action.action_date != null;
+  // Para mañana: el día local de la acción es el siguiente al de /today. Mientras /today o /me no llegan, no se marca.
+  const timeZone = useMe().data?.timezone;
+  const inTomorrow =
+    today.data != null &&
+    timeZone != null &&
+    action.action_date != null &&
+    wallClock(action.action_date, timeZone).date === addDays(today.data.date, 1);
   // Una delegada vive en En Espera y no entra a Para hoy (RN-34, RN-38): en Delegar no hay toggle.
   const inDelegate =
     columns.find((context) => context.id === action.context_id)?.code === DELEGATE_CONTEXT_CODE;
@@ -103,6 +112,20 @@ export function KanbanCard({
               }}
             >
               {inToday ? strings.today.marked : strings.today.label}
+            </button>
+          )}
+          {!inDelegate && (
+            <button
+              type="button"
+              className="kanban-today"
+              aria-pressed={inTomorrow}
+              aria-label={strings.today.tomorrow.toggleFor(action.title)}
+              disabled={moving || setToday.isPending}
+              onClick={() => {
+                setToday.mutate({ id: action.id, tomorrow: !inTomorrow });
+              }}
+            >
+              {inTomorrow ? strings.today.tomorrow.marked : strings.today.tomorrow.label}
             </button>
           )}
           <button

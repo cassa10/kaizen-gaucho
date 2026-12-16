@@ -92,10 +92,11 @@ type kanbanFiltersRequest struct {
 	ShowPaused json.RawMessage `json:"show_paused"`
 }
 
-// updateNextActionRequest: los cuatro campos son opcionales, y delegated_to y follow_up_date van solo con context_id (RN-37). Ausente y null llegan nil; que venga exactamente uno lo decide el caso de uso (kanban.ErrInvalidUpdate).
+// updateNextActionRequest: los cinco campos son opcionales, y delegated_to y follow_up_date van solo con context_id (RN-37). Ausente y null llegan nil; que venga exactamente uno lo decide el caso de uso (kanban.ErrInvalidUpdate).
 type updateNextActionRequest struct {
 	ContextID    *string          `json:"context_id"`
 	Today        *bool            `json:"today"`
+	Tomorrow     *bool            `json:"tomorrow"`
 	Reminder     *reminderRequest `json:"reminder"`
 	Someday      *bool            `json:"someday"`
 	DelegatedTo  *string          `json:"delegated_to"`
@@ -495,7 +496,7 @@ func (h *inboxHandler) someday(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
-// updateNextAction cambia el contexto, fija/quita la acción de "Para hoy", reprograma un recordatorio o la manda a Algún día o la reactiva. Lo que llega va al caso de uso tal cual, la delegación incluida; que venga exactamente uno lo decide él (kanban.ErrInvalidUpdate). En reminder, la fecha y las horas de aviso son obligatorias: un faltante o una fecha mal formada responden 422 acá.
+// updateNextAction cambia el contexto, fija/quita la acción de "Para hoy" o de "Para mañana", reprograma un recordatorio o la manda a Algún día o la reactiva. Lo que llega va al caso de uso tal cual, la delegación incluida; que venga exactamente uno lo decide él (kanban.ErrInvalidUpdate). En reminder, la fecha y las horas de aviso son obligatorias: un faltante o una fecha mal formada responden 422 acá.
 func (h *inboxHandler) updateNextAction(w http.ResponseWriter, r *http.Request) {
 	var body updateNextActionRequest
 	if !readJSONBody(w, r, &body) {
@@ -506,7 +507,7 @@ func (h *inboxHandler) updateNextAction(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		errs = append(errs, uuidFieldError("id"))
 	}
-	in := inbound.UpdateInput{Today: body.Today, Someday: body.Someday, DelegatedTo: body.DelegatedTo, FollowUpDate: body.FollowUpDate}
+	in := inbound.UpdateInput{Today: body.Today, Tomorrow: body.Tomorrow, Someday: body.Someday, DelegatedTo: body.DelegatedTo, FollowUpDate: body.FollowUpDate}
 	if body.ContextID != nil {
 		ctxID, ok := canonicalUUID(*body.ContextID)
 		if !ok {
@@ -532,19 +533,25 @@ func (h *inboxHandler) updateNextAction(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := h.kanban.UpdateNextAction(r.Context(), userIDFrom(r.Context()), id, in); err != nil {
+		// Con tomorrow el 422 del recordatorio señala ese campo; fail lo señala en today.
+		if body.Tomorrow != nil && errors.Is(err, kanban.ErrReminderNotTodayable) {
+			writeReminderNotTodayable(w, r, "tomorrow", "Para mañana")
+			return
+		}
 		h.fail(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// writeReminderNotTodayable responde el 422 de un recordatorio que se quiso fijar para hoy: código propio y el campo today en errors[], como la validación.
-func writeReminderNotTodayable(w http.ResponseWriter, r *http.Request) {
+// writeReminderNotTodayable responde el 422 de un recordatorio que se quiso fijar para hoy o para mañana: código propio y el campo (today o tomorrow) en errors[], como la validación. label es el nombre de la columna, "Para hoy" o "Para mañana".
+func writeReminderNotTodayable(w http.ResponseWriter, r *http.Request, field, label string) {
+	msg := "Un recordatorio no va a " + label + "."
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(http.StatusUnprocessableEntity)
 	_ = json.NewEncoder(w).Encode(validationProblem{
-		problem: newProblem(r, http.StatusUnprocessableEntity, "reminder-not-todayable", "Un recordatorio no va a Para hoy."),
-		Errors:  []fieldError{{Field: "today", Message: "Un recordatorio no va a Para hoy."}},
+		problem: newProblem(r, http.StatusUnprocessableEntity, "reminder-not-todayable", msg),
+		Errors:  []fieldError{{Field: field, Message: msg}},
 	})
 }
 
@@ -757,7 +764,7 @@ func kanbanFieldError(err error) (fieldError, bool) {
 	case errors.Is(err, kanban.ErrInvalidPostponementReason):
 		return fieldError{Field: "reason", Message: "Escribí el motivo, de 1 a 500 caracteres y sin caracteres NUL."}, true
 	case errors.Is(err, kanban.ErrInvalidUpdate):
-		return fieldError{Field: "context_id", Message: "Enviá context_id, today, reminder o someday, uno solo. La persona y la fecha de Delegar van solo con context_id y no cuentan como campo."}, true
+		return fieldError{Field: "context_id", Message: "Enviá context_id, today, tomorrow, reminder o someday, uno solo. La persona y la fecha de Delegar van solo con context_id y no cuentan como campo."}, true
 	case errors.Is(err, kanban.ErrInvalidWarnBeforeHours):
 		return fieldError{Field: "reminder.warn_before_hours", Message: warnBeforeHoursMessage}, true
 	}

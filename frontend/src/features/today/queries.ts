@@ -79,15 +79,18 @@ export function useRescheduleDelegation() {
   });
 }
 
-/** Marca o quita una acción de Para hoy. La usan el tablero y la pantalla Hoy. */
+/** Marca o quita una acción de Para hoy o de Para mañana: `{ today }` o `{ tomorrow }`. La usan el tablero y la pantalla Hoy. */
 export function useSetToday() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, today }: { id: string; today: boolean }) => {
+    mutationFn: async ({
+      id,
+      ...day
+    }: { id: string } & ({ today: boolean } | { tomorrow: boolean })) => {
       // 204 no trae cuerpo: el éxito se ve por el status, no por data.
       const { error, response } = await api.PATCH("/next-actions/{id}", {
         params: { path: { id } },
-        body: { today },
+        body: day,
       });
       if (!response.ok) throw new HttpError(response.status, error?.type, error?.code);
     },

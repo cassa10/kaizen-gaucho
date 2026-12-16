@@ -5,10 +5,11 @@ import {
   draggable,
   dropTargetForElements,
 } from "@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter";
-import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { endSession, startSession } from "../../state/session";
 import { KanbanPage } from "./KanbanPage";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
@@ -102,6 +103,7 @@ function mockGets({
   filters = [ok(NO_FILTERS)],
   someday = [[]],
   today,
+  timezone,
 }: {
   board: (Group[] | Reply)[];
   filters?: Reply[];
@@ -109,6 +111,8 @@ function mockGets({
   someday?: (Action[] | Reply)[];
   // Acciones de Para hoy según GET /today. Sin valor, /today falla y la tarjeta usa action_date.
   today?: Action[];
+  // Zona de GET /me, que solo se pide con la sesión iniciada. Sin valor responde 404: la tarjeta no marca Para mañana.
+  timezone?: string;
 }) {
   let boardCall = 0;
   let filtersCall = 0;
@@ -138,6 +142,11 @@ function mockGets({
         return Promise.resolve({ data: undefined, response: new Response(null, { status: 404 }) });
       const actions = today.map((item) => ({ ...item, due_status: "none" }));
       return Promise.resolve(ok({ date: "2026-12-09", actions, waiting: [] }));
+    }
+    if (path === "/me") {
+      if (!timezone)
+        return Promise.resolve({ data: undefined, response: new Response(null, { status: 404 }) });
+      return Promise.resolve(ok({ timezone }));
     }
     throw new Error(`GET sin mock: ${path}`);
   });
@@ -1088,6 +1097,130 @@ describe("KanbanPage: Para hoy", () => {
       "textContent",
       strings.today.errors.reminderNotTodayable,
     );
+  });
+});
+
+describe("KanbanPage: Para mañana", () => {
+  const ZONE = "America/Argentina/Buenos_Aires";
+  // GET /today responde hoy 2026-12-09, así que mañana es el 10. Buenos Aires va tres horas atrás de UTC.
+  const TOMORROW = "2026-12-10T03:00:00Z";
+  const DELEGAR: Context = {
+    id: "c0000000-0000-4000-8000-000000000004",
+    code: "delegate",
+    name: "Delegar",
+    color: "violet",
+    is_system: true,
+  };
+
+  function toggle(title: string) {
+    return screen.findByRole("button", { name: strings.today.tomorrow.toggleFor(title) });
+  }
+
+  beforeEach(() => {
+    get.mockReset();
+    patch.mockReset();
+    // /me solo se pide con la sesión iniciada.
+    startSession("test-token", 900);
+  });
+
+  afterEach(() => {
+    endSession();
+  });
+
+  it("el botón Para mañana va marcado solo en la acción con el día de mañana en la zona del usuario", async () => {
+    const tomorrow = { ...CALL, action_date: TOMORROW };
+    // 02:59:59 UTC del 10 es todavía el 9 en Buenos Aires: hoy, no mañana.
+    const lateToday = { ...BUY, action_date: "2026-12-10T02:59:59Z" };
+    const later = { ...action(4, "Pagar patente"), action_date: "2026-12-11T03:00:00Z" };
+    mockGets({
+      board: [[group(BATCH, [tomorrow, lateToday, later]), group(CASA)]],
+      today: [lateToday],
+      timezone: ZONE,
+    });
+    renderKanban();
+
+    const marked = await toggle(CALL.title);
+    await waitFor(() => {
+      expect(marked.getAttribute("aria-pressed")).toBe("true");
+    });
+    // El estado también se ve como texto, no solo por color.
+    expect(marked.textContent).toBe(strings.today.tomorrow.marked);
+    for (const other of [BUY, later]) {
+      const unmarked = screen.getByRole("button", {
+        name: strings.today.tomorrow.toggleFor(other.title),
+      });
+      expect(unmarked.getAttribute("aria-pressed")).toBe("false");
+      expect(unmarked.textContent).toBe(strings.today.tomorrow.label);
+    }
+  });
+
+  it("sin la zona del usuario no marca Para mañana", async () => {
+    mockGets({
+      board: [[group(BATCH, [{ ...CALL, action_date: TOMORROW }]), group(CASA)]],
+      today: [],
+    });
+    renderKanban();
+
+    const button = await toggle(CALL.title);
+    await waitFor(() => {
+      expect(get).toHaveBeenCalledWith("/me");
+    });
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("marcar Para mañana llama PATCH con tomorrow true", async () => {
+    mockGets({ board: [[group(BATCH, [CALL, BUY]), group(CASA)]], today: [], timezone: ZONE });
+    patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    renderKanban();
+
+    fireEvent.click(await toggle(BUY.title));
+
+    await waitFor(() => {
+      expect(patch).toHaveBeenCalledTimes(1);
+    });
+    expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+      params: { path: { id: BUY.id } },
+      body: { tomorrow: true },
+    });
+  });
+
+  it("quitar Para mañana llama PATCH con tomorrow false", async () => {
+    mockGets({
+      board: [[group(BATCH, [{ ...CALL, action_date: TOMORROW }]), group(CASA)]],
+      today: [],
+      timezone: ZONE,
+    });
+    patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    renderKanban();
+
+    const marked = await toggle(CALL.title);
+    await waitFor(() => {
+      expect(marked.getAttribute("aria-pressed")).toBe("true");
+    });
+    fireEvent.click(marked);
+
+    await waitFor(() => {
+      expect(patch).toHaveBeenCalledTimes(1);
+    });
+    expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+      params: { path: { id: CALL.id } },
+      body: { tomorrow: false },
+    });
+  });
+
+  it("una tarjeta de Delegar no ofrece Para mañana", async () => {
+    const delegated = action(3, "Pedir presupuesto", DELEGAR);
+    mockGets({
+      board: [[group(BATCH, [CALL]), group(DELEGAR, [delegated])]],
+      today: [],
+      timezone: ZONE,
+    });
+    renderKanban();
+    await toggle(CALL.title);
+
+    expect(
+      screen.queryByRole("button", { name: strings.today.tomorrow.toggleFor(delegated.title) }),
+    ).toBeNull();
   });
 });
 

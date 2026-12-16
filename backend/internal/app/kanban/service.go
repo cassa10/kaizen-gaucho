@@ -277,10 +277,10 @@ func (s *Service) moveAction(ctx context.Context, userID, actionID, contextID st
 	return nil
 }
 
-// UpdateNextAction cambia el contexto, fija/quita la acción de "Para hoy", reprograma un recordatorio o la manda a Algún día o la reactiva (RN-45). Exige exactamente un campo: ninguno o más de uno responde kanban.ErrInvalidUpdate antes de tocar el repo. La persona y la fecha de Delegar no cuentan como campo: van solo con context_id. Fijar para hoy usa la fecha local del usuario.
+// UpdateNextAction cambia el contexto, fija/quita la acción de "Para hoy" o de "Para mañana", reprograma un recordatorio o la manda a Algún día o la reactiva (RN-45). Exige exactamente un campo: ninguno o más de uno responde kanban.ErrInvalidUpdate antes de tocar el repo. La persona y la fecha de Delegar no cuentan como campo: van solo con context_id. Fijar para hoy o para mañana usa la fecha local del usuario y no toca ningún plan del día.
 func (s *Service) UpdateNextAction(ctx context.Context, userID, actionID string, in inbound.UpdateInput) error {
 	set := 0
-	for _, present := range []bool{in.ContextID != nil, in.Today != nil, in.Reminder != nil, in.Someday != nil} {
+	for _, present := range []bool{in.ContextID != nil, in.Today != nil, in.Tomorrow != nil, in.Reminder != nil, in.Someday != nil} {
 		if present {
 			set++
 		}
@@ -309,13 +309,18 @@ func (s *Service) UpdateNextAction(ctx context.Context, userID, actionID string,
 		}
 		return nil
 	}
+	// Llegado acá viene today o tomorrow: true fija esa fecha, false la quita.
+	on, dayOf := in.Today, s.todayDate
+	if in.Tomorrow != nil {
+		on, dayOf = in.Tomorrow, s.tomorrowDate
+	}
 	var date *time.Time
-	if *in.Today {
-		today, err := s.todayDate(ctx, userID)
+	if *on {
+		day, err := dayOf(ctx, userID)
 		if err != nil {
 			return err
 		}
-		date = &today
+		date = &day
 	}
 	if err := s.repo.SetActionDate(ctx, userID, actionID, date); err != nil {
 		return fmt.Errorf("fijar fecha de la acción: %w", err)
@@ -453,6 +458,19 @@ func (s *Service) todayDate(ctx context.Context, userID string) (time.Time, erro
 	start, err := startOfDay(kanban.LocalDate(s.clock.Now(), loc), loc)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("inicio de hoy: %w", err)
+	}
+	return start, nil
+}
+
+// tomorrowDate es el inicio de mañana del usuario, calculado como todayDate.
+func (s *Service) tomorrowDate(ctx context.Context, userID string) (time.Time, error) {
+	loc, err := s.userLocation(ctx, userID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	start, err := startOfDay(kanban.Tomorrow(s.clock.Now(), loc), loc)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("inicio de mañana: %w", err)
 	}
 	return start, nil
 }
