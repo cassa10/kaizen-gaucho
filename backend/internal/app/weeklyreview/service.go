@@ -26,12 +26,12 @@ func NewService(repo outbound.WeeklyReviewRepository, ids outbound.IDGenerator, 
 }
 
 // List devuelve las revisiones guardadas y las semanas actual y próxima del usuario: hoy en su zona horaria y el día de su Revisión semanal (RN-48).
-func (s *Service) List(ctx context.Context, userID string) (inbound.WeeklyReviewList, error) {
+func (s *Service) List(ctx context.Context, userID string, currentOnly bool) (inbound.WeeklyReviewList, error) {
 	current, next, err := s.weeks(ctx, userID)
 	if err != nil {
 		return inbound.WeeklyReviewList{}, err
 	}
-	reviews, err := s.repo.ListReviews(ctx, userID)
+	reviews, err := s.repo.ListReviews(ctx, userID, current, next, currentOnly)
 	if err != nil {
 		return inbound.WeeklyReviewList{}, fmt.Errorf("listar revisiones: %w", err)
 	}

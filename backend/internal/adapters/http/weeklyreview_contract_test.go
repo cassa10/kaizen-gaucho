@@ -33,14 +33,16 @@ type fakeWeeklyReviews struct {
 	review weeklyreview.Review
 	err    error
 
-	calls   int
-	gotUser string
-	gotWeek string
-	gotIn   inbound.WeeklyReviewInput
+	calls       int
+	currentOnly bool
+	gotUser     string
+	gotWeek     string
+	gotIn       inbound.WeeklyReviewInput
 }
 
-func (f *fakeWeeklyReviews) List(_ context.Context, userID string) (inbound.WeeklyReviewList, error) {
+func (f *fakeWeeklyReviews) List(_ context.Context, userID string, currentOnly bool) (inbound.WeeklyReviewList, error) {
 	f.calls++
+	f.currentOnly = currentOnly
 	f.gotUser = userID
 	return f.list, f.err
 }
@@ -184,6 +186,12 @@ func TestContractWeeklyReviews(t *testing.T) {
 	ctx := context.Background()
 
 	tests := []weeklyReviewContract{
+		{name: "solo la actual", method: http.MethodGet, path: reviewsPath + "?scope=current", fake: &fakeWeeklyReviews{list: inbound.WeeklyReviewList{CurrentWeekStart: "2026-12-07", NextWeekStart: reviewWeek}}, wantStatus: 200, check: func(t *testing.T, f *fakeWeeklyReviews, body string) {
+			if !f.currentOnly {
+				t.Fatal("se pidió también el historial")
+			}
+		}},
+		{name: "alcance inválido", method: http.MethodGet, path: reviewsPath + "?scope=all", fake: &fakeWeeklyReviews{}, invalidReq: true, wantStatus: 422, wantProb: "validation-error", check: wantsNoReviewCall},
 		{name: "listar 200", method: http.MethodGet, path: reviewsPath, fake: &fakeWeeklyReviews{list: listWithReviews()}, wantStatus: 200, check: func(t *testing.T, f *fakeWeeklyReviews, body string) {
 			checkReviewListBody(t, f, body)
 			if f.gotUser != "user-1" {

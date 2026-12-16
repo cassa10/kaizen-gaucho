@@ -38,13 +38,13 @@ func (f *fakeRepo) Get(_ context.Context, userID string) (settings.Settings, err
 	}
 	st, ok := f.rows[userID]
 	if !ok {
-		return settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries}, nil
+		return settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries, ReviewHistoryWeeks: settings.DefaultReviewHistoryWeeks}, nil
 	}
 	return st, nil
 }
 
 // Save como la base: maxSecondaries nil deja el máximo de la fila; sin fila, el de s.
-func (f *fakeRepo) Save(_ context.Context, userID string, s settings.Settings, maxSecondaries *int) error {
+func (f *fakeRepo) Save(_ context.Context, userID string, s settings.Settings, maxSecondaries, historyWeeks *int) error {
 	f.saves++
 	if f.saveErr != nil {
 		return f.saveErr
@@ -53,6 +53,11 @@ func (f *fakeRepo) Save(_ context.Context, userID string, s settings.Settings, m
 		s.MaxSecondaries = *maxSecondaries
 	} else if prev, ok := f.rows[userID]; ok {
 		s.MaxSecondaries = prev.MaxSecondaries
+	}
+	if historyWeeks == nil {
+		if prev, ok := f.rows[userID]; ok {
+			s.ReviewHistoryWeeks = prev.ReviewHistoryWeeks
+		}
 	}
 	f.rows[userID] = s
 	return nil

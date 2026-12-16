@@ -8,10 +8,10 @@ import (
 
 // SettingsRepository es el acceso a las preferencias (user_settings). Toda consulta filtra por user_id (RN-19).
 type SettingsRepository interface {
-	// Get devuelve las preferencias guardadas del usuario; sin fila, todo en nil y MaxSecondaries en settings.DefaultMaxSecondaries.
+	// Get devuelve las preferencias guardadas del usuario; sin fila, los límites toman sus valores por defecto.
 	Get(ctx context.Context, userID string) (settings.Settings, error)
-	// Save hace upsert de las preferencias del usuario. maxSecondaries nil conserva el máximo guardado; no nil lo fija. En un alta sin fila, el máximo es s.MaxSecondaries. Un segmento ajeno o inexistente devuelve settings.ErrSegmentNotFound (RN-19).
-	Save(ctx context.Context, userID string, s settings.Settings, maxSecondaries *int) error
+	// Save hace upsert de las preferencias del usuario. Los límites nil conservan sus valores guardados. En un alta sin fila, el máximo es s.MaxSecondaries. Un segmento ajeno o inexistente devuelve settings.ErrSegmentNotFound (RN-19).
+	Save(ctx context.Context, userID string, s settings.Settings, maxSecondaries, historyWeeks *int) error
 	// UserTimezone devuelve la zona horaria IANA del usuario (users.timezone), para saber cuáles son hoy y mañana.
 	UserTimezone(ctx context.Context, userID string) (string, error)
 	// PlanSecondaryCount devuelve cuántas acciones secundarias tiene el plan del usuario para date (AAAA-MM-DD, día local). Sin plan, 0.

@@ -36,6 +36,7 @@ const NONE: UserSettings = {
   weekly_review: null,
   notebooklm_url: null,
   max_secondaries: 5,
+  review_history_weeks: 6,
 };
 
 function ok(data: unknown) {
@@ -154,6 +155,7 @@ describe("SettingsPage", () => {
       weekly_review: { weekday: 1, time: "08:30" },
       notebooklm_url: NOTEBOOK,
       max_secondaries: 5,
+      review_history_weeks: 6,
     });
     renderPage();
     await segmentsLoaded();
@@ -351,6 +353,7 @@ describe("SettingsPage", () => {
       weekly_review: { weekday: 5, time: "07:00" },
       notebooklm_url: NOTEBOOK,
       max_secondaries: 5,
+      review_history_weeks: 6,
     });
     put.mockResolvedValueOnce(ok(NONE));
     renderPage();
@@ -432,6 +435,7 @@ describe("SettingsPage", () => {
       weekly_review: { weekday: 1, time: "08:30" },
       notebooklm_url: null,
       max_secondaries: 5,
+      review_history_weeks: 6,
     });
     put.mockResolvedValueOnce(
       fail(422, [
@@ -471,6 +475,7 @@ describe("SettingsPage", () => {
       weekly_review: null,
       notebooklm_url: null,
       max_secondaries: 5,
+      review_history_weeks: 6,
     });
     put.mockResolvedValueOnce(segmentGone());
     renderPage();
@@ -495,6 +500,7 @@ describe("SettingsPage", () => {
       weekly_review: null,
       notebooklm_url: null,
       max_secondaries: 5,
+      review_history_weeks: 6,
     });
     del.mockImplementationOnce(() => {
       // El servidor deja el segmento por defecto en null al borrarlo (ON DELETE SET NULL).

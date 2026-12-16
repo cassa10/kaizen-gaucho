@@ -35,6 +35,7 @@ function renderShell(notebooklmUrl: string | null = null) {
           weekly_review: null,
           notebooklm_url: notebooklmUrl,
           max_secondaries: 5,
+          review_history_weeks: 6,
         },
         response: new Response(),
       });
@@ -225,6 +226,7 @@ describe("AppShell", () => {
             weekly_review: null,
             notebooklm_url: null,
             max_secondaries: 5,
+            review_history_weeks: 6,
           },
           response: new Response(),
         });

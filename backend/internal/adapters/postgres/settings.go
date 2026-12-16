@@ -22,16 +22,16 @@ func NewSettingsRepository(pool *pgxpool.Pool) SettingsRepository {
 	return SettingsRepository{pool: pool}
 }
 
-// Get lee las preferencias del usuario. Sin fila, todo nil y el máximo de secundarias por defecto. La hora sale como HH:MM.
+// Get lee las preferencias del usuario. Sin fila, los límites toman sus valores por defecto. La hora sale como HH:MM.
 func (r SettingsRepository) Get(ctx context.Context, userID string) (settings.Settings, error) {
 	var st settings.Settings
 	var weekday *int
 	var at *string
 	err := r.pool.QueryRow(ctx,
-		`SELECT default_segment_id::text, weekly_review_weekday, to_char(weekly_review_time, 'HH24:MI'), notebooklm_url, max_secondaries FROM user_settings WHERE user_id = $1`, userID).
-		Scan(&st.DefaultSegmentID, &weekday, &at, &st.NotebookLMURL, &st.MaxSecondaries)
+		`SELECT default_segment_id::text, weekly_review_weekday, to_char(weekly_review_time, 'HH24:MI'), notebooklm_url, max_secondaries, review_history_weeks FROM user_settings WHERE user_id = $1`, userID).
+		Scan(&st.DefaultSegmentID, &weekday, &at, &st.NotebookLMURL, &st.MaxSecondaries, &st.ReviewHistoryWeeks)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries}, nil
+		return settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries, ReviewHistoryWeeks: settings.DefaultReviewHistoryWeeks}, nil
 	}
 	if err != nil {
 		return settings.Settings{}, fmt.Errorf("leer preferencias: %w", err)
@@ -43,7 +43,7 @@ func (r SettingsRepository) Get(ctx context.Context, userID string) (settings.Se
 }
 
 // Save hace upsert por user_id y solo escribe sus columnas: los filtros del Kanban de la misma fila quedan como estaban. Sin maxSecondaries (nil), max_secondaries queda como estaba: el COALESCE lo lee de la fila ya bloqueada. updated_at lo sella clock_timestamp() al escribir, después de esperar el bloqueo de la fila si ya existía. Un segmento ajeno choca con la FK compuesta (23503): settings.ErrSegmentNotFound (RN-19).
-func (r SettingsRepository) Save(ctx context.Context, userID string, s settings.Settings, maxSecondaries *int) error {
+func (r SettingsRepository) Save(ctx context.Context, userID string, s settings.Settings, maxSecondaries, historyWeeks *int) error {
 	var weekday *int
 	var at *string
 	if s.WeeklyReview != nil {
@@ -51,8 +51,17 @@ func (r SettingsRepository) Save(ctx context.Context, userID string, s settings.
 		weekday, at = &d, &s.WeeklyReview.Time
 	}
 	_, err := r.pool.Exec(ctx,
-		`INSERT INTO user_settings (user_id, default_segment_id, weekly_review_weekday, weekly_review_time, notebooklm_url, max_secondaries) VALUES ($1, $2, $3, $4::time, $5, $6) ON CONFLICT (user_id) DO UPDATE SET default_segment_id = EXCLUDED.default_segment_id, weekly_review_weekday = EXCLUDED.weekly_review_weekday, weekly_review_time = EXCLUDED.weekly_review_time, notebooklm_url = EXCLUDED.notebooklm_url, max_secondaries = COALESCE($7, user_settings.max_secondaries), updated_at = clock_timestamp()`,
-		userID, s.DefaultSegmentID, weekday, at, s.NotebookLMURL, s.MaxSecondaries, maxSecondaries)
+		`INSERT INTO user_settings (user_id, default_segment_id, weekly_review_weekday, weekly_review_time, notebooklm_url, max_secondaries, review_history_weeks)
+ VALUES ($1, $2, $3, $4::time, $5, $6, COALESCE($8::smallint, $9))
+ ON CONFLICT (user_id) DO UPDATE SET
+    default_segment_id = EXCLUDED.default_segment_id,
+    weekly_review_weekday = EXCLUDED.weekly_review_weekday,
+    weekly_review_time = EXCLUDED.weekly_review_time,
+    notebooklm_url = EXCLUDED.notebooklm_url,
+    max_secondaries = COALESCE($7, user_settings.max_secondaries),
+    review_history_weeks = COALESCE($8, user_settings.review_history_weeks),
+    updated_at = clock_timestamp()`,
+		userID, s.DefaultSegmentID, weekday, at, s.NotebookLMURL, s.MaxSecondaries, maxSecondaries, historyWeeks, settings.DefaultReviewHistoryWeeks)
 	var pgErr *pgconn.PgError
 	// Solo la FK de default_segment_id es un segmento ajeno (RN-19). Otra FK rota, como la de user_id, sigue siendo error.
 	if errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation && strings.Contains(pgErr.ConstraintName, "default_segment_id") {

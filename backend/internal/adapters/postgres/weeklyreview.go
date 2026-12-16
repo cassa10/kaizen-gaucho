@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/settings"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/weeklyreview"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 	"github.com/jackc/pgx/v5"
@@ -41,10 +42,23 @@ func (r WeeklyReviewRepository) ReviewWeekday(ctx context.Context, userID string
 }
 
 // ListReviews devuelve las revisiones del usuario con sus metas en una sola consulta, así que ve un único estado de la base. Orden: la semana más reciente primero y las metas por position. week_start sale como AAAA-MM-DD.
-func (r WeeklyReviewRepository) ListReviews(ctx context.Context, userID string) ([]weeklyreview.Review, error) {
+func (r WeeklyReviewRepository) ListReviews(ctx context.Context, userID, current, next string, currentOnly bool) ([]weeklyreview.Review, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT r.id::text, to_char(r.week_start, 'YYYY-MM-DD'), r.inbox_empty, r.projects_next_action, r.waiting_reviewed, r.paused_reviewed, r.goals_reviewed, g.title, g.progress FROM weekly_reviews r LEFT JOIN weekly_goals g ON g.review_id = r.id AND g.user_id = r.user_id WHERE r.user_id = $1 ORDER BY r.week_start DESC, g.position`,
-		userID)
+		`WITH selected AS (
+  SELECT * FROM weekly_reviews
+  WHERE user_id = $1 AND (week_start = $2::date OR (NOT $4 AND week_start = $3::date))
+  UNION ALL
+  (SELECT * FROM weekly_reviews
+   WHERE user_id = $1 AND week_start < $2::date
+   ORDER BY week_start DESC
+   LIMIT CASE WHEN $4 THEN 0 ELSE COALESCE(
+     (SELECT review_history_weeks FROM user_settings WHERE user_id = $1), $5
+   ) END)
+ )
+ SELECT r.id::text, to_char(r.week_start, 'YYYY-MM-DD'), r.inbox_empty, r.projects_next_action, r.waiting_reviewed, r.paused_reviewed, r.goals_reviewed, g.title, g.progress FROM selected r
+ LEFT JOIN weekly_goals g ON g.review_id = r.id AND g.user_id = r.user_id
+ ORDER BY r.week_start DESC, g.position`,
+		userID, current, next, currentOnly, settings.DefaultReviewHistoryWeeks)
 	if err != nil {
 		return nil, fmt.Errorf("listar revisiones: %w", err)
 	}

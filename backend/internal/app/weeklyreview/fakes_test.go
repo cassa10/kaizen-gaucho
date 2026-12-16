@@ -68,7 +68,7 @@ func (f *fakeRepo) ReviewWeekday(_ context.Context, userID string) (*time.Weekda
 	return f.weekdays[userID], nil
 }
 
-func (f *fakeRepo) ListReviews(_ context.Context, userID string) ([]weeklyreview.Review, error) {
+func (f *fakeRepo) ListReviews(_ context.Context, userID, current, next string, currentOnly bool) ([]weeklyreview.Review, error) {
 	if err := f.fail["ListReviews"]; err != nil {
 		return nil, err
 	}

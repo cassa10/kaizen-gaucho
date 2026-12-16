@@ -378,9 +378,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Preferencias del usuario (RN-39 y RN-40). Sin nada guardado, las tres en null y max_secondaries en 5. */
+        /** Preferencias del usuario (RN-39 y RN-40). Sin nada guardado, las tres en null y max_secondaries en 5 y review_history_weeks en 6. */
         get: operations["getSettings"];
-        /** Guarda las preferencias del usuario completas: reemplaza las anteriores (RN-39 y RN-40), salvo max_secondaries, que es opcional: sin él conserva el guardado. Exige Content-Type application/json. */
+        /** Guarda las preferencias del usuario completas: reemplaza las anteriores (RN-39 y RN-40), salvo max_secondaries y review_history_weeks, que conservan su valor si se omiten. Exige Content-Type application/json. */
         put: operations["updateSettings"];
         post?: never;
         delete?: never;
@@ -536,6 +536,8 @@ export interface components {
             weekly_review: components["schemas"]["WeeklyReview"] | null;
             /** @description Enlace https propio de NotebookLM (RN-40). Los espacios de los extremos se recortan antes del límite de 2048 caracteres. Null o texto vacío: sin enlace. */
             notebooklm_url: string | null;
+            /** @description Cantidad de revisiones anteriores guardadas, sin contar semanas vacías. Por defecto 6. Si se omite al guardar, conserva el valor. */
+            review_history_weeks: number;
             /** @description Máximo de acciones secundarias del plan del día, de 0 a 25 (por defecto 5). */
             max_secondaries: number;
         };
@@ -549,6 +551,8 @@ export interface components {
             weekly_review: components["schemas"]["WeeklyReview"] | null;
             /** @description Enlace https propio de NotebookLM (RN-40). Los espacios de los extremos se recortan antes del límite de 2048 caracteres. Null o texto vacío: sin enlace. */
             notebooklm_url: string | null;
+            /** @description Cantidad de revisiones anteriores guardadas, sin contar semanas vacías. Por defecto 6. Si se omite al guardar, conserva el valor. */
+            review_history_weeks?: number;
             /** @description Máximo de acciones secundarias del plan del día, de 0 a 25 (por defecto 5). Sin el campo, conserva el guardado. Bajarlo por debajo de las secundarias del plan de hoy o de mañana responde 422 (plan-exceeds-max-secondaries). */
             max_secondaries?: number;
         };
@@ -2303,7 +2307,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description code validation-error con errors[]: falta una de las tres preferencias; default_segment_id no es uuid; weekly_review no es un objeto con día y hora, o trae un día fuera de 0 a 6 o una hora que no es HH:MM; notebooklm_url no es una URL https absoluta de hasta 2048 caracteres; max_secondaries no es un entero de 0 a 25. code plan-exceeds-max-secondaries: el plan de hoy o el de mañana tiene más secundarias que el máximo pedido; no se guarda nada. */
+            /** @description code validation-error con errors[]: falta una de las tres preferencias; default_segment_id no es uuid; weekly_review no es un objeto con día y hora, o trae un día fuera de 0 a 6 o una hora que no es HH:MM; notebooklm_url no es una URL https absoluta de hasta 2048 caracteres; max_secondaries no es un entero de 0 a 25 o review_history_weeks no es un entero de 1 a 20. code plan-exceeds-max-secondaries: el plan de hoy o el de mañana tiene más secundarias que el máximo pedido; no se guarda nada. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2317,14 +2321,17 @@ export interface operations {
     };
     listWeeklyReviews: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description current devuelve solo la revisión actual. Sin el parámetro incluye la actual, la próxima y hasta review_history_weeks revisiones anteriores guardadas. */
+                scope?: "current";
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Revisiones guardadas. reviews va en [] si no hay. */
+            /** @description Revisiones guardadas según el alcance solicitado. reviews va en [] si no hay. */
             200: {
                 headers: {
                     [name: string]: unknown;

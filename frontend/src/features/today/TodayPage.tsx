@@ -115,7 +115,7 @@ export function TodayPage() {
 
 /** Metas de la semana en curso (RN-50), solo lectura: se editan en la Revisión semanal. La semana la manda el servidor. */
 function GoalsSection() {
-  const reviews = useWeeklyReviews();
+  const reviews = useWeeklyReviews("current");
   if (!reviews.data) return null;
   const { current_week_start: current, reviews: saved } = reviews.data;
   const goals = saved.find((review) => review.week_start === current)?.goals ?? [];

@@ -320,6 +320,9 @@ describe("TodayPage", () => {
       renderToday();
 
       const goals = await screen.findByRole("region", { name: strings.today.goals.title });
+      expect(get).toHaveBeenCalledWith("/weekly-reviews", {
+        params: { query: { scope: "current" } },
+      });
       const rows = within(goals).getAllByRole("listitem");
       expect(rows.map((row) => row.textContent)).toEqual([
         `Cerrar el informe${strings.today.goals.progress(40)}`,

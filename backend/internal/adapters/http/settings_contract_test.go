@@ -20,10 +20,10 @@ const (
 	settingsPath = "/api/v1/settings"
 	notebookURL  = "https://notebooklm.google.com/notebook/abc"
 	// settingsFull trae las tres preferencias con valores distintos de null: un campo mal mapeado falla. El enlace va con espacios para ver que se manda sin recortar.
-	settingsFull  = `{"default_segment_id":"` + kanbanSegmentID + `","weekly_review":{"weekday":1,"time":"18:30"},"notebooklm_url":"  ` + notebookURL + `  ","max_secondaries":4}`
+	settingsFull  = `{"default_segment_id":"` + kanbanSegmentID + `","weekly_review":{"weekday":1,"time":"18:30"},"notebooklm_url":"  ` + notebookURL + `  ","max_secondaries":4,"review_history_weeks":20}`
 	settingsEmpty = `{"default_segment_id":null,"weekly_review":null,"notebooklm_url":null}`
 	// settingsEmptyResponse es el vacío que responde la API: sin nada guardado, el máximo de secundarias queda en su valor por defecto.
-	settingsEmptyResponse = `{"default_segment_id":null,"weekly_review":null,"notebooklm_url":null,"max_secondaries":5}`
+	settingsEmptyResponse = `{"default_segment_id":null,"weekly_review":null,"notebooklm_url":null,"max_secondaries":5,"review_history_weeks":6}`
 )
 
 // fakeSettings graba lo que recibe y devuelve lo configurado.
@@ -66,7 +66,7 @@ type settingsContract struct {
 // fullSettingsBody es la respuesta de las preferencias de settingsFull, campo por campo.
 func fullSettingsBody() settingsBody {
 	seg := kanbanSegmentID
-	return settingsBody{DefaultSegmentID: &seg, WeeklyReview: &weeklyReviewBody{Weekday: 1, Time: "18:30"}, NotebookLMURL: ptrString(notebookURL), MaxSecondaries: 4}
+	return settingsBody{DefaultSegmentID: &seg, WeeklyReview: &weeklyReviewBody{Weekday: 1, Time: "18:30"}, NotebookLMURL: ptrString(notebookURL), MaxSecondaries: 4, ReviewHistoryWeeks: 20}
 }
 
 func ptrString(s string) *string { return &s }
@@ -74,7 +74,7 @@ func ptrString(s string) *string { return &s }
 // fullSettings son las preferencias que devuelve el caso de uso para settingsFull.
 func fullSettings() settings.Settings {
 	seg := kanbanSegmentID
-	return settings.Settings{DefaultSegmentID: &seg, WeeklyReview: &settings.WeeklyReview{Weekday: time.Monday, Time: "18:30"}, NotebookLMURL: ptrString(notebookURL), MaxSecondaries: 4}
+	return settings.Settings{DefaultSegmentID: &seg, WeeklyReview: &settings.WeeklyReview{Weekday: time.Monday, Time: "18:30"}, NotebookLMURL: ptrString(notebookURL), MaxSecondaries: 4, ReviewHistoryWeeks: 20}
 }
 
 // checkFullSettingsBody exige que la respuesta traiga las preferencias de settingsFull.
@@ -101,7 +101,8 @@ func checkEmptySettingsBody(t *testing.T, _ *fakeSettings, body string) {
 func checkSettingsInput(t *testing.T, f *fakeSettings, _ string) {
 	t.Helper()
 	seg, four := kanbanSegmentID, 4
-	want := inbound.SettingsInput{DefaultSegmentID: &seg, WeeklyReview: &settings.WeeklyReview{Weekday: time.Monday, Time: "18:30"}, NotebookLMURL: "  " + notebookURL + "  ", MaxSecondaries: &four}
+	twenty := 20
+	want := inbound.SettingsInput{DefaultSegmentID: &seg, WeeklyReview: &settings.WeeklyReview{Weekday: time.Monday, Time: "18:30"}, NotebookLMURL: "  " + notebookURL + "  ", MaxSecondaries: &four, ReviewHistoryWeeks: &twenty}
 	if f.gotUser != "user-1" || !reflect.DeepEqual(f.gotIn, want) {
 		t.Fatalf("user = %q, entrada = %+v; want user-1 y %+v", f.gotUser, f.gotIn, want)
 	}
@@ -110,7 +111,7 @@ func checkSettingsInput(t *testing.T, f *fakeSettings, _ string) {
 // checkEmptySettingsInput exige que el vacío llegue como nil en las tres preferencias, y sin max_secondaries: el caso de uso conserva el guardado.
 func checkEmptySettingsInput(t *testing.T, f *fakeSettings, _ string) {
 	t.Helper()
-	if f.gotIn.DefaultSegmentID != nil || f.gotIn.WeeklyReview != nil || f.gotIn.NotebookLMURL != "" || f.gotIn.MaxSecondaries != nil {
+	if f.gotIn.DefaultSegmentID != nil || f.gotIn.WeeklyReview != nil || f.gotIn.NotebookLMURL != "" || f.gotIn.MaxSecondaries != nil || f.gotIn.ReviewHistoryWeeks != nil {
 		t.Fatalf("entrada = %+v, want vacía", f.gotIn)
 	}
 }
@@ -147,15 +148,17 @@ func TestContractSettings(t *testing.T) {
 	tests := []settingsContract{
 		{name: "obtener 200", method: http.MethodGet, fake: &fakeSettings{st: fullSettings()}, wantStatus: 200, check: checkFullSettingsBody},
 		// Sin nada guardado, las tres en null.
-		{name: "obtener 200 sin preferencias", method: http.MethodGet, fake: &fakeSettings{st: settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries}}, wantStatus: 200, check: checkEmptySettingsBody},
+		{name: "obtener 200 sin preferencias", method: http.MethodGet, fake: &fakeSettings{st: settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries, ReviewHistoryWeeks: 6}}, wantStatus: 200, check: checkEmptySettingsBody},
 		{name: "guardar 200", method: http.MethodPut, body: settingsFull, fake: &fakeSettings{st: fullSettings()}, wantStatus: 200, check: func(t *testing.T, f *fakeSettings, body string) {
 			checkFullSettingsBody(t, f, body)
 			checkSettingsInput(t, f, body)
 		}},
-		{name: "guardar 200 vacío borra todo", method: http.MethodPut, body: settingsEmpty, fake: &fakeSettings{st: settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries}}, wantStatus: 200, check: func(t *testing.T, f *fakeSettings, body string) {
+		{name: "guardar 200 vacío borra todo", method: http.MethodPut, body: settingsEmpty, fake: &fakeSettings{st: settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries, ReviewHistoryWeeks: 6}}, wantStatus: 200, check: func(t *testing.T, f *fakeSettings, body string) {
 			checkEmptySettingsBody(t, f, body)
 			checkEmptySettingsInput(t, f, body)
 		}},
+		{name: "historial decimal", method: http.MethodPut, body: `{"default_segment_id":null,"weekly_review":null,"notebooklm_url":null,"review_history_weeks":1.5}`, fake: &fakeSettings{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: checkSettingsFieldError("review_history_weeks")},
+		{name: "historial fuera de rango", method: http.MethodPut, body: `{"default_segment_id":null,"weekly_review":null,"notebooklm_url":null,"review_history_weeks":21}`, fake: &fakeSettings{err: settings.ErrInvalidReviewHistoryWeeks}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: checkSettingsFieldError("review_history_weeks")},
 		{name: "guardar 422 max_secondaries no es entero", method: http.MethodPut, body: `{"default_segment_id":null,"weekly_review":null,"notebooklm_url":null,"max_secondaries":"cinco"}`, fake: &fakeSettings{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: func(t *testing.T, f *fakeSettings, body string) {
 			checkSettingsFieldError("max_secondaries")(t, f, body)
 			wantsNoSettingsCall(t, f, body)
@@ -269,16 +272,16 @@ func TestSettingsGetReturnsOnlyOwner(t *testing.T) {
 	t.Parallel()
 	seg := "0190a5d4-0000-7000-8000-000000000009"
 	fake := &fakeSettings{byUser: map[string]settings.Settings{
-		"user-1": {NotebookLMURL: ptrString(notebookURL)},
-		"user-2": {DefaultSegmentID: &seg},
+		"user-1": {NotebookLMURL: ptrString(notebookURL), ReviewHistoryWeeks: 1},
+		"user-2": {DefaultSegmentID: &seg, ReviewHistoryWeeks: 20},
 	}}
 	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, fake, &fakeWeeklyReviews{})
 	tests := []struct {
 		name, token, owner string
 		want               settingsBody
 	}{
-		{name: "token de user-1", token: bearerGood, owner: "user-1", want: settingsBody{NotebookLMURL: ptrString(notebookURL)}},
-		{name: "token de user-2", token: "Bearer otro", owner: "user-2", want: settingsBody{DefaultSegmentID: &seg}},
+		{name: "token de user-1", token: bearerGood, owner: "user-1", want: settingsBody{NotebookLMURL: ptrString(notebookURL), ReviewHistoryWeeks: 1}},
+		{name: "token de user-2", token: "Bearer otro", owner: "user-2", want: settingsBody{DefaultSegmentID: &seg, ReviewHistoryWeeks: 20}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -912,7 +912,7 @@ paths:
   /settings:
     get:
       operationId: getSettings
-      summary: Preferencias del usuario (RN-39 y RN-40). Sin nada guardado, las tres en null y max_secondaries en 5.
+      summary: Preferencias del usuario (RN-39 y RN-40). Sin nada guardado, las tres en null y max_secondaries en 5 y review_history_weeks en 6.
       security:
         - bearerAuth: []
       responses:
@@ -926,7 +926,7 @@ paths:
           $ref: "#/components/responses/Problem"
     put:
       operationId: updateSettings
-      summary: "Guarda las preferencias del usuario completas: reemplaza las anteriores (RN-39 y RN-40), salvo max_secondaries, que es opcional: sin él conserva el guardado. Exige Content-Type application/json."
+      summary: "Guarda las preferencias del usuario completas: reemplaza las anteriores (RN-39 y RN-40), salvo max_secondaries y review_history_weeks, que conservan su valor si se omiten. Exige Content-Type application/json."
       security:
         - bearerAuth: []
       requestBody:
@@ -953,7 +953,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "422":
-          description: "code validation-error con errors[]: falta una de las tres preferencias; default_segment_id no es uuid; weekly_review no es un objeto con día y hora, o trae un día fuera de 0 a 6 o una hora que no es HH:MM; notebooklm_url no es una URL https absoluta de hasta 2048 caracteres; max_secondaries no es un entero de 0 a 25. code plan-exceeds-max-secondaries: el plan de hoy o el de mañana tiene más secundarias que el máximo pedido; no se guarda nada."
+          description: "code validation-error con errors[]: falta una de las tres preferencias; default_segment_id no es uuid; weekly_review no es un objeto con día y hora, o trae un día fuera de 0 a 6 o una hora que no es HH:MM; notebooklm_url no es una URL https absoluta de hasta 2048 caracteres; max_secondaries no es un entero de 0 a 25 o review_history_weeks no es un entero de 1 a 20. code plan-exceeds-max-secondaries: el plan de hoy o el de mañana tiene más secundarias que el máximo pedido; no se guarda nada."
           content:
             application/problem+json:
               schema:
@@ -963,12 +963,19 @@ paths:
   /weekly-reviews:
     get:
       operationId: listWeeklyReviews
+      parameters:
+        - in: query
+          name: scope
+          description: "current devuelve solo la revisión actual. Sin el parámetro incluye la actual, la próxima y hasta review_history_weeks revisiones anteriores guardadas."
+          schema:
+            type: string
+            enum: [current]
       summary: "Revisiones semanales guardadas del usuario (RN-48 a RN-50), la semana más reciente primero, y las dos semanas que puede editar: la actual y la próxima, según su zona horaria y el día de su Revisión semanal."
       security:
         - bearerAuth: []
       responses:
         "200":
-          description: "Revisiones guardadas. reviews va en [] si no hay."
+          description: "Revisiones guardadas según el alcance solicitado. reviews va en [] si no hay."
           content:
             application/json:
               schema:
@@ -1297,7 +1304,7 @@ components:
     UserSettings:
       type: object
       additionalProperties: false
-      required: [default_segment_id, weekly_review, notebooklm_url, max_secondaries]
+      required: [default_segment_id, weekly_review, notebooklm_url, max_secondaries, review_history_weeks]
       properties:
         default_segment_id:
           type: [string, "null"]
@@ -1312,6 +1319,11 @@ components:
           type: [string, "null"]
           maxLength: 2048
           description: "Enlace https propio de NotebookLM (RN-40). Los espacios de los extremos se recortan antes del límite de 2048 caracteres. Null o texto vacío: sin enlace."
+        review_history_weeks:
+          type: integer
+          minimum: 1
+          maximum: 20
+          description: "Cantidad de revisiones anteriores guardadas, sin contar semanas vacías. Por defecto 6. Si se omite al guardar, conserva el valor."
         max_secondaries:
           type: integer
           minimum: 0
@@ -1335,6 +1347,11 @@ components:
           type: [string, "null"]
           maxLength: 2048
           description: "Enlace https propio de NotebookLM (RN-40). Los espacios de los extremos se recortan antes del límite de 2048 caracteres. Null o texto vacío: sin enlace."
+        review_history_weeks:
+          type: integer
+          minimum: 1
+          maximum: 20
+          description: "Cantidad de revisiones anteriores guardadas, sin contar semanas vacías. Por defecto 6. Si se omite al guardar, conserva el valor."
         max_secondaries:
           type: integer
           minimum: 0
