@@ -2,12 +2,14 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/settings"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -30,6 +32,52 @@ const planActionSelect = `SELECT na.id::text, na.title, na.done, na.is_reminder,
 // querier es lo que comparten el pool y una transacción para leer.
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// rowQuerier es lo que comparten el pool y una transacción para leer una fila.
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// MaxSecondaries devuelve el tope de acciones secundarias del usuario (user_settings, migración 00023), o el por defecto si no tiene preferencias guardadas.
+func (r DailyPlanRepository) MaxSecondaries(ctx context.Context, userID string) (int, error) {
+	return maxSecondaries(ctx, r.pool, userID)
+}
+
+// maxSecondaries lee el tope de acciones secundarias del usuario dentro de q. Sin fila, el por defecto (settings.DefaultMaxSecondaries).
+func maxSecondaries(ctx context.Context, q rowQuerier, userID string) (int, error) {
+	var n int
+	err := q.QueryRow(ctx, `SELECT max_secondaries FROM user_settings WHERE user_id = $1`, userID).Scan(&n)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return settings.DefaultMaxSecondaries, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("leer máximo de secundarias: %w", err)
+	}
+	return n, nil
+}
+
+// writePlanItems reemplaza las acciones del plan planID por las de p, con su rol y su posición (la Roca primero). Lo llama quien ya tiene el plan bloqueado, dentro de su transacción.
+func writePlanItems(ctx context.Context, tx pgx.Tx, userID, planID string, p dailyplan.Plan) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM daily_plan_items WHERE plan_id = $2 AND user_id = $1`, userID, planID); err != nil {
+		return fmt.Errorf("quitar acciones del plan: %w", err)
+	}
+	for position, id := range p.ActionIDs() {
+		role := "secondary"
+		if p.RockID != nil && position == 0 {
+			role = "rock"
+		}
+		_, err := tx.Exec(ctx,
+			`INSERT INTO daily_plan_items (plan_id, user_id, action_id, role, position) VALUES ($2, $1, $3, $4, $5)`,
+			userID, planID, id, role, position)
+		if isForeignKeyViolation(err) {
+			return kanban.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("guardar acción del plan: %w", err)
+		}
+	}
+	return nil
 }
 
 // GetPlan devuelve el plan del usuario para date, el día local AAAA-MM-DD (ADR-0015). Sin plan guardado, el vacío de esa fecha (Plan{Date: date}).
@@ -111,23 +159,8 @@ func (r DailyPlanRepository) SavePlan(ctx context.Context, userID string, p dail
 		return err
 	}
 
-	if _, err := tx.Exec(ctx, `DELETE FROM daily_plan_items WHERE plan_id = $2 AND user_id = $1`, userID, planID); err != nil {
-		return fmt.Errorf("quitar acciones del plan: %w", err)
-	}
-	for position, id := range p.ActionIDs() {
-		role := "secondary"
-		if p.RockID != nil && position == 0 {
-			role = "rock"
-		}
-		_, err := tx.Exec(ctx,
-			`INSERT INTO daily_plan_items (plan_id, user_id, action_id, role, position) VALUES ($2, $1, $3, $4, $5)`,
-			userID, planID, id, role, position)
-		if isForeignKeyViolation(err) {
-			return kanban.ErrNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("guardar acción del plan: %w", err)
-		}
+	if err := writePlanItems(ctx, tx, userID, planID, p); err != nil {
+		return err
 	}
 	// La Roca pasa al contexto rock (RN-52) solo si es nueva en el plan (saved es el plan previo, leído con el plan bloqueado): guardar la misma Roca no la vuelve a mover. No toca hechas ni Algún día. Limpiar delegated_to/follow_up_date es defensivo: CheckPlannable ya rechaza las delegadas (RN-35). El contexto rock siempre existe y no se borra (RN-42): 0 filas actualizadas no es un error.
 	if p.RockID != nil && (saved.RockID == nil || *saved.RockID != *p.RockID) {

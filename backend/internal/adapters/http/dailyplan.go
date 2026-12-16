@@ -145,7 +145,7 @@ func dailyPlanFieldError(err error) (fieldError, bool) {
 	case errors.Is(err, dailyplan.ErrInvalidDate):
 		return fieldError{Field: "date", Message: "La fecha tiene que ser AAAA-MM-DD, por ejemplo 2026-12-15."}, true
 	case errors.Is(err, dailyplan.ErrTooManySecondaries):
-		return fieldError{Field: "secondary_ids", Message: "Elegí hasta 2 acciones secundarias."}, true
+		return fieldError{Field: "secondary_ids", Message: "Elegí no más acciones secundarias que tu máximo."}, true
 	case errors.Is(err, dailyplan.ErrDuplicateSecondary):
 		return fieldError{Field: "secondary_ids", Message: "No repitas acciones secundarias."}, true
 	case errors.Is(err, dailyplan.ErrRockAsSecondary):

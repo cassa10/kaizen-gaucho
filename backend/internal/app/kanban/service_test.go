@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
@@ -1941,7 +1943,7 @@ func TestUpdateNextActionNeedsExactlyOneField(t *testing.T) {
 			t.Parallel()
 			f := fixture()
 			f.fail["MoveAction"] = errBoom // si se llamara, el error sería otro
-			f.fail["SetActionDate"] = errBoom
+			f.fail["SetActionDay"] = errBoom
 			f.fail["RescheduleReminder"] = errBoom
 			svc, _ := newService(f)
 			if err := svc.UpdateNextAction(context.Background(), userA, "act-1", tt.in); !errors.Is(err, kanban.ErrInvalidUpdate) {
@@ -1975,7 +1977,7 @@ func TestUpdateNextActionTodayErrors(t *testing.T) {
 	}{
 		{name: "leer zona falla", setup: func(f *fakeRepo) { f.fail["UserTimezone"] = errBoom }, wantErr: errBoom},
 		{name: "zona inválida", setup: func(f *fakeRepo) { f.timezones[userA] = "Mars/Olympus" }},
-		{name: "fijar fecha falla", setup: func(f *fakeRepo) { f.fail["SetActionDate"] = errBoom }, wantErr: errBoom},
+		{name: "fijar fecha falla", setup: func(f *fakeRepo) { f.fail["SetActionDay"] = errBoom }, wantErr: errBoom},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2005,7 +2007,7 @@ func TestUpdateNextActionTodayStartOfDayError(t *testing.T) {
 	}
 }
 
-// Marcar para mañana fija el inicio del día siguiente en la zona del usuario y no toca el contexto ni ningún plan.
+// Marcar para mañana fija el inicio del día siguiente en la zona del usuario, suma la acción al plan de mañana (RN-54) y no toca el contexto ni el plan de hoy.
 func TestUpdateNextActionTomorrowSetsLocalDate(t *testing.T) {
 	t.Parallel()
 	f := fixture()
@@ -2079,7 +2081,7 @@ func TestUpdateNextActionTomorrowErrors(t *testing.T) {
 	}{
 		{name: "leer zona falla", setup: func(f *fakeRepo) { f.fail["UserTimezone"] = errBoom }, wantErr: errBoom},
 		{name: "zona inválida", setup: func(f *fakeRepo) { f.timezones[userA] = "Mars/Olympus" }},
-		{name: "fijar fecha falla", setup: func(f *fakeRepo) { f.fail["SetActionDate"] = errBoom }, wantErr: errBoom},
+		{name: "fijar fecha falla", setup: func(f *fakeRepo) { f.fail["SetActionDay"] = errBoom }, wantErr: errBoom},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2563,5 +2565,110 @@ func TestTodayWaitingScheduledErrors(t *testing.T) {
 	svc, _ = newService(fixture())
 	if _, err := svc.Today(context.Background(), userA); !errors.Is(err, errBoom) {
 		t.Fatalf("inicio de la semana siguiente: err = %v, want errBoom", err)
+	}
+}
+
+// Para hoy o para mañana pasa al repo la fecha de ese día y el plan donde entra; quitar saca la acción de los planes de esos días (issue #172). Hoy es 2026-12-08 en Buenos Aires.
+func TestUpdateNextActionSetsPlanDays(t *testing.T) {
+	t.Parallel()
+	yes, no := true, false
+	tests := []struct {
+		name       string
+		in         inbound.UpdateInput
+		wantDate   *time.Time
+		wantAdd    *string
+		wantRemove []string
+	}{
+		{name: "para hoy entra a hoy y sale de mañana", in: inbound.UpdateInput{Today: &yes}, wantDate: datePtr("2026-12-08"), wantAdd: strPtr("2026-12-08"), wantRemove: []string{"2026-12-09"}},
+		{name: "quitar de hoy saca de hoy", in: inbound.UpdateInput{Today: &no}, wantRemove: []string{"2026-12-08"}},
+		{name: "para mañana entra a mañana y no toca hoy", in: inbound.UpdateInput{Tomorrow: &yes}, wantDate: datePtr("2026-12-09"), wantAdd: strPtr("2026-12-09")},
+		{name: "quitar de mañana saca de hoy y de mañana", in: inbound.UpdateInput{Tomorrow: &no}, wantRemove: []string{"2026-12-08", "2026-12-09"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, _ := newService(f)
+			if err := svc.UpdateNextAction(context.Background(), userA, "act-1", tt.in); err != nil {
+				t.Fatalf("UpdateNextAction: %v", err)
+			}
+			if len(f.dateSets) != 1 {
+				t.Fatalf("llamadas al repo = %d, want 1", len(f.dateSets))
+			}
+			got := f.dateSets[0]
+			sameDate := (got.date == nil && tt.wantDate == nil) || (got.date != nil && tt.wantDate != nil && got.date.Equal(*tt.wantDate))
+			sameAdd := (got.add == nil && tt.wantAdd == nil) || (got.add != nil && tt.wantAdd != nil && *got.add == *tt.wantAdd)
+			if got.userID != userA || got.actionID != "act-1" || !sameDate || !sameAdd || !slices.Equal(got.remove, tt.wantRemove) || got.planID != "new-1" {
+				t.Fatalf("SetActionDay = %+v, want fecha %v, agregar %v, quitar %v", got, tt.wantDate, tt.wantAdd, tt.wantRemove)
+			}
+		})
+	}
+}
+
+// Un plan sin lugar para la acción (plan-full) sube sin escribir la fecha: el repo no guarda nada.
+func TestUpdateNextActionDayPlanFull(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["SetActionDay"] = dailyplan.ErrPlanFull
+	svc, _ := newService(f)
+	yes := true
+	if err := svc.UpdateNextAction(context.Background(), userA, "act-1", inbound.UpdateInput{Today: &yes}); !errors.Is(err, dailyplan.ErrPlanFull) {
+		t.Fatalf("err = %v, want ErrPlanFull", err)
+	}
+	if len(f.dateSets) != 0 {
+		t.Fatalf("rechazado pero escribió: %+v", f.dateSets)
+	}
+}
+
+// Sin id nuevo no hay llamada al repo: el plan que se crea necesita el id.
+func TestUpdateNextActionDayIDError(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, ids := newService(f)
+	ids.err = errBoom
+	yes := true
+	if err := svc.UpdateNextAction(context.Background(), userA, "act-1", inbound.UpdateInput{Today: &yes}); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
+	}
+	if len(f.dateSets) != 0 {
+		t.Fatalf("sin id pero escribió: %+v", f.dateSets)
+	}
+}
+
+// Una delegada o una de Algún día no va a Para hoy ni a Para mañana (action-not-plannable); quitarles la fecha sí se permite.
+func TestUpdateNextActionDayRejectsSomedayAndDelegated(t *testing.T) {
+	t.Parallel()
+	yes, no := true, false
+	tests := []struct {
+		name     string
+		actionID string
+		in       inbound.UpdateInput
+		wantErr  error
+	}{
+		{name: "algún día para hoy", actionID: "act-algun-dia", in: inbound.UpdateInput{Today: &yes}, wantErr: dailyplan.ErrActionNotPlannable},
+		{name: "algún día para mañana", actionID: "act-algun-dia", in: inbound.UpdateInput{Tomorrow: &yes}, wantErr: dailyplan.ErrActionNotPlannable},
+		{name: "delegada para hoy", actionID: "act-delegada", in: inbound.UpdateInput{Today: &yes}, wantErr: dailyplan.ErrActionNotPlannable},
+		{name: "delegada para mañana", actionID: "act-delegada", in: inbound.UpdateInput{Tomorrow: &yes}, wantErr: dailyplan.ErrActionNotPlannable},
+		{name: "quitar de hoy a una de algún día", actionID: "act-algun-dia", in: inbound.UpdateInput{Today: &no}},
+		{name: "quitar de mañana a una delegada", actionID: "act-delegada", in: inbound.UpdateInput{Tomorrow: &no}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := dueFixture()
+			f.addAction(fakeAction{na: inbox.NextAction{ID: "act-algun-dia", UserID: userA, Title: "Algún día", ContextID: "ctx-compu", Someday: true}, code: "computer"})
+			f.addAction(fakeAction{na: inbox.NextAction{ID: "act-delegada", UserID: userA, Title: "Delegada", ContextID: "ctx-delegar", Delegation: &inbox.Delegation{To: "Ana", FollowUp: now}}, code: inbox.DelegateContextCode})
+			svc, _ := newService(f)
+			err := svc.UpdateNextAction(context.Background(), userA, tt.actionID, tt.in)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr != nil && len(f.dateSets) != 0 {
+				t.Fatalf("rechazado pero escribió: %+v", f.dateSets)
+			}
+			if tt.wantErr == nil && len(f.dateSets) != 1 {
+				t.Fatalf("quitar la fecha no escribió: %+v", f.dateSets)
+			}
+		})
 	}
 }

@@ -173,9 +173,18 @@ function mockToday(...replies: unknown[]) {
   });
 }
 
-/** Lo que no es /today ni /me: las metas de la semana y, para el resto, el plan del día vacío. */
+/** Lo que no es /today ni /me: las metas de la semana, las preferencias y, para el resto, el plan del día vacío. */
 function otherReply(path: string) {
-  return path === "/weekly-reviews" ? ok(weeklyReviews) : emptyPlanReply();
+  if (path === "/weekly-reviews") return ok(weeklyReviews);
+  if (path === "/settings") {
+    return ok({
+      default_segment_id: null,
+      weekly_review: null,
+      notebooklm_url: null,
+      max_secondaries: 5,
+    });
+  }
+  return emptyPlanReply();
 }
 
 function emptyPlanReply() {

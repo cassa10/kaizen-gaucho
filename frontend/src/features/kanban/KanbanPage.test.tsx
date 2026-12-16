@@ -10,6 +10,7 @@ import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { endSession, startSession } from "../../state/session";
+import { DAILY_PLANS_KEY } from "../today/dailyPlanQueries";
 import { KanbanPage } from "./KanbanPage";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
@@ -1098,6 +1099,39 @@ describe("KanbanPage: Para hoy", () => {
       strings.today.errors.reminderNotTodayable,
     );
   });
+
+  it("marcar Para hoy vuelve a pedir los planes del día, que el servidor también sincroniza", async () => {
+    mockBoard([group(BATCH, [CALL, BUY]), group(CASA)]);
+    patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    const { queryClient } = renderKanban();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: strings.today.toggleFor(BUY.title) }),
+    );
+
+    await waitFor(() => {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: DAILY_PLANS_KEY });
+    });
+  });
+
+  it.each([
+    ["plan-full", strings.today.errors.planFull],
+    ["action-not-plannable", strings.today.errors.notPlannable],
+  ])("si falla con %s, muestra su aviso junto a la tarjeta", async (code, message) => {
+    mockBoard([group(BATCH, [CALL]), group(CASA)]);
+    patch.mockResolvedValueOnce({
+      error: problem(code, 422),
+      response: new Response(null, { status: 422 }),
+    });
+    renderKanban();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: strings.today.toggleFor(CALL.title) }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", message);
+  });
 });
 
 describe("KanbanPage: Para mañana", () => {
@@ -1206,6 +1240,22 @@ describe("KanbanPage: Para mañana", () => {
       params: { path: { id: CALL.id } },
       body: { tomorrow: false },
     });
+  });
+
+  it("si el plan de mañana no tiene lugar, muestra el aviso de plan lleno", async () => {
+    mockGets({ board: [[group(BATCH, [CALL]), group(CASA)]], today: [], timezone: ZONE });
+    patch.mockResolvedValueOnce({
+      error: problem("plan-full", 422),
+      response: new Response(null, { status: 422 }),
+    });
+    renderKanban();
+
+    fireEvent.click(await toggle(CALL.title));
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.today.errors.planFull,
+    );
   });
 
   it("una tarjeta de Delegar no ofrece Para mañana", async () => {

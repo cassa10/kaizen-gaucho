@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -258,10 +259,10 @@ func TestDailyPlanMigrationConstraints(t *testing.T) {
 		}
 	})
 
-	t.Run("position fuera de 0 a 2", func(t *testing.T) {
+	t.Run("position fuera de 0 a 25", func(t *testing.T) {
 		planID := e.newID()
 		p.save(t, dailyplan.Plan{ID: planID, Date: "2027-02-01"})
-		for _, pos := range []int{-1, 3} {
+		for _, pos := range []int{-1, 26} {
 			_, err := e.pool.Exec(ctx, `INSERT INTO daily_plan_items (plan_id, user_id, action_id, role, position) VALUES ($1, $2, $3, 'secondary', $4)`, planID, p.user.ID, p.action(t, "a"), pos)
 			requireSQLState(t, err, "23514")
 		}
@@ -628,5 +629,275 @@ func TestDailyPlanSetsActionDateOfAddedActions(t *testing.T) {
 	}
 	if d := readActionDate(t, p.e, rock); d == nil || !d.Equal(tomorrow) {
 		t.Fatalf("Roca nueva en el plan de mañana: action_date = %v, want %v", d, tomorrow)
+	}
+}
+
+// setMaxSecondaries fija el tope de secundarias del usuario en user_settings (la API lo hace con el PUT de preferencias).
+func setMaxSecondaries(t *testing.T, p planEnv, n int) {
+	t.Helper()
+	if _, err := p.e.pool.Exec(context.Background(),
+		`INSERT INTO user_settings (user_id, max_secondaries) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET max_secondaries = EXCLUDED.max_secondaries`,
+		p.user.ID, n); err != nil {
+		t.Fatalf("fijar máximo de secundarias: %v", err)
+	}
+}
+
+// Sin preferencias guardadas el tope es 5; con una, el que se guardó.
+func TestDailyPlanMaxSecondaries(t *testing.T) {
+	p := newPlanEnv(t, newTestEnv(t))
+	ctx := context.Background()
+	if got, err := p.repo.MaxSecondaries(ctx, p.user.ID); err != nil || got != 5 {
+		t.Fatalf("MaxSecondaries sin preferencias = %d, %v; want 5", got, err)
+	}
+	setMaxSecondaries(t, p, 3)
+	if got, err := p.repo.MaxSecondaries(ctx, p.user.ID); err != nil || got != 3 {
+		t.Fatalf("MaxSecondaries = %d, %v; want 3", got, err)
+	}
+}
+
+// Veinticinco secundarias y la Roca entran en el plan: la posición llega a 25 (la CHECK nueva).
+func TestDailyPlanTwentyFiveSecondaries(t *testing.T) {
+	p := newPlanEnv(t, newTestEnv(t))
+	rock := p.action(t, "roca")
+	secondary := make([]string, 25)
+	for i := range secondary {
+		secondary[i] = p.action(t, fmt.Sprintf("secundaria %d", i))
+	}
+	p.save(t, dailyplan.Plan{ID: p.e.newID(), Date: planDate, RockID: &rock, SecondaryIDs: secondary})
+	if got := p.get(t, planDate); len(got.SecondaryIDs) != 25 {
+		t.Fatalf("secundarias guardadas = %d, want 25", len(got.SecondaryIDs))
+	}
+}
+
+// SetActionDay para hoy suma la acción al plan de hoy y la saca del de mañana, y la fecha de la acción es la de hoy. Quitarla de hoy la saca del plan de hoy; quitar Para mañana la saca de los dos planes (issue #172).
+func TestDailyPlanSetActionDayMovesBetweenDays(t *testing.T) {
+	p := newPlanEnv(t, newTestEnv(t))
+	ctx := context.Background()
+	a := p.action(t, "mover")
+	p.save(t, dailyplan.Plan{ID: p.e.newID(), Date: planDate2, SecondaryIDs: []string{a}})
+
+	today, addToday := planActionDate, planDate
+	if err := p.repo.SetActionDay(ctx, p.user.ID, a, &today, &addToday, []string{planDate2}, p.e.newID()); err != nil {
+		t.Fatalf("para hoy: %v", err)
+	}
+	if d := readActionDate(t, p.e, a); d == nil || !d.Equal(today) {
+		t.Fatalf("action_date = %v, want %v", d, today)
+	}
+	if got := p.get(t, planDate); !slices.Equal(got.SecondaryIDs, []string{a}) {
+		t.Fatalf("plan de hoy = %s, want la acción como secundaria", describePlan(got))
+	}
+	if got := p.get(t, planDate2); len(got.SecondaryIDs) != 0 {
+		t.Fatalf("plan de mañana = %s, want sin la acción", describePlan(got))
+	}
+
+	if err := p.repo.SetActionDay(ctx, p.user.ID, a, nil, nil, []string{planDate}, p.e.newID()); err != nil {
+		t.Fatalf("quitar de hoy: %v", err)
+	}
+	if d := readActionDate(t, p.e, a); d != nil {
+		t.Fatalf("quitar de hoy: action_date = %v, want nil", d)
+	}
+	if got := p.get(t, planDate); len(got.SecondaryIDs) != 0 {
+		t.Fatalf("quitar de hoy: plan de hoy = %s, want sin la acción", describePlan(got))
+	}
+
+	addTomorrow, tomorrow := planDate2, planActionDate.Add(24*time.Hour)
+	if err := p.repo.SetActionDay(ctx, p.user.ID, a, &tomorrow, &addTomorrow, nil, p.e.newID()); err != nil {
+		t.Fatalf("para mañana: %v", err)
+	}
+	if d := readActionDate(t, p.e, a); d == nil || !d.Equal(tomorrow) {
+		t.Fatalf("para mañana: action_date = %v, want %v", d, tomorrow)
+	}
+	if got := p.get(t, planDate2); !slices.Equal(got.SecondaryIDs, []string{a}) {
+		t.Fatalf("plan de mañana = %s, want la acción", describePlan(got))
+	}
+	if err := p.repo.SetActionDay(ctx, p.user.ID, a, nil, nil, []string{planDate, planDate2}, p.e.newID()); err != nil {
+		t.Fatalf("quitar de mañana: %v", err)
+	}
+	if got := p.get(t, planDate2); len(got.SecondaryIDs) != 0 {
+		t.Fatalf("quitar de mañana: plan de mañana = %s, want sin la acción", describePlan(got))
+	}
+}
+
+// planUpdatedAt lee el updated_at del plan del usuario para date.
+func planUpdatedAt(t *testing.T, p planEnv, date string) time.Time {
+	t.Helper()
+	var u time.Time
+	if err := p.e.pool.QueryRow(context.Background(), `SELECT updated_at FROM daily_plans WHERE user_id = $1 AND plan_date = $2::date`, p.user.ID, date).Scan(&u); err != nil {
+		t.Fatalf("leer updated_at del plan: %v", err)
+	}
+	return u
+}
+
+// Agregar una acción que ya está en el plan, o quitar una que no está, no cambia el plan: ni sus ítems ni su updated_at. Agregar una nueva sí lo cambia y sella updated_at.
+func TestDailyPlanSetActionDayNoOpKeepsPlan(t *testing.T) {
+	p := newPlanEnv(t, newTestEnv(t))
+	ctx := context.Background()
+	a, b := p.action(t, "ya está"), p.action(t, "no está")
+	p.save(t, dailyplan.Plan{ID: p.e.newID(), Date: planDate, SecondaryIDs: []string{a}})
+	before, sealed := p.get(t, planDate), planUpdatedAt(t, p, planDate)
+	addDate := planDate
+	if err := p.repo.SetActionDay(ctx, p.user.ID, a, &planActionDate, &addDate, nil, p.e.newID()); err != nil {
+		t.Fatalf("agregar una que ya está: %v", err)
+	}
+	if err := p.repo.SetActionDay(ctx, p.user.ID, b, nil, nil, []string{planDate}, p.e.newID()); err != nil {
+		t.Fatalf("quitar una que no está: %v", err)
+	}
+	requirePlan(t, p.get(t, planDate), before)
+	if got := planUpdatedAt(t, p, planDate); !got.Equal(sealed) {
+		t.Fatalf("updated_at del plan = %v, want %v: el no-op no lo reescribe", got, sealed)
+	}
+
+	if err := p.repo.SetActionDay(ctx, p.user.ID, b, &planActionDate, &addDate, nil, p.e.newID()); err != nil {
+		t.Fatalf("agregar una nueva: %v", err)
+	}
+	if got := p.get(t, planDate); !slices.Equal(got.SecondaryIDs, []string{a, b}) {
+		t.Fatalf("plan = %s, want a y b como secundarias", describePlan(got))
+	}
+	if got := planUpdatedAt(t, p, planDate); !got.After(sealed) {
+		t.Fatalf("updated_at del plan = %v, want posterior a %v tras agregar", got, sealed)
+	}
+}
+
+// Sacar la Roca del plan con SetActionDay no la devuelve a su contexto: queda en rock (RN-52).
+func TestDailyPlanSetActionDayRemoveRockKeepsContext(t *testing.T) {
+	p := newPlanEnv(t, newTestEnv(t))
+	ctx := context.Background()
+	rockCtx := p.e.contextID(t, NewKanbanRepository(p.e.pool, ids.Generator{}), p.user.ID, "rock")
+	roca := p.action(t, "roca")
+	p.save(t, dailyplan.Plan{ID: p.e.newID(), Date: planDate, RockID: &roca})
+	contextOf := func() string {
+		var c string
+		if err := p.e.pool.QueryRow(ctx, `SELECT context_id::text FROM next_actions WHERE id = $1`, roca).Scan(&c); err != nil {
+			t.Fatalf("leer contexto: %v", err)
+		}
+		return c
+	}
+	if c := contextOf(); c != rockCtx {
+		t.Fatalf("contexto tras guardar la Roca = %s, want rock %s", c, rockCtx)
+	}
+
+	if err := p.repo.SetActionDay(ctx, p.user.ID, roca, nil, nil, []string{planDate}, p.e.newID()); err != nil {
+		t.Fatalf("quitar la Roca: %v", err)
+	}
+	if got := p.get(t, planDate); got.RockID != nil {
+		t.Fatalf("plan = %s, want sin Roca", describePlan(got))
+	}
+	if c := contextOf(); c != rockCtx {
+		t.Fatalf("contexto tras quitar la Roca = %s, want rock %s: no vuelve al suyo", c, rockCtx)
+	}
+}
+
+// Quitar de un día sin plan no crea el plan; agregar a un día sin plan lo crea con el id que llega y la acción queda como Roca si es del contexto Rock.
+func TestDailyPlanSetActionDayCreatesPlanOnlyToAdd(t *testing.T) {
+	p := newPlanEnv(t, newTestEnv(t))
+	ctx := context.Background()
+	krepo := NewKanbanRepository(p.e.pool, ids.Generator{})
+	rockCtx := p.e.contextID(t, krepo, p.user.ID, "rock")
+	roca := newAction(t, p.e, p.user.ID, "roca", rockCtx, p.segID, nil)
+	libre := p.action(t, "libre")
+
+	if err := p.repo.SetActionDay(ctx, p.user.ID, libre, nil, nil, []string{planDate}, p.e.newID()); err != nil {
+		t.Fatalf("quitar sin plan: %v", err)
+	}
+	if n := p.count(t, "daily_plans"); n != 0 {
+		t.Fatalf("quitar sin plan creó %d planes, want 0", n)
+	}
+
+	newID := p.e.newID()
+	addDate := planDate
+	if err := p.repo.SetActionDay(ctx, p.user.ID, roca, &planActionDate, &addDate, nil, newID); err != nil {
+		t.Fatalf("agregar a un día sin plan: %v", err)
+	}
+	got := p.get(t, planDate)
+	if got.ID != newID || got.RockID == nil || *got.RockID != roca || len(got.SecondaryIDs) != 0 || got.Ritual != (dailyplan.Ritual{}) {
+		t.Fatalf("plan creado = %s, want id %s con la Roca y el ritual en falso", describePlan(got), newID)
+	}
+
+	// Con la Roca ocupada, otra del contexto Rock entra como secundaria.
+	otraRoca := newAction(t, p.e, p.user.ID, "otra roca", rockCtx, p.segID, nil)
+	if err := p.repo.SetActionDay(ctx, p.user.ID, otraRoca, &planActionDate, &addDate, nil, p.e.newID()); err != nil {
+		t.Fatalf("segunda del contexto Rock: %v", err)
+	}
+	if got := p.get(t, planDate); !slices.Equal(got.SecondaryIDs, []string{otraRoca}) || *got.RockID != roca {
+		t.Fatalf("plan = %s, want la Roca y la otra como secundaria", describePlan(got))
+	}
+}
+
+// Un plan lleno no deja entrar la acción: ErrPlanFull, la fecha de la acción queda como estaba y no se crea el plan. Con máximo 0, una del contexto Rock sin Roca entra igual como Roca.
+func TestDailyPlanSetActionDayPlanFull(t *testing.T) {
+	p := newPlanEnv(t, newTestEnv(t))
+	ctx := context.Background()
+	setMaxSecondaries(t, p, 0)
+	a := p.action(t, "sin lugar")
+	addDate := planDate
+	if err := p.repo.SetActionDay(ctx, p.user.ID, a, &planActionDate, &addDate, nil, p.e.newID()); !errors.Is(err, dailyplan.ErrPlanFull) {
+		t.Fatalf("err = %v, want ErrPlanFull", err)
+	}
+	if d := readActionDate(t, p.e, a); d != nil {
+		t.Fatalf("action_date = %v, want nil: el rechazo no escribe", d)
+	}
+	if n := p.count(t, "daily_plans"); n != 0 {
+		t.Fatalf("el rechazo creó %d planes, want 0", n)
+	}
+
+	krepo := NewKanbanRepository(p.e.pool, ids.Generator{})
+	roca := newAction(t, p.e, p.user.ID, "roca", p.e.contextID(t, krepo, p.user.ID, "rock"), p.segID, nil)
+	if err := p.repo.SetActionDay(ctx, p.user.ID, roca, &planActionDate, &addDate, nil, p.e.newID()); err != nil {
+		t.Fatalf("Roca con máximo 0: %v", err)
+	}
+	if got := p.get(t, planDate); got.RockID == nil || *got.RockID != roca {
+		t.Fatalf("plan = %s, want la Roca", describePlan(got))
+	}
+}
+
+// Una delegada o una de Algún día no va a Para hoy (ErrActionNotPlannable) y no cambia nada; quitarles la fecha sí se permite.
+func TestDailyPlanSetActionDayNotPlannable(t *testing.T) {
+	p := newPlanEnv(t, newTestEnv(t))
+	ctx := context.Background()
+	algunDia := p.action(t, "algún día")
+	if _, err := p.e.pool.Exec(ctx, `UPDATE next_actions SET someday = true WHERE id = $1`, algunDia); err != nil {
+		t.Fatalf("marcar algún día: %v", err)
+	}
+	delegada := p.delegated(t)
+	addDate := planDate
+	for _, id := range []string{algunDia, delegada} {
+		if err := p.repo.SetActionDay(ctx, p.user.ID, id, &planActionDate, &addDate, nil, p.e.newID()); !errors.Is(err, dailyplan.ErrActionNotPlannable) {
+			t.Fatalf("acción %s: err = %v, want ErrActionNotPlannable", id, err)
+		}
+		if d := readActionDate(t, p.e, id); d != nil {
+			t.Fatalf("acción %s: action_date = %v, want nil", id, d)
+		}
+	}
+	if n := p.count(t, "daily_plans"); n != 0 {
+		t.Fatalf("rechazos crearon %d planes, want 0", n)
+	}
+	if err := p.repo.SetActionDay(ctx, p.user.ID, algunDia, nil, nil, []string{planDate}, p.e.newID()); err != nil {
+		t.Fatalf("quitar de hoy una de algún día: %v", err)
+	}
+}
+
+// Para mañana toma el plan de mañana y no toca el de hoy; Para hoy con un recordatorio sigue en reminder-not-todayable.
+func TestDailyPlanSetActionDayTomorrowLeavesToday(t *testing.T) {
+	p := newPlanEnv(t, newTestEnv(t))
+	ctx := context.Background()
+	a := p.action(t, "mañana")
+	hoy := planDate
+	p.save(t, dailyplan.Plan{ID: p.e.newID(), Date: planDate, SecondaryIDs: []string{a}})
+	addTomorrow, tomorrow := planDate2, planActionDate.Add(24*time.Hour)
+	if err := p.repo.SetActionDay(ctx, p.user.ID, a, &tomorrow, &addTomorrow, nil, p.e.newID()); err != nil {
+		t.Fatalf("para mañana: %v", err)
+	}
+	if d := readActionDate(t, p.e, a); d == nil || !d.Equal(tomorrow) {
+		t.Fatalf("para mañana: action_date = %v, want %v", d, tomorrow)
+	}
+	if got := p.get(t, hoy); !slices.Equal(got.SecondaryIDs, []string{a}) {
+		t.Fatalf("plan de hoy = %s, want intacto", describePlan(got))
+	}
+	if got := p.get(t, planDate2); !slices.Equal(got.SecondaryIDs, []string{a}) {
+		t.Fatalf("plan de mañana = %s, want la acción", describePlan(got))
+	}
+	r := p.reminder(t)
+	if err := p.repo.SetActionDay(ctx, p.user.ID, r, &tomorrow, &addTomorrow, nil, p.e.newID()); !errors.Is(err, kanban.ErrReminderNotTodayable) {
+		t.Fatalf("recordatorio para mañana: err = %v, want ErrReminderNotTodayable", err)
 	}
 }

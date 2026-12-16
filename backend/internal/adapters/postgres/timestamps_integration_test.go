@@ -102,7 +102,7 @@ func TestSealsAfterLockMoveAction(t *testing.T) {
 	requireSealWindow(t, releasedAt, after, sealAt(t, e, `SELECT updated_at FROM next_actions WHERE id = $1`, action))
 }
 
-func TestSealsAfterLockSetActionDate(t *testing.T) {
+func TestSealsAfterLockSetActionDay(t *testing.T) {
 	e := newTestEnv(t)
 	u := e.newUser(identidad.RoleMember)
 	repo, segs := seededKanban(t, e, u.ID)
@@ -112,10 +112,10 @@ func TestSealsAfterLockSetActionDate(t *testing.T) {
 	day := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
 	holder, pid := lockRow(t, e, "next_actions", "id = $1 AND user_id = $2", action, u.ID)
 	releasedAt, err := lockedCall(t, e, holder, pid, func(c context.Context) error {
-		return repo.SetActionDate(c, u.ID, action, &day)
+		return repo.SetActionDay(c, u.ID, action, &day, nil, nil, "")
 	})
 	if err != nil {
-		t.Fatalf("SetActionDate: %v", err)
+		t.Fatalf("SetActionDay: %v", err)
 	}
 	after := dbNow(t, e)
 	requireSealWindow(t, releasedAt, after, sealAt(t, e, `SELECT updated_at FROM next_actions WHERE id = $1`, action))
@@ -275,14 +275,14 @@ func TestSealsAfterLockSettingsSave(t *testing.T) {
 	e := newTestEnv(t)
 	u := e.newUser(identidad.RoleMember)
 	repo := NewSettingsRepository(e.pool)
-	if err := repo.Save(context.Background(), u.ID, settings.Settings{}); err != nil {
+	if err := repo.Save(context.Background(), u.ID, settings.Settings{}, nil); err != nil {
 		t.Fatalf("Save inicial: %v", err)
 	}
 
 	url := "https://notebooklm.google.com/"
 	holder, pid := lockRow(t, e, "user_settings", "user_id = $1", u.ID)
 	releasedAt, err := lockedCall(t, e, holder, pid, func(c context.Context) error {
-		return repo.Save(c, u.ID, settings.Settings{NotebookLMURL: &url})
+		return repo.Save(c, u.ID, settings.Settings{NotebookLMURL: &url}, nil)
 	})
 	if err != nil {
 		t.Fatalf("Save: %v", err)

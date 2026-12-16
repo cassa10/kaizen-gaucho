@@ -16,26 +16,58 @@ const (
 
 func ptr(s string) *string { return &s }
 
-// fakeRepo guarda las preferencias por usuario, como la base. getErr y saveErr inyectan un error por operación.
+// fakeRepo guarda las preferencias por usuario, como la base: sin fila, Get devuelve el tope por defecto. timezone es la zona del usuario y secondaries cuenta las secundarias del plan de cada fecha. Los errores de cada operación se inyectan con los campos *Err.
 type fakeRepo struct {
-	rows    map[string]settings.Settings
-	getErr  error
-	saveErr error
-	saves   int
+	rows        map[string]settings.Settings
+	timezone    string
+	secondaries map[string]int // clave: fecha AAAA-MM-DD
+	getErr      error
+	saveErr     error
+	tzErr       error
+	countErr    error
+	saves       int
+}
+
+func newFakeRepo() *fakeRepo {
+	return &fakeRepo{rows: map[string]settings.Settings{}, timezone: "America/Argentina/Buenos_Aires", secondaries: map[string]int{}}
 }
 
 func (f *fakeRepo) Get(_ context.Context, userID string) (settings.Settings, error) {
 	if f.getErr != nil {
 		return settings.Settings{}, f.getErr
 	}
-	return f.rows[userID], nil
+	st, ok := f.rows[userID]
+	if !ok {
+		return settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries}, nil
+	}
+	return st, nil
 }
 
-func (f *fakeRepo) Save(_ context.Context, userID string, s settings.Settings) error {
+// Save como la base: maxSecondaries nil deja el máximo de la fila; sin fila, el de s.
+func (f *fakeRepo) Save(_ context.Context, userID string, s settings.Settings, maxSecondaries *int) error {
 	f.saves++
 	if f.saveErr != nil {
 		return f.saveErr
 	}
+	if maxSecondaries != nil {
+		s.MaxSecondaries = *maxSecondaries
+	} else if prev, ok := f.rows[userID]; ok {
+		s.MaxSecondaries = prev.MaxSecondaries
+	}
 	f.rows[userID] = s
 	return nil
+}
+
+func (f *fakeRepo) UserTimezone(_ context.Context, _ string) (string, error) {
+	if f.tzErr != nil {
+		return "", f.tzErr
+	}
+	return f.timezone, nil
+}
+
+func (f *fakeRepo) PlanSecondaryCount(_ context.Context, _ string, date string) (int, error) {
+	if f.countErr != nil {
+		return 0, f.countErr
+	}
+	return f.secondaries[date], nil
 }

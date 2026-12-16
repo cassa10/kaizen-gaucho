@@ -277,7 +277,7 @@ func (s *Service) moveAction(ctx context.Context, userID, actionID, contextID st
 	return nil
 }
 
-// UpdateNextAction cambia el contexto, fija/quita la acción de "Para hoy" o de "Para mañana", reprograma un recordatorio o la manda a Algún día o la reactiva (RN-45). Exige exactamente un campo: ninguno o más de uno responde kanban.ErrInvalidUpdate antes de tocar el repo. La persona y la fecha de Delegar no cuentan como campo: van solo con context_id. Fijar para hoy o para mañana usa la fecha local del usuario y no toca ningún plan del día.
+// UpdateNextAction cambia el contexto, fija/quita la acción de "Para hoy" o de "Para mañana", reprograma un recordatorio o la manda a Algún día o la reactiva (RN-45). Exige exactamente un campo: ninguno o más de uno responde kanban.ErrInvalidUpdate antes de tocar el repo. La persona y la fecha de Delegar no cuentan como campo: van solo con context_id. Fijar o quitar para hoy o para mañana usa la fecha local del usuario y sincroniza los planes de hoy y de mañana en el repo, en la misma transacción (issue #172).
 func (s *Service) UpdateNextAction(ctx context.Context, userID, actionID string, in inbound.UpdateInput) error {
 	set := 0
 	for _, present := range []bool{in.ContextID != nil, in.Today != nil, in.Tomorrow != nil, in.Reminder != nil, in.Someday != nil} {
@@ -309,20 +309,48 @@ func (s *Service) UpdateNextAction(ctx context.Context, userID, actionID string,
 		}
 		return nil
 	}
-	// Llegado acá viene today o tomorrow: true fija esa fecha, false la quita.
-	on, dayOf := in.Today, s.todayDate
-	if in.Tomorrow != nil {
-		on, dayOf = in.Tomorrow, s.tomorrowDate
+	// Llegado acá viene today o tomorrow: true la fija en ese día, false la quita.
+	if in.Today != nil {
+		return s.setActionDay(ctx, userID, actionID, false, *in.Today)
+	}
+	return s.setActionDay(ctx, userID, actionID, true, *in.Tomorrow)
+}
+
+// setActionDay fija la acción para hoy o para mañana (forTomorrow) de la fecha local del usuario, o la quita (on false). Con true, entra al plan de ese día, y Para hoy la saca del plan de mañana. Con false, sale del plan de ese día; quitar Para mañana la saca también del de hoy. El repo lo hace todo en una transacción: si un plan no admite más secundarias, no cambia nada (plan-full).
+func (s *Service) setActionDay(ctx context.Context, userID, actionID string, forTomorrow, on bool) error {
+	loc, err := s.userLocation(ctx, userID)
+	if err != nil {
+		return err
+	}
+	now := s.clock.Now()
+	today, tomorrow := kanban.LocalDate(now, loc), kanban.Tomorrow(now, loc)
+	target := today
+	if forTomorrow {
+		target = tomorrow
 	}
 	var date *time.Time
-	if *on {
-		day, err := dayOf(ctx, userID)
+	var add *string
+	var remove []string
+	switch {
+	case on:
+		start, err := startOfDay(target, loc)
 		if err != nil {
-			return err
+			return fmt.Errorf("inicio del día: %w", err)
 		}
-		date = &day
+		date, add = &start, &target
+		if !forTomorrow {
+			remove = []string{tomorrow}
+		}
+	case forTomorrow:
+		remove = []string{today, tomorrow}
+	default:
+		remove = []string{today}
 	}
-	if err := s.repo.SetActionDate(ctx, userID, actionID, date); err != nil {
+	id, err := s.ids.New()
+	if err != nil {
+		return fmt.Errorf("generar id: %w", err)
+	}
+	if err := s.repo.SetActionDay(ctx, userID, actionID, date, add, remove, id); err != nil {
 		return fmt.Errorf("fijar fecha de la acción: %w", err)
 	}
 	return nil
@@ -447,32 +475,6 @@ func (s *Service) userLocation(ctx context.Context, userID string) (*time.Locati
 		return nil, fmt.Errorf("cargar zona horaria %q: %w", tz, err)
 	}
 	return loc, nil
-}
-
-// todayDate es el inicio de hoy del usuario: el reloj en su zona, como instante (ADR-0014).
-func (s *Service) todayDate(ctx context.Context, userID string) (time.Time, error) {
-	loc, err := s.userLocation(ctx, userID)
-	if err != nil {
-		return time.Time{}, err
-	}
-	start, err := startOfDay(kanban.LocalDate(s.clock.Now(), loc), loc)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("inicio de hoy: %w", err)
-	}
-	return start, nil
-}
-
-// tomorrowDate es el inicio de mañana del usuario, calculado como todayDate.
-func (s *Service) tomorrowDate(ctx context.Context, userID string) (time.Time, error) {
-	loc, err := s.userLocation(ctx, userID)
-	if err != nil {
-		return time.Time{}, err
-	}
-	start, err := startOfDay(kanban.Tomorrow(s.clock.Now(), loc), loc)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("inicio de mañana: %w", err)
-	}
-	return start, nil
 }
 
 // followUpInUserZone pasa el seguimiento de Delegar, que el dominio parsea a medianoche UTC, al inicio de ese día en la zona del usuario (ADR-0014). Sin delegación no hace nada.

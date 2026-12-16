@@ -4,7 +4,9 @@ package settings
 import (
 	"context"
 	"fmt"
+	"time"
 
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/settings"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
@@ -12,13 +14,14 @@ import (
 
 // Service implementa inbound.Settings.
 type Service struct {
-	repo outbound.SettingsRepository
+	repo  outbound.SettingsRepository
+	clock outbound.Clock
 }
 
 var _ inbound.Settings = (*Service)(nil)
 
-func NewService(repo outbound.SettingsRepository) *Service {
-	return &Service{repo: repo}
+func NewService(repo outbound.SettingsRepository, clock outbound.Clock) *Service {
+	return &Service{repo: repo, clock: clock}
 }
 
 func (s *Service) Get(ctx context.Context, userID string) (settings.Settings, error) {
@@ -29,7 +32,7 @@ func (s *Service) Get(ctx context.Context, userID string) (settings.Settings, er
 	return st, nil
 }
 
-// Save valida la Revisión semanal y el enlace antes de tocar la base: si algo no pasa, no se guarda nada.
+// Save valida la Revisión semanal, el enlace y el máximo de secundarias antes de tocar la base: si algo no pasa, no se guarda nada. Sin max_secondaries conserva el guardado. Bajar el máximo por debajo de las secundarias del plan de hoy o de mañana (fechas locales del usuario) responde settings.ErrPlanExceedsMaxSecondaries; los planes pasados no se miran.
 func (s *Service) Save(ctx context.Context, userID string, in inbound.SettingsInput) (settings.Settings, error) {
 	if in.WeeklyReview != nil {
 		if err := in.WeeklyReview.Validate(); err != nil {
@@ -40,9 +43,54 @@ func (s *Service) Save(ctx context.Context, userID string, in inbound.SettingsIn
 	if err != nil {
 		return settings.Settings{}, err
 	}
-	st := settings.Settings{DefaultSegmentID: in.DefaultSegmentID, WeeklyReview: in.WeeklyReview, NotebookLMURL: url}
-	if err := s.repo.Save(ctx, userID, st); err != nil {
+	if in.MaxSecondaries != nil {
+		if err := settings.ValidateMaxSecondaries(*in.MaxSecondaries); err != nil {
+			return settings.Settings{}, err
+		}
+	}
+	cur, err := s.repo.Get(ctx, userID)
+	if err != nil {
+		return settings.Settings{}, fmt.Errorf("leer preferencias: %w", err)
+	}
+	limit := cur.MaxSecondaries
+	if in.MaxSecondaries != nil {
+		limit = *in.MaxSecondaries
+		// Solo bajar el máximo puede dejar un plan por encima: subirlo o igualarlo no revisa los planes.
+		if limit < cur.MaxSecondaries {
+			if err := s.checkPlans(ctx, userID, limit); err != nil {
+				return settings.Settings{}, err
+			}
+		}
+	}
+	st := settings.Settings{DefaultSegmentID: in.DefaultSegmentID, WeeklyReview: in.WeeklyReview, NotebookLMURL: url, MaxSecondaries: limit}
+	if err := s.repo.Save(ctx, userID, st, in.MaxSecondaries); err != nil {
 		return settings.Settings{}, fmt.Errorf("guardar preferencias: %w", err)
 	}
 	return st, nil
+}
+
+// checkPlans exige que el plan de hoy y el de mañana, en la zona del usuario, no tengan más de limit secundarias. La zona sigue la regla de dailyplan: una que no es IANA es error, no UTC.
+func (s *Service) checkPlans(ctx context.Context, userID string, limit int) error {
+	tz, err := s.repo.UserTimezone(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("leer zona horaria: %w", err)
+	}
+	if tz == "" || tz == "Local" {
+		return fmt.Errorf("zona horaria %q no es IANA", tz)
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return fmt.Errorf("cargar zona horaria %q: %w", tz, err)
+	}
+	now := s.clock.Now()
+	for _, date := range []string{kanban.LocalDate(now, loc), kanban.Tomorrow(now, loc)} {
+		n, err := s.repo.PlanSecondaryCount(ctx, userID, date)
+		if err != nil {
+			return fmt.Errorf("contar secundarias del plan: %w", err)
+		}
+		if n > limit {
+			return settings.ErrPlanExceedsMaxSecondaries
+		}
+	}
+	return nil
 }

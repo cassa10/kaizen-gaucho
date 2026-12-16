@@ -3,6 +3,7 @@ import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { HttpError } from "../inbox/queries";
 import { KANBAN_KEY, TODAY_KEY } from "../kanban/queries";
+import { DAILY_PLANS_KEY } from "./dailyPlanQueries";
 
 type WaitingItem = components["schemas"]["WaitingItem"];
 
@@ -95,10 +96,12 @@ export function useSetToday() {
       if (!response.ok) throw new HttpError(response.status, error?.type, error?.code);
     },
     // También tras un error: el tablero y Para hoy se vuelven a pedir para ver el estado real.
+    // El servidor sincroniza el plan de hoy y el de mañana: sus consultas también se vuelven a pedir.
     onSettled: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: KANBAN_KEY }),
         queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
+        queryClient.invalidateQueries({ queryKey: DAILY_PLANS_KEY }),
       ]),
   });
 }

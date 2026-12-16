@@ -11,12 +11,14 @@ type SettingsInput struct {
 	DefaultSegmentID *string
 	WeeklyReview     *settings.WeeklyReview
 	NotebookLMURL    string
+	// MaxSecondaries nil conserva el máximo guardado: el PUT sin el campo no lo cambia.
+	MaxSecondaries *int
 }
 
 // Settings son los casos de uso de las preferencias del usuario (RN-39 y RN-40). Reciben el user_id del token.
 type Settings interface {
 	// Get devuelve las preferencias del usuario, con todo en nil si no hay nada guardado.
 	Get(ctx context.Context, userID string) (settings.Settings, error)
-	// Save reemplaza las preferencias y devuelve las guardadas. Una Revisión semanal o un enlace inválidos responden settings.ErrInvalidWeekday, ErrInvalidReviewTime o ErrInvalidNotebookLMURL; un segmento ajeno o inexistente, settings.ErrSegmentNotFound.
+	// Save reemplaza las preferencias y devuelve las guardadas. Una Revisión semanal o un enlace inválidos responden settings.ErrInvalidWeekday, ErrInvalidReviewTime o ErrInvalidNotebookLMURL; un máximo fuera de 0 a 25, settings.ErrInvalidMaxSecondaries; un máximo que deja el plan de hoy o de mañana con más secundarias, settings.ErrPlanExceedsMaxSecondaries; un segmento ajeno o inexistente, settings.ErrSegmentNotFound.
 	Save(ctx context.Context, userID string, in SettingsInput) (settings.Settings, error)
 }

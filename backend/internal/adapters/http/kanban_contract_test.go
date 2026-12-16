@@ -14,6 +14,7 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3filter"
 
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
@@ -739,6 +740,10 @@ func TestContractKanban(t *testing.T) {
 		{name: "fijar mañana 422 recordatorio no va a mañana", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"tomorrow":true}`, fake: &fakeKanban{err: kanban.ErrReminderNotTodayable}, wantProb: "reminder-not-todayable", wantStatus: 422, check: checkReminderNotTodayable("tomorrow", "Para mañana")},
 		{name: "fijar mañana 409 acción ya hecha", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"tomorrow":true}`, fake: &fakeKanban{err: kanban.ErrAlreadyDone}, wantProb: "already-done", wantStatus: 409},
 		{name: "fijar mañana 404 acción ajena o inexistente", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"tomorrow":true}`, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
+		{name: "fijar hoy 422 acción delegada o de Algún día", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true}`, fake: &fakeKanban{err: dailyplan.ErrActionNotPlannable}, wantProb: "action-not-plannable", wantStatus: 422},
+		{name: "fijar mañana 422 acción delegada o de Algún día", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"tomorrow":true}`, fake: &fakeKanban{err: dailyplan.ErrActionNotPlannable}, wantProb: "action-not-plannable", wantStatus: 422},
+		{name: "fijar hoy 422 plan de hoy sin lugar para secundarias", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true}`, fake: &fakeKanban{err: dailyplan.ErrPlanFull}, wantProb: "plan-full", wantStatus: 422},
+		{name: "fijar mañana 422 plan de mañana sin lugar para secundarias", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"tomorrow":true}`, fake: &fakeKanban{err: dailyplan.ErrPlanFull}, wantProb: "plan-full", wantStatus: 422},
 		// today y tomorrow a la vez: el spec no lo rechaza, el caso de uso responde ErrInvalidUpdate. El check exige que el adaptador pase los dos campos.
 		{name: "actualizar 422 today y tomorrow a la vez", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"today":true,"tomorrow":true}`, fake: &fakeKanban{err: kanban.ErrInvalidUpdate}, wantProb: "validation-error", wantStatus: 422, check: func(t *testing.T, f *fakeKanban, _ string) {
 			t.Helper()

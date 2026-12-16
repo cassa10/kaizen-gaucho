@@ -27,7 +27,7 @@ type CreateNextActionCommand struct {
 	FollowUpDate *string
 }
 
-// UpdateInput es el pedido de actualizar una Acción Siguiente tal como llega del cliente. Exactamente uno de los cinco campos viene; nil es ausente. Today true la pone para hoy y false la quita. Tomorrow true la pone para mañana (solo la fecha, no toca ningún plan) y false la quita. Reminder reprograma un recordatorio. Someday true la manda a Algún día y false la reactiva (RN-45).
+// UpdateInput es el pedido de actualizar una Acción Siguiente tal como llega del cliente. Exactamente uno de los cinco campos viene; nil es ausente. Today true la pone para hoy y false la quita. Tomorrow true la pone para mañana y la suma al plan de mañana (RN-54), sin tocar el de hoy; false la quita de los planes de hoy y de mañana. Reminder reprograma un recordatorio. Someday true la manda a Algún día y false la reactiva (RN-45).
 type UpdateInput struct {
 	ContextID *string
 	Today     *bool

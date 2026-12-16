@@ -11,11 +11,26 @@ import (
 // maxNotebookLMURLRunes es el largo máximo del enlace en caracteres (la base lo chequea igual).
 const maxNotebookLMURLRunes = 2048
 
-// Settings son las preferencias del usuario. Lo que no está configurado va en nil.
+// DefaultMaxSecondaries es el tope de acciones secundarias del plan del día sin preferencia guardada (migración 00023).
+const DefaultMaxSecondaries = 5
+
+// maxSecondariesLimit es el tope más alto que se puede elegir; el más bajo es 0.
+const maxSecondariesLimit = 25
+
+// Settings son las preferencias del usuario. Lo que no está configurado va en nil; MaxSecondaries siempre tiene valor.
 type Settings struct {
 	DefaultSegmentID *string
 	WeeklyReview     *WeeklyReview
 	NotebookLMURL    *string
+	MaxSecondaries   int
+}
+
+// ValidateMaxSecondaries exige un tope de 0 a 25 acciones secundarias.
+func ValidateMaxSecondaries(n int) error {
+	if n < 0 || n > maxSecondariesLimit {
+		return ErrInvalidMaxSecondaries
+	}
+	return nil
 }
 
 // WeeklyReview es el día y la hora de la Revisión semanal (RN-39). Time es HH:MM de 24 horas, en la zona de users.timezone.
