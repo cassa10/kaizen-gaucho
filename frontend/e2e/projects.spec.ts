@@ -1,0 +1,48 @@
+import { test, expect } from "@playwright/test";
+import { dragTouch } from "./dragTouch";
+
+test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+test("Bolsa: cancelar, ordenar con el dedo y recargar", async ({ page }) => {
+  const email = process.env.E2E_EMAIL ?? "";
+  const password = process.env.E2E_PASSWORD ?? "";
+  test.skip(!process.env.CI && (!email || !password), "Faltan credenciales de E2E.");
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Contraseña").fill(password);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await page.getByPlaceholder("¿Qué tenés en la cabeza?").waitFor();
+  await page.goto("/proyectos");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const prefix = String(Date.now());
+  for (const title of ["Estudio", "Huerta"]) {
+    await button("+ Nuevo proyecto").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Título", { exact: true }).fill(title + prefix);
+    await dialog.getByLabel("Segmento").selectOption({ index: 1 });
+    await dialog.getByLabel("Bolsa").check();
+    await button("Crear proyecto").click();
+    await expect(dialog).toHaveCount(0);
+  }
+  const rows = page.locator("[data-project-id]").filter({ hasText: prefix });
+  await expect(rows).toHaveCount(2);
+  const titles = await rows.getByRole("link").allTextContents();
+  const move = (cancel: boolean) =>
+    dragTouch(
+      page,
+      rows.nth(1).locator(".projects-grip"),
+      rows.first(),
+      rows.first().getByRole("link"),
+      cancel,
+    );
+  await move(true);
+  await expect(rows.getByRole("link")).toHaveText(titles);
+  const saved = page.waitForResponse(
+    (r) => r.url().endsWith("/projects/future-order") && r.request().method() === "PUT",
+  );
+  await move(false);
+  expect((await saved).ok()).toBeTruthy();
+  await expect(rows.getByRole("link")).toHaveText(titles.reverse());
+  await page.reload();
+  await button("Bolsa").click();
+  await expect(rows.getByRole("link")).toHaveText(titles);
+});

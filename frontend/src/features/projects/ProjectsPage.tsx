@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import { strings } from "../../shared/lib/i18n";
+import { Icon } from "../../shared/ui/Icon";
+import { ProjectProgress } from "./ProjectProgress";
+import { ProjectsHeading } from "./ProjectsHeading";
 import { useSegments } from "../kanban/queries";
 import { NewProjectDialog } from "./NewProjectDialog";
 import {
@@ -12,6 +15,7 @@ import {
   type Project,
 } from "./queries";
 import { reorderIds, useSortableRow } from "./useRowDnd";
+import books from "./books.png";
 import "./ProjectsPage.css";
 
 type Tab = "active" | "future" | "paused";
@@ -19,22 +23,12 @@ const TABS: Tab[] = ["active", "future", "paused"];
 // Más de 5 proyectos activos dispara el aviso de foco (RN-33). Solo avisa: nunca bloquea.
 const FOCUS_LIMIT = 5;
 
-// RN-32: sin acciones el progreso es 0 %.
-function progress({ actions_done, actions_total }: Project): string {
-  const pct = actions_total === 0 ? 0 : Math.round((actions_done / actions_total) * 100);
-  // Redondear no puede mostrar 100 % con acciones pendientes.
-  return strings.projects.progress(
-    actions_done < actions_total ? Math.min(pct, 99) : pct,
-    actions_total,
-  );
-}
-
 // Orden de la Bolsa: botones y arrastre pasan por las mismas callbacks. null: no hay hacia dónde mover.
 interface RowSort {
   busy: boolean;
   onUp: (() => void) | null;
   onDown: (() => void) | null;
-  onDropOn: (sourceId: string, after: boolean) => void;
+  onDropOn: (sourceId: string, targetId: string, after: boolean) => void;
 }
 
 interface ProjectRowProps {
@@ -54,8 +48,8 @@ function ProjectRow({ project, segmentName, flagged, sort }: ProjectRowProps) {
     handleRef,
     project.id,
     setDragging,
-    (sourceId, after) => {
-      sort?.onDropOn(sourceId, after);
+    (sourceId, targetId, after) => {
+      sort?.onDropOn(sourceId, targetId, after);
     },
     !sort || sort.busy,
   );
@@ -70,12 +64,15 @@ function ProjectRow({ project, segmentName, flagged, sort }: ProjectRowProps) {
     >
       {/* Asa solo visual: el arrastre sale de acá. Subir y Bajar son la vía de teclado. */}
       {sort && <span ref={handleRef} aria-hidden="true" className="projects-grip" />}
-      <Link to={`/proyectos/${project.id}`} className="projects-row-title">
-        {project.title}
-      </Link>
-      <span className="projects-row-meta">{segmentName}</span>
-      <span className="projects-row-meta">{progress(project)}</span>
-      {flagged && <span className="projects-row-flag">{strings.projects.noNextAction}</span>}
+      <div className="projects-row-info">
+        <Link to={`/proyectos/${project.id}`} className="projects-row-title">
+          {project.title}
+        </Link>
+        <span className="projects-row-meta">{segmentName}</span>
+        {flagged && <span className="projects-row-flag">{strings.projects.noNextAction}</span>}
+      </div>
+      <ProjectProgress project={project} />
+      <Icon name="next" />
       {sort && (
         <div className="projects-row-controls">
           <button
@@ -147,7 +144,7 @@ export function ProjectsPage() {
   return (
     <div className="projects">
       <div className="projects-head">
-        <h1 className="projects-title">{strings.shell.projects}</h1>
+        <ProjectsHeading />
         <button
           ref={newRef}
           type="button"
@@ -159,35 +156,37 @@ export function ProjectsPage() {
           {strings.projects.newProject}
         </button>
       </div>
-      <div role="group" aria-label={strings.projects.views} className="projects-tabs">
-        {TABS.map((value) => (
+      <div className="projects-toolbar">
+        <div role="group" aria-label={strings.projects.views} className="projects-tabs">
+          {TABS.map((value) => (
+            <button
+              key={value}
+              type="button"
+              className="projects-tab"
+              aria-pressed={tab === value}
+              onClick={() => {
+                setTab(value);
+                // El aviso de un orden fallido no vuelve al regresar a la Bolsa. Una mutación en vuelo no se toca.
+                if (reorder.isError) reorder.reset();
+              }}
+            >
+              {strings.projects.tabs[value]}
+            </button>
+          ))}
+        </div>
+        {tab === "active" && (
           <button
-            key={value}
             type="button"
-            className="projects-tab"
-            aria-pressed={tab === value}
+            className="projects-filter"
+            aria-pressed={onlyNoNextAction}
             onClick={() => {
-              setTab(value);
-              // El aviso de un orden fallido no vuelve al regresar a la Bolsa. Una mutación en vuelo no se toca.
-              if (reorder.isError) reorder.reset();
+              setOnlyNoNextAction(!onlyNoNextAction);
             }}
           >
-            {strings.projects.tabs[value]}
+            {strings.projects.onlyNoNextAction}
           </button>
-        ))}
+        )}
       </div>
-      {tab === "active" && (
-        <button
-          type="button"
-          className="projects-tab"
-          aria-pressed={onlyNoNextAction}
-          onClick={() => {
-            setOnlyNoNextAction(!onlyNoNextAction);
-          }}
-        >
-          {strings.projects.onlyNoNextAction}
-        </button>
-      )}
       {projects.isPending && <p role="status">{strings.projects.loading}</p>}
       {projects.isError && (
         <>
@@ -248,9 +247,7 @@ export function ProjectsPage() {
                               reorderFuture(project.id, visible[index + 1].id, true);
                             }
                           : null,
-                      onDropOn: (sourceId, after) => {
-                        reorderFuture(sourceId, project.id, after);
-                      },
+                      onDropOn: reorderFuture,
                     }
                   : undefined
               }
@@ -258,6 +255,7 @@ export function ProjectsPage() {
           ))}
         </ul>
       )}
+      {projects.data && <img alt="" className="projects-books" src={books} />}
       {creating && (
         <NewProjectDialog
           returnFocusTo={newRef}

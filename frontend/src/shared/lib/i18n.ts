@@ -253,7 +253,14 @@ export const strings = {
       total === 1
         ? `${String(done)} de 1 acción hecha`
         : `${String(done)} de ${String(total)} acciones hechas`,
-    pending: "Pendientes",
+    advance: (percent: number) => `Avance ${String(percent)} %`,
+    complete: "Completar",
+    archive: "Archivar",
+    action: "Acción siguiente",
+    reminder: "Recordatorio",
+    planned: (day: string) => `Planificada para el ${day}`,
+    info: (title: string) => `Información de ${title}`,
+    pending: "Acciones abiertas",
     done: "Hechas",
     noPending: "No hay acciones pendientes.",
     noDone: "Todavía no hay acciones hechas.",
@@ -265,7 +272,6 @@ export const strings = {
     actionSave: "Agregar",
     postpone: {
       title: "Fecha objetivo",
-      current: (date: string) => `Fecha objetivo: ${date}`,
       noTargetDate: "Este proyecto no tiene fecha objetivo.",
       newDateLabel: "Nueva fecha objetivo",
       reasonLabel: "Motivo",

@@ -1,7 +1,14 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { ProjectsHeading } from "./ProjectsHeading";
+import { Icon } from "../../shared/ui/Icon";
+import { useMe } from "../auth/queries";
+import { formatInstantDay } from "../inbox/time";
+import { ContextBadge } from "../../shared/ui/ContextBadge";
+import { useContexts } from "../inbox/queries";
+import { ProjectProgress } from "./ProjectProgress";
 import { useSegments } from "../kanban/queries";
 import { CloseProjectDialog } from "./CloseProjectDialog";
 import { NewActionForm } from "./NewActionForm";
@@ -15,6 +22,7 @@ import {
   type ProjectStatus,
 } from "./queries";
 import "./ProjectsPage.css";
+import workshop from "./workshop.png";
 import "./ProjectDetailPage.css";
 
 type NextAction = components["schemas"]["NextAction"];
@@ -32,9 +40,11 @@ export function ProjectDetailPage() {
   const { id = "" } = useParams();
   const project = useProject(id);
   const segments = useSegments();
+  const contexts = useContexts();
+  const zone = useMe().data?.timezone;
+  const [choosingClose, setChoosingClose] = useState(false);
   const changeStatus = useUpdateProjectStatus(id);
   const completeAction = useCompleteNextAction();
-  const statusId = useId();
   const statusRef = useRef<HTMLSelectElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const [adding, setAdding] = useState(false);
@@ -50,6 +60,7 @@ export function ProjectDetailPage() {
 
   // Sin close_open_actions, el servidor responde 409 solo al cerrar con acciones abiertas.
   function changeTo(status: ProjectStatus) {
+    setChoosingClose(false);
     changeStatus.mutate(
       { status, close_open_actions: false },
       {
@@ -96,8 +107,10 @@ export function ProjectDetailPage() {
   }
 
   function renderActionRow(action: NextAction) {
+    const context = contexts.data?.find((item) => item.id === action.context_id);
+    const segment = segments.data?.find((item) => item.id === action.segment_id)?.name;
     return (
-      <li key={action.id} className="projects-row">
+      <li key={action.id} className="projects-row project-action-row">
         {action.done ? (
           <label className="project-action">
             <input type="checkbox" checked disabled />
@@ -117,12 +130,30 @@ export function ProjectDetailPage() {
             {action.title}
           </label>
         )}
+        {context && <ContextBadge name={context.name} color={context.color} />}
+        {!action.done && (
+          <details className="project-action-info">
+            <summary aria-label={strings.projectDetail.info(action.title)}>
+              <Icon name="next" />
+            </summary>
+            <div>
+              {segment && <p>{strings.projectDetail.segment(segment)}</p>}
+              <p>
+                {action.is_reminder ? strings.projectDetail.reminder : strings.projectDetail.action}
+              </p>
+              {action.action_date && zone && (
+                <p>{strings.projectDetail.planned(formatInstantDay(action.action_date, zone))}</p>
+              )}
+            </div>
+          </details>
+        )}
       </li>
     );
   }
 
   return (
     <div className="projects project-detail">
+      <ProjectsHeading />
       <Link to="/proyectos" className="project-back">
         {strings.projectDetail.back}
       </Link>
@@ -136,81 +167,132 @@ export function ProjectDetailPage() {
       )}
       {detail && (
         <>
-          <h1 className="projects-title">{detail.title}</h1>
-          <div className="project-meta">
-            {segmentName && <p>{strings.projectDetail.segment(segmentName)}</p>}
-            <p>{strings.projectDetail.progress(detail.actions_done, detail.actions_total)}</p>
-          </div>
-          <div className="project-field project-status">
-            <label htmlFor={statusId}>{strings.projects.statusLabel}</label>
-            <select
-              id={statusId}
-              ref={statusRef}
-              value={detail.status}
-              disabled={changeStatus.isPending}
-              onChange={(event) => {
-                changeTo(event.target.value as ProjectStatus);
-              }}
-            >
-              {/* RN-46: un proyecto En Pausa no vuelve a Activo a mano; se reactiva al crearle una acción. */}
-              {STATUSES.filter((status) => status !== "active" || detail.status !== "paused").map(
-                (status) => (
-                  <option key={status} value={status}>
-                    {strings.projects.status[status]}
-                  </option>
-                ),
+          <div className="project-layout">
+            <div className="project-content">
+              <header className="project-header">
+                <h1 className="projects-title">{detail.title}</h1>
+                <div className="project-status">
+                  {segmentName && <span>{segmentName}</span>}
+                  <select
+                    aria-label={strings.projects.statusLabel}
+                    ref={statusRef}
+                    value={detail.status}
+                    disabled={changeStatus.isPending}
+                    onChange={(event) => {
+                      changeTo(event.target.value as ProjectStatus);
+                    }}
+                  >
+                    {/* RN-46: un proyecto En Pausa no vuelve a Activo a mano; se reactiva al crearle una acción. */}
+                    {STATUSES.filter(
+                      (status) => status !== "active" || detail.status !== "paused",
+                    ).map((status) => (
+                      <option key={status} value={status}>
+                        {strings.projects.status[status]}
+                      </option>
+                    ))}
+                  </select>
+                  {statusFailed && (
+                    <p role="alert" className="projects-error">
+                      {strings.projectDetail.statusError}
+                    </p>
+                  )}
+                </div>
+              </header>
+              <ProjectProgress project={detail} detail />
+              <img className="project-workshop" alt="" src={workshop} />
+              {/* El botón queda montado: al cerrar el formulario el foco vuelve acá. */}
+              <button
+                ref={addRef}
+                type="button"
+                className="projects-new project-add"
+                onClick={() => {
+                  setAdding(true);
+                }}
+              >
+                {strings.projectDetail.addAction}
+              </button>
+              {adding && (
+                <NewActionForm
+                  projectId={id}
+                  returnFocusTo={addRef}
+                  onClose={() => {
+                    setAdding(false);
+                  }}
+                />
               )}
-            </select>
-            {statusFailed && (
-              <p role="alert" className="projects-error">
-                {strings.projectDetail.statusError}
-              </p>
-            )}
+
+              <section className="project-section">
+                <h2 ref={pendingTitleRef} tabIndex={-1} className="project-section-title">
+                  {strings.projectDetail.pending}
+                </h2>
+                {pendingActions.length === 0 ? (
+                  <p className="projects-empty">{strings.projectDetail.noPending}</p>
+                ) : (
+                  <ul className="projects-list">{pendingActions.map(renderActionRow)}</ul>
+                )}
+              </section>
+              <section className="project-section">
+                <details>
+                  <summary className="project-section-title">
+                    {strings.projectDetail.done} ({doneActions.length})
+                  </summary>
+                  {doneActions.length === 0 ? (
+                    <p className="projects-empty">{strings.projectDetail.noDone}</p>
+                  ) : (
+                    <ul className="projects-list">{doneActions.map(renderActionRow)}</ul>
+                  )}
+                </details>
+              </section>
+              {completeAction.isError && (
+                <p role="alert" className="projects-error">
+                  {strings.projectDetail.completeError}
+                </p>
+              )}
+            </div>
+            <aside className="project-side">
+              <PostponeSection detail={detail} />
+              {detail.status !== "completed" && detail.status !== "archived" && (
+                <>
+                  <button
+                    type="button"
+                    className="projects-new project-close"
+                    disabled={changeStatus.isPending}
+                    aria-expanded={choosingClose}
+                    onClick={() => {
+                      setChoosingClose(!choosingClose);
+                    }}
+                  >
+                    <Icon name="check" />
+                    {strings.projectDetail.closeDialog.title}
+                  </button>
+                  {choosingClose && (
+                    <div className="project-dialog-actions">
+                      <button
+                        type="button"
+                        className="project-save"
+                        disabled={changeStatus.isPending}
+                        onClick={() => {
+                          changeTo("completed");
+                        }}
+                      >
+                        {strings.projectDetail.complete}
+                      </button>
+                      <button
+                        type="button"
+                        className="project-cancel"
+                        disabled={changeStatus.isPending}
+                        onClick={() => {
+                          changeTo("archived");
+                        }}
+                      >
+                        {strings.projectDetail.archive}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </aside>
           </div>
-          <PostponeSection detail={detail} />
-          <section className="project-section">
-            <h2 ref={pendingTitleRef} tabIndex={-1} className="project-section-title">
-              {strings.projectDetail.pending}
-            </h2>
-            {pendingActions.length === 0 ? (
-              <p className="projects-empty">{strings.projectDetail.noPending}</p>
-            ) : (
-              <ul className="projects-list">{pendingActions.map(renderActionRow)}</ul>
-            )}
-          </section>
-          <section className="project-section">
-            <h2 className="project-section-title">{strings.projectDetail.done}</h2>
-            {doneActions.length === 0 ? (
-              <p className="projects-empty">{strings.projectDetail.noDone}</p>
-            ) : (
-              <ul className="projects-list">{doneActions.map(renderActionRow)}</ul>
-            )}
-          </section>
-          {completeAction.isError && (
-            <p role="alert" className="projects-error">
-              {strings.projectDetail.completeError}
-            </p>
-          )}
-          {/* El botón queda montado: al cerrar el formulario el foco vuelve acá. */}
-          <button
-            ref={addRef}
-            type="button"
-            className="projects-new project-add"
-            onClick={() => {
-              setAdding(true);
-            }}
-          >
-            {strings.projectDetail.addAction}
-          </button>
-          {adding && (
-            <NewActionForm
-              projectId={id}
-              returnFocusTo={addRef}
-              onClose={() => {
-                setAdding(false);
-              }}
-            />
-          )}
           {closing && (
             <CloseProjectDialog
               openActions={closing.openActions}

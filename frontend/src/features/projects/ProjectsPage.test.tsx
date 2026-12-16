@@ -176,6 +176,9 @@ describe("ProjectsPage: listado", () => {
 
     const huerto = (await screen.findByText("Armar el huerto")).closest("li");
     const mudanza = screen.getByText("Mudanza").closest("li");
+    const bar = screen.getByRole("progressbar", { name: "Armar el huerto" });
+    expect(bar.getAttribute("value")).toBe("25");
+    expect(bar.getAttribute("aria-valuetext")).toBe("25 % · 4 acciones");
     expect(huerto).not.toBeNull();
     expect(mudanza).not.toBeNull();
     await waitFor(() => {

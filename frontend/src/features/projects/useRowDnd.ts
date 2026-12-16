@@ -1,3 +1,4 @@
+import { touchDrag } from "../../shared/lib/touchDrag";
 import { useEffect, useEffectEvent, type RefObject } from "react";
 import {
   draggable,
@@ -39,7 +40,7 @@ export function useSortableRow(
   handleRef: RefObject<HTMLElement | null>,
   projectId: string,
   onDragging: (dragging: boolean) => void,
-  onDropOn: (sourceId: string, after: boolean) => void,
+  onDropOn: (sourceId: string, targetId: string, after: boolean) => void,
   disabled: boolean,
 ) {
   const notify = useEffectEvent(onDragging);
@@ -49,6 +50,20 @@ export function useSortableRow(
     const dragHandle = handleRef.current;
     if (!element || !dragHandle || disabled) return;
     return combine(
+      touchDrag(
+        dragHandle,
+        "[data-project-id]",
+        ".projects-row-title",
+        (target) => target === element,
+        (active) => {
+          notify(active);
+        },
+        (target, y) => {
+          const id = target.dataset.projectId;
+          const { top, height } = target.getBoundingClientRect();
+          if (id) dropOn(projectId, id, y > top + height / 2);
+        },
+      ),
       draggable({
         element,
         dragHandle,
@@ -67,7 +82,7 @@ export function useSortableRow(
           if (sourceId === null) return;
           // Sin hitbox: la mitad se saca de la posición del puntero contra la fila.
           const { top, height } = self.element.getBoundingClientRect();
-          dropOn(sourceId, location.current.input.clientY > top + height / 2);
+          dropOn(sourceId, projectId, location.current.input.clientY > top + height / 2);
         },
       }),
     );
