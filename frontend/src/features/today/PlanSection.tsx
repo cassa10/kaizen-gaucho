@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { Link } from "react-router";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { ContextBadge } from "../../shared/ui/ContextBadge";
-import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { HttpError } from "../inbox/queries";
 import { formatDay } from "../inbox/time";
-import { useKanban } from "../kanban/queries";
+import { ROCK_CONTEXT_CODE, useKanban } from "../kanban/queries";
 import { planFailure, useDailyPlan, usePutDailyPlan } from "./dailyPlanQueries";
 import { SecondRockDialog } from "./SecondRockDialog";
 import "./PlanSection.css";
@@ -404,7 +404,7 @@ interface ActionPickerProps {
   onCancel: () => void;
 }
 
-/** Acciones abiertas del tablero (la misma consulta de Kanban), sin recordatorios ni delegadas (RN-35, RN-38), que todavía no están en el plan. */
+/** Acciones abiertas del contexto Roca en el tablero (la misma consulta de Kanban), sin recordatorios (RN-35), que todavía no están en el plan. */
 function ActionPicker({
   title,
   excluded,
@@ -426,7 +426,7 @@ function ActionPicker({
   }, [returnFocusTo]);
 
   const actions = (board.data ?? [])
-    .filter((group) => group.context.code !== DELEGATE_CONTEXT_CODE)
+    .filter((group) => group.context.code === ROCK_CONTEXT_CODE)
     .flatMap((group) => group.actions.map((action) => ({ action, context: group.context })))
     .filter(({ action }) => !action.done && !action.is_reminder && !excluded.has(action.id));
 
@@ -441,7 +441,11 @@ function ActionPicker({
           {copy.pickerError}
         </p>
       )}
-      {board.data && actions.length === 0 && <p className="plan-hint">{copy.pickerEmpty}</p>}
+      {board.data && actions.length === 0 && (
+        <p className="plan-hint">
+          {copy.pickerEmpty} <Link to="/kanban">{copy.pickerEmptyLink}</Link>.
+        </p>
+      )}
       {actions.length > 0 && (
         <ul className="plan-list">
           {actions.map(({ action, context }) => {

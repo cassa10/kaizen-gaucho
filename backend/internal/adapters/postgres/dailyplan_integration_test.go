@@ -410,6 +410,87 @@ func TestDailyPlanUserIsolation(t *testing.T) {
 	requirePlan(t, theirs.get(t, planDate), planB)
 }
 
+// La Roca pasa a contexto rock al guardar; las secundarias no cambian; sacar la Roca no la revierte; guardar la misma Roca no la vuelve a mover (RN-52).
+func TestDailyPlanRockMovesToRockContext(t *testing.T) {
+	e := newTestEnv(t)
+	p := newPlanEnv(t, e)
+	rockCtx := e.contextID(t, NewKanbanRepository(e.pool, ids.Generator{}), p.user.ID, "rock")
+	ctxOf := func(id string) string {
+		var c string
+		if err := e.pool.QueryRow(context.Background(), `SELECT context_id::text FROM next_actions WHERE id = $1`, id).Scan(&c); err != nil {
+			t.Fatalf("leer contexto: %v", err)
+		}
+		return c
+	}
+	// moveTo simula que el usuario la pasó a otro contexto desde el tablero.
+	moveTo := func(id string) {
+		if _, err := e.pool.Exec(context.Background(), `UPDATE next_actions SET context_id = $2 WHERE id = $1`, id, p.ctxID); err != nil {
+			t.Fatalf("mover acción: %v", err)
+		}
+	}
+	updatedAt := func(id string) time.Time {
+		var u time.Time
+		if err := e.pool.QueryRow(context.Background(), `SELECT updated_at FROM next_actions WHERE id = $1`, id).Scan(&u); err != nil {
+			t.Fatalf("leer updated_at: %v", err)
+		}
+		return u
+	}
+
+	t.Run("nueva Roca pasa a rock, secundaria y anterior no cambian", func(t *testing.T) {
+		a, b, c := p.action(t, "a"), p.action(t, "b"), p.action(t, "c")
+		p.save(t, dailyplan.Plan{ID: e.newID(), Date: planDate, RockID: &a, SecondaryIDs: []string{b}})
+		if ctxOf(a) != rockCtx || ctxOf(b) != p.ctxID {
+			t.Fatalf("contextos = Roca %s, secundaria %s; want %s y %s", ctxOf(a), ctxOf(b), rockCtx, p.ctxID)
+		}
+		p.save(t, dailyplan.Plan{ID: e.newID(), Date: planDate, RockID: &c})
+		if ctxOf(a) != rockCtx || ctxOf(c) != rockCtx {
+			t.Fatalf("la Roca anterior no debe revertirse y la nueva pasa a rock")
+		}
+	})
+
+	t.Run("Roca que ya está en rock no se toca", func(t *testing.T) {
+		a := p.action(t, "ya en rock")
+		p.save(t, dailyplan.Plan{ID: e.newID(), Date: planDate2, RockID: &a})
+		before := updatedAt(a)
+		p.save(t, dailyplan.Plan{ID: e.newID(), Date: planDate, RockID: &a})
+		if !updatedAt(a).Equal(before) {
+			t.Fatalf("updated_at cambió para una Roca que ya estaba en rock")
+		}
+	})
+
+	t.Run("guardar la misma Roca no la vuelve a mover", func(t *testing.T) {
+		a, b := p.action(t, "movida"), p.action(t, "secundaria")
+		p.save(t, dailyplan.Plan{ID: e.newID(), Date: planDate, RockID: &a})
+		moveTo(a)
+		p.save(t, dailyplan.Plan{ID: e.newID(), Date: planDate, RockID: &a, SecondaryIDs: []string{b}, Ritual: dailyplan.Ritual{Calendar: true}})
+		if ctxOf(a) != p.ctxID {
+			t.Fatalf("contexto = %s, want %s: no se debe volver a mover", ctxOf(a), p.ctxID)
+		}
+	})
+
+	t.Run("Roca hecha que sigue en el plan no cambia de contexto", func(t *testing.T) {
+		a := p.action(t, "hecha")
+		p.save(t, dailyplan.Plan{ID: e.newID(), Date: planDate, RockID: &a})
+		moveTo(a)
+		setDone(t, e, a)
+		p.save(t, dailyplan.Plan{ID: e.newID(), Date: planDate, RockID: &a, Ritual: dailyplan.Ritual{Inbox: true}})
+		if ctxOf(a) != p.ctxID {
+			t.Fatalf("contexto = %s, want %s", ctxOf(a), p.ctxID)
+		}
+	})
+
+	t.Run("Roca en Algún día que sigue en el plan no cambia de contexto", func(t *testing.T) {
+		a := p.action(t, "algún día")
+		p.save(t, dailyplan.Plan{ID: e.newID(), Date: planDate, RockID: &a})
+		moveTo(a)
+		setSomeday(t, e, a)
+		p.save(t, dailyplan.Plan{ID: e.newID(), Date: planDate, RockID: &a, Ritual: dailyplan.Ritual{Inbox: true}})
+		if ctxOf(a) != p.ctxID {
+			t.Fatalf("contexto = %s, want %s", ctxOf(a), p.ctxID)
+		}
+	})
+}
+
 // UserTimezone viene del repositorio del Kanban: la zona del propio usuario, y ErrNotFound si no existe.
 func TestDailyPlanUserTimezone(t *testing.T) {
 	p := newPlanEnv(t, newTestEnv(t))
