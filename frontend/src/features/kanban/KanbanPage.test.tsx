@@ -101,11 +101,14 @@ function mockGets({
   board,
   filters = [ok(NO_FILTERS)],
   someday = [[]],
+  today,
 }: {
   board: (Group[] | Reply)[];
   filters?: Reply[];
   // Cada GET /someday responde el siguiente turno; el último se repite.
   someday?: (Action[] | Reply)[];
+  // Acciones de Para hoy según GET /today. Sin valor, /today falla y la tarjeta usa action_date.
+  today?: Action[];
 }) {
   let boardCall = 0;
   let filtersCall = 0;
@@ -130,6 +133,12 @@ function mockGets({
       return Promise.resolve(ok({ segments: [{ id: SEGMENT_ID, name: "Laboral" }] }));
     }
     if (path === "/projects") return Promise.resolve(ok({ projects: [] }));
+    if (path === "/today") {
+      if (!today)
+        return Promise.resolve({ data: undefined, response: new Response(null, { status: 404 }) });
+      const actions = today.map((item) => ({ ...item, due_status: "none" }));
+      return Promise.resolve(ok({ date: "2026-12-09", actions, waiting: [] }));
+    }
     throw new Error(`GET sin mock: ${path}`);
   });
 }
@@ -991,6 +1000,22 @@ describe("KanbanPage: Para hoy", () => {
     const unmarked = screen.getByRole("button", { name: strings.today.toggleFor(BUY.title) });
     expect(unmarked.getAttribute("aria-pressed")).toBe("false");
     expect(unmarked.textContent).toBe(strings.today.label);
+  });
+
+  it("una acción con fecha futura no va marcada Para hoy (RN-53)", async () => {
+    const today = { ...CALL, action_date: TODAY_DATE };
+    const tomorrow = { ...BUY, action_date: "2026-12-10" };
+    mockGets({ board: [[group(BATCH, [today, tomorrow]), group(CASA)]], today: [today] });
+    renderKanban();
+
+    const future = await screen.findByRole("button", {
+      name: strings.today.toggleFor(BUY.title),
+    });
+    await waitFor(() => {
+      expect(future.getAttribute("aria-pressed")).toBe("false");
+    });
+    const marked = screen.getByRole("button", { name: strings.today.toggleFor(CALL.title) });
+    expect(marked.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("marcar Para hoy llama PATCH con today true", async () => {
