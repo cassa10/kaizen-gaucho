@@ -38,16 +38,29 @@
 
 .plan-rock {
   --rock-art: url("./rock-day.webp");
+  --rock-background: light-dark(#faf0da, #051611);
+  position: relative;
+  isolation: isolate;
   grid-template-columns: max-content minmax(0, 1fr);
   align-content: center;
   min-height: 9rem;
   padding: 1rem;
   border-inline-start: 4px solid var(--color-yellow);
   border-radius: var(--radius);
-  background:
-    linear-gradient(90deg, var(--color-surface) 24%, transparent 100%),
-    var(--rock-art) right center / auto 100% no-repeat,
-    var(--color-surface);
+  background: var(--rock-background);
+}
+
+/* El degradado empieza en el borde de la ilustración, incluso en tarjetas anchas. */
+.plan-rock::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 auto;
+  width: min(100%, clamp(28rem, 62%, 54rem));
+  border-radius: inherit;
+  background: var(--rock-art) right center / cover no-repeat;
+  mask-image: linear-gradient(to right, transparent, #000 54%);
+  pointer-events: none;
 }
 
 :root[data-theme="dark"] .plan-rock {
@@ -80,9 +93,9 @@
   justify-self: start;
   width: fit-content;
   max-width: 100%;
-  background: var(--color-surface);
+  background: var(--rock-background);
   border-radius: 0.25rem;
-  box-shadow: 0 0 0.5rem 0.25rem var(--color-surface);
+  box-shadow: 0 0 0.5rem 0.25rem var(--rock-background);
 }
 
 .plan-rock .plan-item {
