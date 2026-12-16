@@ -683,6 +683,21 @@ describe("KanbanPage: mover a columna", () => {
     });
   });
 
+  it("la tarjeta movida queda en la columna nueva, cuyo color es el que hereda", async () => {
+    mockRefetch([group(BATCH, [CALL]), group(CASA)], [group(BATCH), group(CASA, [CALL])]);
+    patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+    renderKanban();
+    await screen.findByRole("button", { name: strings.kanban.moveFor(CALL.title) });
+
+    fireEvent.click(within(openMoveMenu(CALL.title)).getByRole("button", { name: "Casa" }));
+
+    await waitFor(() => {
+      const column = screen.getByRole("region", { name: CASA.name });
+      expect(column.contains(screen.getByText(CALL.title).closest("li"))).toBe(true);
+      expect(column.style.getPropertyValue("--ctx")).toBe("var(--ctx-yellow)");
+    });
+  });
+
   it("si la acción ya no está en el tablero tras mover, el foco va al encabezado", async () => {
     mockRefetch([group(BATCH, [CALL]), group(CASA)], [group(BATCH), group(CASA)]);
     patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });

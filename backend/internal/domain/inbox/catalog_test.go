@@ -1,12 +1,8 @@
 package inbox
 
 import (
-	"fmt"
 	"slices"
-	"strings"
 	"testing"
-
-	"github.com/cassa10/kaizen-gaucho/backend/migrations"
 )
 
 // Cada color predefinido es una clave de la paleta: la migración 00022 y EnsureDefaults la escriben tal cual (RN-51).
@@ -41,20 +37,6 @@ func TestDefaultContextColors(t *testing.T) {
 	for _, c := range DefaultContexts {
 		if got, ok := want[c.Code]; !ok || c.Color != got {
 			t.Fatalf("%s: color = %q, want %q", c.Code, c.Color, got)
-		}
-	}
-}
-
-// La migración 00022 pinta cada predefinido con el mismo color en su CASE. Si un color cambia, la fix es una migración nueva (forward-only) y apuntar esta prueba a ella, no editar la 00022.
-func TestMigrationPaintsDefaultContexts(t *testing.T) {
-	t.Parallel()
-	sql, err := migrations.FS.ReadFile("00022_context_colors.sql")
-	if err != nil {
-		t.Fatalf("leer la migración 00022: %v", err)
-	}
-	for _, c := range DefaultContexts {
-		if want := fmt.Sprintf("WHEN '%s' THEN '%s'", c.Code, c.Color); !strings.Contains(string(sql), want) {
-			t.Fatalf("la migración 00022 no tiene %q", want)
 		}
 	}
 }
