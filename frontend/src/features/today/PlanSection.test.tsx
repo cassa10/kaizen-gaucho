@@ -271,6 +271,22 @@ describe("PlanSection", () => {
     expect(checkbox(plan.ritual.waiting).checked).toBe(false);
   });
 
+  it("los encabezados cuentan la Roca y las secundarias contra su límite", async () => {
+    serve([view(TODAY, { rock: CALL, secondary: [BILLS, SLIDES] })]);
+    renderPlan();
+
+    expect(await screen.findByRole("heading", { name: "Roca (1/1)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Secundarias (2/5)" })).toBeTruthy();
+  });
+
+  it("el límite de secundarias es el máximo del usuario, y sin Roca el encabezado marca 0/1", async () => {
+    serve([view(TODAY, { secondary: [BILLS] })], undefined, 3);
+    renderPlan();
+
+    expect(await screen.findByRole("heading", { name: "Secundarias (1/3)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Roca (0/1)" })).toBeTruthy();
+  });
+
   it("la fecha del plan viene como AAAA-MM-DD y el día y la clave son los de hoy", async () => {
     serve([], ok(view(TODAY, { rock: CALL })));
     renderPlan();
@@ -819,6 +835,8 @@ describe("PlanSection", () => {
     expect(await screen.findByText(plan.readOnly)).toBeTruthy();
     expect(screen.getByText(CALL.title)).toBeTruthy();
     expect(screen.getByText(BILLS.title)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Roca (1/1)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Secundarias (1/5)" })).toBeTruthy();
     for (const name of [
       plan.chooseRock,
       plan.chooseAnotherRock,
@@ -1005,7 +1023,7 @@ describe("PlanSection", () => {
   });
 
   describe("foco al terminar de guardar", () => {
-    const secondaryHeading = () => screen.getByRole("heading", { name: plan.secondary });
+    const secondaryHeading = () => screen.getByRole("heading", { name: /^Secundarias/ });
 
     it("si el control que pidió guardar desaparece (Quitar), el foco pasa al encabezado Secundarias", async () => {
       serve([view(TODAY, { rock: CALL, secondary: [BILLS] })]);

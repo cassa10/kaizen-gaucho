@@ -249,7 +249,7 @@ function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
     >
       {!editable && <p className="plan-hint">{copy.readOnly}</p>}
       <div className="plan-block plan-rock">
-        <h3 className="plan-subtitle">{copy.rock}</h3>
+        <h3 className="plan-subtitle">{copy.rock(plan.rock ? 1 : 0)}</h3>
         {plan.rock ? (
           <PlanItemRow
             item={plan.rock}
@@ -281,7 +281,7 @@ function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
       <div className="plan-block">
         {/* tabIndex -1: al terminar un guardado el foco cae acá si el control que lo pidió desapareció. */}
         <h3 ref={secondaryTitleRef} tabIndex={-1} className="plan-subtitle">
-          {copy.secondary}
+          {copy.secondary(plan.secondary.length, maxSecondary)}
         </h3>
         {plan.secondary.length === 0 ? (
           <p className="plan-hint">{copy.noSecondary}</p>
