@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useIsDesktop } from "../../shared/lib/useIsDesktop";
 import { flushSync } from "react-dom";
 import { useMe } from "../auth/queries";
@@ -14,6 +14,7 @@ import { REMINDERS_KEY } from "../reminders/queries";
 import { DEFAULT_WARN_BEFORE_HOURS, parseWarnBeforeHours } from "../reminders/warn";
 import { useSettings } from "../settings/queries";
 import { strings } from "../../shared/lib/i18n";
+import { ContextBadge } from "../../shared/ui/ContextBadge";
 import { Icon } from "../../shared/ui/Icon";
 import { LIST_TITLE_ID, type InboxItem } from "./InboxList";
 import {
@@ -224,7 +225,10 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
       className="decision"
       aria-labelledby="decision-title"
       onKeyDown={(event) => {
-        if (!desktop && event.key === "Escape" && !pending) closeItem();
+        if (desktop || event.key !== "Escape" || pending) return;
+        // El primer Escape le corresponde al selector abierto.
+        if (event.currentTarget.querySelector("select:is(:open)")) return;
+        closeItem();
       }}
     >
       {!desktop && (
@@ -310,15 +314,18 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
               <select
                 id="inbox-context"
                 value={fields.contextId}
-                style={
-                  selectedContext &&
-                  ({ "--ctx": `var(--ctx-${selectedContext.color})` } as CSSProperties)
-                }
                 onChange={(event) => {
                   const contextId = event.target.value;
                   setFields((prev) => ({ ...prev, contextId }));
                 }}
               >
+                <button type="button" aria-hidden="true">
+                  {selectedContext ? (
+                    <ContextBadge name={selectedContext.name} color={selectedContext.color} />
+                  ) : (
+                    strings.inbox.contextPlaceholder
+                  )}
+                </button>
                 <option value="" disabled>
                   {strings.inbox.contextPlaceholder}
                 </option>
@@ -326,10 +333,9 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
                   <option
                     key={context.id}
                     value={context.id}
-                    style={{ backgroundColor: `var(--ctx-${context.color})` }}
                     disabled={outcome === "reminder" && context.code === DELEGATE_CONTEXT_CODE}
                   >
-                    {context.name}
+                    <ContextBadge name={context.name} color={context.color} />
                   </option>
                 ))}
               </select>

@@ -127,8 +127,9 @@ test.describe("inbox", () => {
     const date = nextWeek();
 
     await decision.getByRole("button", { name: "Recordatorio" }).click();
+    await decision.getByLabel("Contexto").click();
     await expect(decision.getByRole("option", { name: "Delegar" })).toBeDisabled();
-    await decision.getByLabel("Contexto").selectOption({ label: "Compu" });
+    await decision.getByRole("option", { name: "Compu" }).click();
     await pickSegment(decision);
     await decision.getByLabel("Fecha").fill(date);
     // exact: "Avisar (horas antes)" también contiene "hora".
@@ -232,6 +233,14 @@ test.describe("inbox", () => {
       await expect(item).toBeHidden();
       await expect(page.getByRole("form", { name: "Capturar" })).toBeVisible();
       await decision.getByRole("button", { name: "Próxima acción" }).click();
+      const context = decision.getByLabel("Contexto");
+      await context.selectOption({ label: "Compu" });
+      await context.click();
+      await expect(
+        context.getByRole("option", { name: "Roca" }).locator(".context-badge"),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(context.locator("button .context-badge")).toHaveText("Compu");
       await page.keyboard.press("Escape");
       await expect(item).toBeFocused();
 

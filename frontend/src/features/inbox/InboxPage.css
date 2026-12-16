@@ -246,19 +246,33 @@
   min-height: 2.75rem;
 }
 
-#inbox-context:has(option:checked:not(:disabled)) {
-  padding-inline-start: 2.25rem;
-  background-image: radial-gradient(
-    circle at 1.125rem center,
-    var(--ctx) 0.45rem,
-    transparent 0.5rem
-  );
-  background-color: color-mix(in srgb, var(--ctx) 15%, var(--color-surface));
-  border-color: var(--ctx);
+#inbox-context,
+#inbox-context::picker(select) {
+  appearance: base-select;
 }
-#inbox-context option:enabled {
-  color: var(--color-on-ctx);
+
+#inbox-context::picker(select) {
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  padding: 0.25rem;
 }
+
+#inbox-context option {
+  min-height: var(--control-height);
+  padding-inline: 0.5rem;
+  border-radius: var(--radius);
+}
+
+#inbox-context option:enabled:is(:hover, :focus, :checked) {
+  background: var(--color-sunken);
+}
+
+#inbox-context option:disabled .context-badge {
+  opacity: 0.55;
+}
+
 @media (min-width: 23rem) and (width < 48rem), (min-width: 68rem) {
   .decision .field:has(select) {
     grid-template-columns: 6rem minmax(0, 1fr);

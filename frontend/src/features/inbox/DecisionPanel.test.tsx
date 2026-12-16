@@ -281,14 +281,16 @@ describe("DecisionPanel", () => {
     await screen.findByRole("option", { name: "Casa" });
 
     const select = screen.getByRole("combobox", { name: strings.inbox.contextLabel });
-    expect(screen.getByRole("option", { name: "Casa" }).style.backgroundColor).toBe(
-      "var(--ctx-yellow)",
-    );
-    expect(screen.getByRole("option", { name: "Delegar" }).style.backgroundColor).toBe(
-      "var(--ctx-violet)",
-    );
+    const badgeColor = (element: HTMLElement) =>
+      element.querySelector<HTMLElement>(".context-badge")?.style.getPropertyValue("--ctx");
+    expect(badgeColor(screen.getByRole("option", { name: "Casa" }))).toBe("var(--ctx-yellow)");
+    expect(badgeColor(screen.getByRole("option", { name: "Delegar" }))).toBe("var(--ctx-violet)");
     chooseContext("Casa");
-    expect(select.style.getPropertyValue("--ctx")).toBe("var(--ctx-yellow)");
+    expect(
+      screen
+        .getByText("Casa", { selector: "button .context-badge" })
+        .style.getPropertyValue("--ctx"),
+    ).toBe("var(--ctx-yellow)");
     expect(select).toHaveProperty("value", CONTEXT_ID);
     save();
 
