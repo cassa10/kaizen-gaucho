@@ -6,7 +6,7 @@ import { strings } from "../../shared/lib/i18n";
 import { ContextBadge } from "../../shared/ui/ContextBadge";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { HttpError } from "../inbox/queries";
-import { formatDay } from "../inbox/time";
+import { addDays, formatDay } from "../inbox/time";
 import { ROCK_CONTEXT_CODE, useKanban } from "../kanban/queries";
 import { planFailure, useDailyPlan, usePutDailyPlan } from "./dailyPlanQueries";
 import { SecondRockDialog } from "./SecondRockDialog";
@@ -35,13 +35,6 @@ const RITUAL_STEPS: RitualStep[] = [
 const ALL_ACTIONS: KanbanFilters = { segment_id: null, project_id: null, show_paused: true };
 
 const copy = strings.today.plan;
-
-/** Suma días a una fecha AAAA-MM-DD en UTC: sin zona local ni horario de verano de por medio. */
-function addDays(date: string, days: number): string {
-  const result = new Date(`${date}T00:00:00Z`);
-  result.setUTCDate(result.getUTCDate() + days);
-  return result.toISOString().slice(0, 10);
-}
 
 function emptyPlan(date: string): DailyPlanView {
   const ritual = {

@@ -27,10 +27,11 @@ type CreateNextActionCommand struct {
 	FollowUpDate *string
 }
 
-// UpdateInput es el pedido de actualizar una Acción Siguiente tal como llega del cliente. Exactamente uno de los cuatro campos viene; nil es ausente. Today true la pone para hoy y false la quita. Reminder reprograma un recordatorio. Someday true la manda a Algún día y false la reactiva (RN-45).
+// UpdateInput es el pedido de actualizar una Acción Siguiente tal como llega del cliente. Exactamente uno de los cinco campos viene; nil es ausente. Today true la pone para hoy y false la quita. Tomorrow true la pone para mañana (solo la fecha, no toca ningún plan) y false la quita. Reminder reprograma un recordatorio. Someday true la manda a Algún día y false la reactiva (RN-45).
 type UpdateInput struct {
 	ContextID *string
 	Today     *bool
+	Tomorrow  *bool
 	Reminder  *ReminderInput
 	Someday   *bool
 	// DelegatedTo y FollowUpDate son la persona y la fecha de Delegar (RN-37). Solo viajan con ContextID; no cuentan como el campo principal.
@@ -65,7 +66,7 @@ type Kanban interface {
 	CompleteNextAction(ctx context.Context, userID string, actionID string) (inbox.NextAction, error)
 	Filters(ctx context.Context, userID string) (kanban.Filter, error)
 	SaveFilters(ctx context.Context, userID string, f kanban.Filter) error
-	// UpdateNextAction cambia el contexto, fija/quita la acción de hoy, reprograma un recordatorio o marca/desmarca Algún día. Exige exactamente un campo (kanban.ErrInvalidUpdate). Lo ajeno o inexistente responde kanban.ErrNotFound; la hecha, kanban.ErrAlreadyDone; un recordatorio no va a hoy, kanban.ErrReminderNotTodayable; reprogramar lo que no es recordatorio, kanban.ErrNotAReminder; horas de aviso fuera de 0..720, kanban.ErrInvalidWarnBeforeHours.
+	// UpdateNextAction cambia el contexto, fija/quita la acción de hoy o de mañana, reprograma un recordatorio o marca/desmarca Algún día. Exige exactamente un campo (kanban.ErrInvalidUpdate). Lo ajeno o inexistente responde kanban.ErrNotFound; la hecha, kanban.ErrAlreadyDone; un recordatorio no va a hoy ni a mañana, kanban.ErrReminderNotTodayable; reprogramar lo que no es recordatorio, kanban.ErrNotAReminder; horas de aviso fuera de 0..720, kanban.ErrInvalidWarnBeforeHours.
 	UpdateNextAction(ctx context.Context, userID, actionID string, input UpdateInput) error
 	// Today devuelve la vista "Para hoy" del usuario, con la fecha de hoy en su zona horaria.
 	Today(ctx context.Context, userID string) (kanban.TodayView, error)

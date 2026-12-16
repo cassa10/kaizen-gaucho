@@ -1931,6 +1931,10 @@ func TestUpdateNextActionNeedsExactlyOneField(t *testing.T) {
 		{name: "contexto y recordatorio juntos", in: inbound.UpdateInput{ContextID: &ctxID, Reminder: rem}},
 		{name: "hoy y recordatorio juntos", in: inbound.UpdateInput{Today: &yes, Reminder: rem}},
 		{name: "los tres juntos", in: inbound.UpdateInput{ContextID: &ctxID, Today: &yes, Reminder: rem}},
+		{name: "hoy y mañana juntos", in: inbound.UpdateInput{Today: &yes, Tomorrow: &yes}},
+		{name: "contexto y mañana juntos", in: inbound.UpdateInput{ContextID: &ctxID, Tomorrow: &yes}},
+		{name: "mañana y recordatorio juntos", in: inbound.UpdateInput{Tomorrow: &yes, Reminder: rem}},
+		{name: "mañana y algún día juntos", in: inbound.UpdateInput{Tomorrow: &yes, Someday: &yes}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1997,6 +2001,110 @@ func TestUpdateNextActionTodayStartOfDayError(t *testing.T) {
 	svc, _ := newService(fixture())
 	yes := true
 	if err := svc.UpdateNextAction(context.Background(), userA, "act-1", inbound.UpdateInput{Today: &yes}); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
+	}
+}
+
+// Marcar para mañana fija el inicio del día siguiente en la zona del usuario y no toca el contexto ni ningún plan.
+func TestUpdateNextActionTomorrowSetsLocalDate(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	yes := true
+	if err := svc.UpdateNextAction(context.Background(), userA, "act-1", inbound.UpdateInput{Tomorrow: &yes}); err != nil {
+		t.Fatalf("UpdateNextAction: %v", err)
+	}
+	if len(f.dateSets) != 1 || f.dateSets[0].userID != userA || f.dateSets[0].actionID != "act-1" || f.dateSets[0].date == nil || !f.dateSets[0].date.Equal(dayStart("2026-12-09")) {
+		t.Fatalf("fecha guardada = %+v, want 2026-12-09 en act-1", f.dateSets)
+	}
+	if len(f.moves) != 0 {
+		t.Fatalf("movió el contexto: %+v", f.moves)
+	}
+}
+
+// Quitar de mañana manda fecha nula al repo, también en un recordatorio: quitar la fecha siempre se permite.
+func TestUpdateNextActionTomorrowFalseClearsDate(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"act-1", "act-recordatorio"} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			f := dueFixture()
+			svc, _ := newService(f)
+			no := false
+			if err := svc.UpdateNextAction(context.Background(), userA, id, inbound.UpdateInput{Tomorrow: &no}); err != nil {
+				t.Fatalf("UpdateNextAction: %v", err)
+			}
+			if len(f.dateSets) != 1 || f.dateSets[0].date != nil {
+				t.Fatalf("fecha guardada = %+v, want nil en %s", f.dateSets, id)
+			}
+		})
+	}
+}
+
+// Acción ajena, inexistente, hecha o recordatorio: el repo responde su error y no escribe (RN-19), igual que con today.
+func TestUpdateNextActionTomorrowRejectsWithoutWriting(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		actionID string
+		wantErr  error
+	}{
+		{name: "acción ajena responde no encontrado (RN-19)", actionID: "act-ajena-con-fecha", wantErr: kanban.ErrNotFound},
+		{name: "acción hecha (409)", actionID: "act-2", wantErr: kanban.ErrAlreadyDone},
+		{name: "recordatorio no va a mañana (422)", actionID: "act-recordatorio", wantErr: kanban.ErrReminderNotTodayable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := dueFixture()
+			svc, _ := newService(f)
+			yes := true
+			if err := svc.UpdateNextAction(context.Background(), userA, tt.actionID, inbound.UpdateInput{Tomorrow: &yes}); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.dateSets) != 0 {
+				t.Fatalf("rechazado pero escribió: %+v", f.dateSets)
+			}
+		})
+	}
+}
+
+// Un error al leer la zona, una zona que no carga o al fijar la fecha sube sin escribir.
+func TestUpdateNextActionTomorrowErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		setup   func(f *fakeRepo)
+		wantErr error // nil: basta con que haya error
+	}{
+		{name: "leer zona falla", setup: func(f *fakeRepo) { f.fail["UserTimezone"] = errBoom }, wantErr: errBoom},
+		{name: "zona inválida", setup: func(f *fakeRepo) { f.timezones[userA] = "Mars/Olympus" }},
+		{name: "fijar fecha falla", setup: func(f *fakeRepo) { f.fail["SetActionDate"] = errBoom }, wantErr: errBoom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			tt.setup(f)
+			svc, _ := newService(f)
+			yes := true
+			err := svc.UpdateNextAction(context.Background(), userA, "act-1", inbound.UpdateInput{Tomorrow: &yes})
+			if err == nil || (tt.wantErr != nil && !errors.Is(err, tt.wantErr)) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.dateSets) != 0 {
+				t.Fatalf("falló pero escribió: %+v", f.dateSets)
+			}
+		})
+	}
+}
+
+// Un fallo al calcular el inicio de mañana sube como error (ADR-0014). No va en paralelo: el seam es global.
+func TestUpdateNextActionTomorrowStartOfDayError(t *testing.T) {
+	failStartOfDay(t, "2026-12-09")
+	svc, _ := newService(fixture())
+	yes := true
+	if err := svc.UpdateNextAction(context.Background(), userA, "act-1", inbound.UpdateInput{Tomorrow: &yes}); !errors.Is(err, errBoom) {
 		t.Fatalf("err = %v, want errBoom", err)
 	}
 }

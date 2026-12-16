@@ -88,3 +88,10 @@ export function formatDay(day: string): string {
     Date.parse(`${day}T00:00:00Z`),
   );
 }
+
+/** Suma días a una fecha AAAA-MM-DD en UTC: sin zona local ni horario de verano de por medio. */
+export function addDays(date: string, days: number): string {
+  const result = new Date(`${date}T00:00:00Z`);
+  result.setUTCDate(result.getUTCDate() + days);
+  return result.toISOString().slice(0, 10);
+}

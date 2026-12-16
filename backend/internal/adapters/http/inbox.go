@@ -213,7 +213,7 @@ func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	if errors.Is(err, kanban.ErrReminderNotTodayable) {
-		writeReminderNotTodayable(w, r)
+		writeReminderNotTodayable(w, r, "today", "Para hoy")
 		return
 	}
 	switch {

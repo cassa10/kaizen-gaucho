@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatAge, formatDay, formatInstantDay, toRfc3339, wallClock } from "./time";
+import { addDays, formatAge, formatDay, formatInstantDay, toRfc3339, wallClock } from "./time";
 
 const HOUR = 3_600_000;
 const NOW = Date.parse("2026-12-08T12:00:00-03:00");
@@ -90,5 +90,16 @@ describe("formatInstantDay", () => {
 
   it("con una zona que no existe lanza RangeError y no cae a UTC", () => {
     expect(() => formatInstantDay("2026-12-08T03:00:00Z", "Mars/Olympus")).toThrow(RangeError);
+  });
+});
+
+describe("addDays", () => {
+  it("suma y resta días sobre el calendario", () => {
+    expect(addDays("2026-12-09", 1)).toBe("2026-12-10");
+    expect(addDays("2026-12-09", -1)).toBe("2026-12-08");
+  });
+
+  it("cruza el fin de mes y de año", () => {
+    expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
   });
 });

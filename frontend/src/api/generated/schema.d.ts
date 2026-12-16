@@ -470,7 +470,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Mueve una Acción Siguiente a otro contexto del usuario, la fija/quita de Para hoy, reprograma un recordatorio o la manda a Algún día o la reactiva. Exige Content-Type application/json. */
+        /** Mueve una Acción Siguiente a otro contexto del usuario, la fija/quita de Para hoy o de Para mañana, reprograma un recordatorio o la manda a Algún día o la reactiva. Exige Content-Type application/json. */
         patch: operations["updateNextAction"];
         trace?: never;
     };
@@ -1012,7 +1012,7 @@ export interface components {
              */
             follow_up_date?: string;
         };
-        /** @description Hay que mandar exactamente uno de context_id, today, reminder y someday. Ninguno o más de uno responden 422. delegated_to y follow_up_date van solo con context_id (RN-37). */
+        /** @description Hay que mandar exactamente uno de context_id, today, tomorrow, reminder y someday. Ninguno o más de uno responden 422. delegated_to y follow_up_date van solo con context_id (RN-37). */
         UpdateNextActionRequest: {
             /**
              * Format: uuid
@@ -1021,6 +1021,8 @@ export interface components {
             context_id?: string;
             /** @description true: la acción va a Para hoy con la fecha de hoy del usuario. false: la quita. Un recordatorio no va a hoy: 422 (reminder-not-todayable). */
             today?: boolean;
+            /** @description true: la acción queda con la fecha de mañana del usuario (Para mañana) y no toca ningún plan del día. false: le quita la fecha, igual que today false. Un recordatorio no va a mañana: 422 (reminder-not-todayable). */
+            tomorrow?: boolean;
             /** @description true: la acción va a Algún día/Tal vez (RN-45) y sale del tablero, de Para hoy y de En Espera. false: la reactiva. Solo cambia la marca: action_date, contexto y recordatorio quedan como estaban. Sirve con y sin proyecto. */
             someday?: boolean;
             reminder?: components["schemas"]["ReminderSchedule"];
@@ -2500,7 +2502,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description El id de la ruta o context_id no son uuid; o no viene exactamente uno de context_id, today, reminder y someday (ninguno o más de uno), o viene delegated_to o follow_up_date sin context_id: code validation-error con errors[]. En reminder, reminder_at ausente o sin RFC 3339 con offset, o warn_before_hours ausente o fuera de 0..720: code validation-error, campos reminder.reminder_at y reminder.warn_before_hours en errors[]. Un recordatorio con today true: code reminder-not-todayable, campo today en errors[]. Reprogramar una acción que no es recordatorio: code not-a-reminder. Mover a Delegar (RN-37) sin persona: code validation-error, campo delegated_to en errors[]; sin fecha de seguimiento: campo follow_up_date. Con los campos fuera de Delegar, o un recordatorio a Delegar: code validation-error, campo delegated_to en errors[]. Una persona inválida también va en delegated_to; una fecha de seguimiento mal formada, en follow_up_date. */
+            /** @description El id de la ruta o context_id no son uuid; o no viene exactamente uno de context_id, today, tomorrow, reminder y someday (ninguno o más de uno), o viene delegated_to o follow_up_date sin context_id: code validation-error con errors[]. En reminder, reminder_at ausente o sin RFC 3339 con offset, o warn_before_hours ausente o fuera de 0..720: code validation-error, campos reminder.reminder_at y reminder.warn_before_hours en errors[]. Un recordatorio con today true: code reminder-not-todayable, campo today en errors[]; con tomorrow true, igual pero con el campo tomorrow. Reprogramar una acción que no es recordatorio: code not-a-reminder. Mover a Delegar (RN-37) sin persona: code validation-error, campo delegated_to en errors[]; sin fecha de seguimiento: campo follow_up_date. Con los campos fuera de Delegar, o un recordatorio a Delegar: code validation-error, campo delegated_to en errors[]. Una persona inválida también va en delegated_to; una fecha de seguimiento mal formada, en follow_up_date. */
             422: {
                 headers: {
                     [name: string]: unknown;
