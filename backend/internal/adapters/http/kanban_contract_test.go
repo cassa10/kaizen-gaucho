@@ -1149,6 +1149,7 @@ func TestKanbanActionFields(t *testing.T) {
 		action inbox.NextAction
 		want   string
 	}{
+		{name: "delegada con seguimiento futuro", action: inbox.NextAction{Delegation: &inbox.Delegation{To: "Ana", FollowUp: hoy.AddDate(1, 0, 0)}}, want: `"delegated_to":"Ana","follow_up_date":"2027-12-08T03:00:00Z"`},
 		{name: "para hoy sale en RFC 3339 UTC", action: inbox.NextAction{ID: nextActionID, Title: "Llamar", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ActionDate: &hoy}, want: `"action_date":"2026-12-08T03:00:00Z"`},
 		{name: "sin proyecto", action: inbox.NextAction{ID: nextActionID, Title: "Llamar", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo"}, want: `"project_id":null,"segment_name":"Trabajo"`},
 		{name: "con proyecto", action: inbox.NextAction{ID: nextActionID, Title: "Llamar", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj}, want: `"project_id":"` + kanbanProjectID + `","segment_name":"Trabajo"`},

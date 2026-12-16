@@ -520,6 +520,7 @@ describe("AppShell", () => {
       setSession({ status: "authenticated", accessToken: "t", expiresAt: Date.now() + 900_000 });
       const bodies: Record<string, unknown> = {
         "/kanban": { groups: [] },
+        "/today": { date: "2026-12-09", actions: [], waiting: [] },
         "/kanban/filters": { segment_id: null, project_id: null, show_paused: false },
         "/segments": { segments: [] },
         "/projects": { projects: [] },

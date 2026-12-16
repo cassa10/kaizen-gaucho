@@ -3,9 +3,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
-import { ContextBadge } from "../../shared/ui/ContextBadge";
+import { useIsDesktop } from "../../shared/lib/useIsDesktop";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { useSetSomeday } from "../projects/queries";
+import { useToday } from "../today/queries";
+import { Icon } from "../../shared/ui/Icon";
 import { DelegateDialog } from "./DelegateDialog";
 import type { MoveRequest } from "./dnd";
 import { KanbanCard } from "./KanbanCard";
@@ -20,12 +22,14 @@ import {
   useKanban,
   useKanbanFilters,
   useMoveNextAction,
+  useProjects,
 } from "./queries";
 import { useDropColumn } from "./useCardDnd";
 import "./KanbanPage.css";
 
 type Context = components["schemas"]["Context"];
 
+const SOMEDAY_CODE = "someday_maybe";
 // Las acciones de este contexto son las que se marcan como hechas de a varias.
 const BATCH_CODE = "under_10_min";
 const BATCH_MIN = 2;
@@ -37,9 +41,14 @@ interface FocusTarget {
 }
 
 export function KanbanPage() {
+  const desktop = useIsDesktop();
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const queryClient = useQueryClient();
   // El tablero se pide con los filtros guardados: hasta leerlos, no se pide.
   const filters = useKanbanFilters();
+  const today = useToday();
+  const projects = useProjects();
+  const projectTitles = new Map(projects.data?.map(({ id, title }) => [id, title]));
   const board = useKanban(filters.data);
   const batch = useBatchDone();
   const move = useMoveNextAction();
@@ -63,6 +72,37 @@ export function KanbanPage() {
 
   const pendingSomedayId = setSomeday.isPending ? setSomeday.variables.id : null;
   const groups = board.data;
+  const regular = groups?.filter((g) => g.context.code !== SOMEDAY_CODE);
+  const boardRef = useRef<HTMLDivElement>(null);
+  const count = regular?.length ?? 0;
+  const [visible, setVisible] = useState(0);
+  const [start, setStart] = useState(0);
+
+  useEffect(() => {
+    const element = boardRef.current;
+    if (!desktop || !element || !count || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      // Distribuir el ancho en columnas enteras de al menos 13 rem.
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      setVisible(Math.max(1, Math.floor(entry.contentRect.width / (13 * rem))));
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [desktop, count]);
+
+  const overflow = desktop && visible > 0 && count > visible;
+  const firstVisible = Math.min(start, Math.max(0, count - visible));
+
+  function scrollColumns(direction: number) {
+    const element = boardRef.current;
+    if (!element || !overflow) return;
+    element.scrollBy({ left: (direction * element.clientWidth) / visible });
+  }
+
+  const somedayGroup = groups?.find((g) => g.context.code === SOMEDAY_CODE);
+  const first = regular?.find((g) => g.actions.length)?.context.id ?? regular?.[0]?.context.id;
   const contexts = groups?.map((group) => group.context) ?? [];
   // Solo cuentan las tarjetas que siguen en el lote: un refresco puede haber sacado alguna.
   const batchActions = groups?.find((group) => group.context.code === BATCH_CODE)?.actions ?? [];
@@ -107,8 +147,10 @@ export function KanbanPage() {
 
   // La caché ya tiene el tablero refrescado: el foco se decide ahí, sin esperar al render.
   function landFocus(actionId: string, contextId: string) {
-    if (isInColumn(queryClient, actionId, contextId)) setFocusTarget({ actionId, contextId });
-    else headingRef.current?.focus();
+    if (isInColumn(queryClient, actionId, contextId)) {
+      setExpanded((prev) => ({ ...prev, [contextId]: true }));
+      setFocusTarget({ actionId, contextId });
+    } else headingRef.current?.focus();
   }
 
   // Tras moverse con éxito, el anuncio dice la columna nueva y el foco va a la tarjeta ahí.
@@ -153,27 +195,101 @@ export function KanbanPage() {
     );
   }
 
+  function cards({ context, actions }: NonNullable<typeof groups>[number]) {
+    return actions.length === 0 ? (
+      <p className="kanban-empty">{strings.kanban.emptyColumn}</p>
+    ) : (
+      <ul className="kanban-cards">
+        {actions.map((action) => (
+          <KanbanCard
+            key={action.id}
+            action={action}
+            projectTitle={action.project_id ? projectTitles.get(action.project_id) : undefined}
+            columns={contexts}
+            moving={
+              (move.isPending && move.variables.id === action.id) || pendingSomedayId === action.id
+            }
+            selection={
+              context.code === BATCH_CODE
+                ? {
+                    checked: selected.has(action.id),
+                    onToggle: () => {
+                      toggle(action.id);
+                    },
+                  }
+                : undefined
+            }
+            focused={focusTarget?.actionId === action.id && focusTarget.contextId === context.id}
+            onFocused={() => {
+              setFocusTarget(null);
+            }}
+            onMove={moveAction}
+            onSomeday={changeSomeday}
+          />
+        ))}
+      </ul>
+    );
+  }
+
   return (
     <div className="kanban">
-      <div className="kanban-head">
+      <header className="kanban-head">
         <h1 ref={headingRef} tabIndex={-1} className="kanban-title">
           {strings.kanban.title}
         </h1>
+        {today.data && (
+          <time dateTime={today.data.date}>
+            {new Intl.DateTimeFormat("es-AR", { dateStyle: "full", timeZone: "UTC" }).format(
+              Date.parse(today.data.date),
+            )}
+          </time>
+        )}
+      </header>
+      <KanbanFilterBar />
+      <div className="kanban-tools">
         {!creating && (
           <button
             ref={newContextRef}
             type="button"
-            className="kanban-secondary"
+            className="kanban-primary"
             onClick={() => {
               setCreating(true);
             }}
           >
-            {strings.kanban.newContext}
+            <Icon name="plus" /> {strings.kanban.newContext}
           </button>
         )}
+        {creating && <NewContextForm onClose={closeNewContext} />}
+        {overflow && (
+          <div className="kanban-scroll">
+            <button
+              type="button"
+              aria-label={strings.kanban.previousContext}
+              aria-controls="kanban-board"
+              disabled={firstVisible === 0}
+              onClick={() => {
+                scrollColumns(-1);
+              }}
+            >
+              <Icon name="next" />
+            </button>
+            <span aria-live="polite" aria-atomic="true">
+              {strings.kanban.contextRange(firstVisible + 1, firstVisible + visible, count)}
+            </span>
+            <button
+              type="button"
+              aria-label={strings.kanban.nextContext}
+              aria-controls="kanban-board"
+              disabled={firstVisible + visible >= count}
+              onClick={() => {
+                scrollColumns(1);
+              }}
+            >
+              <Icon name="next" />
+            </button>
+          </div>
+        )}
       </div>
-      <KanbanFilterBar />
-      {creating && <NewContextForm onClose={closeNewContext} />}
       {board.isPending && !filters.isError && <p role="status">{strings.kanban.loading}</p>}
       {(board.isError || filters.isError) && (
         <>
@@ -206,57 +322,52 @@ export function KanbanPage() {
           {strings.kanban.someday.error}
         </p>
       )}
-      {groups && (
-        <div className="kanban-board">
-          {groups.map(({ context, actions }) => (
-            <KanbanColumn
-              key={context.id}
-              context={context}
-              count={actions.length}
-              onMove={moveAction}
-            >
-              {actions.length === 0 ? (
-                <p className="kanban-empty">{strings.kanban.emptyColumn}</p>
-              ) : (
-                <ul className="kanban-cards">
-                  {actions.map((action) => (
-                    <KanbanCard
-                      key={action.id}
-                      action={action}
-                      columns={contexts}
-                      moving={
-                        (move.isPending && move.variables.id === action.id) ||
-                        pendingSomedayId === action.id
+      {regular && (
+        <div
+          className="kanban-board"
+          ref={boardRef}
+          id="kanban-board"
+          style={{ "--visible": visible || 1 } as CSSProperties}
+          onScroll={({ currentTarget }) => {
+            if (currentTarget.clientWidth)
+              setStart(
+                Math.round((currentTarget.scrollLeft * visible) / currentTarget.clientWidth),
+              );
+          }}
+        >
+          {regular.map((group) => {
+            const { context, actions } = group;
+            const open = desktop || (expanded[context.id] ?? context.id === first);
+            return (
+              <KanbanColumn
+                key={context.id}
+                context={context}
+                count={actions.length}
+                onMove={moveAction}
+                open={open}
+                onToggle={
+                  desktop
+                    ? undefined
+                    : () => {
+                        setExpanded((prev) => ({ ...prev, [context.id]: !open }));
                       }
-                      selection={
-                        context.code === BATCH_CODE
-                          ? {
-                              checked: selected.has(action.id),
-                              onToggle: () => {
-                                toggle(action.id);
-                              },
-                            }
-                          : undefined
-                      }
-                      focused={
-                        focusTarget?.actionId === action.id && focusTarget.contextId === context.id
-                      }
-                      onFocused={() => {
-                        setFocusTarget(null);
-                      }}
-                      onMove={moveAction}
-                      onSomeday={() => {
-                        changeSomeday(action.id, true);
-                      }}
-                    />
-                  ))}
-                </ul>
-              )}
-            </KanbanColumn>
-          ))}
+                }
+              >
+                {cards(group)}
+              </KanbanColumn>
+            );
+          })}
         </div>
       )}
       <SomedayList
+        group={somedayGroup}
+        open={expanded[somedayGroup?.context.id ?? SOMEDAY_CODE] ?? false}
+        onToggle={() => {
+          const key = somedayGroup?.context.id ?? SOMEDAY_CODE;
+          setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
+        }}
+        onMove={moveAction}
+        activeCards={somedayGroup && cards(somedayGroup)}
         pendingId={pendingSomedayId}
         onReactivate={(id) => {
           changeSomeday(id, false);
@@ -297,12 +408,14 @@ export function KanbanPage() {
 interface KanbanColumnProps {
   context: Context;
   count: number;
+  open: boolean;
+  onToggle?: () => void;
   onMove: (request: MoveRequest) => void;
   children: ReactNode;
 }
 
 /** Columna del tablero. Es destino de las tarjetas soltadas en ella y se marca mientras una entra. */
-function KanbanColumn({ context, count, onMove, children }: KanbanColumnProps) {
+function KanbanColumn({ context, count, onMove, open, onToggle, children }: KanbanColumnProps) {
   const ref = useRef<HTMLElement>(null);
   const [over, setOver] = useState(false);
   useDropColumn(ref, context.id, setOver, onMove);
@@ -317,11 +430,18 @@ function KanbanColumn({ context, count, onMove, children }: KanbanColumnProps) {
     >
       <header className="kanban-column-head">
         <h2 id={headingId} className="kanban-column-title">
-          <ContextBadge name={context.name} color={context.color} />
+          {onToggle ? (
+            <button type="button" aria-expanded={open} onClick={onToggle}>
+              {context.name}
+              <Icon name="next" />
+            </button>
+          ) : (
+            context.name
+          )}
         </h2>
         <span className="kanban-count">{count}</span>
       </header>
-      {children}
+      <div hidden={!open}>{children}</div>
     </section>
   );
 }

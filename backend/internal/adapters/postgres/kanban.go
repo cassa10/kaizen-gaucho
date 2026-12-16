@@ -36,12 +36,21 @@ func NewKanbanRepository(pool *pgxpool.Pool, ids outbound.IDGenerator) KanbanRep
 // El JOIN con segments trae el nombre del segmento y exige el mismo usuario (RN-19). segment_id es NOT NULL con FK compuesta: no pierde filas.
 func (r KanbanRepository) OpenActions(ctx context.Context, userID string, f kanban.Filter) ([]inbox.NextAction, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND NOT na.someday AND ($2::uuid IS NULL OR na.segment_id = $2) AND ($3::uuid IS NULL OR na.project_id = $3) AND ($4::bool OR $3::uuid IS NOT NULL OR NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = na.project_id AND p.user_id = na.user_id AND p.status = 'paused')) ORDER BY na.created_at, na.id`,
+		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday, na.delegated_to, na.follow_up_date FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND NOT na.someday AND ($2::uuid IS NULL OR na.segment_id = $2) AND ($3::uuid IS NULL OR na.project_id = $3) AND ($4::bool OR $3::uuid IS NOT NULL OR NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = na.project_id AND p.user_id = na.user_id AND p.status = 'paused')) ORDER BY na.created_at, na.id`,
 		userID, f.SegmentID, f.ProjectID, f.ShowPaused)
 	if err != nil {
 		return nil, fmt.Errorf("listar acciones: %w", err)
 	}
-	actions, err := pgx.CollectRows(rows, scanNextAction)
+	actions, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (inbox.NextAction, error) {
+		var a inbox.NextAction
+		var to *string
+		var followUp *time.Time
+		err := row.Scan(append(actionFields(&a), &to, &followUp)...)
+		if to != nil && followUp != nil {
+			a.Delegation = &inbox.Delegation{To: *to, FollowUp: *followUp}
+		}
+		return a, err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("leer acciones: %w", err)
 	}
@@ -996,10 +1005,13 @@ func violates(err error, code string, constraints ...string) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == code && slices.Contains(constraints, pgErr.ConstraintName)
 }
 
-// scanNextAction lee las columnas de OpenActions y FindProjectDetail, en el mismo orden del SELECT.
+func actionFields(a *inbox.NextAction) []any {
+	return []any{&a.ID, &a.UserID, &a.Title, &a.ContextID, &a.SegmentID, &a.SegmentName, &a.ProjectID, &a.Done, &a.IsReminder, &a.ActionDate, &a.Someday}
+}
+
 func scanNextAction(row pgx.CollectableRow) (inbox.NextAction, error) {
 	var a inbox.NextAction
-	err := row.Scan(&a.ID, &a.UserID, &a.Title, &a.ContextID, &a.SegmentID, &a.SegmentName, &a.ProjectID, &a.Done, &a.IsReminder, &a.ActionDate, &a.Someday)
+	err := row.Scan(actionFields(&a)...)
 	return a, err
 }
 

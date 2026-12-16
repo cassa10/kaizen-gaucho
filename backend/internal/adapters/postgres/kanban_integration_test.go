@@ -360,6 +360,13 @@ func TestKanbanMoveActionDelegation(t *testing.T) {
 			t.Fatalf("MoveAction: %v", err)
 		}
 		requireDelegation(t, e, a, ana)
+		board, err := repo.OpenActions(ctx, u.ID, kanban.Filter{})
+		if err != nil || len(board) != 1 {
+			t.Fatalf("OpenActions: %v, %v", board, err)
+		}
+		if d := board[0].Delegation; d == nil || d.To != ana.To || !d.FollowUp.Equal(ana.FollowUp) {
+			t.Fatalf("delegación en tablero: %v", d)
+		}
 	})
 	t.Run("de Delegar a Delegar reemplaza las dos", func(t *testing.T) {
 		a := newAction(t, e, u.ID, "Reemplazar", delegate, segs[0].ID, nil)

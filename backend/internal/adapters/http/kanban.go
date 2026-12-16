@@ -26,16 +26,18 @@ type kanbanGroupBody struct {
 }
 
 type nextActionBody struct {
-	ID          string  `json:"id"`
-	Title       string  `json:"title"`
-	ContextID   string  `json:"context_id"`
-	SegmentID   string  `json:"segment_id"`
-	ProjectID   *string `json:"project_id"`
-	SegmentName string  `json:"segment_name"`
-	Done        bool    `json:"done"`
-	IsReminder  bool    `json:"is_reminder"`
-	ActionDate  *string `json:"action_date"`
-	Someday     bool    `json:"someday"`
+	ID           string  `json:"id"`
+	Title        string  `json:"title"`
+	ContextID    string  `json:"context_id"`
+	SegmentID    string  `json:"segment_id"`
+	ProjectID    *string `json:"project_id"`
+	SegmentName  string  `json:"segment_name"`
+	Done         bool    `json:"done"`
+	IsReminder   bool    `json:"is_reminder"`
+	ActionDate   *string `json:"action_date"`
+	Someday      bool    `json:"someday"`
+	DelegatedTo  string  `json:"delegated_to,omitempty"`
+	FollowUpDate *string `json:"follow_up_date,omitempty"`
 }
 
 type segmentBody struct {
@@ -712,7 +714,12 @@ func toContextBody(c inbox.Context) contextBody {
 }
 
 func toNextActionBody(a inbox.NextAction) nextActionBody {
-	return nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done, IsReminder: a.IsReminder, ActionDate: rfc3339Ptr(a.ActionDate), Someday: a.Someday}
+	body := nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done, IsReminder: a.IsReminder, ActionDate: rfc3339Ptr(a.ActionDate), Someday: a.Someday}
+	if d := a.Delegation; d != nil {
+		body.DelegatedTo = d.To
+		body.FollowUpDate = rfc3339Ptr(&d.FollowUp)
+	}
+	return body
 }
 
 func toProjectBody(p inbox.Project) projectBody {
