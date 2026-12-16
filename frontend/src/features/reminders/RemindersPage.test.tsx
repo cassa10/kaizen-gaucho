@@ -179,7 +179,10 @@ describe("RemindersPage", () => {
     });
     // Las 09:00 de Buenos Aires: se ven en la zona de la cuenta, con día y hora absolutos.
     const later = within(rowOf(LATER.title));
-    expect(later.getByText(/20.*dic.*2026, 09:00/)).toBeTruthy();
+    expect(later.getByText("20 dic")).toBeTruthy();
+    expect(later.getByText("2026")).toBeTruthy();
+    expect(later.getByText("09:00")).toBeTruthy();
+    expect(within(rowOf(BILL.title)).getByText(strings.reminders.warnBefore(24))).toBeTruthy();
     expect(later.getByText(strings.reminders.warnBefore(24))).toBeTruthy();
     expect(within(rowOf(CALL.title)).getByText(strings.reminders.warnBefore(0))).toBeTruthy();
   });
@@ -194,6 +197,20 @@ describe("RemindersPage", () => {
     const later = within(rowOf(LATER.title));
     expect(later.queryByText(strings.reminders.overdue)).toBeNull();
     expect(later.queryByText(strings.reminders.upcoming)).toBeNull();
+  });
+
+  it("cada botón de información apunta a la ayuda de su fila con las dos acciones", async () => {
+    mockApi(remindersReply([LATER, BILL]));
+    renderPage();
+    await screen.findByText(LATER.title);
+    for (const { title } of [LATER, BILL]) {
+      const row = rowOf(title);
+      const button = within(row).getByRole("button", { name: strings.reminders.helpFor(title) });
+      const help = document.getElementById(button.getAttribute("popovertarget") ?? "");
+      expect(row.contains(help)).toBe(true);
+      expect(help?.textContent).toContain(strings.reminders.rescheduleHelp);
+      expect(help?.textContent).toContain(strings.reminders.completeHelp);
+    }
   });
 
   describe("Completar", () => {
@@ -295,7 +312,40 @@ describe("RemindersPage", () => {
         params: { path: { id: LATER.id } },
         body: { reminder: { reminder_at: "2026-12-22T18:45:00-03:00", warn_before_hours: 48 } },
       });
-      expect(await screen.findByText(/22.*dic.*2026, 18:45/)).toBeTruthy();
+      expect(await screen.findByText("18:45")).toBeTruthy();
+      expect(screen.getByText("22 dic")).toBeTruthy();
+    });
+
+    it("al reabrir cerca de medianoche conserva el día, la hora y el aviso de la cuenta", async () => {
+      const moved = { ...LATER, reminder_at: "2027-01-01T02:55:00Z", warn_before_hours: 12 };
+      mockApi(remindersReply([LATER]), remindersReply([moved]));
+      patch.mockResolvedValueOnce({
+        data: undefined,
+        response: new Response(null, { status: 204 }),
+      });
+      renderPage();
+
+      const dialog = await openReschedule();
+      fill(dialog, strings.inbox.dateLabel, "2026-12-31");
+      fill(dialog, strings.inbox.timeLabel, "23:55");
+      fill(dialog, strings.reminders.warnLabel, "12");
+      fireEvent.click(saveIn(dialog));
+
+      await screen.findByText(strings.reminders.warnBefore(12));
+      expect(screen.getByText("31 dic")).toBeTruthy();
+      expect(screen.getByText("2026")).toBeTruthy();
+      expect(screen.getByText("23:55")).toBeTruthy();
+      expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
+        params: { path: { id: LATER.id } },
+        body: { reminder: { reminder_at: "2026-12-31T23:55:00-03:00", warn_before_hours: 12 } },
+      });
+      const reopened = within(await openReschedule());
+      expect(reopened.getByLabelText(strings.inbox.dateLabel)).toHaveProperty(
+        "value",
+        "2026-12-31",
+      );
+      expect(reopened.getByLabelText(strings.inbox.timeLabel)).toHaveProperty("value", "23:55");
+      expect(reopened.getByLabelText(strings.reminders.warnLabel)).toHaveProperty("value", "12");
     });
 
     it("manda siempre los dos campos, aunque solo cambie la hora", async () => {

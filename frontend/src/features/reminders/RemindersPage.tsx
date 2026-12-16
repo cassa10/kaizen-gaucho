@@ -1,11 +1,27 @@
 import { useRef, useState, type MouseEvent } from "react";
 import { strings } from "../../shared/lib/i18n";
+import { Icon } from "../../shared/ui/Icon";
 import { useMe } from "../auth/queries";
-import { formatWhen } from "../inbox/time";
+import { wallClock } from "../inbox/time";
 import { useCompleteNextAction } from "../projects/queries";
 import { RescheduleDialog } from "./RescheduleDialog";
 import { completeFailure, useReminders, type Reminder } from "./queries";
 import "./RemindersPage.css";
+
+function ReminderTime({ instant, timeZone }: { instant: string; timeZone: string }) {
+  const { date, time } = wallClock(instant, timeZone);
+  const day = Number(date.slice(8));
+  const month = new Intl.DateTimeFormat("es-AR", { timeZone, month: "short" });
+  const ms = Date.parse(instant);
+  return (
+    <time className="reminder-time" dateTime={instant}>
+      <span className="reminder-date">
+        {day} {month.format(ms)} <span>{date.slice(0, 4)}</span>
+      </span>
+      <span>{time}</span>
+    </time>
+  );
+}
 
 /** Recordatorios abiertos, en el orden y con el vencimiento que manda el servidor (ADR-0011). */
 export function RemindersPage() {
@@ -27,7 +43,15 @@ export function RemindersPage() {
 
   return (
     <div className="reminders">
-      <h1 className="reminders-title">{strings.reminders.title}</h1>
+      <header className="reminders-heading">
+        <h1>{strings.reminders.title}</h1>
+        {timeZone && (
+          <p>{new Intl.DateTimeFormat("es-AR", { dateStyle: "full", timeZone }).format()}</p>
+        )}
+      </header>
+      <div className="reminders-banner" aria-hidden="true">
+        {strings.reminders.title}
+      </div>
       {loading && !loadFailed && <p role="status">{strings.reminders.loading}</p>}
       {loadFailed && (
         <p role="alert" className="reminders-error">
@@ -41,44 +65,68 @@ export function RemindersPage() {
         <ul className="reminders-list">
           {reminders.data.map((reminder) => (
             <li key={reminder.id} className="reminder-row">
+              <ReminderTime instant={reminder.reminder_at} timeZone={timeZone} />
               <div className="reminder-row-body">
                 <p className="reminder-row-title">{reminder.title}</p>
-                <div className="reminder-row-meta">
-                  <time dateTime={reminder.reminder_at}>
-                    {formatWhen(reminder.reminder_at, timeZone)}
-                  </time>
-                  <span>{strings.reminders.warnBefore(reminder.warn_before_hours)}</span>
+                {reminder.due_status !== "none" && (
+                  <span className={`reminder-badge reminder-badge-${reminder.due_status}`}>
+                    <Icon name={reminder.due_status} />
+                    {strings.reminders[reminder.due_status]}
+                  </span>
+                )}
+                <span className="reminder-row-meta">
+                  <Icon name={reminder.warn_before_hours === 0 ? "reminders" : "today"} />
+                  {strings.reminders.warnBefore(reminder.warn_before_hours)}
+                </span>
+              </div>
+              <div className="reminder-actions">
+                <button
+                  type="button"
+                  className="reminder-button"
+                  title={strings.reminders.reschedule}
+                  aria-label={strings.reminders.rescheduleFor(reminder.title)}
+                  onClick={(event) => {
+                    reschedule(event, reminder);
+                  }}
+                >
+                  <Icon name="today" />
+                </button>
+                <button
+                  type="button"
+                  className="reminder-button reminder-complete"
+                  title={strings.reminders.complete}
+                  disabled={completingId === reminder.id}
+                  aria-label={strings.reminders.completeFor(reminder.title)}
+                  onClick={() => {
+                    complete.mutate(reminder.id);
+                  }}
+                >
+                  <Icon name="check" />
+                </button>
+                <button
+                  type="button"
+                  className="reminder-button reminder-info"
+                  aria-label={strings.reminders.helpFor(reminder.title)}
+                  popoverTarget={`reminder-help-${reminder.id}`}
+                >
+                  <Icon name="info" />
+                </button>
+                <div id={`reminder-help-${reminder.id}`} popover="auto" className="reminder-help">
+                  <p>
+                    <Icon name="today" />
+                    <span>
+                      <strong>{strings.reminders.reschedule}</strong>{" "}
+                      {strings.reminders.rescheduleHelp}
+                    </span>
+                  </p>
+                  <p>
+                    <Icon name="check" />
+                    <span>
+                      <strong>{strings.reminders.complete}</strong> {strings.reminders.completeHelp}
+                    </span>
+                  </p>
                 </div>
               </div>
-              {reminder.due_status === "overdue" && (
-                <span className="reminder-badge reminder-badge-overdue">
-                  {strings.reminders.overdue}
-                </span>
-              )}
-              {reminder.due_status === "upcoming" && (
-                <span className="reminder-badge">{strings.reminders.upcoming}</span>
-              )}
-              <button
-                type="button"
-                className="reminder-button"
-                aria-label={strings.reminders.rescheduleFor(reminder.title)}
-                onClick={(event) => {
-                  reschedule(event, reminder);
-                }}
-              >
-                {strings.reminders.reschedule}
-              </button>
-              <button
-                type="button"
-                className="reminder-button"
-                disabled={completingId === reminder.id}
-                aria-label={strings.reminders.completeFor(reminder.title)}
-                onClick={() => {
-                  complete.mutate(reminder.id);
-                }}
-              >
-                {strings.reminders.complete}
-              </button>
             </li>
           ))}
         </ul>

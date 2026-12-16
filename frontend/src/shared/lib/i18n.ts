@@ -317,6 +317,9 @@ export const strings = {
     rescheduleFor: (title: string) => `Reprogramar "${title}"`,
     complete: "Completar",
     completeFor: (title: string) => `Completar "${title}"`,
+    helpFor: (title: string) => `Ayuda sobre las acciones de "${title}"`,
+    rescheduleHelp: "Cambiá la fecha, la hora o el aviso previo.",
+    completeHelp: "Marcá el recordatorio como hecho para que salga de la agenda.",
     dialogTitle: "Reprogramar recordatorio",
     errors: {
       reschedule: "No pudimos reprogramar el recordatorio. Probá de nuevo.",
