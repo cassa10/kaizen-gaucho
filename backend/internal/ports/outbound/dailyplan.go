@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"context"
+	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
@@ -15,6 +16,6 @@ type DailyPlanRepository interface {
 	GetPlan(ctx context.Context, userID, date string) (dailyplan.Plan, error)
 	// PlanActions devuelve, por id, las Acciones Siguientes del usuario entre ids. Las ajenas o inexistentes no aparecen.
 	PlanActions(ctx context.Context, userID string, ids []string) (map[string]inbox.NextAction, error)
-	// SavePlan crea o reemplaza el plan del usuario para p.Date, con sus acciones, en una transacción. Devuelve kanban.ErrNotFound si una acción no existe o es de otro usuario (RN-19).
-	SavePlan(ctx context.Context, userID string, p dailyplan.Plan) error
+	// SavePlan crea o reemplaza el plan del usuario para p.Date, con sus acciones, en una transacción. Las acciones que no estaban en el plan guardado (p.AddedIDs) quedan con action_date = actionDate, el inicio de p.Date en la zona del usuario (RN-53, ADR-0014). Devuelve kanban.ErrNotFound si una acción no existe o es de otro usuario (RN-19).
+	SavePlan(ctx context.Context, userID string, p dailyplan.Plan, actionDate time.Time) error
 }

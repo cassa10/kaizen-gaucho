@@ -219,6 +219,31 @@ func TestNewViewEmptyPlan(t *testing.T) {
 	}
 }
 
+// AddedIDs son las acciones del plan que no estaban en el plan guardado, con la Roca primero. Cambiar de rol (Roca a secundaria o al revés) no las vuelve nuevas.
+func TestAddedIDs(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		plan  Plan
+		saved Plan
+		want  []string
+	}{
+		{name: "plan vacío", plan: Plan{}, saved: Plan{RockID: ptr("a")}, want: nil},
+		{name: "sin plan guardado todas son nuevas", plan: Plan{RockID: ptr("a"), SecondaryIDs: []string{"b", "c"}}, saved: Plan{}, want: []string{"a", "b", "c"}},
+		{name: "las que ya estaban no son nuevas", plan: Plan{RockID: ptr("a"), SecondaryIDs: []string{"b", "c"}}, saved: Plan{RockID: ptr("a"), SecondaryIDs: []string{"c"}}, want: []string{"b"}},
+		{name: "cambiar de rol no es nueva", plan: Plan{RockID: ptr("b"), SecondaryIDs: []string{"a"}}, saved: Plan{RockID: ptr("a"), SecondaryIDs: []string{"b"}}, want: nil},
+		{name: "sacar una no agrega nada", plan: Plan{SecondaryIDs: []string{"b"}}, saved: Plan{RockID: ptr("a"), SecondaryIDs: []string{"b"}}, want: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tt.plan.AddedIDs(tt.saved); !slices.Equal(got, tt.want) {
+				t.Fatalf("AddedIDs = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // Una acción que ya no está entre las encontradas (se borró entre las dos lecturas) se omite.
 func TestNewViewSkipsMissingActions(t *testing.T) {
 	t.Parallel()

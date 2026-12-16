@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
@@ -145,8 +146,56 @@ func TestPutSavesPlanAndReturnsView(t *testing.T) {
 		t.Fatalf("guardado = %+v, want %+v", f.saved, want)
 	}
 	if view.Date != "2026-12-09" || view.Rock == nil || view.Rock.ID != "act-hoy" || view.Rock.Title != "De hoy" ||
-		len(view.Secondary) != 2 || view.Secondary[0].DueStatus != kanban.DueOverdue || view.Ritual != ritual {
-		t.Fatalf("vista = %+v (Roca %+v), want la Roca act-hoy, 2 secundarias (la primera vencida) y el ritual", view, view.Rock)
+		len(view.Secondary) != 2 || view.Secondary[0].DueStatus != kanban.DueNone || view.Ritual != ritual {
+		t.Fatalf("vista = %+v (Roca %+v), want la Roca act-hoy, 2 secundarias (la vencida ya no lo está: entra con la fecha del plan) y el ritual", view, view.Rock)
+	}
+}
+
+// Put le pide al repo fijar la fecha de las acciones nuevas en el inicio del día del plan en la zona del usuario (RN-53, ADR-0014): el 9 a las 00:00 en Buenos Aires, no a las 00:00 UTC.
+func TestPutAsksRepoForStartOfPlanDay(t *testing.T) {
+	t.Parallel()
+	for date, want := range map[string]time.Time{
+		"2026-12-08": time.Date(2026, 12, 8, 3, 0, 0, 0, time.UTC),
+		"2026-12-09": time.Date(2026, 12, 9, 3, 0, 0, 0, time.UTC),
+	} {
+		f := fixture()
+		svc, _ := newService(f)
+		if _, err := svc.Put(context.Background(), userA, date, inbound.DailyPlanInput{RockID: ptr("act-libre")}); err != nil {
+			t.Fatalf("Put %s: %v", date, err)
+		}
+		if len(f.saved) != 1 || !f.saved[0].actionDate.Equal(want) {
+			t.Fatalf("Put %s: actionDate = %v, want %v", date, f.saved, want)
+		}
+	}
+}
+
+// La respuesta ya refleja la fecha nueva: una vencida que entra al plan de hoy sale sin vencer. La que ya estaba en el plan guardado conserva su fecha y su vencimiento.
+func TestPutViewShowsNewActionDate(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.putPlan(userA, dailyplan.Plan{Date: "2026-12-08", SecondaryIDs: []string{"act-vencida"}})
+	f.actions = append(f.actions, inbox.NextAction{ID: "act-vencida-2", UserID: userA, Title: "Otra vencida", ActionDate: datePtr("2026-12-01")})
+	svc, _ := newService(f)
+	view, err := svc.Put(context.Background(), userA, "2026-12-08", inbound.DailyPlanInput{RockID: ptr("act-vencida-2"), SecondaryIDs: []string{"act-vencida"}})
+	if err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	if view.Rock == nil || view.Rock.DueStatus != kanban.DueNone || len(view.Secondary) != 1 || view.Secondary[0].DueStatus != kanban.DueOverdue {
+		t.Fatalf("vista = %+v (Roca %+v), want la Roca nueva sin vencer y la secundaria que ya estaba vencida", view, view.Rock)
+	}
+}
+
+// Una zona que se saltea el día del plan no tiene inicio de ese día: error y no guarda. Pacific/Apia no tuvo el 30 de diciembre de 2011.
+func TestPutZoneWithoutPlanDay(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.timezones[userA] = "Pacific/Apia"
+	svc := NewService(f, &fakeIDs{}, clock.Fake{T: time.Date(2011, 12, 29, 22, 0, 0, 0, time.UTC)})
+	if _, err := svc.Put(context.Background(), userA, "2011-12-30", inbound.DailyPlanInput{RockID: ptr("act-libre")}); err == nil {
+		t.Fatalf("Put sin día local = nil, want error")
+	}
+	if len(f.saved) != 0 {
+		t.Fatalf("guardados = %+v, want ninguno", f.saved)
 	}
 }
 

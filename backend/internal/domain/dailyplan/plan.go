@@ -76,6 +76,18 @@ func (p Plan) ActionIDs() []string {
 	return append([]string{*p.RockID}, p.SecondaryIDs...)
 }
 
+// AddedIDs son las acciones del plan que no estaban en el plan guardado saved, con la Roca primero. Pasar de Roca a secundaria, o al revés, no la vuelve nueva (RN-53).
+func (p Plan) AddedIDs(saved Plan) []string {
+	savedIDs := saved.ActionIDs()
+	var added []string
+	for _, id := range p.ActionIDs() {
+		if !slices.Contains(savedIDs, id) {
+			added = append(added, id)
+		}
+	}
+	return added
+}
+
 // CheckPlannable revisa las acciones del plan contra found, las acciones del usuario entre las pedidas (lo ajeno o inexistente no está, RN-19). Primero exige que todas se encuentren (kanban.ErrNotFound) y después que ninguna sea un recordatorio, una delegada ni esté hecha o en Algún día (ErrActionNotPlannable, RN-45). Una hecha o en Algún día que ya estaba en el plan guardado se acepta; una delegada no, guardada o no.
 func (p Plan) CheckPlannable(saved Plan, found map[string]inbox.NextAction) error {
 	ids := p.ActionIDs()

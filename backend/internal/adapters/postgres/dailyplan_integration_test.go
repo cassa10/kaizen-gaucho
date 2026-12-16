@@ -69,7 +69,7 @@ func (p planEnv) reminder(t *testing.T) string {
 
 func (p planEnv) save(t *testing.T, plan dailyplan.Plan) {
 	t.Helper()
-	if err := p.repo.SavePlan(context.Background(), p.user.ID, plan); err != nil {
+	if err := p.repo.SavePlan(context.Background(), p.user.ID, plan, planActionDate); err != nil {
 		t.Fatalf("SavePlan: %v", err)
 	}
 }
@@ -204,7 +204,7 @@ func TestDailyPlanForeignAction(t *testing.T) {
 		"Roca inexistente":     {ID: e.newID(), Date: planDate, RockID: &missing},
 		"propia e inexistente": {ID: e.newID(), Date: planDate, SecondaryIDs: []string{mine, missing}},
 	} {
-		if err := p.repo.SavePlan(context.Background(), p.user.ID, plan); !errors.Is(err, kanban.ErrNotFound) {
+		if err := p.repo.SavePlan(context.Background(), p.user.ID, plan, planActionDate); !errors.Is(err, kanban.ErrNotFound) {
 			t.Fatalf("%s: SavePlan = %v, want kanban.ErrNotFound", name, err)
 		}
 	}
@@ -297,7 +297,7 @@ func TestDailyPlanMalformedID(t *testing.T) {
 		"Roca mal formada":       {ID: p.e.newID(), Date: planDate, RockID: &bad},
 		"secundaria mal formada": {ID: p.e.newID(), Date: planDate, SecondaryIDs: []string{mine, bad}},
 	} {
-		if err := p.repo.SavePlan(ctx, p.user.ID, plan); !errors.Is(err, kanban.ErrNotFound) {
+		if err := p.repo.SavePlan(ctx, p.user.ID, plan, planActionDate); !errors.Is(err, kanban.ErrNotFound) {
 			t.Fatalf("%s: SavePlan = %v, want kanban.ErrNotFound", name, err)
 		}
 	}
@@ -341,7 +341,7 @@ func TestDailyPlanNotPlannable(t *testing.T) {
 		"Roca recordatorio":       {ID: p.e.newID(), Date: planDate, RockID: &reminder},
 		"secundaria delegada":     {ID: p.e.newID(), Date: planDate, SecondaryIDs: []string{delegada}},
 	} {
-		if err := p.repo.SavePlan(ctx, p.user.ID, plan); !errors.Is(err, dailyplan.ErrActionNotPlannable) {
+		if err := p.repo.SavePlan(ctx, p.user.ID, plan, planActionDate); !errors.Is(err, dailyplan.ErrActionNotPlannable) {
 			t.Fatalf("%s: SavePlan = %v, want dailyplan.ErrActionNotPlannable", name, err)
 		}
 	}
@@ -381,7 +381,7 @@ func TestDailyPlanSomeday(t *testing.T) {
 		"otra fecha, secundaria":   {ID: p.e.newID(), Date: planDate2, SecondaryIDs: []string{saved}},
 		"Algún día entre abiertas": {ID: p.e.newID(), Date: planDate, RockID: &open, SecondaryIDs: []string{later}},
 	} {
-		if err := p.repo.SavePlan(ctx, p.user.ID, plan); !errors.Is(err, dailyplan.ErrActionNotPlannable) {
+		if err := p.repo.SavePlan(ctx, p.user.ID, plan, planActionDate); !errors.Is(err, dailyplan.ErrActionNotPlannable) {
 			t.Fatalf("%s: SavePlan = %v, want dailyplan.ErrActionNotPlannable", name, err)
 		}
 	}
@@ -571,7 +571,7 @@ func TestDailyPlanSaveRevalidatesUnderLock(t *testing.T) {
 	}
 
 	result := make(chan error, 1)
-	go func() { result <- p.repo.SavePlan(ctx, p.user.ID, plan) }()
+	go func() { result <- p.repo.SavePlan(ctx, p.user.ID, plan, planActionDate) }()
 	select {
 	case err := <-result:
 		t.Fatalf("SavePlan terminó con %v sin esperar la transacción que cierra la acción", err)
@@ -584,4 +584,49 @@ func TestDailyPlanSaveRevalidatesUnderLock(t *testing.T) {
 		t.Fatalf("SavePlan = %v, want dailyplan.ErrActionNotPlannable", err)
 	}
 	requirePlan(t, p.get(t, planDate), dailyplan.Plan{Date: planDate})
+}
+
+// planActionDate es el inicio del día planDate en Buenos Aires, en UTC (ADR-0014): lo que el servicio le pasa a SavePlan.
+var planActionDate = time.Date(2026, 12, 9, 3, 0, 0, 0, time.UTC)
+
+// SavePlan fija action_date = actionDate solo en las acciones nuevas en el plan, pisando la fecha previa, en el mismo guardado (RN-53). Las que ya estaban en el plan guardado y las que se sacan no cambian de fecha; otra fecha de plan vuelve a fijarla.
+func TestDailyPlanSetsActionDateOfAddedActions(t *testing.T) {
+	p := newPlanEnv(t, newTestEnv(t))
+	old := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	rock, vencida, libre := p.action(t, "roca"), p.action(t, "vencida"), p.action(t, "libre")
+	setActionDate(t, p.e, vencida, old)
+	setActionDate(t, p.e, rock, old)
+
+	p.save(t, dailyplan.Plan{ID: p.e.newID(), Date: planDate, RockID: &rock, SecondaryIDs: []string{vencida}})
+	for name, id := range map[string]string{"Roca vencida": rock, "secundaria vencida": vencida} {
+		if d := readActionDate(t, p.e, id); d == nil || !d.Equal(planActionDate) {
+			t.Fatalf("%s: action_date = %v, want %v", name, d, planActionDate)
+		}
+	}
+	if d := readActionDate(t, p.e, libre); d != nil {
+		t.Fatalf("acción fuera del plan: action_date = %v, want nil", d)
+	}
+
+	// Guardar de nuevo con las mismas acciones no las toca; cambiar de rol tampoco; una nueva sí; sacar una no cambia su fecha.
+	setActionDate(t, p.e, rock, old)
+	p.save(t, dailyplan.Plan{ID: p.e.newID(), Date: planDate, RockID: &vencida, SecondaryIDs: []string{rock, libre}})
+	if d := readActionDate(t, p.e, rock); d == nil || !d.Equal(old) {
+		t.Fatalf("acción que ya estaba en el plan: action_date = %v, want %v", d, old)
+	}
+	if d := readActionDate(t, p.e, libre); d == nil || !d.Equal(planActionDate) {
+		t.Fatalf("acción nueva: action_date = %v, want %v", d, planActionDate)
+	}
+	p.save(t, dailyplan.Plan{ID: p.e.newID(), Date: planDate, RockID: &libre})
+	if d := readActionDate(t, p.e, vencida); d == nil || !d.Equal(planActionDate) {
+		t.Fatalf("acción sacada del plan: action_date = %v, want %v", d, planActionDate)
+	}
+
+	// En el plan de otra fecha la acción es nueva: toma la fecha de ese plan.
+	tomorrow := planActionDate.Add(24 * time.Hour)
+	if err := p.repo.SavePlan(context.Background(), p.user.ID, dailyplan.Plan{ID: p.e.newID(), Date: planDate2, RockID: &rock}, tomorrow); err != nil {
+		t.Fatalf("SavePlan: %v", err)
+	}
+	if d := readActionDate(t, p.e, rock); d == nil || !d.Equal(tomorrow) {
+		t.Fatalf("Roca nueva en el plan de mañana: action_date = %v, want %v", d, tomorrow)
+	}
 }
