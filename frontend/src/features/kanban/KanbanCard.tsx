@@ -3,7 +3,7 @@ import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { keepTabInside } from "../../shared/lib/modal";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
-import { useSetToday } from "../today/queries";
+import { useSetToday, useToday } from "../today/queries";
 import type { MoveRequest } from "./dnd";
 import { todayFailure } from "./queries";
 import { useDraggableCard } from "./useCardDnd";
@@ -41,7 +41,11 @@ export function KanbanCard({
   const finishFocus = useEffectEvent(onFocused);
   useDraggableCard(cardRef, handleRef, action.id, action.context_id, setDragging, moving);
   const setToday = useSetToday();
-  const inToday = action.action_date != null;
+  const today = useToday();
+  // Para hoy lo decide el servidor (/today, ADR-0011): una fecha futura, como la del plan de mañana (RN-53), no cuenta. Mientras /today no llega, vale tener fecha.
+  const inToday = today.data
+    ? today.data.actions.some((item) => item.id === action.id)
+    : action.action_date != null;
   // Una delegada vive en En Espera y no entra a Para hoy (RN-34, RN-38): en Delegar no hay toggle.
   const inDelegate =
     columns.find((context) => context.id === action.context_id)?.code === DELEGATE_CONTEXT_CODE;
