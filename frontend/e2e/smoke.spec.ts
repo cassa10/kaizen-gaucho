@@ -1,20 +1,22 @@
 import { expect, test } from "@playwright/test";
 
-test("sin sesión, la home pide el login y el login muestra el nombre y la versión de la API", async ({
-  page,
-}) => {
-  const health = page.waitForResponse((response) => response.url().endsWith("/api/v1/health"));
+const credit = "Creado por jocasforge - Jose Cassano";
+
+test("sin sesión, la home muestra el login con el crédito al pie", async ({ page }) => {
   await page.goto("/");
 
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByText("Kaizen Gaucho", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Entrá a tu espacio" })).toBeVisible();
-  // La versión sale de la misma respuesta que lee la app: no se fija en el test.
-  const { version } = (await (await health).json()) as { version: string };
+  await expect(page.getByRole("contentinfo")).toContainText(credit);
+  await expect(page.getByRole("contentinfo")).not.toContainText("Versión de la API");
+});
+
+test("la API informa su versión", async ({ request }) => {
+  const health = await request.get("/api/v1/health");
+  expect(health.ok()).toBeTruthy();
+  const { version } = (await health.json()) as { version: string };
   expect(version).toMatch(/\S/);
-  await expect(
-    page.getByRole("contentinfo").getByText(`Versión de la API: ${version}`, { exact: true }),
-  ).toBeVisible();
 });
 
 test("sin sesión, volver desde el 404 lleva al acceso sin navegación privada", async ({ page }) => {
@@ -22,9 +24,8 @@ test("sin sesión, volver desde el 404 lleva al acceso sin navegación privada",
   await expect(page.getByRole("heading", { name: /No encontramos esta página/ })).toBeVisible();
   await expect(page.getByRole("navigation")).toHaveCount(0);
   await expect(page.getByRole("radio")).toHaveCount(0);
-  const footer = page.getByRole("contentinfo");
-  await expect(footer).toContainText("Kaizen Gaucho");
-  await expect(footer.getByRole("status")).toContainText("Versión de la API");
+  await expect(page.getByRole("contentinfo")).toContainText(credit);
+  await expect(page.getByRole("contentinfo")).not.toContainText("Versión de la API");
   await page.getByRole("link", { name: "Volver al inicio" }).click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("navigation")).toHaveCount(0);

@@ -12,13 +12,11 @@
 
 .public-footer {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  gap: 1rem;
-  padding: 1rem 6vw;
-  color: var(--color-muted);
-  font-size: 0.875rem;
-  overflow-wrap: anywhere;
+  justify-items: center;
+  gap: 0.25rem;
+  padding: 0.5rem 6vw;
+  text-align: center;
+  text-wrap: balance;
 }
 
 .public-footer small {
@@ -41,26 +39,4 @@
   width: 4rem;
   height: 1px;
   background: var(--color-divider);
-}
-
-.public-footer p {
-  margin: 0;
-  text-align: end;
-}
-
-@media (width < 48rem) {
-  .public-footer {
-    grid-template-columns: 1fr;
-    justify-items: center;
-    gap: 0.25rem;
-  }
-
-  .public-footer span {
-    order: -1;
-    margin-bottom: 0.5rem;
-  }
-
-  .public-footer p {
-    text-align: center;
-  }
 }
