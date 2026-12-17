@@ -179,6 +179,30 @@ describe("SettingsPage", () => {
     );
   });
 
+  it("conserva el borrador al plegar las preferencias y volver a abrirlas", async () => {
+    mockApi();
+    renderPage();
+    const history = await screen.findByLabelText(strings.settings.preferences.history);
+    const button = screen.getByRole("button", { name: strings.settings.preferences.title });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(button);
+    fireEvent.change(history, { target: { value: "8" } });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByLabelText(strings.settings.preferences.history)).toHaveProperty(
+      "value",
+      "8",
+    );
+  });
+
+  it("permite volver a la zona inicial de la cuenta tras elegir otra", async () => {
+    mockApi(NONE, "Europe/Madrid");
+    renderPage();
+    const select = await screen.findByLabelText(strings.settings.timezone.label);
+    expect(within(select).getByText(ZONE)).toBeTruthy();
+  });
+
   it("si la zona de la cuenta no está en la lista del navegador, la muestra igual", async () => {
     mockApi(NONE, "Zona/Inexistente");
     renderPage();
@@ -211,6 +235,60 @@ describe("SettingsPage", () => {
     expect(calls("/segments")).toBe(2);
   });
 
+  it.each([1, 6, 20])("guarda %i semanas aunque no haya horario de revisión", async (weeks) => {
+    mockApi();
+    const body = { ...NONE, review_history_weeks: weeks };
+    put.mockResolvedValueOnce(ok(body));
+    renderPage();
+    const history = await screen.findByLabelText(strings.settings.preferences.history);
+    expect(history).toHaveProperty("value", "6");
+    fireEvent.change(history, { target: { value: String(weeks) } });
+    fireEvent.click(saveIn(preferencesForm()));
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith("/settings", { body });
+    });
+  });
+
+  it.each(["", "0", "21", "2.5"])(
+    "rechaza un historial inválido (%s) sin guardar",
+    async (value) => {
+      mockApi({ ...NONE, review_history_weeks: 12 });
+      renderPage();
+      const history = await screen.findByLabelText(strings.settings.preferences.history);
+      expect(history).toHaveProperty("value", "12");
+      fireEvent.change(history, { target: { value } });
+      expect(history.getAttribute("aria-invalid")).toBe("true");
+      expect(screen.getByText(strings.settings.preferences.historyError)).toBeTruthy();
+      fireEvent.submit(preferencesForm());
+      expect(put).not.toHaveBeenCalled();
+    },
+  );
+
+  it("si se guarda la zona y falla el resto, avisa y reintenta solo las preferencias", async () => {
+    mockApi();
+    patch.mockImplementationOnce(() => {
+      mockApi(NONE, "Europe/Madrid");
+      return Promise.resolve(ok({ timezone: "Europe/Madrid" })) as never;
+    });
+    put
+      .mockResolvedValueOnce(planExceeds())
+      .mockResolvedValueOnce(ok({ ...NONE, max_secondaries: 1 }));
+    renderPage();
+    await segmentsLoaded();
+    fireEvent.change(screen.getByLabelText(strings.settings.timezone.label), {
+      target: { value: "Europe/Madrid" },
+    });
+    const max = screen.getByLabelText(strings.settings.preferences.maxSecondaries);
+    fireEvent.change(max, { target: { value: "1" } });
+    fireEvent.click(saveIn(preferencesForm()));
+    await screen.findByText(strings.settings.preferences.partial);
+    expect(max).toHaveProperty("value", "1");
+    fireEvent.click(saveIn(preferencesForm()));
+    await screen.findByText(strings.settings.preferences.saved);
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(put).toHaveBeenCalledTimes(2);
+  });
+
   it("muestra el máximo de secundarias guardado y lo manda con las demás preferencias", async () => {
     mockApi({ ...NONE, max_secondaries: 3 });
     put.mockResolvedValueOnce(ok({ ...NONE, max_secondaries: 4 }));
@@ -229,19 +307,21 @@ describe("SettingsPage", () => {
           weekly_review: null,
           notebooklm_url: null,
           max_secondaries: 4,
+          review_history_weeks: 6,
         },
       });
     });
   });
 
-  it("un máximo vacío no se manda como 0: el formulario no guarda", async () => {
+  it.each(["", "-1", "26", "2.5"])("no manda un máximo inválido (%s)", async (value) => {
     mockApi();
     renderPage();
     await segmentsLoaded();
 
     fireEvent.change(screen.getByLabelText(strings.settings.preferences.maxSecondaries), {
-      target: { value: "" },
+      target: { value },
     });
+    expect(screen.getByText(strings.settings.preferences.maxError)).toBeTruthy();
     // submit directo: el navegador no bloquea por el required, así que la guarda es la de la página.
     fireEvent.submit(preferencesForm());
 
@@ -314,6 +394,7 @@ describe("SettingsPage", () => {
           weekly_review: { weekday: 0, time: "19:00" },
           notebooklm_url: NOTEBOOK,
           max_secondaries: 5,
+          review_history_weeks: 6,
         },
       });
     });
@@ -381,6 +462,7 @@ describe("SettingsPage", () => {
           weekly_review: null,
           notebooklm_url: null,
           max_secondaries: 5,
+          review_history_weeks: 6,
         },
       });
     });
@@ -531,6 +613,7 @@ describe("SettingsPage", () => {
           weekly_review: null,
           notebooklm_url: null,
           max_secondaries: 5,
+          review_history_weeks: 6,
         },
       });
     });

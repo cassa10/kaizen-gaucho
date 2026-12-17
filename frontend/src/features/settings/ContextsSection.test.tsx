@@ -75,7 +75,7 @@ function OtraConsulta() {
 const inputOf = (name: string) =>
   screen.getByLabelText<HTMLInputElement>(strings.settings.contexts.rowLabel(name));
 const rowOf = (name: string) => inputOf(name).closest("li") as HTMLElement;
-// El predefinido no tiene campo de nombre: su fila se ubica por la píldora, que es lo primero con ese texto.
+// El predefinido no tiene campo de nombre: su fila se ubica por el encabezado, que es lo primero con ese texto.
 const systemRowOf = (name: string) => screen.getAllByText(name)[0].closest("li") as HTMLElement;
 const dialogOf = (name: string) =>
   screen.getByRole("dialog", { name: strings.settings.contexts.deleteTitle(name) });
@@ -101,8 +101,12 @@ describe("ContextsSection", () => {
     await screen.findByLabelText(strings.settings.contexts.rowLabel("Taller"));
 
     expect(screen.getByText(strings.settings.contexts.systemNote)).toBeTruthy();
-    expect(screen.getAllByText("Roca")[0].className).toBe("context-badge");
-    expect(screen.getAllByText("Roca")[0].style.getPropertyValue("--ctx")).toBe("var(--ctx-red)");
+    const first = systemRowOf("Roca");
+    expect(first.querySelector("details")?.open).toBe(true);
+    expect(first.querySelector<HTMLElement>(".settings-dot")?.style.backgroundColor).toBe(
+      "var(--ctx-red)",
+    );
+    expect(rowOf("Taller").querySelector("details")?.open).toBe(false);
     expect(inputOf("Taller").value).toBe("Taller");
   });
 
@@ -219,7 +223,7 @@ describe("ContextsSection", () => {
 
     fireEvent.change(inputOf("Taller"), { target: { value: "Otro" } });
 
-    expect(rowOf("Taller").querySelectorAll(".context-badge")).toHaveLength(1);
+    expect(within(rowOf("Taller")).getAllByText("Taller")).toHaveLength(1);
     expect(screen.queryByText(strings.contextColors.preview)).toBeNull();
   });
 

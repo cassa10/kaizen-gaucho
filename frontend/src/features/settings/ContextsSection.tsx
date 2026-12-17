@@ -1,7 +1,8 @@
+import { SettingsGroup } from "./SettingsGroup";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import type { components } from "../../api/generated/schema";
-import { ContextBadge } from "../../shared/ui/ContextBadge";
+import { Icon } from "../../shared/ui/Icon";
 import { ContextColorPicker } from "../../shared/ui/ContextColorPicker";
 import type { ContextColor } from "../../shared/lib/contextColors";
 import { strings } from "../../shared/lib/i18n";
@@ -28,7 +29,6 @@ function failureText(error: unknown, generic: string): string {
 
 /** Contextos del usuario. Los predefinidos solo cambian de color; los propios se renombran y se borran si ninguna acción los usa (RN-42, RN-51). */
 export function ContextsSection() {
-  const id = useId();
   const contexts = useContexts();
   const [deletions, setDeletions] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -37,10 +37,7 @@ export function ContextsSection() {
     if (deletions > 0) heading.current?.focus();
   }, [deletions]);
   return (
-    <section className="settings-section" aria-labelledby={`${id}-heading`}>
-      <h2 id={`${id}-heading`} className="settings-heading" ref={heading} tabIndex={-1}>
-        {strings.settings.contexts.title}
-      </h2>
+    <SettingsGroup title={strings.settings.contexts.title} headingRef={heading} initiallyOpen>
       {contexts.isPending && <p role="status">{strings.settings.contexts.loading}</p>}
       {contexts.isError && (
         <p role="alert" className="settings-error">
@@ -49,12 +46,13 @@ export function ContextsSection() {
       )}
       {contexts.data && (
         <>
-          <p>{strings.settings.contexts.systemNote}</p>
+          <p className="settings-help">{strings.settings.contexts.systemNote}</p>
           <ul className="settings-list">
-            {contexts.data.map((context) => (
+            {contexts.data.map((context, index) => (
               <ContextRow
                 key={context.id}
                 context={context}
+                initiallyOpen={index === 0}
                 onDeleted={() => {
                   setDeletions((count) => count + 1);
                 }}
@@ -63,17 +61,18 @@ export function ContextsSection() {
           </ul>
         </>
       )}
-    </section>
+    </SettingsGroup>
   );
 }
 
 interface ContextRowProps {
   context: Context;
+  initiallyOpen: boolean;
   onDeleted: () => void;
 }
 
 /** Fila de un contexto. El predefinido solo cambia de color; el propio cambia nombre y color en el mismo formulario. */
-function ContextRow({ context, onDeleted }: ContextRowProps) {
+function ContextRow({ context, initiallyOpen, onDeleted }: ContextRowProps) {
   const id = useId();
   const [name, setName] = useState(context.name);
   const [color, setColor] = useState<ContextColor>(context.color);
@@ -116,64 +115,85 @@ function ContextRow({ context, onDeleted }: ContextRowProps) {
 
   return (
     <li>
-      <ContextBadge name={context.name} color={context.color} />
-      <form
-        ref={formRef}
-        className="settings-segment-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (valid && changed && !update.isPending) void submit();
-        }}
-        onChange={() => {
-          if (update.isError) update.reset();
-        }}
-      >
-        {!context.is_system && (
-          <div className="settings-field">
-            <label htmlFor={`${id}-name`}>{strings.settings.contexts.rowLabel(context.name)}</label>
-            <input
-              id={`${id}-name`}
-              type="text"
-              autoComplete="off"
-              value={name}
-              aria-invalid={nameInvalid}
-              aria-describedby={nameInvalid ? `${id}-error` : undefined}
-              onChange={(event) => {
-                setName(event.target.value);
-              }}
+      <details className="settings-context" open={initiallyOpen}>
+        <summary>
+          <span className="settings-context-name">
+            <span
+              className="settings-dot"
+              style={{ backgroundColor: `var(--ctx-${context.color})` }}
             />
-          </div>
-        )}
-        <ContextColorPicker name={context.name} color={color} onChange={setColor} preview={false} />
-        <p id={`${id}-error`} role="alert" className="settings-error">
-          {message}
-        </p>
-        <div className="settings-segment-actions">
-          <button
-            type="submit"
-            className="settings-primary"
-            disabled={!valid || !changed || update.isPending}
-          >
-            {update.isPending ? strings.inbox.saving : strings.inbox.save}
-          </button>
+            {context.name}
+            {context.is_system && <Icon name="lock" />}
+          </span>
+          {!context.is_system && <Icon name="pencil" />}
+          <Icon name="next" />
+        </summary>
+        <form
+          ref={formRef}
+          className="settings-segment-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (valid && changed && !update.isPending) void submit();
+          }}
+          onChange={() => {
+            if (!update.isPending) update.reset();
+          }}
+        >
           {!context.is_system && (
-            <button
-              type="button"
-              className="settings-secondary"
-              ref={deleteButton}
-              aria-label={strings.settings.contexts.deleteLabel(context.name)}
-              disabled={update.isPending}
-              onClick={() => {
-                setDeleting(true);
-              }}
-            >
-              {strings.settings.contexts.delete}
-            </button>
+            <div className="settings-field">
+              <label htmlFor={`${id}-name`}>
+                {strings.settings.contexts.rowLabel(context.name)}
+              </label>
+              <input
+                id={`${id}-name`}
+                type="text"
+                autoComplete="off"
+                value={name}
+                aria-invalid={nameInvalid}
+                aria-describedby={nameInvalid ? `${id}-error` : undefined}
+                onChange={(event) => {
+                  setName(event.target.value);
+                }}
+              />
+            </div>
           )}
-        </div>
-        {/* Contenedor siempre montado: los lectores de pantalla anuncian el texto que se agrega. */}
-        <p role="status">{update.isSuccess ? strings.settings.contexts.saved : ""}</p>
-      </form>
+          <ContextColorPicker
+            name={context.name}
+            color={color}
+            onChange={setColor}
+            preview={false}
+          />
+          <span className="settings-help">{strings.contextColors[color]}</span>
+          <p id={`${id}-error`} role="alert" className="settings-error">
+            {message}
+          </p>
+          <div className="settings-segment-actions">
+            <button
+              type="submit"
+              className="settings-primary"
+              disabled={!valid || !changed || update.isPending}
+            >
+              {update.isPending ? strings.inbox.saving : strings.inbox.save}
+            </button>
+            {!context.is_system && (
+              <button
+                type="button"
+                className="settings-secondary"
+                ref={deleteButton}
+                aria-label={strings.settings.contexts.deleteLabel(context.name)}
+                disabled={update.isPending}
+                onClick={() => {
+                  setDeleting(true);
+                }}
+              >
+                {strings.settings.contexts.delete}
+              </button>
+            )}
+          </div>
+          {/* Contenedor siempre montado: los lectores de pantalla anuncian el texto que se agrega. */}
+          <p role="status">{update.isSuccess ? strings.settings.contexts.saved : ""}</p>
+        </form>
+      </details>
       {deleting && (
         <DeleteContextDialog
           context={context}
