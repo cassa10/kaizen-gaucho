@@ -245,7 +245,7 @@ func TestContractWeeklyReviews(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}, tt.fake)
+			h := NewRouter(testDeps(RouterDeps{WeeklyReviews: tt.fake}))
 			ctype := ""
 			if tt.method == http.MethodPut {
 				ctype = validJSON
@@ -309,7 +309,7 @@ func TestWeeklyReviewFields(t *testing.T) {
 	const want = `{"current_week_start":"2026-12-07","next_week_start":"2026-12-14","reviews":[` +
 		`{"week_start":"2026-12-14","checklist":` + reviewChecklistJSON + `,"goals":[{"title":"Terminar el informe","progress":40},{"title":"Salir a correr","progress":0}]},` +
 		`{"week_start":"2026-12-07","checklist":{"inbox_empty":false,"projects_next_action":false,"waiting_reviewed":false,"paused_reviewed":false,"goals_reviewed":false},"goals":[]}]}`
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{list: listWithReviews()})
+	h := NewRouter(testDeps(RouterDeps{WeeklyReviews: &fakeWeeklyReviews{list: listWithReviews()}}))
 	rec := do(h, http.MethodGet, reviewsPath, "", "", nil, map[string]string{"Authorization": bearerGood})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
@@ -329,7 +329,7 @@ func TestWeeklyReviewsRequireAuth(t *testing.T) {
 	for _, rt := range routes {
 		for _, hdr := range []map[string]string{nil, {"Authorization": "Bearer firma-mala"}} {
 			fake := &fakeWeeklyReviews{}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, &fakeKanban{}, &fakeDailyPlans{}, &fakeSettings{}, fake)
+			h := NewRouter(testDeps(RouterDeps{WeeklyReviews: fake}))
 			rec := do(h, rt.method, rt.path, validJSON, rt.body, nil, hdr)
 			if rec.Code != http.StatusUnauthorized {
 				t.Fatalf("%s %s sin token válido: status = %d, want 401", rt.method, rt.path, rec.Code)

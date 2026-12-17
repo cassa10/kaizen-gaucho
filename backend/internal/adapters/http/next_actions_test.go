@@ -17,7 +17,7 @@ func TestCreateNextActionReturns201WithOwnerAndIDs(t *testing.T) {
 	proj := kanbanProjectID
 	action := inbox.NextAction{ID: nextActionID, UserID: "user-1", Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj}
 	fake := &fakeKanban{action: action}
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
+	h := NewRouter(testDeps(RouterDeps{Kanban: fake}))
 	body := `{"title":"  Llamar al banco  ","context_id":"` + strings.ToUpper(contextID) + `","project_id":"` + kanbanProjectID + `"}`
 	rec := do(h, http.MethodPost, "/api/v1/next-actions", validJSON, body, nil, map[string]string{"Authorization": bearerGood})
 	if rec.Code != http.StatusCreated {
@@ -54,7 +54,7 @@ func TestCreateNextActionRejectsBadIDsIn422(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeKanban{}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
+			h := NewRouter(testDeps(RouterDeps{Kanban: fake}))
 			rec := do(h, http.MethodPost, "/api/v1/next-actions", validJSON, tt.body, nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != http.StatusUnprocessableEntity || fake.calls != 0 {
 				t.Fatalf("status = %d, llamadas = %d; want 422 sin llamar al caso de uso (%s)", rec.Code, fake.calls, rec.Body.String())
@@ -83,7 +83,7 @@ func TestCreateNextActionRejectsBadIDsIn422(t *testing.T) {
 func TestCreateNextActionRejectsBlankTitleIn422(t *testing.T) {
 	t.Parallel()
 	fake := &fakeKanban{err: inbox.ErrInvalidTitle}
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
+	h := NewRouter(testDeps(RouterDeps{Kanban: fake}))
 	body := `{"title":"   ","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `"}`
 	rec := do(h, http.MethodPost, "/api/v1/next-actions", validJSON, body, nil, map[string]string{"Authorization": bearerGood})
 	if rec.Code != http.StatusUnprocessableEntity {
@@ -112,7 +112,7 @@ func TestCreateNextActionNotFoundIsProblem(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeKanban{err: tt.err}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
+			h := NewRouter(testDeps(RouterDeps{Kanban: fake}))
 			body := `{"title":"Llamar al banco","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `"}`
 			rec := do(h, http.MethodPost, "/api/v1/next-actions", validJSON, body, nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != http.StatusNotFound {
@@ -134,7 +134,7 @@ func TestCompleteNextActionReturns200(t *testing.T) {
 	proj := kanbanProjectID
 	action := inbox.NextAction{ID: nextActionID, UserID: "user-1", Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", ProjectID: &proj, Done: true}
 	fake := &fakeKanban{action: action}
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
+	h := NewRouter(testDeps(RouterDeps{Kanban: fake}))
 	rec := do(h, http.MethodPost, "/api/v1/next-actions/"+nextActionID+"/done", "", "", nil, map[string]string{"Authorization": bearerGood})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body.String())
@@ -161,7 +161,7 @@ func TestCompleteNextActionNotFoundIsProblem(t *testing.T) {
 		t.Run(id, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeKanban{err: inbox.ErrNextActionNotFound}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
+			h := NewRouter(testDeps(RouterDeps{Kanban: fake}))
 			rec := do(h, http.MethodPost, "/api/v1/next-actions/"+id+"/done", "", "", nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("status = %d, want 404 (%s)", rec.Code, rec.Body.String())
