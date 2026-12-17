@@ -36,11 +36,16 @@ test("Bolsa: cancelar, ordenar con el dedo y recargar", async ({ page }) => {
     );
   await move(true);
   await expect(rows.getByRole("link")).toHaveText(titles);
-  const saved = page.waitForResponse(
-    (r) => r.url().endsWith("/projects/future-order") && r.request().method() === "PUT",
-  );
-  await move(false);
-  expect((await saved).ok()).toBeTruthy();
+  // Otro worker con la misma cuenta (inbox.spec) puede sumar un proyecto a la Bolsa en el medio.
+  // Ese 422 es correcto (RN-44): la app vuelve atrás y refresca la Bolsa, así que se repite el gesto.
+  await expect(async () => {
+    await expect(rows.getByRole("link")).toHaveText(titles);
+    const saved = page.waitForResponse(
+      (r) => r.url().endsWith("/projects/future-order") && r.request().method() === "PUT",
+    );
+    await move(false);
+    expect((await saved).status()).toBe(204);
+  }).toPass({ timeout: 30_000 });
   await expect(rows.getByRole("link")).toHaveText(titles.reverse());
   await page.reload();
   await button("Bolsa").click();

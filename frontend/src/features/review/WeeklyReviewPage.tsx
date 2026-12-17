@@ -99,6 +99,7 @@ function ReviewWeeks({ list }: ReviewWeeksProps) {
   }
   // Pasadas son las anteriores a la actual: tras cambiar el día de la revisión puede haber guardadas posteriores a la próxima, que no son historial. AAAA-MM-DD se ordena como texto.
   const past = list.reviews.filter((r) => r.week_start < current);
+  const saved = list.reviews.find((r) => r.week_start === weekStart);
 
   return (
     <>
@@ -129,13 +130,28 @@ function ReviewWeeks({ list }: ReviewWeeksProps) {
       </div>
       <div className="review-banner" aria-hidden="true" />
       <section aria-labelledby={`${id}-week`}>
-        {/* La clave reinicia los avisos al cambiar de semana. */}
-        <ReviewEditor
-          key={weekStart}
-          weekStart={weekStart}
-          editable={weekStart === current || weekStart === next}
-          saved={list.reviews.find((r) => r.week_start === weekStart)}
-        />
+        {/* La clave reinicia los avisos al cambiar de semana. Las sugerencias quedan afuera para que alternar no las vuelva a pedir. */}
+        {weekStart === current || weekStart === next ? (
+          <WithStepHints>
+            {(hints) => (
+              <ReviewEditor
+                key={weekStart}
+                weekStart={weekStart}
+                editable
+                hints={hints}
+                saved={saved}
+              />
+            )}
+          </WithStepHints>
+        ) : (
+          <ReviewEditor
+            key={weekStart}
+            weekStart={weekStart}
+            editable={false}
+            hints={{}}
+            saved={saved}
+          />
+        )}
       </section>
       <section aria-label={copy.history.title}>
         <details className="review-history">
@@ -248,11 +264,12 @@ function progressInvalid({ progress }: GoalDraft) {
 interface ReviewEditorProps {
   weekStart: string;
   editable: boolean;
+  hints: StepHints;
   /** Sin revisión guardada para esa semana, el formulario arranca vacío. */
   saved: WeekReview | undefined;
 }
 
-function ReviewEditor({ weekStart, editable, saved }: ReviewEditorProps) {
+function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) {
   const id = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const save = usePutWeeklyReview(weekStart);
@@ -361,7 +378,7 @@ function ReviewEditor({ weekStart, editable, saved }: ReviewEditorProps) {
             </span>
           </span>
         </legend>
-        {editable ? <WithStepHints>{renderSteps}</WithStepHints> : renderSteps({})}
+        {renderSteps(hints)}
       </fieldset>
       <fieldset className="review-group" aria-describedby={`${id}-goals-error`}>
         <legend>
