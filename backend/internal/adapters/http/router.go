@@ -30,11 +30,25 @@ type healthBody struct {
 	Version string `json:"version"`
 }
 
-func NewRouter(logger *slog.Logger, ready ReadyChecker, version string, auth AuthDeps, inboxSvc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans, settingsSvc inbound.Settings, weeklyReviewSvc inbound.WeeklyReviews) http.Handler {
-	return newRouter(logger, ready, version, auth, inboxSvc, kanbanSvc, dailyPlanSvc, settingsSvc, weeklyReviewSvc)
+// RouterDeps junta lo que necesita NewRouter. Los campos van por nombre: una feature nueva suma un campo sin tocar las llamadas que no lo usan.
+type RouterDeps struct {
+	Logger        *slog.Logger
+	Ready         ReadyChecker
+	Version       string
+	Auth          AuthDeps
+	Inbox         inbound.Inbox
+	Kanban        inbound.Kanban
+	DailyPlans    inbound.DailyPlans
+	Settings      inbound.Settings
+	WeeklyReviews inbound.WeeklyReviews
 }
 
-func newRouter(logger *slog.Logger, ready ReadyChecker, version string, auth AuthDeps, inboxSvc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans, settingsSvc inbound.Settings, weeklyReviewSvc inbound.WeeklyReviews) chi.Router {
+func NewRouter(d RouterDeps) http.Handler {
+	return newRouter(d)
+}
+
+func newRouter(d RouterDeps) chi.Router {
+	logger, ready, version, auth := d.Logger, d.Ready, d.Version, d.Auth
 	mux := chi.NewRouter()
 	mux.Use(requestID, canonicalRoutePath, middleware.GetHead)
 	mux.Get("/api/v1/health", func(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +82,7 @@ func newRouter(logger *slog.Logger, ready ReadyChecker, version string, auth Aut
 		})
 		r.Get("/api/v1/me", h.me)
 		r.Patch("/api/v1/me", h.updateMe)
-		registerInbox(r, logger, inboxSvc, kanbanSvc, dailyPlanSvc, settingsSvc, weeklyReviewSvc)
+		registerInbox(r, logger, d.Inbox, d.Kanban, d.DailyPlans, d.Settings, d.WeeklyReviews)
 	})
 	mux.NotFound(unmatchedRoute)
 	mux.MethodNotAllowed(unmatchedRoute)

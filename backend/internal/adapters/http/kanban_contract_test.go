@@ -962,7 +962,7 @@ func TestContractKanban(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, tt.fake, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
+			h := NewRouter(testDeps(RouterDeps{Kanban: tt.fake}))
 			rec := do(h, tt.method, tt.path, tt.ctype, tt.body, nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != tt.wantStatus {
 				t.Fatalf("status = %d, want %d (%s)", rec.Code, tt.wantStatus, rec.Body.String())
@@ -1083,7 +1083,7 @@ func TestKanbanCanonicalUUIDs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeKanban{}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
+			h := NewRouter(testDeps(RouterDeps{Kanban: fake}))
 			rec := do(h, tt.method, tt.path, tt.ctype, tt.body, nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != tt.wantStatus {
 				t.Fatalf("status = %d, want %d (%s)", rec.Code, tt.wantStatus, rec.Body.String())
@@ -1124,7 +1124,7 @@ func TestKanbanRequiresAuth(t *testing.T) {
 	for _, rt := range routes {
 		for _, hdr := range []map[string]string{nil, {"Authorization": "Bearer firma-mala"}} {
 			fake := &fakeKanban{}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
+			h := NewRouter(testDeps(RouterDeps{Kanban: fake}))
 			rec := do(h, rt.method, rt.path, validJSON, rt.body, nil, hdr)
 			if rec.Code != http.StatusUnauthorized {
 				t.Fatalf("%s %s sin token válido: status = %d, want 401", rt.method, rt.path, rec.Code)
@@ -1162,7 +1162,7 @@ func TestKanbanActionFields(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeKanban{groups: []kanban.Group{{Context: inbox.Context{ID: contextID, Code: "rock", Name: "Roca", Color: inbox.ColorRed, IsSystem: true}, Actions: []inbox.NextAction{tt.action}}}}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
+			h := NewRouter(testDeps(RouterDeps{Kanban: fake}))
 			rec := do(h, http.MethodGet, "/api/v1/kanban", "", "", nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
@@ -1190,7 +1190,7 @@ func TestKanbanProjectFields(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeKanban{projs: []inbox.Project{tt.project}}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
+			h := NewRouter(testDeps(RouterDeps{Kanban: fake}))
 			rec := do(h, http.MethodGet, "/api/v1/projects", "", "", nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
@@ -1207,7 +1207,7 @@ func TestKanbanReminderAtIsUTC(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 15, 10, 30, 0, 0, time.FixedZone("UTC-3", -3*60*60))
 	fake := &fakeKanban{reminders: []kanban.ReminderView{{ID: nextActionID, Title: "Pagar el alquiler", ReminderAt: at, WarnBeforeHours: 48}}}
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
+	h := NewRouter(testDeps(RouterDeps{Kanban: fake}))
 	rec := do(h, http.MethodGet, "/api/v1/reminders", "", "", nil, map[string]string{"Authorization": bearerGood})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
@@ -1426,7 +1426,7 @@ func TestKanbanPassesParsedInput(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeKanban{created: inbox.Context{ID: contextID, Code: kanban.CustomContextCode(contextID), Name: "Taller"}}
-			h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
+			h := NewRouter(testDeps(RouterDeps{Kanban: fake}))
 			rec := do(h, tt.method, tt.path, tt.ctype, tt.body, nil, map[string]string{"Authorization": bearerGood})
 			if rec.Code != tt.wantStatus {
 				t.Fatalf("status = %d, want %d (%s)", rec.Code, tt.wantStatus, rec.Body.String())
@@ -1440,7 +1440,7 @@ func TestKanbanPassesParsedInput(t *testing.T) {
 func TestKanbanCreateProjectRejectsNonJSON(t *testing.T) {
 	t.Parallel()
 	fake := &fakeKanban{}
-	h := NewRouter(discardLogger(), fakeReady{}, "dev", testAuthDeps(&fakeIdentity{}), &fakeInbox{}, fake, &fakeDailyPlans{}, &fakeSettings{}, &fakeWeeklyReviews{})
+	h := NewRouter(testDeps(RouterDeps{Kanban: fake}))
 	rec := do(h, http.MethodPost, "/api/v1/projects", "text/plain", `{"title":"Armar el huerto","segment_id":"`+kanbanSegmentID+`"}`, nil, map[string]string{"Authorization": bearerGood})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400 (%s)", rec.Code, rec.Body.String())

@@ -79,11 +79,17 @@ func run() error {
 
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
-		Handler: adapterhttp.NewRouter(logger, postgres.NewReadiness(pool), config.Version, adapterhttp.AuthDeps{
-			Identity: identity,
-			Tokens:   tokens,
-			Clock:    clk,
-		}, inboxSvc, kanbanSvc, dailyPlanSvc, settingsSvc, weeklyReviewSvc),
+		Handler: adapterhttp.NewRouter(adapterhttp.RouterDeps{
+			Logger:        logger,
+			Ready:         postgres.NewReadiness(pool),
+			Version:       config.Version,
+			Auth:          adapterhttp.AuthDeps{Identity: identity, Tokens: tokens, Clock: clk},
+			Inbox:         inboxSvc,
+			Kanban:        kanbanSvc,
+			DailyPlans:    dailyPlanSvc,
+			Settings:      settingsSvc,
+			WeeklyReviews: weeklyReviewSvc,
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
