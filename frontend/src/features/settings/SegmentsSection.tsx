@@ -1,3 +1,5 @@
+import { Icon } from "../../shared/ui/Icon";
+import { SettingsGroup } from "./SettingsGroup";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import type { components } from "../../api/generated/schema";
@@ -33,7 +35,6 @@ function failureText(error: unknown, generic: string): string {
 
 /** Segmentos del usuario: renombrar y borrar cada uno, y agregar uno al final (RN-41). */
 export function SegmentsSection() {
-  const id = useId();
   const segments = useSegments();
   const [deletions, setDeletions] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -42,10 +43,11 @@ export function SegmentsSection() {
     if (deletions > 0) heading.current?.focus();
   }, [deletions]);
   return (
-    <section className="settings-section" aria-labelledby={`${id}-heading`}>
-      <h2 id={`${id}-heading`} className="settings-heading" ref={heading} tabIndex={-1}>
-        {strings.settings.segments.title}
-      </h2>
+    <SettingsGroup
+      title={strings.settings.segments.title}
+      headingRef={heading}
+      initiallyOpen={false}
+    >
       {segments.isPending && <p role="status">{strings.settings.segments.loading}</p>}
       {segments.isError && (
         <p role="alert" className="settings-error">
@@ -53,7 +55,7 @@ export function SegmentsSection() {
         </p>
       )}
       {segments.data && (
-        <ul className="settings-list">
+        <ul className="settings-list settings-segments">
           {segments.data.map((segment) => (
             <SegmentRow
               key={segment.id}
@@ -65,8 +67,14 @@ export function SegmentsSection() {
           ))}
         </ul>
       )}
-      <NewSegmentForm />
-    </section>
+      <details className="settings-create">
+        <summary>
+          <Icon name="plus" />
+          {strings.settings.segments.create}
+        </summary>
+        <NewSegmentForm />
+      </details>
+    </SettingsGroup>
   );
 }
 
@@ -102,54 +110,65 @@ function SegmentRow({ segment, onDeleted }: SegmentRowProps) {
 
   return (
     <li className="settings-segment">
-      <form
-        ref={formRef}
-        className="settings-segment-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (valid && !rename.isPending) void submit();
-        }}
-        onChange={() => {
-          if (rename.isError) rename.reset();
+      <details>
+        <summary aria-label={strings.settings.segments.edit(segment.name)}>
+          {segment.name}
+          <Icon name="pencil" />
+        </summary>
+        <form
+          ref={formRef}
+          className="settings-segment-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (valid && !rename.isPending) void submit();
+          }}
+          onChange={() => {
+            if (!rename.isPending) rename.reset();
+          }}
+        >
+          <div className="settings-field">
+            <label htmlFor={`${id}-name`}>{strings.settings.segments.rowLabel(segment.name)}</label>
+            <input
+              id={`${id}-name`}
+              type="text"
+              autoComplete="off"
+              value={name}
+              aria-invalid={message !== ""}
+              aria-describedby={`${id}-error`}
+              onChange={(event) => {
+                setName(event.target.value);
+              }}
+            />
+            <p id={`${id}-error`} role="alert" className="settings-error">
+              {message}
+            </p>
+          </div>
+          <div className="settings-segment-actions">
+            <button
+              type="submit"
+              className="settings-primary"
+              disabled={!valid || rename.isPending}
+            >
+              {rename.isPending ? strings.inbox.saving : strings.inbox.save}
+            </button>
+          </div>
+          {/* Contenedor siempre montado: los lectores de pantalla anuncian el texto que se agrega. */}
+          <p role="status">{rename.isSuccess ? strings.settings.segments.renamed : ""}</p>
+        </form>
+      </details>
+      <button
+        type="button"
+        className="settings-remove"
+        ref={deleteButton}
+        aria-label={strings.settings.segments.deleteLabel(segment.name)}
+        disabled={rename.isPending}
+        onClick={() => {
+          setDeleting(true);
         }}
       >
-        <div className="settings-field">
-          <label htmlFor={`${id}-name`}>{strings.settings.segments.rowLabel(segment.name)}</label>
-          <input
-            id={`${id}-name`}
-            type="text"
-            autoComplete="off"
-            value={name}
-            aria-invalid={message !== ""}
-            aria-describedby={`${id}-error`}
-            onChange={(event) => {
-              setName(event.target.value);
-            }}
-          />
-          <p id={`${id}-error`} role="alert" className="settings-error">
-            {message}
-          </p>
-        </div>
-        <div className="settings-segment-actions">
-          <button type="submit" className="settings-primary" disabled={!valid || rename.isPending}>
-            {rename.isPending ? strings.inbox.saving : strings.inbox.save}
-          </button>
-          <button
-            type="button"
-            className="settings-secondary"
-            ref={deleteButton}
-            aria-label={strings.settings.segments.deleteLabel(segment.name)}
-            disabled={rename.isPending}
-            onClick={() => {
-              setDeleting(true);
-            }}
-          >
-            {strings.settings.segments.delete}
-          </button>
-        </div>
-        {/* Contenedor siempre montado: los lectores de pantalla anuncian el texto que se agrega. */}
-        <p role="status">{rename.isSuccess ? strings.settings.segments.renamed : ""}</p>
-      </form>
+        <Icon name="plus" />
+      </button>
+
       {deleting && (
         <DeleteSegmentDialog
           segment={segment}

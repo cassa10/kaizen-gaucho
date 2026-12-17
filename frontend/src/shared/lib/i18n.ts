@@ -502,6 +502,7 @@ export const strings = {
       loading: "Cargando tus segmentos…",
       loadError: "No pudimos cargar los segmentos por ahora. Volvé a intentarlo en un momento.",
       rowLabel: (name: string) => `Nombre de ${name}`,
+      edit: (name: string) => `Renombrar ${name}`,
       renamed: "Segmento renombrado.",
       delete: "Borrar",
       deleteLabel: (name: string) => `Borrar el segmento ${name}`,
@@ -547,6 +548,11 @@ export const strings = {
       title: "Preferencias",
       defaultSegment: "Segmento por defecto",
       noDefaultSegment: "Sin segmento por defecto",
+      history: "Semanas de historial",
+      historyHelp:
+        "Mostrá de 1 a 20 revisiones guardadas. Se omiten las semanas vacías, la actual y la próxima. Reducir el límite no borra revisiones.",
+      historyError: "Ingresá un número entero de 1 a 20.",
+      maxError: "Ingresá un número entero de 0 a 25.",
       maxSecondaries: "Máximo de acciones secundarias del plan",
       weeklyReview: "Revisión semanal",
       weekday: "Día",
@@ -554,6 +560,8 @@ export const strings = {
       time: "Hora",
       notebooklmUrl: "Enlace de NotebookLM",
       saved: "Preferencias guardadas.",
+      partial:
+        "Se guardó la zona horaria, pero no las demás preferencias. Revisá los campos y volvé a guardar.",
       dayRequired: "Elegí el día de la revisión.",
       hourRequired: "Elegí la hora de la revisión.",
       incomplete: "Día y hora van juntos: completá los dos o dejá los dos sin definir.",

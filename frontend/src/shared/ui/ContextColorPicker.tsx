@@ -9,7 +9,7 @@ interface ContextColorPickerProps {
   name: string;
   color: ContextColor;
   onChange: (color: ContextColor) => void;
-  /** Vista previa con el nombre. Configuración la apaga: su fila ya muestra la píldora con el nombre guardado. */
+  /** Vista previa con el nombre. Configuración la apaga: su fila ya muestra el nombre guardado. */
   preview?: boolean;
 }
 
@@ -47,7 +47,7 @@ export function ContextColorPicker({
             >
               {color === value && <Icon name="check" />}
             </span>
-            {strings.contextColors[value]}
+            <span>{strings.contextColors[value]}</span>
           </label>
         ))}
       </div>
