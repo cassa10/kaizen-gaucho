@@ -33,6 +33,31 @@ async function refreshCookie(context: BrowserContext) {
 test.describe("sesión privada", () => {
   test.skip(!hasCredentials, "Faltan E2E_EMAIL o E2E_PASSWORD: se saltean los flujos de sesión.");
 
+  test("un acceso fallido devuelve el foco y permite reintentar con teclado", async ({ page }) => {
+    await page.goto("/login");
+    const username = page.getByLabel("Email");
+    const secret = page.getByLabel("Contraseña", { exact: true });
+    await username.fill("inexistente@example.test");
+    await secret.fill("incorrecta");
+    await secret.press("Enter");
+    await expect(page.getByRole("alert")).toContainText("No pudimos entrar");
+    await expect(username).toBeFocused();
+    await username.fill(email);
+    await page.keyboard.press("Tab");
+    await expect(secret).toBeFocused();
+    await secret.fill(password);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL("/");
+  });
+
+  test("con sesión, volver desde el 404 lleva al Inbox", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/ruta-inexistente");
+    await page.getByRole("link", { name: "Volver al inicio" }).click();
+    await expect(page).toHaveURL("/");
+    await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
+  });
+
   test("login, recarga con refresh silencioso y logout", async ({ page, context }) => {
     const { loginHeaders, displayName } = await signIn(page);
     expect(loginHeaders["cache-control"]).toContain("no-store");

@@ -21,7 +21,9 @@ export const strings = {
     logoutError: "No pudimos cerrar la sesión. Probá de nuevo en un momento.",
   },
   login: {
-    intro: "Entrá con tu email y tu contraseña para ver tu espacio.",
+    intro: "Entrá a tu espacio",
+    showPassword: "Mostrar contraseña",
+    hidePassword: "Ocultar contraseña",
     emailLabel: "Email",
     passwordLabel: "Contraseña",
     submit: "Entrar",

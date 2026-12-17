@@ -1,0 +1,84 @@
+.not-found {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 100svh;
+  max-width: none;
+  padding: 1rem;
+  text-align: center;
+}
+
+.not-found-mark {
+  width: clamp(3.5rem, 7vw, 5rem);
+  aspect-ratio: 1;
+  mask-size: contain;
+  background: var(--color-green);
+}
+
+.not-found h1 {
+  margin: 0 0 2rem;
+  font: italic clamp(1.35rem, 5.8vw, 2.25rem)/1.2 var(--font-display);
+  text-wrap: balance;
+}
+
+.not-found h1 span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.18em;
+  margin-bottom: 0.08em;
+  font: 700 clamp(4rem, 22vw, 8.5rem)/1 var(--font-display);
+}
+
+.not-found h1 span::before,
+.not-found h1 span::after {
+  content: "";
+  width: 0.7em;
+  height: 2px;
+  background: var(--color-yellow);
+}
+
+.not-found a {
+  padding: 0.75rem 2.25rem;
+  border-radius: var(--radius);
+  background: var(--color-primary);
+  color: white;
+  font: 600 1.25rem/1.2 var(--font-display);
+  text-decoration: none;
+}
+
+.not-found a:hover {
+  text-decoration: underline;
+}
+
+.not-found::after {
+  content: "";
+  width: min(90vw, 95svh, 70rem);
+  aspect-ratio: 2;
+  margin-top: 1rem;
+  background: url("./road-light.webp") center / cover;
+  mask-image:
+    linear-gradient(transparent, black 12% 92%, transparent),
+    linear-gradient(to right, transparent, black 6% 94%, transparent);
+  mask-composite: intersect;
+}
+
+:root[data-theme="dark"] .not-found::after {
+  background-image: url("./road-dark.webp");
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] .not-found::after {
+    background-image: url("./road-dark.webp");
+  }
+}
+
+@media (width < 48rem) {
+  .not-found::after {
+    width: 100vw;
+    aspect-ratio: 1.45;
+    background-position: 63% center;
+  }
+}
