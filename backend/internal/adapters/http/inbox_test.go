@@ -330,7 +330,7 @@ func TestInboxInternalErrorIsLogged(t *testing.T) {
 		t.Fatalf("status = %d, want 500", rec.Code)
 	}
 	logs := buf.String()
-	if !strings.Contains(logs, `"msg":"inbox request failed"`) || !strings.Contains(logs, `"request_id":"req-9"`) || !strings.Contains(logs, `"err":"boom"`) {
+	if !strings.Contains(logs, `"msg":"request failed"`) || !strings.Contains(logs, `"request_id":"req-9"`) || !strings.Contains(logs, `"err":"boom"`) {
 		t.Fatalf("log sin error o request_id: %s", logs)
 	}
 	if strings.Contains(logs, "Pagar la luz") {

@@ -2,13 +2,26 @@ package http
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/weeklyreview"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
-// Los handlers de la revisión semanal (RN-48 a RN-50) son métodos del inboxHandler: comparten el JWT, la caché y el mapeo de errores de fail.
+type weeklyReviewHandler struct {
+	errorWriter
+	weeklyReviews inbound.WeeklyReviews
+}
+
+// registerWeeklyReviews monta las rutas de la revisión semanal (RN-48 a RN-50).
+func registerWeeklyReviews(mux chi.Router, logger *slog.Logger, svc inbound.WeeklyReviews) {
+	h := &weeklyReviewHandler{errorWriter: errorWriter{logger: logger}, weeklyReviews: svc}
+	mux.Get("/api/v1/weekly-reviews", h.listWeeklyReviews)
+	mux.Put("/api/v1/weekly-reviews/{week_start}", h.putWeeklyReview)
+}
 
 // reviewListBody son las revisiones guardadas y las dos semanas editables.
 type reviewListBody struct {
@@ -83,7 +96,7 @@ func (r reviewChecklistRequest) toChecklist(errs []fieldError) (weeklyreview.Che
 }
 
 // listWeeklyReviews devuelve las revisiones guardadas del usuario y las semanas que puede editar.
-func (h *inboxHandler) listWeeklyReviews(w http.ResponseWriter, r *http.Request) {
+func (h *weeklyReviewHandler) listWeeklyReviews(w http.ResponseWriter, r *http.Request) {
 	scope := r.URL.Query().Get("scope")
 	if scope != "" && scope != "current" {
 		writeValidation(w, r, []fieldError{{Field: "scope", Message: "Usá current o dejá el parámetro sin enviar."}})
@@ -102,7 +115,7 @@ func (h *inboxHandler) listWeeklyReviews(w http.ResponseWriter, r *http.Request)
 }
 
 // putWeeklyReview guarda la revisión completa de la semana de la ruta. Los campos ausentes responden 422 antes del caso de uso; la semana y las metas las valida él.
-func (h *inboxHandler) putWeeklyReview(w http.ResponseWriter, r *http.Request) {
+func (h *weeklyReviewHandler) putWeeklyReview(w http.ResponseWriter, r *http.Request) {
 	var body reviewRequest
 	if !readJSONBody(w, r, &body) {
 		return
