@@ -1,13 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
-import { MemoryRouter } from "react-router";
+import { Link, MemoryRouter, Route, Routes } from "react-router";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
 import { endSession, startSession } from "../../state/session";
 import { formatDay } from "../inbox/time";
 import { WEEKLY_REVIEWS_KEY, type WeekReview, type WeekReviewInput } from "./queries";
-import { WeeklyReviewPage } from "./WeeklyReviewPage";
+import { ReviewDrafts, WeeklyReviewPage } from "./WeeklyReviewPage";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
 vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PUT: vi.fn() } }));
@@ -92,8 +92,13 @@ function renderPage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <WeeklyReviewPage />
+      <MemoryRouter initialEntries={["/revision"]}>
+        <ReviewDrafts>
+          <Routes>
+            <Route path="/revision" element={<WeeklyReviewPage />} />
+            <Route path="/" element={<Link to="/revision">Volver</Link>} />
+          </Routes>
+        </ReviewDrafts>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -181,6 +186,73 @@ describe("WeeklyReviewPage", () => {
     fireEvent.click(weekButton(copy.nextWeek));
     expect(screen.getByText("5 / 5")).toBeTruthy();
     expect(screen.queryByRole("progressbar", { hidden: true })).toBeNull();
+  });
+
+  it("conserva borradores independientes al alternar semanas y volver de un paso", async () => {
+    mockApi();
+    renderPage();
+    fireEvent.click(await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty }));
+    addGoal("Informe", "", 1);
+    fireEvent.click(weekButton(copy.nextWeek));
+    expect(step(copy.checklist.inbox_empty)).toHaveProperty("checked", false);
+    addGoal("Archivo", "45", 1);
+    fireEvent.click(screen.getByRole("link", { name: copy.links.inbox }));
+    fireEvent.click(await screen.findByRole("link", { name: "Volver" }));
+    expect(await screen.findByDisplayValue("Archivo")).toBeTruthy();
+    expect(screen.getByLabelText(copy.goals.progressFor(1))).toHaveProperty("value", "45");
+    fireEvent.click(weekButton(copy.thisWeek));
+    expect(step(copy.checklist.inbox_empty)).toHaveProperty("checked", true);
+    expect(screen.getByDisplayValue("Informe")).toBeTruthy();
+    expect(screen.getByLabelText(copy.goals.progressFor(1))).toHaveProperty("value", "");
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("mantiene el borrador si falla el guardado y vuelve a los datos del servidor al guardar", async () => {
+    const reviews: WeekReview[] = [];
+    mockApi({ reviews });
+    put.mockResolvedValueOnce(fail(500, "internal-error"));
+    renderPage();
+    await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
+    addGoal("  Informe  ", "30", 1);
+    fireEvent.click(saveButton());
+    await screen.findByText(copy.errors.save);
+    fireEvent.click(weekButton(copy.nextWeek));
+    fireEvent.click(weekButton(copy.thisWeek));
+    expect(screen.getByLabelText(copy.goals.titleFor(1))).toHaveProperty("value", "  Informe  ");
+    const saved = review(CURRENT, [], [{ title: "Informe", progress: 30 }]);
+    reviews.push(saved);
+    put.mockResolvedValueOnce(ok(saved));
+    fireEvent.click(saveButton());
+    await screen.findByText(copy.saved);
+    expect(screen.getByLabelText(copy.goals.titleFor(1))).toHaveProperty("value", "Informe");
+    fireEvent.click(step(copy.checklist.inbox_empty));
+    expect(screen.queryByText(copy.saved)).toBeNull();
+  });
+
+  it("una respuesta tardía conserva las ediciones posteriores al envío", async () => {
+    mockApi();
+    let resolve!: (result: ReturnType<typeof ok>) => void;
+    put.mockReturnValueOnce(
+      new Promise<ReturnType<typeof ok>>((finish) => {
+        resolve = finish;
+      }),
+    );
+    renderPage();
+    await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
+    addGoal("Original", "10", 1);
+    fireEvent.click(saveButton());
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledOnce();
+    });
+    fireEvent.change(screen.getByLabelText(copy.goals.titleFor(1)), { target: { value: "Nueva" } });
+    resolve(ok(review(CURRENT, [], [{ title: "Original", progress: 10 }])));
+    await waitFor(() => {
+      expect(saveButton()).toHaveProperty("disabled", false);
+    });
+    expect(screen.queryByText(copy.saved)).toBeNull();
+    fireEvent.click(weekButton(copy.nextWeek));
+    fireEvent.click(weekButton(copy.thisWeek));
+    expect(screen.getByDisplayValue("Nueva")).toBeTruthy();
   });
 
   it("cada paso muestra cuánto hay por revisar y enlaza a su pantalla", async () => {

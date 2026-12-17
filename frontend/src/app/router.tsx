@@ -5,7 +5,7 @@ import { KanbanPage } from "../features/kanban/KanbanPage";
 import { ProjectDetailPage } from "../features/projects/ProjectDetailPage";
 import { ProjectsPage } from "../features/projects/ProjectsPage";
 import { RemindersPage } from "../features/reminders/RemindersPage";
-import { WeeklyReviewPage } from "../features/review/WeeklyReviewPage";
+import { ReviewDrafts, WeeklyReviewPage } from "../features/review/WeeklyReviewPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
 import { TodayPage } from "../features/today/TodayPage";
 import { AppShell } from "./AppShell";
@@ -19,7 +19,13 @@ export function AppRoutes() {
         <Route path="/login" element={<LoginPage />} />
       </Route>
       <Route element={<RequireAuth />}>
-        <Route element={<AppShell />}>
+        <Route
+          element={
+            <ReviewDrafts>
+              <AppShell />
+            </ReviewDrafts>
+          }
+        >
           <Route path="/" element={<InboxPage />} />
           <Route path="/hoy" element={<TodayPage />} />
           <Route path="/kanban" element={<KanbanPage />} />

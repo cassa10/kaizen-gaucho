@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { createContext, useContext, type ReactNode, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Icon } from "../../shared/ui/Icon";
 import { strings } from "../../shared/lib/i18n";
@@ -38,6 +38,31 @@ const MAX_GOALS = 3;
 
 const copy = strings.review;
 
+interface Draft {
+  checklist: Checklist;
+  goals: GoalDraft[];
+}
+
+function useDraftState() {
+  const [selected, select] = useState<string>();
+  const [drafts, setDrafts] = useState<Record<string, Draft | undefined>>({});
+  return { selected, select, drafts, setDrafts };
+}
+
+const DraftContext = createContext<ReturnType<typeof useDraftState> | null>(null);
+
+// Vive en las rutas privadas: se conserva entre pantallas y se desmonta al salir de la sesión.
+export function ReviewDrafts({ children }: { children: ReactNode }) {
+  const state = useDraftState();
+  return <DraftContext value={state}>{children}</DraftContext>;
+}
+
+function useDrafts() {
+  const state = useContext(DraftContext);
+  if (!state) throw new Error("Falta ReviewDrafts");
+  return state;
+}
+
 /** Revisión semanal (RN-48 a RN-50): se edita la semana actual y la próxima; las pasadas quedan de solo lectura. */
 export function WeeklyReviewPage() {
   const reviews = useWeeklyReviews();
@@ -65,7 +90,13 @@ function ReviewWeeks({ list }: ReviewWeeksProps) {
   // Las semanas las manda el servidor, según la zona y el día de revisión de la cuenta: el cliente no las calcula.
   const { current_week_start: current, next_week_start: next } = list;
   // La semana que se mira se queda aunque la actual avance (pestaña abierta de una semana a otra): pasa a solo lectura.
-  const [weekStart, setWeekStart] = useState(current);
+  const { selected, select, drafts } = useDrafts();
+  const [weekStart, setWeekStart] = useState(selected === next && drafts[next] ? next : current);
+
+  function chooseWeek(week: string) {
+    select(week);
+    setWeekStart(week);
+  }
   // Pasadas son las anteriores a la actual: tras cambiar el día de la revisión puede haber guardadas posteriores a la próxima, que no son historial. AAAA-MM-DD se ordena como texto.
   const past = list.reviews.filter((r) => r.week_start < current);
 
@@ -80,7 +111,7 @@ function ReviewWeeks({ list }: ReviewWeeksProps) {
           className="review-button review-week"
           aria-pressed={weekStart === current}
           onClick={() => {
-            setWeekStart(current);
+            chooseWeek(current);
           }}
         >
           {copy.thisWeek}
@@ -90,7 +121,7 @@ function ReviewWeeks({ list }: ReviewWeeksProps) {
           className="review-button review-week"
           aria-pressed={weekStart === next}
           onClick={() => {
-            setWeekStart(next);
+            chooseWeek(next);
           }}
         >
           {copy.nextWeek}
@@ -98,7 +129,7 @@ function ReviewWeeks({ list }: ReviewWeeksProps) {
       </div>
       <div className="review-banner" aria-hidden="true" />
       <section aria-labelledby={`${id}-week`}>
-        {/* La clave reinicia el formulario y el aviso al cambiar de semana. */}
+        {/* La clave reinicia los avisos al cambiar de semana. */}
         <ReviewEditor
           key={weekStart}
           weekStart={weekStart}
@@ -224,10 +255,24 @@ function ReviewEditor({ weekStart, editable, saved }: ReviewEditorProps) {
   const formRef = useRef<HTMLFormElement>(null);
   const save = usePutWeeklyReview(weekStart);
   const hints = useStepHints();
-  const [checklist, setChecklist] = useState<Checklist>(saved?.checklist ?? EMPTY_CHECKLIST);
-  const [goals, setGoals] = useState<GoalDraft[]>(
-    (saved?.goals ?? []).map((goal) => ({ title: goal.title, progress: String(goal.progress) })),
-  );
+  const { drafts, setDrafts } = useDrafts();
+  const draft = editable ? drafts[weekStart] : undefined;
+  const checklist = draft?.checklist ?? saved?.checklist ?? EMPTY_CHECKLIST;
+  const goals =
+    draft?.goals ??
+    (saved?.goals ?? []).map((goal) => ({
+      title: goal.title,
+      progress: String(goal.progress),
+    }));
+
+  function edit(change: Partial<Draft>) {
+    if (save.isError || save.isSuccess) save.reset();
+    setDrafts((previous) => ({
+      ...previous,
+      [weekStart]: { checklist, goals, ...change },
+    }));
+  }
+
   useFocusInvalid(formRef, save.error);
   const fields: Partial<Record<string, string>> =
     save.error instanceof HttpError ? save.error.fields : {};
@@ -237,7 +282,7 @@ function ReviewEditor({ weekStart, editable, saved }: ReviewEditorProps) {
     .join(" ");
 
   function changeGoal(index: number, change: Partial<GoalDraft>) {
-    setGoals(goals.map((goal, i) => (i === index ? { ...goal, ...change } : goal)));
+    edit({ goals: goals.map((goal, i) => (i === index ? { ...goal, ...change } : goal)) });
   }
 
   function submit() {
@@ -246,7 +291,19 @@ function ReviewEditor({ weekStart, editable, saved }: ReviewEditorProps) {
       checklist,
       goals: goals.map((goal) => ({ title: goal.title, progress: Number(goal.progress) })),
     };
-    save.mutate(body);
+    // La respuesta puede llegar en otra pantalla o después de una edición nueva.
+    void save.mutateAsync(body).then(
+      () => {
+        if (!draft) return;
+        setDrafts((previous) => {
+          if (previous[weekStart] !== draft) return previous;
+          return { ...previous, [weekStart]: undefined };
+        });
+      },
+      () => {
+        // El error lo muestra la mutación y el borrador queda disponible para reintentar.
+      },
+    );
   }
 
   return (
@@ -256,9 +313,6 @@ function ReviewEditor({ weekStart, editable, saved }: ReviewEditorProps) {
       onSubmit={(event) => {
         event.preventDefault();
         submit();
-      }}
-      onChange={() => {
-        if (save.isError) save.reset();
       }}
     >
       {!editable && <p className="review-hint">{copy.readOnly}</p>}
@@ -283,7 +337,7 @@ function ReviewEditor({ weekStart, editable, saved }: ReviewEditorProps) {
                   checked={checklist[step]}
                   disabled={!editable}
                   onChange={(event) => {
-                    setChecklist({ ...checklist, [step]: event.target.checked });
+                    edit({ checklist: { ...checklist, [step]: event.target.checked } });
                   }}
                 />
                 <span>
@@ -355,7 +409,7 @@ function ReviewEditor({ weekStart, editable, saved }: ReviewEditorProps) {
                 title={copy.goals.removeFor(index + 1)}
                 aria-label={copy.goals.removeFor(index + 1)}
                 onClick={() => {
-                  setGoals(goals.filter((_, i) => i !== index));
+                  edit({ goals: goals.filter((_, i) => i !== index) });
                 }}
               >
                 <Icon name="plus" />
@@ -373,14 +427,14 @@ function ReviewEditor({ weekStart, editable, saved }: ReviewEditorProps) {
           <p role="alert" className="review-error">
             {save.isError ? reviewFailure(save.error) : ""}
           </p>
-          <p role="status">{save.isSuccess ? copy.saved : ""}</p>
+          <p role="status">{save.isSuccess && !draft ? copy.saved : ""}</p>
           <div className="review-actions">
             {goals.length < MAX_GOALS && (
               <button
                 type="button"
                 className="review-button"
                 onClick={() => {
-                  setGoals([...goals, { title: "", progress: "0" }]);
+                  edit({ goals: [...goals, { title: "", progress: "0" }] });
                 }}
               >
                 <Icon name="plus" />
