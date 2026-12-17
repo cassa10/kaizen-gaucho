@@ -57,20 +57,28 @@ func TestListWeeksUseReviewWeekday(t *testing.T) {
 }
 
 // Hoy es el día local del usuario, no el de UTC: a las 02:00 UTC del lunes 14 todavía es el domingo 13 en Buenos Aires, que cierra la semana del 7. La próxima cruza el fin de año: 2026-12-28 + 7 es 2027-01-04.
+// En Nueva York el horario de verano termina el domingo 2026-11-01 a las 02:00: desde ahí la zona es UTC-5. Las 04:30 UTC del lunes 2 son las 23:30 del domingo (con UTC-4 serían las 00:30 del lunes) y las 05:30 UTC ya son el lunes.
 func TestListWeeksUseUserTimezone(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name          string
+		tz            string // vacío: la zona del fixture, Buenos Aires
 		at            time.Time
 		current, next string
 	}{
 		{name: "domingo en Buenos Aires, lunes en UTC", at: time.Date(2026, 12, 14, 2, 0, 0, 0, time.UTC), current: "2026-12-07", next: "2026-12-14"},
 		{name: "cruza el fin de año", at: time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC), current: "2026-12-28", next: "2027-01-04"},
+		{name: "domingo del fin del horario de verano en Nueva York", tz: "America/New_York", at: time.Date(2026, 11, 2, 4, 30, 0, 0, time.UTC), current: "2026-10-26", next: "2026-11-02"},
+		{name: "lunes después del fin del horario de verano en Nueva York", tz: "America/New_York", at: time.Date(2026, 11, 2, 5, 30, 0, 0, time.UTC), current: "2026-11-02", next: "2026-11-09"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			svc := NewService(fixture(), &fakeIDs{}, clock.Fake{T: tt.at})
+			f := fixture()
+			if tt.tz != "" {
+				f.timezones[userA] = tt.tz
+			}
+			svc := NewService(f, &fakeIDs{}, clock.Fake{T: tt.at})
 			got, err := svc.List(context.Background(), userA, false)
 			if err != nil {
 				t.Fatalf("List: %v", err)

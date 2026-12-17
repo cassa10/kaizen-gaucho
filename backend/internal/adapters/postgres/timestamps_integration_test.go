@@ -12,6 +12,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/settings"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/weeklyreview"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -289,6 +290,26 @@ func TestSealsAfterLockSettingsSave(t *testing.T) {
 	}
 	after := dbNow(t, e)
 	requireSealWindow(t, releasedAt, after, sealAt(t, e, `SELECT updated_at FROM user_settings WHERE user_id = $1`, u.ID))
+}
+
+// Upsert de una revisión existente espera en el ON CONFLICT, que toma la fila de weekly_reviews de esa semana.
+func TestSealsAfterLockReviewUpsert(t *testing.T) {
+	e := newTestEnv(t)
+	u := e.newUser(identidad.RoleMember)
+	repo := newWeeklyReviewRepo(e)
+	if err := repo.Upsert(context.Background(), u.ID, weeklyreview.Review{ID: e.newID(), WeekStart: "2026-12-07", Goals: []weeklyreview.Goal{}}); err != nil {
+		t.Fatalf("Upsert inicial: %v", err)
+	}
+
+	holder, pid := lockRow(t, e, "weekly_reviews", "user_id = $1 AND week_start = $2", u.ID, "2026-12-07")
+	releasedAt, err := lockedCall(t, e, holder, pid, func(c context.Context) error {
+		return repo.Upsert(c, u.ID, weeklyreview.Review{ID: e.newID(), WeekStart: "2026-12-07", Checklist: weeklyreview.Checklist{InboxEmpty: true}, Goals: []weeklyreview.Goal{}})
+	})
+	if err != nil {
+		t.Fatalf("Upsert: %v", err)
+	}
+	after := dbNow(t, e)
+	requireSealWindow(t, releasedAt, after, sealAt(t, e, `SELECT updated_at FROM weekly_reviews WHERE user_id = $1 AND week_start = $2`, u.ID, "2026-12-07"))
 }
 
 func TestSealsAfterLockUpdateTimezone(t *testing.T) {

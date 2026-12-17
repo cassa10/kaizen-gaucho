@@ -97,6 +97,52 @@ func TestWeeklyReviewUpsertReplacesGoals(t *testing.T) {
 	}
 }
 
+// Dos guardados simultáneos de la misma semana se turnan en el lock de la fila: los dos terminan bien y queda entera la revisión del que confirmó último, sin mezclar metas. Cuál recibe el lock primero lo decide Postgres: el test acepta cualquiera de los dos órdenes. La revisión arranca sin metas: si el reemplazo de metas corriera antes del lock, los dos guardados borrarían nada y el segundo chocaría con las position del primero.
+func TestWeeklyReviewConcurrentUpsertsSerialize(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo := newWeeklyReviewRepo(e)
+	firstID := e.newID()
+	if err := repo.Upsert(ctx, u.ID, weeklyreview.Review{ID: firstID, WeekStart: "2026-12-07", Goals: []weeklyreview.Goal{}}); err != nil {
+		t.Fatalf("Upsert inicial: %v", err)
+	}
+
+	a := weeklyreview.Review{ID: e.newID(), WeekStart: "2026-12-07", Checklist: weeklyreview.Checklist{InboxEmpty: true}, Goals: []weeklyreview.Goal{{Title: "a1", Progress: 10}, {Title: "a2", Progress: 20}, {Title: "a3", Progress: 30}}}
+	b := weeklyreview.Review{ID: e.newID(), WeekStart: "2026-12-07", Checklist: weeklyreview.Checklist{GoalsReviewed: true}, Goals: []weeklyreview.Goal{{Title: "b1", Progress: 90}}}
+
+	holder, pid := lockRow(t, e, "weekly_reviews", "user_id = $1 AND week_start = $2", u.ID, "2026-12-07")
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	errA, errB := make(chan error, 1), make(chan error, 1)
+	go func() { errA <- repo.Upsert(callCtx, u.ID, a) }()
+	waitBlockedBy(t, e, pid, 1)
+	go func() { errB <- repo.Upsert(callCtx, u.ID, b) }()
+	waitBlockedBy(t, e, pid, 2)
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatalf("soltar el bloqueo: %v", err)
+	}
+	if err := <-errA; err != nil {
+		t.Fatalf("Upsert A: %v", err)
+	}
+	if err := <-errB; err != nil {
+		t.Fatalf("Upsert B: %v", err)
+	}
+
+	got, err := repo.ListReviews(ctx, u.ID, "2026-12-07", "2026-12-14", false)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("ListReviews = %+v, %v; want una revisión", got, err)
+	}
+	wantA, wantB := a, b
+	wantA.ID, wantB.ID = firstID, firstID
+	if !reflect.DeepEqual(got[0], wantA) && !reflect.DeepEqual(got[0], wantB) {
+		t.Fatalf("revisión = %+v; want entera la de A (%+v) o la de B (%+v)", got[0], wantA, wantB)
+	}
+	if n := e.countGoals(u.ID); n != len(got[0].Goals) {
+		t.Fatalf("metas en la base = %d, want %d", n, len(got[0].Goals))
+	}
+}
+
 // Dos usuarios no se ven ni se pisan (RN-19): la misma semana es una fila por usuario, y guardar con el id de la revisión de otro falla sin tocarla.
 func TestWeeklyReviewIsolatedByUser(t *testing.T) {
 	e := newTestEnv(t)
