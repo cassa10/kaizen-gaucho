@@ -233,6 +233,9 @@ describe("SettingsPage", () => {
     expect(calls("/me")).toBe(2);
     expect(calls("/settings")).toBe(2);
     expect(calls("/segments")).toBe(2);
+
+    fireEvent.change(zone, { target: { value: "Europe/Paris" } });
+    expect(within(timezoneForm()).getByRole("status").textContent).toBe("");
   });
 
   it.each([1, 6, 20])("guarda %i semanas aunque no haya horario de revisión", async (weeks) => {
@@ -403,6 +406,11 @@ describe("SettingsPage", () => {
         strings.settings.preferences.saved,
       );
     });
+
+    fireEvent.change(screen.getByLabelText(strings.settings.preferences.time), {
+      target: { value: "20:00" },
+    });
+    expect(within(preferencesForm()).getByRole("status").textContent).toBe("");
   });
 
   it("al guardar las preferencias quita las revisiones en caché: el día de la revisión mueve las semanas", async () => {
