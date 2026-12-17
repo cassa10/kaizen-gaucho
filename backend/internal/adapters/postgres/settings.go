@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/settings"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -15,11 +16,32 @@ import (
 
 // SettingsRepository implementa outbound.SettingsRepository sobre user_settings (migraciones 00003, 00004 y 00014).
 type SettingsRepository struct {
-	pool *pgxpool.Pool
+	db interface {
+		rowQuerier
+		Begin(context.Context) (pgx.Tx, error)
+		Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+	}
 }
 
 func NewSettingsRepository(pool *pgxpool.Pool) SettingsRepository {
-	return SettingsRepository{pool: pool}
+	return SettingsRepository{db: pool}
+}
+
+// La cuenta existe incluso antes de guardar preferencias. FOR NO KEY UPDATE
+// excluye a los escritores de planes (FOR SHARE) sin bloquear las FK del usuario.
+func (r SettingsRepository) WithPlanLimitLock(ctx context.Context, userID string, fn func(outbound.SettingsTx) error) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+		return fmt.Errorf("bloquear máximo de secundarias: %w", err)
+	}
+	if err := fn(SettingsRepository{db: tx}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // Get lee las preferencias del usuario. Sin fila, los límites toman sus valores por defecto. La hora sale como HH:MM.
@@ -27,7 +49,7 @@ func (r SettingsRepository) Get(ctx context.Context, userID string) (settings.Se
 	var st settings.Settings
 	var weekday *int
 	var at *string
-	err := r.pool.QueryRow(ctx,
+	err := r.db.QueryRow(ctx,
 		`SELECT default_segment_id::text, weekly_review_weekday, to_char(weekly_review_time, 'HH24:MI'), notebooklm_url, max_secondaries, review_history_weeks FROM user_settings WHERE user_id = $1`, userID).
 		Scan(&st.DefaultSegmentID, &weekday, &at, &st.NotebookLMURL, &st.MaxSecondaries, &st.ReviewHistoryWeeks)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -50,7 +72,7 @@ func (r SettingsRepository) Save(ctx context.Context, userID string, s settings.
 		d := int(s.WeeklyReview.Weekday)
 		weekday, at = &d, &s.WeeklyReview.Time
 	}
-	_, err := r.pool.Exec(ctx,
+	_, err := r.db.Exec(ctx,
 		`INSERT INTO user_settings (user_id, default_segment_id, weekly_review_weekday, weekly_review_time, notebooklm_url, max_secondaries, review_history_weeks)
  VALUES ($1, $2, $3, $4::time, $5, $6, COALESCE($8::smallint, $9))
  ON CONFLICT (user_id) DO UPDATE SET
@@ -76,7 +98,7 @@ func (r SettingsRepository) Save(ctx context.Context, userID string, s settings.
 // UserTimezone devuelve la zona IANA del usuario (users.timezone), para saber cuáles son hoy y mañana (RN-19: el id sale del token).
 func (r SettingsRepository) UserTimezone(ctx context.Context, userID string) (string, error) {
 	var tz string
-	if err := r.pool.QueryRow(ctx, `SELECT timezone FROM users WHERE id = $1`, userID).Scan(&tz); err != nil {
+	if err := r.db.QueryRow(ctx, `SELECT timezone FROM users WHERE id = $1`, userID).Scan(&tz); err != nil {
 		return "", fmt.Errorf("leer zona horaria: %w", err)
 	}
 	return tz, nil
@@ -85,7 +107,7 @@ func (r SettingsRepository) UserTimezone(ctx context.Context, userID string) (st
 // PlanSecondaryCount cuenta las acciones secundarias del plan del usuario para date (día local). Sin plan, 0: el count sin GROUP BY siempre devuelve una fila.
 func (r SettingsRepository) PlanSecondaryCount(ctx context.Context, userID, date string) (int, error) {
 	var n int
-	err := r.pool.QueryRow(ctx,
+	err := r.db.QueryRow(ctx,
 		`SELECT count(i.action_id) FROM daily_plans p LEFT JOIN daily_plan_items i ON i.plan_id = p.id AND i.user_id = p.user_id AND i.role = 'secondary' WHERE p.user_id = $1 AND p.plan_date = $2::date`,
 		userID, date).Scan(&n)
 	if err != nil {

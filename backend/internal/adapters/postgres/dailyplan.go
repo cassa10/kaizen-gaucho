@@ -44,6 +44,15 @@ func (r DailyPlanRepository) MaxSecondaries(ctx context.Context, userID string) 
 	return maxSecondaries(ctx, r.pool, userID)
 }
 
+// Los planes comparten el bloqueo de la cuenta y esperan a WithPlanLimitLock.
+// La consulta siguiente ya ve el máximo confirmado, incluso en el primer guardado.
+func lockedMaxSecondaries(ctx context.Context, tx pgx.Tx, userID string) (int, error) {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, userID); err != nil {
+		return 0, fmt.Errorf("bloquear máximo de secundarias: %w", err)
+	}
+	return maxSecondaries(ctx, tx, userID)
+}
+
 // maxSecondaries lee el tope de acciones secundarias del usuario dentro de q. Sin fila, el por defecto (settings.DefaultMaxSecondaries).
 func maxSecondaries(ctx context.Context, q rowQuerier, userID string) (int, error) {
 	var n int
@@ -113,7 +122,7 @@ func (r DailyPlanRepository) PlanActions(ctx context.Context, userID string, ids
 	return found, nil
 }
 
-// SavePlan crea o reemplaza el plan de p.Date en una transacción: upsert del plan (conserva el id que ya tenía; p.ID se usa solo al crear) y reemplazo de sus ítems. Orden de locks: el plan y después sus acciones por id. created_at y updated_at de un plan nuevo son el mismo instante (una CTE). El updated_at de un plan existente es clock_timestamp() en el ON CONFLICT: ese camino toma el bloqueo de la fila antes de evaluar el SET, así que el instante es posterior a la espera. Con now() sería el inicio de la transacción, anterior a la espera.
+// SavePlan crea o reemplaza el plan de p.Date en una transacción: upsert del plan (conserva el id que ya tenía; p.ID se usa solo al crear) y reemplazo de sus ítems. Orden de locks: la cuenta, el plan y después sus acciones por id. created_at y updated_at de un plan nuevo son el mismo instante (una CTE). El updated_at de un plan existente es clock_timestamp() en el ON CONFLICT: ese camino toma el bloqueo de la fila antes de evaluar el SET, así que el instante es posterior a la espera. Con now() sería el inicio de la transacción, anterior a la espera.
 // Las acciones se revalidan adentro, con FOR UPDATE: una acción que se hace o se borra a la vez espera al commit, así que no hay ventana entre revisar y guardar. Una ajena o inexistente es kanban.ErrNotFound (RN-19); un recordatorio o una delegada, siempre; una hecha o en Algún día (RN-45), si no estaba ya en el plan guardado: dailyplan.ErrActionNotPlannable.
 // Al final, las acciones nuevas en el plan toman action_date = actionDate (RN-53), en la misma transacción.
 func (r DailyPlanRepository) SavePlan(ctx context.Context, userID string, p dailyplan.Plan, actionDate time.Time) error {
@@ -126,6 +135,15 @@ func (r DailyPlanRepository) SavePlan(ctx context.Context, userID string, p dail
 		return fmt.Errorf("abrir transacción: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	// El máximo pudo bajar desde la validación previa de Put.
+	limit, err := lockedMaxSecondaries(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	if err := p.Validate(limit); err != nil {
+		return err
+	}
 
 	// El upsert bloquea la fila del plan: dos guardados de la misma fecha se turnan y el segundo lee los ítems del primero.
 	var planID string

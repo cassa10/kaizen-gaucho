@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/settings"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 )
 
 var errBoom = errors.New("boom")
@@ -75,4 +76,8 @@ func (f *fakeRepo) PlanSecondaryCount(_ context.Context, _ string, date string) 
 		return 0, f.countErr
 	}
 	return f.secondaries[date], nil
+}
+
+func (f *fakeRepo) WithPlanLimitLock(_ context.Context, _ string, fn func(outbound.SettingsTx) error) error {
+	return fn(f)
 }
