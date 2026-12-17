@@ -1,0 +1,75 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const email = process.env.E2E_EMAIL ?? "";
+const password = process.env.E2E_PASSWORD ?? "";
+test.skip(!process.env.CI && (!email || !password), "Faltan credenciales de E2E.");
+
+async function signIn(page: Page) {
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Contraseña", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page.getByRole("button", { name: "Esta semana" })).toBeVisible();
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/revision");
+  await signIn(page);
+});
+
+test("los borradores se descartan al recargar y al cerrar sesión", async ({ page }) => {
+  const step = page.getByRole("checkbox", { name: "Inbox vacío" });
+  const saved = await step.isChecked();
+  await step.setChecked(!saved);
+  await page.reload();
+  await expect(step).toBeChecked({ checked: saved });
+
+  await step.setChecked(!saved);
+  await page.getByRole("button", { name: "Cerrar sesión" }).click();
+  await signIn(page);
+  await expect(step).toBeChecked({ checked: saved });
+});
+
+test.describe("Revisión semanal en móvil", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("conserva cada borrador al alternar semanas y volver desde Inbox sin guardar", async ({
+    page,
+  }) => {
+    const writes: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "PUT" && request.url().includes("/weekly-reviews/")) {
+        writes.push(request.url());
+      }
+    });
+    const step = page.getByRole("checkbox", { name: "Inbox vacío" });
+    const title = page.getByLabel("Meta 1", { exact: true });
+    const progress = page.getByLabel("Avance de la meta 1 (0 a 100)");
+    const next = page.getByRole("button", { name: "Próxima semana" });
+
+    async function editGoal(name: string, value: string) {
+      if ((await title.count()) === 0) {
+        await page.getByRole("button", { name: "Agregar meta" }).tap();
+      }
+      await title.fill(name);
+      await progress.fill(value);
+    }
+
+    const checked = await step.isChecked();
+    await step.tap();
+    await editGoal("Informe", "");
+    await next.tap();
+    await editGoal("Archivo", "45");
+    await page.getByRole("link", { name: "Ver Inbox" }).tap();
+    await expect(page.getByPlaceholder("¿Qué tenés en la cabeza?")).toBeVisible();
+    await page.goBack();
+
+    await expect(next).toHaveAttribute("aria-pressed", "true");
+    await expect(title).toHaveValue("Archivo");
+    await expect(progress).toHaveValue("45");
+    await page.getByRole("button", { name: "Esta semana" }).tap();
+    await expect(step).toBeChecked({ checked: !checked });
+    await expect(title).toHaveValue("Informe");
+    await expect(progress).toHaveValue("");
+    expect(writes).toEqual([]);
+  });
+});
