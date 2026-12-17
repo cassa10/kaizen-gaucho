@@ -341,6 +341,17 @@ describe("WeeklyReviewPage", () => {
     expect(hintRequests()).toEqual(ONCE_EACH);
   });
 
+  it("alternar entre esta semana y la próxima no vuelve a pedir los datos de los pasos", async () => {
+    mockApi();
+    renderPage();
+    await screen.findByText(copy.counts.paused(1));
+
+    fireEvent.click(weekButton(copy.nextWeek));
+    fireEvent.click(weekButton(copy.thisWeek));
+    await screen.findByText(copy.counts.paused(1));
+    expect(hintRequests()).toEqual(ONCE_EACH);
+  });
+
   it("al quedar de solo lectura deja de pedir los datos de los pasos", async () => {
     mockApi();
     const queryClient = renderPage();
