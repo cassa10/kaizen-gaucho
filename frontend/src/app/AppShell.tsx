@@ -148,7 +148,7 @@ export function AppShell() {
             aria-label={strings.shell.captureFab}
             onClick={openCapture}
           >
-            +
+            <Icon name="plus" />
           </button>
           <NavLink to="/kanban" className="app-nav-item">
             <Icon name="kanban" />

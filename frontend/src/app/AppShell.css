@@ -158,12 +158,13 @@
 }
 
 .app-fab {
+  display: grid;
+  place-items: center;
   justify-self: center;
   width: 3.25rem;
   aspect-ratio: 1;
   border-radius: 50%;
-  font-size: 2rem;
-  line-height: 1;
+  padding: 0;
 }
 
 .app-capture:hover,
