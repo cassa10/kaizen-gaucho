@@ -44,6 +44,7 @@ export function SettingsPage() {
         <h1>{strings.settings.title}</h1>
         {me.data && <p>{accountDate(me.data.timezone)}</p>}
       </header>
+      <div className="settings-banner" aria-hidden="true" />
       {loading && !loadFailed && <p role="status">{strings.settings.loading}</p>}
       {loadFailed && (
         <p role="alert" className="settings-error">
@@ -61,7 +62,6 @@ export function SettingsPage() {
           {settings.data && <SegmentsSection />}
         </div>
         {settings.data && <ContextsSection />}
-        <div className="settings-landscape" aria-hidden="true" />
       </div>
     </div>
   );
