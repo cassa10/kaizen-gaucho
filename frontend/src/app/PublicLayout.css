@@ -1,0 +1,66 @@
+.public-layout {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  min-height: 100svh;
+}
+
+.public-layout > main {
+  margin: 0;
+  min-width: 0;
+  max-width: none;
+}
+
+.public-footer {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 6vw;
+  color: var(--color-muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.public-footer small {
+  color: var(--color-green);
+  font: 600 1rem/1.5 var(--font-display);
+}
+
+.public-footer span {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--color-yellow);
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+.public-footer span::before,
+.public-footer span::after {
+  content: "";
+  width: 4rem;
+  height: 1px;
+  background: var(--color-divider);
+}
+
+.public-footer p {
+  margin: 0;
+  text-align: end;
+}
+
+@media (width < 48rem) {
+  .public-footer {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    gap: 0.25rem;
+  }
+
+  .public-footer span {
+    order: -1;
+    margin-bottom: 0.5rem;
+  }
+
+  .public-footer p {
+    text-align: center;
+  }
+}

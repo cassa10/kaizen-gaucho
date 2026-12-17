@@ -4,8 +4,6 @@
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  min-height: 100svh;
-  max-width: none;
   padding: 1rem;
   text-align: center;
 }
@@ -55,7 +53,7 @@
 
 .not-found::after {
   content: "";
-  width: min(90vw, 95svh, 70rem);
+  width: min(90vw, 72svh, 70rem);
   aspect-ratio: 2;
   margin-top: 1rem;
   background: url("./road-light.webp") center / cover;

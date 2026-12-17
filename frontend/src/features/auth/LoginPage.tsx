@@ -6,7 +6,6 @@ import logoUrl from "../../../../assets/brand/kaizen-gaucho-logo.webp";
 import { startSession } from "../../state/session";
 import { Icon } from "../../shared/ui/Icon";
 import { ThemePicker } from "../../shared/ui/ThemePicker";
-import { HealthStatus } from "../health/HealthStatus";
 import "./LoginPage.css";
 
 /** Devuelve el aviso de error, o null si el login salió bien. */
@@ -123,9 +122,6 @@ export function LoginPage() {
           {submitting ? strings.login.submitting : strings.login.submit}
         </button>
       </form>
-      <footer className="login-footer">
-        <HealthStatus />
-      </footer>
     </main>
   );
 }

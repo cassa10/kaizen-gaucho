@@ -9,6 +9,7 @@ import { ReviewDrafts, WeeklyReviewPage } from "../features/review/WeeklyReviewP
 import { SettingsPage } from "../features/settings/SettingsPage";
 import { TodayPage } from "../features/today/TodayPage";
 import { AppShell } from "./AppShell";
+import { PublicLayout } from "./PublicLayout";
 import { NotFoundPage } from "./NotFoundPage";
 import { PublicOnly, RequireAuth } from "./guards";
 
@@ -16,7 +17,14 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route element={<PublicOnly />}>
-        <Route path="/login" element={<LoginPage />} />
+        <Route
+          path="/login"
+          element={
+            <PublicLayout>
+              <LoginPage />
+            </PublicLayout>
+          }
+        />
       </Route>
       <Route element={<RequireAuth />}>
         <Route
@@ -36,7 +44,14 @@ export function AppRoutes() {
           <Route path="/configuracion" element={<SettingsPage />} />
         </Route>
       </Route>
-      <Route path="*" element={<NotFoundPage />} />
+      <Route
+        path="*"
+        element={
+          <PublicLayout>
+            <NotFoundPage />
+          </PublicLayout>
+        }
+      />
     </Routes>
   );
 }
