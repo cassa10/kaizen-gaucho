@@ -658,6 +658,7 @@ func TestDailyPlanMaxSecondaries(t *testing.T) {
 // Veinticinco secundarias y la Roca entran en el plan: la posición llega a 25 (la CHECK nueva).
 func TestDailyPlanTwentyFiveSecondaries(t *testing.T) {
 	p := newPlanEnv(t, newTestEnv(t))
+	setMaxSecondaries(t, p, 25)
 	rock := p.action(t, "roca")
 	secondary := make([]string, 25)
 	for i := range secondary {

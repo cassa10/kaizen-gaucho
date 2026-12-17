@@ -51,33 +51,40 @@ func (s *Service) Save(ctx context.Context, userID string, in inbound.SettingsIn
 	if n := in.ReviewHistoryWeeks; n != nil && (*n < 1 || *n > 20) {
 		return settings.Settings{}, settings.ErrInvalidReviewHistoryWeeks
 	}
-	cur, err := s.repo.Get(ctx, userID)
-	if err != nil {
-		return settings.Settings{}, fmt.Errorf("leer preferencias: %w", err)
-	}
-	limit := cur.MaxSecondaries
-	if in.MaxSecondaries != nil {
-		limit = *in.MaxSecondaries
-		// Solo bajar el máximo puede dejar un plan por encima: subirlo o igualarlo no revisa los planes.
-		if limit < cur.MaxSecondaries {
-			if err := s.checkPlans(ctx, userID, limit); err != nil {
-				return settings.Settings{}, err
+	var st settings.Settings
+	err = s.repo.WithPlanLimitLock(ctx, userID, func(tx outbound.SettingsTx) error {
+		cur, err := tx.Get(ctx, userID)
+		if err != nil {
+			return fmt.Errorf("leer preferencias: %w", err)
+		}
+		limit := cur.MaxSecondaries
+		if in.MaxSecondaries != nil {
+			limit = *in.MaxSecondaries
+			// Solo bajar el máximo puede dejar un plan por encima: subirlo o igualarlo no revisa los planes.
+			if limit < cur.MaxSecondaries {
+				if err := s.checkPlans(ctx, tx, userID, limit); err != nil {
+					return err
+				}
 			}
 		}
-	}
-	st := settings.Settings{DefaultSegmentID: in.DefaultSegmentID, WeeklyReview: in.WeeklyReview, NotebookLMURL: url, MaxSecondaries: limit, ReviewHistoryWeeks: cur.ReviewHistoryWeeks}
-	if in.ReviewHistoryWeeks != nil {
-		st.ReviewHistoryWeeks = *in.ReviewHistoryWeeks
-	}
-	if err := s.repo.Save(ctx, userID, st, in.MaxSecondaries, in.ReviewHistoryWeeks); err != nil {
-		return settings.Settings{}, fmt.Errorf("guardar preferencias: %w", err)
+		st = settings.Settings{DefaultSegmentID: in.DefaultSegmentID, WeeklyReview: in.WeeklyReview, NotebookLMURL: url, MaxSecondaries: limit, ReviewHistoryWeeks: cur.ReviewHistoryWeeks}
+		if in.ReviewHistoryWeeks != nil {
+			st.ReviewHistoryWeeks = *in.ReviewHistoryWeeks
+		}
+		if err := tx.Save(ctx, userID, st, in.MaxSecondaries, in.ReviewHistoryWeeks); err != nil {
+			return fmt.Errorf("guardar preferencias: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return settings.Settings{}, err
 	}
 	return st, nil
 }
 
 // checkPlans exige que el plan de hoy y el de mañana, en la zona del usuario, no tengan más de limit secundarias. La zona sigue la regla de dailyplan: una que no es IANA es error, no UTC.
-func (s *Service) checkPlans(ctx context.Context, userID string, limit int) error {
-	tz, err := s.repo.UserTimezone(ctx, userID)
+func (s *Service) checkPlans(ctx context.Context, tx outbound.SettingsTx, userID string, limit int) error {
+	tz, err := tx.UserTimezone(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("leer zona horaria: %w", err)
 	}
@@ -90,7 +97,7 @@ func (s *Service) checkPlans(ctx context.Context, userID string, limit int) erro
 	}
 	now := s.clock.Now()
 	for _, date := range []string{kanban.LocalDate(now, loc), kanban.Tomorrow(now, loc)} {
-		n, err := s.repo.PlanSecondaryCount(ctx, userID, date)
+		n, err := tx.PlanSecondaryCount(ctx, userID, date)
 		if err != nil {
 			return fmt.Errorf("contar secundarias del plan: %w", err)
 		}

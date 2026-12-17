@@ -8,6 +8,13 @@ import (
 
 // SettingsRepository es el acceso a las preferencias (user_settings). Toda consulta filtra por user_id (RN-19).
 type SettingsRepository interface {
+	Get(ctx context.Context, userID string) (settings.Settings, error)
+	// WithPlanLimitLock coordina la lectura, validación y escritura con los cambios de plan del usuario (RN-55).
+	WithPlanLimitLock(ctx context.Context, userID string, fn func(SettingsTx) error) error
+}
+
+// SettingsTx opera dentro de la misma transacción hasta que termina fn.
+type SettingsTx interface {
 	// Get devuelve las preferencias guardadas del usuario; sin fila, los límites toman sus valores por defecto.
 	Get(ctx context.Context, userID string) (settings.Settings, error)
 	// Save hace upsert de las preferencias del usuario. Los límites nil conservan sus valores guardados. En un alta sin fila, el máximo es s.MaxSecondaries. Un segmento ajeno o inexistente devuelve settings.ErrSegmentNotFound (RN-19).

@@ -480,7 +480,7 @@ func (r KanbanRepository) MoveAction(ctx context.Context, userID, actionID, cont
 	return nil
 }
 
-// SetActionDay fija o quita action_date y sincroniza los planes del día en una transacción (issue #172). Mismo orden de locks que SavePlan: primero los planes de add y de remove por fecha asc (el de add se crea con newPlanID si falta; el de remove que no existe no se crea) y después, con un solo FOR UPDATE ORDER BY id, la acción y las de esos planes. Lo ajeno o inexistente es kanban.ErrNotFound (RN-19), la hecha kanban.ErrAlreadyDone, un recordatorio con fecha kanban.ErrReminderNotTodayable y una delegada o de Algún día con fecha dailyplan.ErrActionNotPlannable. La acción entra como Roca si es del contexto rock y el plan no tiene Roca; si no, como secundaria, con dailyplan.ErrPlanFull si no hay lugar. Un plan que no cambia no se reescribe. Ningún error escribe. updated_at de la acción es clock_timestamp(), leído después del bloqueo.
+// SetActionDay fija o quita action_date y sincroniza los planes del día en una transacción (issue #172). Mismo orden de locks que SavePlan: primero la cuenta, luego los planes de add y de remove por fecha asc (el de add se crea con newPlanID si falta; el de remove que no existe no se crea) y después, con un solo FOR UPDATE ORDER BY id, la acción y las de esos planes. Lo ajeno o inexistente es kanban.ErrNotFound (RN-19), la hecha kanban.ErrAlreadyDone, un recordatorio con fecha kanban.ErrReminderNotTodayable y una delegada o de Algún día con fecha dailyplan.ErrActionNotPlannable. La acción entra como Roca si es del contexto rock y el plan no tiene Roca; si no, como secundaria, con dailyplan.ErrPlanFull si no hay lugar. Un plan que no cambia no se reescribe. Ningún error escribe. updated_at de la acción es clock_timestamp(), leído después del bloqueo.
 func (r KanbanRepository) SetActionDay(ctx context.Context, userID, actionID string, date *time.Time, add *string, remove []string, newPlanID string) error {
 	cid, ok := canonicalID(actionID)
 	if !ok {
@@ -492,12 +492,16 @@ func (r KanbanRepository) SetActionDay(ctx context.Context, userID, actionID str
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
+	limit, err := lockedMaxSecondaries(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
 	days := slices.Clone(remove)
 	if add != nil {
 		days = append(days, *add)
 	}
 	slices.Sort(days)
-	// Los planes primero, por fecha. El de add se crea si falta; ON CONFLICT DO NOTHING no bloquea una fila que ya existe, así que el SELECT FOR UPDATE la toma en cualquier caso.
+	// Los planes, por fecha. El de add se crea si falta; ON CONFLICT DO NOTHING no bloquea una fila que ya existe, así que el SELECT FOR UPDATE la toma en cualquier caso.
 	for _, day := range days {
 		if add != nil && day == *add {
 			if _, err := tx.Exec(ctx,
@@ -554,10 +558,6 @@ func (r KanbanRepository) SetActionDay(ctx context.Context, userID, actionID str
 		return fmt.Errorf("fijar fecha: %w", err)
 	}
 
-	limit, err := maxSecondaries(ctx, tx, userID)
-	if err != nil {
-		return err
-	}
 	for _, plan := range plans {
 		if plan.ID == "" { // sin plan no hay nada que quitar
 			continue
