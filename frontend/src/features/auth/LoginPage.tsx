@@ -4,6 +4,8 @@ import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
 import logoUrl from "../../../../assets/brand/kaizen-gaucho-logo.webp";
 import { startSession } from "../../state/session";
+import { Icon } from "../../shared/ui/Icon";
+import { ThemePicker } from "../../shared/ui/ThemePicker";
 import { HealthStatus } from "../health/HealthStatus";
 import "./LoginPage.css";
 
@@ -33,6 +35,7 @@ export function LoginPage() {
   const queryClient = useQueryClient();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [visible, setVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const emailRef = useRef<HTMLInputElement>(null);
@@ -50,9 +53,14 @@ export function LoginPage() {
 
   return (
     <main className="login">
-      <img src={logoUrl} alt="" width={120} height={120} />
-      <h1>{strings.appName}</h1>
-      <p>{strings.login.intro}</p>
+      <header className="login-header">
+        <div className="app-brand">
+          <span aria-hidden="true" style={{ maskImage: `url(${logoUrl})` }} />
+          {strings.appName}
+        </div>
+        <ThemePicker compact />
+      </header>
+      <h1>{strings.login.intro}</h1>
       <form
         className="login-form"
         onSubmit={(event) => {
@@ -61,6 +69,7 @@ export function LoginPage() {
         }}
       >
         <div className="login-field">
+          <Icon name="mail" />
           <label htmlFor="login-email">{strings.login.emailLabel}</label>
           <input
             id="login-email"
@@ -71,6 +80,7 @@ export function LoginPage() {
             autoComplete="username"
             autoCapitalize="none"
             spellCheck={false}
+            placeholder=" "
             required
             value={email}
             aria-invalid={error !== null}
@@ -80,12 +90,14 @@ export function LoginPage() {
           />
         </div>
         <div className="login-field">
+          <Icon name="lock" />
           <label htmlFor="login-password">{strings.login.passwordLabel}</label>
           <input
             id="login-password"
-            type="password"
+            type={visible ? "text" : "password"}
             name="password"
             autoComplete="current-password"
+            placeholder=" "
             required
             value={password}
             aria-invalid={error !== null}
@@ -93,6 +105,16 @@ export function LoginPage() {
               setPassword(event.target.value);
             }}
           />
+          <button
+            type="button"
+            className="login-toggle"
+            onClick={() => {
+              setVisible(!visible);
+            }}
+          >
+            <Icon name={visible ? "eyeOff" : "eye"} />
+            <span>{visible ? strings.login.hidePassword : strings.login.showPassword}</span>
+          </button>
         </div>
         <p role="alert" className="login-error">
           {error}

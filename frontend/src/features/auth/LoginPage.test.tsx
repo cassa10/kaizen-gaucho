@@ -147,6 +147,18 @@ describe("LoginPage", () => {
     expect(screen.queryByText(/registr|crear cuenta/i)).toBeNull();
   });
 
+  it("permite ver y ocultar la contraseña sin enviarla ni perder el valor", () => {
+    const password = screen.getByLabelText(strings.login.passwordLabel);
+    fireEvent.change(password, { target: { value: "ejemplo" } });
+    expect(password).toHaveProperty("type", "password");
+    fireEvent.click(screen.getByRole("button", { name: strings.login.showPassword }));
+    expect(password).toHaveProperty("type", "text");
+    fireEvent.click(screen.getByRole("button", { name: strings.login.hidePassword }));
+    expect(password).toHaveProperty("type", "password");
+    expect(password).toHaveProperty("value", "ejemplo");
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it("usa las etiquetas y los autocomplete de login", () => {
     expect(screen.getByLabelText(strings.login.emailLabel).getAttribute("autocomplete")).toBe(
       "username",
