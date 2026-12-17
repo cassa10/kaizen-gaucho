@@ -53,9 +53,11 @@ test.describe("sesión privada", () => {
   test("con sesión, volver desde el 404 lleva al Inbox", async ({ page }) => {
     await signIn(page);
     await page.goto("/ruta-inexistente");
+    await expect(page.getByRole("contentinfo")).toBeVisible();
     await page.getByRole("link", { name: "Volver al inicio" }).click();
     await expect(page).toHaveURL("/");
     await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
+    await expect(page.getByRole("contentinfo")).toHaveCount(0);
   });
 
   test("login, recarga con refresh silencioso y logout", async ({ page, context }) => {

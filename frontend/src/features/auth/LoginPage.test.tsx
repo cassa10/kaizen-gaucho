@@ -7,7 +7,7 @@ import { getSession, setSession, startSession } from "../../state/session";
 import { LoginPage } from "./LoginPage";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
-vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
+vi.mock("../../api/client", () => ({ api: { POST: vi.fn() } }));
 // startSession se espía (sigue andando igual) para saber en qué orden se llamó respecto de queryClient.clear.
 vi.mock("../../state/session", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../state/session")>();
@@ -15,7 +15,6 @@ vi.mock("../../state/session", async (importOriginal) => {
 });
 
 const post = vi.mocked(api.POST);
-const get = vi.mocked(api.GET);
 
 const problem = {
   type: "https://kaicho.jocasforge.com.ar/problems/invalid-credentials",
@@ -37,7 +36,6 @@ describe("LoginPage", () => {
 
   beforeEach(() => {
     post.mockReset();
-    get.mockResolvedValue({ data: { status: "ok", version: "1.2.3" }, response: new Response() });
     setSession({ status: "anonymous" });
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(

@@ -40,11 +40,7 @@ export const strings = {
     greetingError: "No pudimos cargar tus datos por ahora. Volvé a intentarlo en un momento.",
     greeting: (name: string) => `Hola, ${name}. Qué bueno verte por acá.`,
   },
-  health: {
-    loading: "Consultando la versión de la API…",
-    error: "Por ahora no podemos consultar la versión de la API. Volvé a intentarlo en un momento.",
-    version: (version: string) => `Versión de la API: ${version}`,
-  },
+  footerCredit: "Creado por jocasforge - Jose Cassano",
   notFound: {
     title: "No encontramos esta página",
     backHome: "Volver al inicio",
