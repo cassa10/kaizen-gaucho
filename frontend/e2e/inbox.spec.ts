@@ -222,6 +222,18 @@ test.describe("inbox", () => {
   test.describe("en móvil", () => {
     test.use({ viewport: { width: 390, height: 844 } });
 
+    test("el signo más queda centrado en el botón de captura", async ({ page }) => {
+      await signIn(page);
+      const button = page.getByRole("button", { name: "Capturar", exact: true });
+      const box = await button.boundingBox();
+      const plus = await button.locator("svg path").boundingBox();
+      if (!box || !plus) throw new Error("No se ve el botón de captura o su ícono");
+      expect(plus.x + plus.width / 2).toBeCloseTo(box.x + box.width / 2, 1);
+      expect(plus.y + plus.height / 2).toBeCloseTo(box.y + box.height / 2, 1);
+      await button.click();
+      await expect(page.getByPlaceholder("¿Qué tenés en la cabeza?")).toBeFocused();
+    });
+
     test("procesar reemplaza la lista y permite volver sin perder el ítem", async ({ page }) => {
       const title = `Revisar agenda ${String(Date.now())}`;
       await signIn(page);
