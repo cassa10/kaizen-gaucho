@@ -82,7 +82,12 @@ func newRouter(d RouterDeps) chi.Router {
 		})
 		r.Get("/api/v1/me", h.me)
 		r.Patch("/api/v1/me", h.updateMe)
-		registerInbox(r, logger, d.Inbox, d.Kanban, d.DailyPlans, d.Settings, d.WeeklyReviews)
+		// Datos del Usuario: exigen JWT y no se guardan en caché.
+		registerInbox(r, logger, d.Inbox)
+		registerKanban(r, logger, d.Kanban)
+		registerDailyPlans(r, logger, d.DailyPlans)
+		registerSettings(r, logger, d.Settings)
+		registerWeeklyReviews(r, logger, d.WeeklyReviews)
 	})
 	mux.NotFound(unmatchedRoute)
 	mux.MethodNotAllowed(unmatchedRoute)

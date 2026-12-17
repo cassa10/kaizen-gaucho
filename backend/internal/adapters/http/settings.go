@@ -5,14 +5,27 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/settings"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
-// Los handlers de las preferencias (RN-39 y RN-40) son métodos del inboxHandler: comparten el JWT, la caché y el mapeo de errores de fail.
+type settingsHandler struct {
+	errorWriter
+	settings inbound.Settings
+}
+
+// registerSettings monta las rutas de las preferencias (RN-39 y RN-40).
+func registerSettings(mux chi.Router, logger *slog.Logger, svc inbound.Settings) {
+	h := &settingsHandler{errorWriter: errorWriter{logger: logger}, settings: svc}
+	mux.Get("/api/v1/settings", h.getSettings)
+	mux.Put("/api/v1/settings", h.putSettings)
+}
 
 // settingsBody son las preferencias del usuario. Lo no configurado va en null.
 type settingsBody struct {
@@ -44,7 +57,7 @@ type weeklyReviewRequest struct {
 }
 
 // getSettings devuelve las preferencias del usuario. Sin fila usa los límites por defecto.
-func (h *inboxHandler) getSettings(w http.ResponseWriter, r *http.Request) {
+func (h *settingsHandler) getSettings(w http.ResponseWriter, r *http.Request) {
 	st, err := h.settings.Get(r.Context(), userIDFrom(r.Context()))
 	if err != nil {
 		h.fail(w, r, err)
@@ -54,7 +67,7 @@ func (h *inboxHandler) getSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 // putSettings reemplaza las preferencias. Lo que falta o tiene otro tipo responde 422 antes del caso de uso; el día, la hora, el enlace y el segmento los valida él.
-func (h *inboxHandler) putSettings(w http.ResponseWriter, r *http.Request) {
+func (h *settingsHandler) putSettings(w http.ResponseWriter, r *http.Request) {
 	var body settingsRequest
 	if !readJSONBody(w, r, &body) {
 		return

@@ -3,10 +3,12 @@ package http
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
@@ -14,7 +16,38 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
-// Los handlers del Kanban (E4) son métodos del inboxHandler: comparten el JWT, la caché y el mapeo de errores de fail.
+type kanbanHandler struct {
+	errorWriter
+	kanban inbound.Kanban
+}
+
+// registerKanban monta las rutas del Kanban (E4): contextos, segmentos, proyectos, acciones, Hoy, recordatorios y Algún día.
+func registerKanban(mux chi.Router, logger *slog.Logger, svc inbound.Kanban) {
+	h := &kanbanHandler{errorWriter: errorWriter{logger: logger}, kanban: svc}
+	mux.Post("/api/v1/contexts", h.createContext)
+	mux.Patch("/api/v1/contexts/{id}", h.updateContext)
+	mux.Delete("/api/v1/contexts/{id}", h.deleteContext)
+	mux.Get("/api/v1/segments", h.segments)
+	mux.Post("/api/v1/segments", h.createSegment)
+	mux.Patch("/api/v1/segments/{id}", h.renameSegment)
+	mux.Delete("/api/v1/segments/{id}", h.deleteSegment)
+	mux.Get("/api/v1/projects", h.projects)
+	mux.Post("/api/v1/projects", h.createProject)
+	mux.Put("/api/v1/projects/future-order", h.reorderFutureProjects)
+	mux.Get("/api/v1/projects/{id}", h.getProject)
+	mux.Patch("/api/v1/projects/{id}", h.updateProject)
+	mux.Post("/api/v1/projects/{id}/postponements", h.postponeTargetDate)
+	mux.Get("/api/v1/kanban", h.board)
+	mux.Get("/api/v1/kanban/filters", h.filters)
+	mux.Put("/api/v1/kanban/filters", h.saveFilters)
+	mux.Post("/api/v1/next-actions", h.createNextAction)
+	mux.Post("/api/v1/next-actions/{id}/done", h.completeNextAction)
+	mux.Patch("/api/v1/next-actions/{id}", h.updateNextAction)
+	mux.Get("/api/v1/today", h.today)
+	mux.Get("/api/v1/reminders", h.reminders)
+	mux.Get("/api/v1/someday", h.someday)
+	mux.Post("/api/v1/next-actions/batch-done", h.batchDone)
+}
 
 type kanbanBoardBody struct {
 	Groups []kanbanGroupBody `json:"groups"`
@@ -210,7 +243,7 @@ type createProjectRequest struct {
 	TargetDate  *string `json:"target_date"`
 }
 
-func (h *inboxHandler) board(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) board(w http.ResponseWriter, r *http.Request) {
 	var errs []fieldError
 	var f kanban.Filter
 	q := r.URL.Query()
@@ -237,7 +270,7 @@ func (h *inboxHandler) board(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
-func (h *inboxHandler) segments(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) segments(w http.ResponseWriter, r *http.Request) {
 	segs, err := h.kanban.Segments(r.Context(), userIDFrom(r.Context()))
 	if err != nil {
 		h.fail(w, r, err)
@@ -250,7 +283,7 @@ func (h *inboxHandler) segments(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
-func (h *inboxHandler) projects(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) projects(w http.ResponseWriter, r *http.Request) {
 	var status *inbox.ProjectStatus
 	if vals := r.URL.Query()["status"]; len(vals) > 0 {
 		s, err := kanban.ParseProjectStatusFilter(vals[0])
@@ -275,7 +308,7 @@ func (h *inboxHandler) projects(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
-func (h *inboxHandler) getProject(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) getProject(w http.ResponseWriter, r *http.Request) {
 	d, err := h.kanban.ProjectDetail(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"))
 	if err != nil {
 		h.fail(w, r, err)
@@ -293,7 +326,7 @@ func (h *inboxHandler) getProject(w http.ResponseWriter, r *http.Request) {
 }
 
 // postponeTargetDate pospone la fecha objetivo del proyecto con un motivo (RN-47). La fecha y el motivo van al caso de uso tal cual llegaron: él los valida y responde 422 por campo.
-func (h *inboxHandler) postponeTargetDate(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) postponeTargetDate(w http.ResponseWriter, r *http.Request) {
 	var body postponeRequest
 	if !readJSONBody(w, r, &body) {
 		return
@@ -307,7 +340,7 @@ func (h *inboxHandler) postponeTargetDate(w http.ResponseWriter, r *http.Request
 }
 
 // updateProject cambia el estado del proyecto. Acepta los cinco estados, como el filtro del listado (el alta solo admite active y future).
-func (h *inboxHandler) updateProject(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) updateProject(w http.ResponseWriter, r *http.Request) {
 	var body updateProjectRequest
 	if !readJSONBody(w, r, &body) {
 		return
@@ -325,7 +358,7 @@ func (h *inboxHandler) updateProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toProjectBody(p))
 }
 
-func (h *inboxHandler) createProject(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) createProject(w http.ResponseWriter, r *http.Request) {
 	var body createProjectRequest
 	if !readJSONBody(w, r, &body) {
 		return
@@ -345,7 +378,7 @@ func (h *inboxHandler) createProject(w http.ResponseWriter, r *http.Request) {
 }
 
 // reorderFutureProjects guarda el orden de la Bolsa (RN-44). Un id que no es uuid responde 422 antes del caso de uso; que ids sea exactamente la Bolsa del usuario lo decide el caso de uso (kanban.ErrInvalidFutureOrder, 422).
-func (h *inboxHandler) reorderFutureProjects(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) reorderFutureProjects(w http.ResponseWriter, r *http.Request) {
 	var body reorderProjectsRequest
 	if !readJSONBody(w, r, &body) {
 		return
@@ -372,7 +405,7 @@ func (h *inboxHandler) reorderFutureProjects(w http.ResponseWriter, r *http.Requ
 }
 
 // createNextAction crea la acción en un proyecto del usuario. Los ids malformados responden 422 antes del caso de uso; el título y la delegación los valida el caso de uso.
-func (h *inboxHandler) createNextAction(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) createNextAction(w http.ResponseWriter, r *http.Request) {
 	var body createNextActionRequest
 	if !readJSONBody(w, r, &body) {
 		return
@@ -400,7 +433,7 @@ func (h *inboxHandler) createNextAction(w http.ResponseWriter, r *http.Request) 
 }
 
 // completeNextAction marca hecha la acción. No lleva cuerpo; si ya estaba hecha responde 200 con la acción sin cambios. Un id que no es uuid responde 404, como en GET /projects/{id}.
-func (h *inboxHandler) completeNextAction(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) completeNextAction(w http.ResponseWriter, r *http.Request) {
 	a, err := h.kanban.CompleteNextAction(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"))
 	if err != nil {
 		h.fail(w, r, err)
@@ -409,7 +442,7 @@ func (h *inboxHandler) completeNextAction(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, toNextActionBody(a))
 }
 
-func (h *inboxHandler) filters(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) filters(w http.ResponseWriter, r *http.Request) {
 	f, err := h.kanban.Filters(r.Context(), userIDFrom(r.Context()))
 	if err != nil {
 		h.fail(w, r, err)
@@ -418,7 +451,7 @@ func (h *inboxHandler) filters(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, kanbanFiltersBody{SegmentID: f.SegmentID, ProjectID: f.ProjectID, ShowPaused: f.ShowPaused})
 }
 
-func (h *inboxHandler) saveFilters(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) saveFilters(w http.ResponseWriter, r *http.Request) {
 	var body kanbanFiltersRequest
 	if !readJSONBody(w, r, &body) {
 		return
@@ -440,7 +473,7 @@ func (h *inboxHandler) saveFilters(w http.ResponseWriter, r *http.Request) {
 }
 
 // today devuelve "Para hoy" con la fecha del usuario. Sin acciones, actions y waiting van en [] (el spec no admite null).
-func (h *inboxHandler) today(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) today(w http.ResponseWriter, r *http.Request) {
 	view, err := h.kanban.Today(r.Context(), userIDFrom(r.Context()))
 	if err != nil {
 		h.fail(w, r, err)
@@ -471,7 +504,7 @@ func toWaitingBody(w kanban.WaitingItem) waitingBody {
 }
 
 // reminders devuelve los recordatorios abiertos con su vencimiento, en el orden que dio el caso de uso. Sin recordatorios, items va en [] (el spec no admite null).
-func (h *inboxHandler) reminders(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) reminders(w http.ResponseWriter, r *http.Request) {
 	rs, err := h.kanban.Reminders(r.Context(), userIDFrom(r.Context()))
 	if err != nil {
 		h.fail(w, r, err)
@@ -485,7 +518,7 @@ func (h *inboxHandler) reminders(w http.ResponseWriter, r *http.Request) {
 }
 
 // someday devuelve las acciones abiertas en Algún día (RN-45), en el orden que dio el caso de uso. Sin acciones, items va en [] (el spec no admite null).
-func (h *inboxHandler) someday(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) someday(w http.ResponseWriter, r *http.Request) {
 	as, err := h.kanban.Someday(r.Context(), userIDFrom(r.Context()))
 	if err != nil {
 		h.fail(w, r, err)
@@ -499,7 +532,7 @@ func (h *inboxHandler) someday(w http.ResponseWriter, r *http.Request) {
 }
 
 // updateNextAction cambia el contexto, fija/quita la acción de "Para hoy" o de "Para mañana", reprograma un recordatorio o la manda a Algún día o la reactiva. Lo que llega va al caso de uso tal cual, la delegación incluida; que venga exactamente uno lo decide él (kanban.ErrInvalidUpdate). En reminder, la fecha y las horas de aviso son obligatorias: un faltante o una fecha mal formada responden 422 acá.
-func (h *inboxHandler) updateNextAction(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) updateNextAction(w http.ResponseWriter, r *http.Request) {
 	var body updateNextActionRequest
 	if !readJSONBody(w, r, &body) {
 		return
@@ -557,7 +590,7 @@ func writeReminderNotTodayable(w http.ResponseWriter, r *http.Request, field, la
 	})
 }
 
-func (h *inboxHandler) batchDone(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) batchDone(w http.ResponseWriter, r *http.Request) {
 	var body batchDoneRequest
 	if !readJSONBody(w, r, &body) {
 		return
@@ -578,7 +611,7 @@ func (h *inboxHandler) batchDone(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, batchDoneBody{DoneIDs: ids})
 }
 
-func (h *inboxHandler) createContext(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) createContext(w http.ResponseWriter, r *http.Request) {
 	var body contextCreateRequest
 	if !readJSONBody(w, r, &body) {
 		return
@@ -591,7 +624,7 @@ func (h *inboxHandler) createContext(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toContextBody(c))
 }
 
-func (h *inboxHandler) updateContext(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) updateContext(w http.ResponseWriter, r *http.Request) {
 	var body contextUpdateRequest
 	if !readJSONBody(w, r, &body) {
 		return
@@ -604,7 +637,7 @@ func (h *inboxHandler) updateContext(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toContextBody(c))
 }
 
-func (h *inboxHandler) deleteContext(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) deleteContext(w http.ResponseWriter, r *http.Request) {
 	if err := h.kanban.DeleteContext(r.Context(), userIDFrom(r.Context()), routeParam(r, "id")); err != nil {
 		h.fail(w, r, err)
 		return
@@ -612,7 +645,7 @@ func (h *inboxHandler) deleteContext(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *inboxHandler) createSegment(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) createSegment(w http.ResponseWriter, r *http.Request) {
 	var body segmentRequest
 	if !readJSONBody(w, r, &body) {
 		return
@@ -625,7 +658,7 @@ func (h *inboxHandler) createSegment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, segmentBody{ID: s.ID, Name: s.Name})
 }
 
-func (h *inboxHandler) renameSegment(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) renameSegment(w http.ResponseWriter, r *http.Request) {
 	var body segmentRequest
 	if !readJSONBody(w, r, &body) {
 		return
@@ -638,7 +671,7 @@ func (h *inboxHandler) renameSegment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, segmentBody{ID: s.ID, Name: s.Name})
 }
 
-func (h *inboxHandler) deleteSegment(w http.ResponseWriter, r *http.Request) {
+func (h *kanbanHandler) deleteSegment(w http.ResponseWriter, r *http.Request) {
 	if err := h.kanban.DeleteSegment(r.Context(), userIDFrom(r.Context()), routeParam(r, "id")); err != nil {
 		h.fail(w, r, err)
 		return

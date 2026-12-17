@@ -3,13 +3,26 @@ package http
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
-// Los handlers del plan del día (RN-35) son métodos del inboxHandler: comparten el JWT, la caché y el mapeo de errores de fail.
+type dailyPlanHandler struct {
+	errorWriter
+	dailyPlans inbound.DailyPlans
+}
+
+// registerDailyPlans monta las rutas del plan del día (RN-35).
+func registerDailyPlans(mux chi.Router, logger *slog.Logger, svc inbound.DailyPlans) {
+	h := &dailyPlanHandler{errorWriter: errorWriter{logger: logger}, dailyPlans: svc}
+	mux.Get("/api/v1/daily-plans/{date}", h.getDailyPlan)
+	mux.Put("/api/v1/daily-plans/{date}", h.putDailyPlan)
+}
 
 // dailyPlanBody es el plan del día: la fecha, la Roca y las secundarias con su estado y el ritual.
 type dailyPlanBody struct {
@@ -79,7 +92,7 @@ func (r dailyPlanRitualRequest) toRitual(errs []fieldError) (dailyplan.Ritual, [
 }
 
 // getDailyPlan devuelve el plan de la fecha de la ruta. La fecha la valida el caso de uso (dailyplan.ErrInvalidDate).
-func (h *inboxHandler) getDailyPlan(w http.ResponseWriter, r *http.Request) {
+func (h *dailyPlanHandler) getDailyPlan(w http.ResponseWriter, r *http.Request) {
 	view, err := h.dailyPlans.Get(r.Context(), userIDFrom(r.Context()), routeParam(r, "date"))
 	if err != nil {
 		h.fail(w, r, err)
@@ -89,7 +102,7 @@ func (h *inboxHandler) getDailyPlan(w http.ResponseWriter, r *http.Request) {
 }
 
 // putDailyPlan guarda el plan completo de la fecha. Los ids malformados y los campos ausentes responden 422 antes del caso de uso; las reglas del plan las decide él.
-func (h *inboxHandler) putDailyPlan(w http.ResponseWriter, r *http.Request) {
+func (h *dailyPlanHandler) putDailyPlan(w http.ResponseWriter, r *http.Request) {
 	var body dailyPlanRequest
 	if !readJSONBody(w, r, &body) {
 		return

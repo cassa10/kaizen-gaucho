@@ -9,59 +9,22 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
-	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
-	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/settings"
-	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/weeklyreview"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
 type inboxHandler struct {
-	logger        *slog.Logger
-	svc           inbound.Inbox
-	kanban        inbound.Kanban
-	dailyPlans    inbound.DailyPlans
-	settings      inbound.Settings
-	weeklyReviews inbound.WeeklyReviews
+	errorWriter
+	svc inbound.Inbox
 }
 
-// registerInbox monta las rutas del Inbox, del Kanban (E4), del plan del día, de las preferencias y de la revisión semanal. Todas exigen JWT y no se guardan en caché: son datos del Usuario.
-func registerInbox(mux chi.Router, logger *slog.Logger, svc inbound.Inbox, kanbanSvc inbound.Kanban, dailyPlanSvc inbound.DailyPlans, settingsSvc inbound.Settings, weeklyReviewSvc inbound.WeeklyReviews) {
-	h := &inboxHandler{logger: logger, svc: svc, kanban: kanbanSvc, dailyPlans: dailyPlanSvc, settings: settingsSvc, weeklyReviews: weeklyReviewSvc}
+// registerInbox monta las rutas del Inbox: captura, procesamiento y la lista de contextos.
+func registerInbox(mux chi.Router, logger *slog.Logger, svc inbound.Inbox) {
+	h := &inboxHandler{errorWriter: errorWriter{logger: logger}, svc: svc}
 	mux.Get("/api/v1/inbox-items", h.list)
 	mux.Post("/api/v1/inbox-items", h.capture)
 	mux.Post("/api/v1/inbox-items/{id}/process", h.process)
 	mux.Get("/api/v1/contexts", h.contexts)
-	mux.Post("/api/v1/contexts", h.createContext)
-	mux.Patch("/api/v1/contexts/{id}", h.updateContext)
-	mux.Delete("/api/v1/contexts/{id}", h.deleteContext)
-	mux.Get("/api/v1/segments", h.segments)
-	mux.Post("/api/v1/segments", h.createSegment)
-	mux.Patch("/api/v1/segments/{id}", h.renameSegment)
-	mux.Delete("/api/v1/segments/{id}", h.deleteSegment)
-	mux.Get("/api/v1/projects", h.projects)
-	mux.Post("/api/v1/projects", h.createProject)
-	mux.Put("/api/v1/projects/future-order", h.reorderFutureProjects)
-	mux.Get("/api/v1/projects/{id}", h.getProject)
-	mux.Patch("/api/v1/projects/{id}", h.updateProject)
-	mux.Post("/api/v1/projects/{id}/postponements", h.postponeTargetDate)
-	mux.Get("/api/v1/kanban", h.board)
-	mux.Get("/api/v1/kanban/filters", h.filters)
-	mux.Put("/api/v1/kanban/filters", h.saveFilters)
-	mux.Post("/api/v1/next-actions", h.createNextAction)
-	mux.Post("/api/v1/next-actions/{id}/done", h.completeNextAction)
-	mux.Patch("/api/v1/next-actions/{id}", h.updateNextAction)
-	mux.Get("/api/v1/today", h.today)
-	mux.Get("/api/v1/reminders", h.reminders)
-	mux.Get("/api/v1/someday", h.someday)
-	mux.Post("/api/v1/next-actions/batch-done", h.batchDone)
-	mux.Get("/api/v1/daily-plans/{date}", h.getDailyPlan)
-	mux.Put("/api/v1/daily-plans/{date}", h.putDailyPlan)
-	mux.Get("/api/v1/settings", h.getSettings)
-	mux.Put("/api/v1/settings", h.putSettings)
-	mux.Get("/api/v1/weekly-reviews", h.listWeeklyReviews)
-	mux.Put("/api/v1/weekly-reviews/{week_start}", h.putWeeklyReview)
 }
 
 type inboxItemBody struct {
@@ -169,103 +132,6 @@ func (h *inboxHandler) contexts(w http.ResponseWriter, r *http.Request) {
 		body.Items = append(body.Items, contextBody{ID: c.ID, Code: c.Code, Name: c.Name, Color: string(c.Color), IsSystem: c.IsSystem})
 	}
 	writeJSON(w, http.StatusOK, body)
-}
-
-// fail traduce un error del Inbox, del Kanban, del plan del día o de la revisión semanal a RFC 9457. Lo que no es de dominio se loguea con el error y el request_id, y la respuesta sale con mensaje fijo. El error no lleva el cuerpo del pedido: los wrappers del caso de uso usan textos fijos.
-func (h *inboxHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
-	// errors.Join de errores de validación (CreateProject): un elemento por campo inválido.
-	var joined interface{ Unwrap() []error }
-	if errors.As(err, &joined) {
-		var fields []fieldError
-		for _, e := range joined.Unwrap() {
-			if field, ok := kanbanFieldError(e); ok {
-				fields = append(fields, field)
-			}
-		}
-		if len(fields) > 0 {
-			writeValidation(w, r, fields)
-			return
-		}
-	}
-	if field, ok := inboxFieldError(err); ok {
-		writeValidation(w, r, []fieldError{field})
-		return
-	}
-	if field, ok := kanbanFieldError(err); ok {
-		writeValidation(w, r, []fieldError{field})
-		return
-	}
-	if field, ok := dailyPlanFieldError(err); ok {
-		writeValidation(w, r, []fieldError{field})
-		return
-	}
-	if field, ok := settingsFieldError(err); ok {
-		writeValidation(w, r, []fieldError{field})
-		return
-	}
-	if field, ok := weeklyReviewFieldError(err); ok {
-		writeValidation(w, r, []fieldError{field})
-		return
-	}
-	var open kanban.OpenActionsError
-	if errors.As(err, &open) {
-		writeOpenActionsProblem(w, r, open.Count)
-		return
-	}
-	if errors.Is(err, kanban.ErrReminderNotTodayable) {
-		writeReminderNotTodayable(w, r, "today", "Para hoy")
-		return
-	}
-	switch {
-	case errors.Is(err, inbox.ErrNotFound):
-		writeProblem(w, r, http.StatusNotFound, "not-found", "El ítem no existe.")
-	case errors.Is(err, inbox.ErrContextNotFound):
-		// RN-19: un contexto ajeno responde igual que uno inexistente. Tipo propio: el cliente lo distingue del ítem ausente.
-		writeProblem(w, r, http.StatusNotFound, "context-not-found", "El contexto no existe.")
-	case errors.Is(err, inbox.ErrSegmentNotFound):
-		// RN-19: un segmento ajeno responde igual que uno inexistente.
-		writeProblem(w, r, http.StatusNotFound, "segment-not-found", "El segmento no existe.")
-	case errors.Is(err, settings.ErrSegmentNotFound):
-		// RN-19: un segmento de las preferencias ajeno responde igual que uno inexistente, como en el Inbox.
-		writeProblem(w, r, http.StatusNotFound, "segment-not-found", "El segmento no existe.")
-	case errors.Is(err, inbox.ErrProjectNotFound):
-		// RN-19: un proyecto ajeno responde igual que uno inexistente.
-		writeProblem(w, r, http.StatusNotFound, "project-not-found", "El proyecto no existe.")
-	case errors.Is(err, inbox.ErrNextActionNotFound):
-		// RN-19: una acción ajena responde igual que una inexistente.
-		writeProblem(w, r, http.StatusNotFound, "next-action-not-found", "La acción no existe.")
-	case errors.Is(err, inbox.ErrAlreadyProcessed):
-		writeProblem(w, r, http.StatusConflict, "already-processed", "El ítem ya fue procesado.")
-	case errors.Is(err, kanban.ErrNotFound):
-		writeProblem(w, r, http.StatusNotFound, "not-found", "El recurso no existe.")
-	case errors.Is(err, kanban.ErrAlreadyDone):
-		writeProblem(w, r, http.StatusConflict, "already-done", "La acción ya está hecha.")
-	case errors.Is(err, kanban.ErrNoTargetDate):
-		writeProblem(w, r, http.StatusConflict, "no-target-date", "El proyecto no tiene fecha objetivo: no hay nada que postergar.")
-	case errors.Is(err, kanban.ErrSegmentInUse):
-		writeProblem(w, r, http.StatusConflict, "segment-in-use", "El segmento lo usan proyectos o acciones.")
-	case errors.Is(err, kanban.ErrLastSegment):
-		writeProblem(w, r, http.StatusConflict, "last-segment", "Tiene que quedar al menos un segmento.")
-	case errors.Is(err, kanban.ErrSystemContext):
-		writeProblem(w, r, http.StatusConflict, "context-system", "Los contextos del sistema no se renombran ni se borran.")
-	case errors.Is(err, kanban.ErrContextInUse):
-		writeProblem(w, r, http.StatusConflict, "context-in-use", "Lo usan acciones: no se puede borrar.")
-	case errors.Is(err, kanban.ErrNotAReminder):
-		writeProblem(w, r, http.StatusUnprocessableEntity, "not-a-reminder", "La acción no es un recordatorio.")
-	case errors.Is(err, dailyplan.ErrDateNotEditable):
-		writeProblem(w, r, http.StatusUnprocessableEntity, "plan-date-not-editable", "Solo se edita el plan de hoy y el de mañana.")
-	case errors.Is(err, weeklyreview.ErrWeekNotEditable):
-		writeProblem(w, r, http.StatusUnprocessableEntity, "week-not-editable", "Solo se edita la revisión de la semana actual y la de la próxima.")
-	case errors.Is(err, dailyplan.ErrActionNotPlannable):
-		writeProblem(w, r, http.StatusUnprocessableEntity, "action-not-plannable", "Una acción hecha, un recordatorio, una delegada o de Algún día no se puede planear.")
-	case errors.Is(err, dailyplan.ErrPlanFull):
-		writeProblem(w, r, http.StatusUnprocessableEntity, "plan-full", "El plan del día no tiene lugar para otra acción secundaria.")
-	case errors.Is(err, settings.ErrPlanExceedsMaxSecondaries):
-		writeProblem(w, r, http.StatusUnprocessableEntity, "plan-exceeds-max-secondaries", "El plan de hoy o de mañana tiene más acciones secundarias que el máximo elegido.")
-	default:
-		h.logger.Error("inbox request failed", "request_id", requestIDFrom(r.Context()), "err", err)
-		writeProblem(w, r, http.StatusInternalServerError, "internal-error", "Error interno.")
-	}
 }
 
 // inboxFieldError dice qué campo del cuerpo causó un error de validación del Inbox (422). Devuelve false si el error no es de validación.
