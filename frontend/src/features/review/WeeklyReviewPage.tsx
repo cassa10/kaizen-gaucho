@@ -199,13 +199,15 @@ interface StepHint {
   count: string | undefined;
 }
 
-/** Qué hay por revisar en cada paso y adónde ir a hacerlo. Los datos son los de cada pantalla. goals_reviewed no lleva: las metas se editan acá mismo. */
-function useStepHints(): Partial<Record<Step, StepHint>> {
+type StepHints = Partial<Record<Step, StepHint>>;
+
+/** Qué hay por revisar en cada paso y adónde ir a hacerlo. Los datos son los de cada pantalla. goals_reviewed no lleva: las metas se editan acá mismo. Es un componente para que solo una semana editable se suscriba a esos datos. */
+function WithStepHints({ children }: { children: (hints: StepHints) => ReactNode }) {
   const inbox = useInboxItems();
   const active = useProjectsByStatus("active");
   const paused = useProjectsByStatus("paused");
   const today = useToday();
-  return {
+  return children({
     inbox_empty: {
       to: "/",
       link: copy.links.inbox,
@@ -227,7 +229,7 @@ function useStepHints(): Partial<Record<Step, StepHint>> {
       link: copy.links.paused,
       count: paused.data && copy.counts.paused(paused.data.length),
     },
-  };
+  });
 }
 
 // El avance se edita como texto: un campo vacío no se vuelve 0 en silencio.
@@ -254,7 +256,6 @@ function ReviewEditor({ weekStart, editable, saved }: ReviewEditorProps) {
   const id = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const save = usePutWeeklyReview(weekStart);
-  const hints = useStepHints();
   const { drafts, setDrafts } = useDrafts();
   const draft = editable ? drafts[weekStart] : undefined;
   const checklist = draft?.checklist ?? saved?.checklist ?? EMPTY_CHECKLIST;
@@ -306,6 +307,41 @@ function ReviewEditor({ weekStart, editable, saved }: ReviewEditorProps) {
     );
   }
 
+  function renderSteps(hints: StepHints) {
+    return STEPS.map((step) => {
+      const hint = hints[step];
+      return (
+        <div key={step} className="review-step">
+          <label className="review-check">
+            <input
+              type="checkbox"
+              aria-label={copy.checklist[step]}
+              aria-describedby={hint?.count !== undefined ? `${id}-${step}` : undefined}
+              checked={checklist[step]}
+              disabled={!editable}
+              onChange={(event) => {
+                edit({ checklist: { ...checklist, [step]: event.target.checked } });
+              }}
+            />
+            <span>
+              {copy.checklist[step]}{" "}
+              {hint?.count !== undefined && (
+                <span className="review-hint">
+                  (<span id={`${id}-${step}`}>{hint.count}</span>)
+                </span>
+              )}
+            </span>
+          </label>
+          {hint && (
+            <Link to={hint.to} className="review-link" aria-label={hint.link} title={hint.link}>
+              <Icon name="arrow" />
+            </Link>
+          )}
+        </div>
+      );
+    });
+  }
+
   return (
     <form
       ref={formRef}
@@ -325,38 +361,7 @@ function ReviewEditor({ weekStart, editable, saved }: ReviewEditorProps) {
             </span>
           </span>
         </legend>
-        {STEPS.map((step) => {
-          const hint = editable ? hints[step] : undefined;
-          return (
-            <div key={step} className="review-step">
-              <label className="review-check">
-                <input
-                  type="checkbox"
-                  aria-label={copy.checklist[step]}
-                  aria-describedby={hint?.count !== undefined ? `${id}-${step}` : undefined}
-                  checked={checklist[step]}
-                  disabled={!editable}
-                  onChange={(event) => {
-                    edit({ checklist: { ...checklist, [step]: event.target.checked } });
-                  }}
-                />
-                <span>
-                  {copy.checklist[step]}{" "}
-                  {hint?.count !== undefined && (
-                    <span className="review-hint">
-                      (<span id={`${id}-${step}`}>{hint.count}</span>)
-                    </span>
-                  )}
-                </span>
-              </label>
-              {hint && (
-                <Link to={hint.to} className="review-link" aria-label={hint.link} title={hint.link}>
-                  <Icon name="arrow" />
-                </Link>
-              )}
-            </div>
-          );
-        })}
+        {editable ? <WithStepHints>{renderSteps}</WithStepHints> : renderSteps({})}
       </fieldset>
       <fieldset className="review-group" aria-describedby={`${id}-goals-error`}>
         <legend>

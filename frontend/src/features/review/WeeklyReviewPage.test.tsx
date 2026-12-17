@@ -313,6 +313,53 @@ describe("WeeklyReviewPage", () => {
     expect(within(goals as HTMLElement).queryByRole("link")).toBeNull();
   });
 
+  /** Cuántas veces se pidió cada recurso de los pasos (proyectos separados por estado). */
+  function hintRequests() {
+    const counts: Record<string, number> = {};
+    for (const [path, ...rest] of get.mock.calls) {
+      if (path === "/weekly-reviews") continue;
+      const status =
+        path === "/projects"
+          ? `?${(rest[0] as { params: { query: { status: string } } }).params.query.status}`
+          : "";
+      counts[path + status] = (counts[path + status] ?? 0) + 1;
+    }
+    return counts;
+  }
+
+  const ONCE_EACH = {
+    "/inbox-items": 1,
+    "/projects?active": 1,
+    "/projects?paused": 1,
+    "/today": 1,
+  };
+
+  it("en una semana editable pide una sola vez los datos de cada paso", async () => {
+    mockApi();
+    renderPage();
+    await screen.findByText(copy.counts.paused(1));
+    expect(hintRequests()).toEqual(ONCE_EACH);
+  });
+
+  it("al quedar de solo lectura deja de pedir los datos de los pasos", async () => {
+    mockApi();
+    const queryClient = renderPage();
+    await screen.findByText(copy.counts.paused(1));
+
+    mockApi({ current: NEXT, next: "2026-12-21" });
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: WEEKLY_REVIEWS_KEY });
+    });
+    await screen.findByText(copy.readOnly);
+    get.mockClear();
+
+    // Lo que invalida cualquier otra pantalla (guardar un proyecto, capturar en Inbox…) no puede refrescar acá.
+    await act(async () => {
+      await queryClient.invalidateQueries();
+    });
+    expect(hintRequests()).toEqual({});
+  });
+
   it("guarda los pasos y las metas con PUT y avisa", async () => {
     mockApi();
     put.mockResolvedValueOnce(ok(review(CURRENT)));
