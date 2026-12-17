@@ -229,6 +229,42 @@ describe("WeeklyReviewPage", () => {
     expect(screen.queryByText(copy.saved)).toBeNull();
   });
 
+  it.each([
+    [
+      "editar el título",
+      () =>
+        fireEvent.change(screen.getByLabelText(copy.goals.titleFor(1)), {
+          target: { value: "Otra meta" },
+        }),
+    ],
+    [
+      "editar el avance",
+      () =>
+        fireEvent.change(screen.getByLabelText(copy.goals.progressFor(1)), {
+          target: { value: "50" },
+        }),
+    ],
+    [
+      "agregar una meta",
+      () => fireEvent.click(screen.getByRole("button", { name: copy.goals.add })),
+    ],
+    [
+      "quitar una meta",
+      () => fireEvent.click(screen.getByRole("button", { name: copy.goals.removeFor(1) })),
+    ],
+  ] as const)("oculta la confirmación al %s", async (_, edit) => {
+    const saved = review(CURRENT, [], [{ title: "Informe", progress: 30 }]);
+    mockApi({ reviews: [saved] });
+    put.mockResolvedValueOnce(ok(saved));
+    renderPage();
+    await screen.findByLabelText(copy.goals.titleFor(1));
+    fireEvent.click(saveButton());
+    await screen.findByText(copy.saved);
+
+    edit();
+    expect(screen.queryByText(copy.saved)).toBeNull();
+  });
+
   it("una respuesta tardía conserva las ediciones posteriores al envío", async () => {
     mockApi();
     let resolve!: (result: ReturnType<typeof ok>) => void;
