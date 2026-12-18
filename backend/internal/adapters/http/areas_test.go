@@ -11,7 +11,7 @@ import (
 
 type fakeAreas struct{ user string }
 
-func (f *fakeAreas) List(_ context.Context, user string) ([]area.Area, error) {
+func (f *fakeAreas) List(_ context.Context, user string) ([]area.Summary, error) {
 	f.user = user
 	return nil, nil
 }
@@ -24,6 +24,21 @@ func (f *fakeAreas) Delete(_ context.Context, user, id string) error {
 	return area.ErrNotFound
 }
 
+func (f *fakeAreas) Rate(_ context.Context, user, _ string, v int) (area.Score, error) {
+	f.user = user
+	return area.Score{Value: v}, nil
+}
+func (f *fakeAreas) History(_ context.Context, user, _ string) ([]area.Score, error) {
+	f.user = user
+	return nil, nil
+}
+func (f *fakeAreas) DeleteScore(_ context.Context, user, id, scoreID string) error {
+	f.user = user
+	if id != kanbanSegmentID || scoreID != "10000000-0000-4000-8000-000000000001" {
+		return area.ErrScoreNotFound
+	}
+	return nil
+}
 func TestAreaRoutes(t *testing.T) {
 	const path = "/api/v1/areas"
 	const item = path + "/" + kanbanSegmentID
@@ -32,6 +47,16 @@ func TestAreaRoutes(t *testing.T) {
 		status            int
 		want              string
 	}{
+		{"DELETE", item + "/scores/10000000-0000-4000-8000-000000000001", "", 204, ""},
+		{"DELETE", item + "/scores/20000000-0000-4000-8000-000000000001", "", 404, "area-score-not-found"},
+		{"DELETE", item + "/scores/bad", "", 404, "area-score-not-found"},
+		{"GET", item + "/scores", "", 200, "[]"},
+		{"POST", item + "/scores", `{"score":10}`, 201, `"score":10`},
+		{"POST", item + "/scores", `{"score":1}`, 201, `"scored_at"`},
+		{"POST", item + "/scores", `{"score":0}`, 422, `"field":"score"`},
+		{"POST", item + "/scores", `{"score":11}`, 422, `"field":"score"`},
+		{"POST", item + "/scores", `{"score":2.5}`, 400, ""},
+		{"GET", path + "/bad/scores", "", 404, "area-not-found"},
 		{"GET", path + "/emojis", "", 200, "🇦🇷"},
 		{"GET", path, "", 200, `"areas":[]`},
 		{"POST", path, `{"name":"Pareja","color":"red","emoji":"❤️"}`, 201, `"emoji":"❤️"`},

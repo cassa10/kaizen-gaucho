@@ -4,6 +4,7 @@ package area
 import (
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 )
@@ -15,9 +16,22 @@ type Area struct {
 	Emoji string
 }
 
+type Score struct {
+	ID       string
+	Value    int
+	ScoredAt time.Time
+}
+
+type Summary struct {
+	Area
+	Recent []Score
+}
+
 var (
-	ErrNotFound = errors.New("el área no existe")
-	ErrEmoji    = errors.New("emoji inválido")
+	ErrScoreNotFound = errors.New("la puntuación no existe")
+	ErrScore         = errors.New("puntaje fuera de rango")
+	ErrNotFound      = errors.New("el área no existe")
+	ErrEmoji         = errors.New("emoji inválido")
 )
 
 // Emojis son los accesos rápidos del editor.

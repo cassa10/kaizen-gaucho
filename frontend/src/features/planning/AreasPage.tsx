@@ -8,6 +8,7 @@ import { HttpError } from "../inbox/queries";
 import { useAreas, useChangeArea, type Area } from "./areaQueries";
 import { EmojiPicker } from "./EmojiPicker";
 import "./AreasPage.css";
+import { AreaScores, ScoreSummary } from "./AreaScores";
 
 const t = strings.areas;
 const blank: Area = { id: "", name: "", color: "green", emoji: "" };
@@ -191,6 +192,7 @@ export function AreasPage() {
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const { data, isPending, refetch } = useAreas();
+  const [scoring, setScoring] = useState<Area | null>(null);
   const [editing, setEditing] = useState<Area | null>(null);
   useEffect(() => {
     heading.current?.focus();
@@ -247,19 +249,45 @@ export function AreasPage() {
             <li key={area.id}>
               <button
                 type="button"
+                className="area-card"
+                aria-haspopup="dialog"
+                onClick={(event) => {
+                  opener.current = event.currentTarget;
+                  setScoring(area);
+                }}
+              >
+                <span className="area-card-title">
+                  <Marker {...area} />
+                  <span>{area.name}</span>
+                </span>
+                <ScoreSummary scores={area.recent} color={area.color} />
+              </button>
+              <button
+                type="button"
+                className="area-options"
                 aria-label={t.options(area.name)}
                 aria-haspopup="dialog"
                 onClick={(event) => {
                   open(area, event.currentTarget);
                 }}
               >
-                <Marker {...area} />
-                <span>{area.name}</span>
                 <Icon name="more" />
               </button>
             </li>
           ))}
         </ul>
+      )}
+      {scoring && (
+        <AreaScores
+          area={scoring}
+          returnFocusTo={opener}
+          onClose={() => {
+            setScoring(null);
+            if (!opener.current?.isConnected) heading.current?.focus();
+          }}
+        >
+          <Marker {...scoring} />
+        </AreaScores>
       )}
       {editing && data && (
         <AreaEditor
