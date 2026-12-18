@@ -96,6 +96,7 @@ describe("AppShell", () => {
       const nav = within(screen.getByRole("navigation", { name: strings.shell.more }));
       expect(nav.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
         "/proyectos",
+        "/planificacion",
         "/recordatorios",
         "/revision",
         "/configuracion",
