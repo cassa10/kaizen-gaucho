@@ -11,6 +11,64 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
 )
 
+func TestAreaScores(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	user := e.newUser(identidad.RoleMember).ID
+	other := e.newUser(identidad.RoleMember).ID
+	repo := NewAreaRepository(e.pool)
+	a, err := repo.Save(ctx, user, area.Area{Name: "Salud", Color: "green"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := repo.Save(ctx, user, area.Area{Name: "Trabajo", Color: "red"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Rate(ctx, other, a.ID, 5); !errors.Is(err, area.ErrNotFound) {
+		t.Fatal(err)
+	}
+	for _, v := range []int{1, 2, 2, 3, 4, 5, 10} {
+		if _, err := repo.Rate(ctx, user, a.ID, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := repo.History(ctx, other, a.ID); !errors.Is(err, area.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if scores, err := repo.History(ctx, user, b.ID); err != nil || len(scores) != 0 {
+		t.Fatal(scores, err)
+	}
+	scores, err := repo.History(ctx, user, a.ID)
+	if err != nil || len(scores) != 7 {
+		t.Fatal(scores, err)
+	}
+	for i, v := range []int{1, 2, 2, 3, 4, 5, 10} {
+		if scores[i].Value != v || scores[i].ScoredAt.IsZero() || (i > 0 && scores[i].ScoredAt.Before(scores[i-1].ScoredAt)) {
+			t.Fatal(scores)
+		}
+	}
+	list, err := repo.List(ctx, user)
+	if err != nil || len(list) != 2 {
+		t.Fatal(list, err)
+	}
+	for _, item := range list {
+		if item.ID == a.ID {
+			if len(item.Recent) != 6 || item.Recent[0].Value != 2 || item.Recent[5].Value != 10 {
+				t.Fatal(item)
+			}
+		} else if len(item.Recent) != 0 {
+			t.Fatal(item)
+		}
+	}
+	if err := repo.Delete(ctx, user, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.History(ctx, user, a.ID); !errors.Is(err, area.ErrNotFound) {
+		t.Fatal(err)
+	}
+}
+
 func TestAreasIsolationAndContinuity(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -39,7 +97,7 @@ func TestAreasIsolationAndContinuity(t *testing.T) {
 		if _, err := e.pool.Exec(ctx, `INSERT INTO annual_visions(user_id,year,body,updated_at) VALUES ($1,$2,'Visión',now())`, user, year); err != nil {
 			t.Fatal(err)
 		}
-		if list, err := repo.List(ctx, user); err != nil || len(list) != 1 || list[0] != a {
+		if list, err := repo.List(ctx, user); err != nil || len(list) != 1 || list[0].Area != a {
 			t.Fatal(list, err)
 		}
 	}
@@ -49,7 +107,7 @@ func TestAreasIsolationAndContinuity(t *testing.T) {
 	if _, err := repo.Save(ctx, user, a); err != nil {
 		t.Fatal(err)
 	}
-	if list, err := repo.List(ctx, user); err != nil || len(list) != 1 || list[0] != a {
+	if list, err := repo.List(ctx, user); err != nil || len(list) != 1 || list[0].Area != a {
 		t.Fatal(list, err)
 	}
 	if err := repo.Delete(ctx, user, a.ID); err != nil {

@@ -11,7 +11,7 @@ Reglas para humanos y agentes que tocan este repo. Mínimas a propósito.
 ## Contrato
 
 - Código, tests, `backend/api/openapi.yaml` y migraciones son el contrato. Lo que no está en el código no existe.
-- Docs solo para decisiones (`docs/adr/`) y reglas de negocio (`docs/reglas-de-negocio.md`). Un ID de regla (RN-xx) solo vale si está en `docs/reglas-de-negocio.md`. No agregar docs de diseño ni de roadmap. Excepción: `docs/design/` guarda las pantallas (`.excalidraw` + PNG) como referencia visual, no como contrato; si difieren del código, manda el código. Excepción: `docs/plantilla-issue.md` es la plantilla de los issues.
+- Docs solo para decisiones (`docs/adr/`) y reglas de negocio (`docs/reglas-de-negocio.md`). Un ID de regla (RN-xx) solo vale si está en `docs/reglas-de-negocio.md`. No agregar docs de diseño ni de roadmap. Excepción: `docs/design/` guarda las pantallas en PNG como referencia visual, no como contrato; si difieren del código, manda el código. Excepción: `docs/plantilla-issue.md` es la plantilla de los issues.
 - Arquitectura, patrón, stack o CI nuevos: ADR nuevo. Un ADR aceptado no se edita: se reemplaza.
 - Migraciones forward-only: una migración aplicada no se edita.
 

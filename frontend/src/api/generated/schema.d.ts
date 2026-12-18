@@ -424,6 +424,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/areas/{id}/scores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Evaluaciones de un área propia en orden cronológico. */
+        get: operations["listAreaScores"];
+        put?: never;
+        /** Registra una evaluación de un área propia con la fecha del servidor. */
+        post: operations["scoreArea"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/areas/{id}": {
         parameters: {
             query?: never;
@@ -593,6 +613,12 @@ export interface components {
         UpdateMeRequest: {
             /** @description Zona IANA que cargue, por ejemplo America/Argentina/Buenos_Aires. Vacía y Local no son IANA: 422. */
             timezone: string;
+        };
+        ScoreValue: number;
+        AreaScore: {
+            score: components["schemas"]["ScoreValue"];
+            /** Format: date-time */
+            scored_at: string;
         };
         AreaInput: {
             /** @description Entre 1 y 60 puntos de código tras recortar espacios, sin NUL. */
@@ -2432,7 +2458,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        areas: components["schemas"]["Area"][];
+                        areas: (components["schemas"]["Area"] & {
+                            /** @description Hasta seis evaluaciones en orden cronológico. Vacío si nunca se evaluó. */
+                            recent: components["schemas"]["AreaScore"][];
+                        })[];
                         emojis: string[];
                     };
                 };
@@ -2486,6 +2515,61 @@ export interface operations {
                     };
                 };
             };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAreaScores: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lista vacía si nunca se evaluó. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AreaScore"][];
+                };
+            };
+            404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    scoreArea: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    score: components["schemas"]["ScoreValue"];
+                };
+            };
+        };
+        responses: {
+            /** @description Evaluación guardada. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AreaScore"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

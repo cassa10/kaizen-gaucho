@@ -11,14 +11,38 @@ import (
 
 type fakeRepo struct{ saved area.Area }
 
-func (f *fakeRepo) List(context.Context, string) ([]area.Area, error) {
-	return []area.Area{f.saved}, nil
+func (f *fakeRepo) List(context.Context, string) ([]area.Summary, error) {
+	return []area.Summary{{Area: f.saved}}, nil
 }
 func (f *fakeRepo) Save(_ context.Context, _ string, a area.Area) (area.Area, error) {
 	f.saved = a
 	return a, nil
 }
 func (f *fakeRepo) Delete(context.Context, string, string) error { return area.ErrNotFound }
+
+func (f *fakeRepo) Rate(_ context.Context, _, _ string, value int) (area.Score, error) {
+	return area.Score{Value: value}, nil
+}
+func (f *fakeRepo) History(context.Context, string, string) ([]area.Score, error) {
+	return nil, area.ErrNotFound
+}
+func TestRate(t *testing.T) {
+	svc := NewService(&fakeRepo{})
+	ctx := context.Background()
+	for _, v := range []int{0, 11, -1} {
+		if _, err := svc.Rate(ctx, "u", "a", v); !errors.Is(err, area.ErrScore) {
+			t.Fatal(v, err)
+		}
+	}
+	for _, v := range []int{1, 10} {
+		if s, err := svc.Rate(ctx, "u", "a", v); err != nil || s.Value != v {
+			t.Fatal(s, err)
+		}
+	}
+	if _, err := svc.History(ctx, "u", "other"); !errors.Is(err, area.ErrNotFound) {
+		t.Fatal(err)
+	}
+}
 
 func TestAreas(t *testing.T) {
 	repo := &fakeRepo{}
@@ -44,7 +68,7 @@ func TestAreas(t *testing.T) {
 			t.Fatal(err, saved)
 		}
 		list, err := svc.List(ctx, "u")
-		if err != nil || len(list) != 1 || list[0] != saved {
+		if err != nil || len(list) != 1 || list[0].Area != saved {
 			t.Fatal(err, list)
 		}
 	}

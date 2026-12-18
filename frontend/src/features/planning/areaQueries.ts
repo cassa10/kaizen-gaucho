@@ -6,6 +6,7 @@ import { HttpError } from "../inbox/queries";
 import { problemError } from "../kanban/queries";
 
 export type Area = components["schemas"]["Area"];
+export type Score = components["schemas"]["AreaScore"];
 const key = ["areas"];
 
 async function listAreas() {
@@ -28,6 +29,62 @@ export function useAreaEmojis() {
 
 export function useAreas() {
   return useQuery({ queryKey: key, queryFn: listAreas });
+}
+
+const scoreKey = (id: string) => ["area-scores", id];
+
+export function useScores(id: string) {
+  return useQuery({
+    queryKey: scoreKey(id),
+    queryFn: async () => {
+      const { data, response, error } = await api.GET("/areas/{id}/scores", {
+        params: { path: { id } },
+      });
+      if (!data) throw problemError(response.status, error);
+      return data;
+    },
+  });
+}
+
+export function useRate(id: string) {
+  const client = useQueryClient();
+  const generation = getGeneration();
+  const history = scoreKey(id);
+  return useMutation({
+    mutationFn: async (score: number) => {
+      const { data, response, error } = await api.POST("/areas/{id}/scores", {
+        params: { path: { id } },
+        body: { score },
+      });
+      if (!data) throw problemError(response.status, error);
+      return data;
+    },
+    onSuccess: async (saved) => {
+      if (generation !== getGeneration()) return;
+      await Promise.all([
+        client.cancelQueries({ queryKey: history }),
+        client.cancelQueries({ queryKey: key }),
+      ]);
+      if (generation !== getGeneration()) return;
+      client.setQueryData<Score[]>(history, (old) => old && [...old, saved]);
+      client.setQueryData<Awaited<ReturnType<typeof listAreas>>>(
+        key,
+        (old) =>
+          old && {
+            ...old,
+            areas: old.areas.map((a) =>
+              a.id === id ? { ...a, recent: [...a.recent, saved].slice(-6) } : a,
+            ),
+          },
+      );
+      void client.invalidateQueries({ queryKey: history });
+      void client.invalidateQueries({ queryKey: key });
+    },
+    onError: (err) => {
+      if (generation === getGeneration() && err instanceof HttpError && err.status === 404)
+        void client.invalidateQueries({ queryKey: key });
+    },
+  });
 }
 
 type Change =
@@ -59,8 +116,8 @@ export function useChangeArea() {
         if (!old) return old;
         if (!saved) return { ...old, areas: old.areas.filter((a) => a.id !== id) };
         const areas = id
-          ? old.areas.map((a) => (a.id === id ? saved : a))
-          : [...old.areas.filter((a) => a.id !== saved.id), saved];
+          ? old.areas.map((a) => (a.id === id ? { ...a, ...saved } : a))
+          : [...old.areas.filter((a) => a.id !== saved.id), { ...saved, recent: [] }];
         return { ...old, areas };
       });
     },

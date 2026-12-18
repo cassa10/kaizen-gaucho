@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/area"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
@@ -17,6 +18,23 @@ type areaBody struct {
 	Emoji string `json:"emoji"`
 }
 
+type scoreBody struct {
+	Value    int       `json:"score"`
+	ScoredAt time.Time `json:"scored_at"`
+}
+type areaSummary struct {
+	areaBody
+	Recent []scoreBody `json:"recent"`
+}
+
+func scoreBodies(scores []area.Score) []scoreBody {
+	result := make([]scoreBody, len(scores))
+	for i, s := range scores {
+		result[i] = scoreBody(s)
+	}
+	return result
+}
+
 func registerAreas(mux chi.Router, logger *slog.Logger, svc inbound.Areas) {
 	const path = "/api/v1/areas"
 	fail := func(w http.ResponseWriter, r *http.Request, err error) {
@@ -27,6 +45,8 @@ func registerAreas(mux chi.Router, logger *slog.Logger, svc inbound.Areas) {
 		switch {
 		case errors.Is(err, area.ErrNotFound):
 			writeProblem(w, r, http.StatusNotFound, "area-not-found", "El área no existe.")
+		case errors.Is(err, area.ErrScore):
+			writeValidation(w, r, []fieldError{{Field: "score", Message: "Elegí un puntaje del 1 al 10."}})
 		case errors.Is(err, area.ErrEmoji):
 			writeValidation(w, r, []fieldError{{Field: "emoji", Message: "Elegí o pegá un solo emoji."}})
 		default:
@@ -42,13 +62,13 @@ func registerAreas(mux chi.Router, logger *slog.Logger, svc inbound.Areas) {
 			fail(w, r, err)
 			return
 		}
-		list := make([]areaBody, len(areas))
+		list := make([]areaSummary, len(areas))
 		for i, a := range areas {
-			list[i] = areaBody(a)
+			list[i] = areaSummary{areaBody(a.Area), scoreBodies(a.Recent)}
 		}
 		writeJSON(w, http.StatusOK, struct {
-			Areas  []areaBody `json:"areas"`
-			Emojis []string   `json:"emojis"`
+			Areas  []areaSummary `json:"areas"`
+			Emojis []string      `json:"emojis"`
 		}{list, area.Emojis})
 	})
 	save := func(w http.ResponseWriter, r *http.Request) {
@@ -78,6 +98,39 @@ func registerAreas(mux chi.Router, logger *slog.Logger, svc inbound.Areas) {
 		}
 		writeJSON(w, status, areaBody(saved))
 	}
+	const scores = path + "/{id}/scores"
+	mux.Get(scores, func(w http.ResponseWriter, r *http.Request) {
+		id, ok := canonicalUUID(chi.URLParam(r, "id"))
+		if !ok {
+			fail(w, r, area.ErrNotFound)
+			return
+		}
+		history, err := svc.History(r.Context(), userIDFrom(r.Context()), id)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, scoreBodies(history))
+	})
+	mux.Post(scores, func(w http.ResponseWriter, r *http.Request) {
+		id, ok := canonicalUUID(chi.URLParam(r, "id"))
+		if !ok {
+			fail(w, r, area.ErrNotFound)
+			return
+		}
+		var in struct {
+			Score int `json:"score"`
+		}
+		if !readJSONBody(w, r, &in) {
+			return
+		}
+		saved, err := svc.Rate(r.Context(), userIDFrom(r.Context()), id, in.Score)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, scoreBody(saved))
+	})
 	mux.Post(path, save)
 	mux.Put(path+"/{id}", save)
 	mux.Delete(path+"/{id}", func(w http.ResponseWriter, r *http.Request) {

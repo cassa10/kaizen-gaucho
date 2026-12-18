@@ -17,7 +17,7 @@ beforeEach(() => vi.resetAllMocks());
 
 function show(empty = false) {
   vi.mocked(api.GET).mockResolvedValueOnce({
-    data: { areas: empty ? [] : [saved], emojis: palette },
+    data: { areas: empty ? [] : [{ ...saved, recent: [] }], emojis: palette },
     response: new Response(),
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -56,12 +56,12 @@ it("valida el nombre y conserva nombre, color y emoji compuesto al reintentar", 
   expect(api.POST).toHaveBeenLastCalledWith("/areas", {
     body: { name: "Familia", emoji: palette[1], color: "red" },
   });
-  expect(button(t.options("Familia")).textContent).toContain(palette[1]);
+  expect(screen.getByText("Familia").parentElement?.textContent).toContain(palette[1]);
 });
 
 it("quita el emoji y pide confirmación antes de eliminar", async () => {
   show();
-  fireEvent.click(await screen.findByText(saved.name));
+  fireEvent.click(await screen.findByRole("button", { name: t.options(saved.name) }));
   fireEvent.click(screen.getByRole("radio", { name: t.none }));
   vi.mocked(api.PUT).mockResolvedValueOnce({
     data: { ...saved, emoji: "" },
@@ -75,7 +75,7 @@ it("quita el emoji y pide confirmación antes de eliminar", async () => {
     params: { path: { id: "1" } },
     body: { name: "Pareja", emoji: "", color: "red" },
   });
-  expect(button(t.options("Pareja")).textContent).toBe("Pareja");
+  expect(screen.getByText("Pareja").parentElement?.textContent).toBe("Pareja");
   fireEvent.click(button(t.options("Pareja")));
   fireEvent.click(button(t.remove));
   fireEvent.click(button(strings.planning.cancel));
@@ -93,7 +93,7 @@ it("quita el emoji y pide confirmación antes de eliminar", async () => {
 
 it("elige por categoría, cancela y pega un emoji fuera de los accesos rápidos", async () => {
   show();
-  fireEvent.click(await screen.findByText(saved.name));
+  fireEvent.click(await screen.findByRole("button", { name: t.options(saved.name) }));
   expect(api.GET).toHaveBeenCalledTimes(1);
   vi.mocked(api.GET).mockResolvedValueOnce({
     data: { "Smileys & Emotion": ["❤️"], Flags: ["🇦🇷"], "People & Body": ["👩🏽‍💻"] },
@@ -119,6 +119,63 @@ it("elige por categoría, cancela y pega un emoji fuera de los accesos rápidos"
   );
   expect(screen.getByRole("radio", { name: "👩🏽‍💻" })).toHaveProperty("checked", true);
   expect(api.GET).toHaveBeenCalledTimes(2);
+});
+
+it("guarda una primera evaluación recién al confirmar y permite reintentar", async () => {
+  show();
+  const card = await screen.findByRole("button", { name: /Pareja.*Sin evaluar/ });
+  vi.mocked(api.GET).mockResolvedValueOnce({ data: [], response: new Response() });
+  fireEvent.click(card);
+  await screen.findByText(t.firstScore);
+  expect(button(t.saveScore)).toHaveProperty("disabled", true);
+  fireEvent.click(button("1"));
+  expect(api.POST).not.toHaveBeenCalled();
+  const score = { score: 1, scored_at: new Date().toISOString() };
+  vi.mocked(api.POST)
+    .mockRejectedValueOnce(new Error("red"))
+    .mockResolvedValueOnce({ data: score, response: new Response() });
+  fireEvent.click(button(t.saveScore + " · 1/10"));
+  await screen.findByText(t.error);
+  expect(button("1").getAttribute("aria-pressed")).toBe("true");
+  vi.mocked(api.GET)
+    .mockResolvedValueOnce({ data: [score], response: new Response() })
+    .mockResolvedValueOnce({
+      data: { areas: [{ ...saved, recent: [score] }], emojis: palette },
+      response: new Response(),
+    });
+  fireEvent.click(button(t.saveScore + " · 1/10"));
+  await screen.findByText(t.savedScore);
+  expect(api.POST).toHaveBeenCalledWith("/areas/{id}/scores", {
+    params: { path: { id: saved.id } },
+    body: { score: 1 },
+  });
+  expect(screen.getAllByRole("row")).toHaveLength(1);
+  fireEvent.click(button(t.closeScores));
+  expect(card.textContent).toContain("1/10");
+});
+
+it("filtra por fecha y descarta el borrador sin alterar el puntaje vigente", async () => {
+  show();
+  const card = await screen.findByRole("button", { name: /Pareja.*Sin evaluar/ });
+  const data = [500, 150, 60, 1].map((days, i) => ({
+    score: i + 3,
+    scored_at: new Date(Date.now() - days * 86400000).toISOString(),
+  }));
+  vi.mocked(api.GET).mockResolvedValueOnce({ data, response: new Response() });
+  fireEvent.click(card);
+  await screen.findByText(t.history);
+  expect(api.GET).toHaveBeenCalledWith("/areas/{id}/scores", {
+    params: { path: { id: saved.id } },
+  });
+  for (const [i, period] of t.periods.entries()) {
+    fireEvent.click(button(period));
+    expect(screen.getAllByRole("row")).toHaveLength(i + 1);
+    expect(screen.getAllByRole("row")[0].textContent).toContain("6/10");
+  }
+  fireEvent.click(button("10"));
+  expect(button(t.saveScore + " · 10/10")).toBeTruthy();
+  fireEvent.click(button(t.closeScores));
+  expect(api.POST).not.toHaveBeenCalled();
 });
 
 it("permite volver a cargar las áreas", async () => {

@@ -978,7 +978,17 @@ paths:
                   areas:
                     type: array
                     items:
-                      $ref: "#/components/schemas/Area"
+                      allOf:
+                        - $ref: "#/components/schemas/Area"
+                        - type: object
+                          required: [recent]
+                          properties:
+                            recent:
+                              description: Hasta seis evaluaciones en orden cronológico. Vacío si nunca se evaluó.
+                              type: array
+                              maxItems: 6
+                              items:
+                                $ref: "#/components/schemas/AreaScore"
                   emojis:
                     type: array
                     items:
@@ -1024,6 +1034,61 @@ paths:
                   type: array
                   items:
                     type: string
+        default:
+          $ref: "#/components/responses/Problem"
+  /areas/{id}/scores:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: listAreaScores
+      summary: Evaluaciones de un área propia en orden cronológico.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Lista vacía si nunca se evaluó.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AreaScore"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: scoreArea
+      summary: Registra una evaluación de un área propia con la fecha del servidor.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [score]
+              properties:
+                score:
+                  $ref: "#/components/schemas/ScoreValue"
+      responses:
+        "201":
+          description: Evaluación guardada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AreaScore"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
   /areas/{id}:
@@ -1447,6 +1512,19 @@ components:
         timezone:
           type: string
           description: "Zona IANA que cargue, por ejemplo America/Argentina/Buenos_Aires. Vacía y Local no son IANA: 422."
+    ScoreValue:
+      type: integer
+      minimum: 1
+      maximum: 10
+    AreaScore:
+      type: object
+      required: [score, scored_at]
+      properties:
+        score:
+          $ref: "#/components/schemas/ScoreValue"
+        scored_at:
+          type: string
+          format: date-time
     AreaInput:
       type: object
       additionalProperties: false

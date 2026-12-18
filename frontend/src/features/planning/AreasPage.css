@@ -94,13 +94,15 @@
   padding: 0;
   list-style: none;
 }
-.areas-list button {
+.areas-list .area-card {
   width: 100%;
   height: 100%;
   min-height: 5.75rem;
   padding: 0.75rem 1rem;
-  gap: 0.75rem;
-  justify-content: flex-start;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.5rem;
+  justify-content: space-between;
   text-align: left;
   overflow-wrap: anywhere;
   background: var(--color-surface);
@@ -108,10 +110,23 @@
   font: bold 1.3125rem/1.2 var(--font-display);
   border-color: var(--color-divider);
 }
-.areas-list svg {
-  margin-left: auto;
+.areas-list li {
+  position: relative;
+}
+.areas-list .area-options {
+  position: absolute;
+  right: 0.4rem;
+  top: 0.4rem;
+  background: transparent;
   color: var(--color-muted);
-  flex: none;
+  padding: 0;
+  width: var(--control-height);
+}
+.area-card-title {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding-right: 2.3rem;
 }
 .area-marker {
   flex: none;
@@ -272,7 +287,7 @@
     gap: 0.625rem;
     margin-top: 1rem;
   }
-  .areas-list button {
+  .areas-list .area-card {
     min-height: 3.875rem;
     font-size: 1.1875rem;
     padding: 0.5rem 0.875rem;
