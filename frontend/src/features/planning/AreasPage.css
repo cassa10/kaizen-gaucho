@@ -1,0 +1,294 @@
+.areas-page {
+  max-width: 52.5rem;
+  margin-inline: auto;
+}
+.areas-back,
+.areas-title,
+.areas-page button,
+.area-editor h2,
+.area-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.areas-back {
+  width: fit-content;
+  color: var(--color-muted);
+  text-decoration: none;
+  min-height: 2.25rem;
+}
+.areas-back:hover {
+  text-decoration: underline;
+}
+.areas-back svg {
+  transform: rotate(180deg);
+  width: 1.15rem;
+}
+.areas-title {
+  justify-content: space-between;
+  margin: 0.5rem 0 1.25rem;
+}
+.areas-title h1 {
+  margin: 0;
+  font-size: clamp(2rem, 4vw, 2.625rem);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+.areas-field {
+  height: clamp(8rem, 26vw, 13rem);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius);
+  background: url("../review/field-light.webp") right bottom/cover;
+}
+.areas-field.is-empty {
+  height: clamp(11rem, 32vw, 16rem);
+}
+:root[data-theme="dark"] .areas-field {
+  background-image: url("../review/field-dark.webp");
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] .areas-field {
+    background-image: url("../review/field-dark.webp");
+  }
+}
+.areas-page button {
+  min-height: var(--control-height);
+  justify-content: center;
+  border: 1px solid transparent;
+  background: var(--color-primary);
+  color: white;
+  padding: 0 1rem;
+  border-radius: var(--radius);
+  font: inherit;
+  cursor: pointer;
+}
+.areas-page button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.areas-page button:hover:not(:disabled) {
+  border-color: var(--color-line);
+}
+.areas-empty {
+  text-align: center;
+  margin: 2rem auto;
+  max-width: 30rem;
+  text-wrap: balance;
+}
+.areas-empty h2 {
+  margin: 0;
+  font-size: clamp(1.5rem, 4vw, 1.875rem);
+}
+.areas-empty p {
+  margin: 0.6rem 0 1.5rem;
+  color: var(--color-muted);
+}
+.areas-empty button {
+  margin: auto;
+}
+.areas-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0.875rem;
+  margin: 2rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.areas-list button {
+  width: 100%;
+  height: 100%;
+  min-height: 5.75rem;
+  padding: 0.75rem 1rem;
+  gap: 0.75rem;
+  justify-content: flex-start;
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: var(--color-surface);
+  color: var(--color-heading);
+  font: bold 1.3125rem/1.2 var(--font-display);
+  border-color: var(--color-divider);
+}
+.areas-list svg {
+  margin-left: auto;
+  color: var(--color-muted);
+  flex: none;
+}
+.area-marker {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  font: 1.5rem/1 system-ui;
+}
+.area-marker::before {
+  content: "";
+  width: 1.25rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--area-color);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--area-color) 22%, transparent);
+}
+.area-editor {
+  box-sizing: border-box;
+  width: min(33rem, 100%);
+  max-width: 100%;
+  max-height: 90dvh;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius);
+  padding: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.area-editor::backdrop {
+  background: rgb(0 15 12 / 55%);
+}
+.area-editor h2 {
+  margin: 0 0 1rem;
+}
+.area-editor form,
+.area-name {
+  display: grid;
+  gap: 1rem;
+}
+.area-name {
+  font-weight: 600;
+  gap: 0.375rem;
+}
+.area-name select,
+.area-name input {
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: 0 0.75rem;
+  background: var(--color-bg);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  font: inherit;
+  font-weight: 400;
+  color: inherit;
+}
+.area-emojis,
+.area-colors {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+.area-emojis legend {
+  font-weight: 600;
+  padding: 0;
+  margin-bottom: 0.5rem;
+}
+.area-emojis div {
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+}
+.area-emojis label {
+  position: relative;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  min-width: var(--control-height);
+  min-height: var(--control-height);
+  font-size: 1.375rem;
+  border-radius: var(--radius);
+}
+.area-editor .area-more {
+  background: var(--color-sunken);
+  color: var(--color-green);
+  padding-inline: 0.75rem;
+  font-weight: 600;
+}
+.emoji-picker {
+  margin: auto;
+  border-radius: var(--radius);
+}
+.emoji-picker .emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--control-height), 1fr));
+  max-height: min(35dvh, 18rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.25rem;
+}
+.emoji-picker [role="alert"] {
+  margin: 0;
+}
+.area-emojis label:has(input[value=""]) {
+  font-size: 0.95rem;
+  padding-inline: 0.5rem;
+}
+.area-emojis input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.area-emojis label:has(:focus-visible) {
+  outline: 3px solid var(--color-celeste);
+}
+.area-emojis label:hover {
+  background: var(--color-sunken);
+}
+.area-emojis label:has(:checked) {
+  background: var(--color-green-soft);
+  box-shadow: inset 0 0 0 1px var(--color-green);
+}
+.area-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--color-divider);
+  padding-top: 1rem;
+}
+.area-actions .area-cancel,
+.area-actions .area-remove {
+  background: transparent;
+  color: var(--color-text);
+  padding-inline: 0.5rem;
+}
+.area-actions .area-remove {
+  color: var(--color-danger);
+  margin-right: auto;
+}
+.area-actions .area-danger {
+  background: var(--color-destructive);
+}
+.areas-page [role="alert"] {
+  color: var(--color-danger);
+}
+@media (max-width: 47.99rem) {
+  .areas-title {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .areas-list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.625rem;
+    margin-top: 1rem;
+  }
+  .areas-list button {
+    min-height: 3.875rem;
+    font-size: 1.1875rem;
+    padding: 0.5rem 0.875rem;
+  }
+  .area-marker {
+    font-size: 1.3125rem;
+  }
+  .area-editor {
+    margin: auto auto 0;
+    border-radius: 1rem 1rem 0 0;
+    padding: 1rem 1rem max(1rem, env(safe-area-inset-bottom));
+  }
+  .area-actions .area-remove {
+    width: 100%;
+  }
+  .area-actions {
+    justify-content: space-between;
+  }
+}
