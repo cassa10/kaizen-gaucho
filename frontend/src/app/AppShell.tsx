@@ -163,7 +163,11 @@ export function AppShell() {
               ref={moreButton}
               className="app-nav-item"
               aria-expanded={moreOpen}
-              aria-current={secondary.some(([, to]) => pathname === to) ? "location" : undefined}
+              aria-current={
+                secondary.some(([, to]) => pathname === to || pathname.startsWith(`${to}/`))
+                  ? "location"
+                  : undefined
+              }
               onClick={() => {
                 if (moreOpen) closeMore();
                 else {
