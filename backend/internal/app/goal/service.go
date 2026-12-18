@@ -24,3 +24,7 @@ func (s *Service) Save(ctx context.Context, userID string, g goal.Goal) (goal.Go
 	}
 	return s.repo.Save(ctx, userID, valid)
 }
+
+func (s *Service) Delete(ctx context.Context, userID, id string) error {
+	return s.repo.Delete(ctx, userID, id)
+}

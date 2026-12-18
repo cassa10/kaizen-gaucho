@@ -61,3 +61,15 @@ func (r GoalRepository) Save(ctx context.Context, userID string, g goal.Goal) (g
 	}
 	return g, nil
 }
+
+// Delete borra un objetivo propio; uno ajeno o inexistente es goal.ErrNotFound (RN-19).
+func (r GoalRepository) Delete(ctx context.Context, userID, id string) error {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM goals WHERE user_id=$1 AND id=$2`, userID, id)
+	if err != nil {
+		return fmt.Errorf("eliminar objetivo: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return goal.ErrNotFound
+	}
+	return nil
+}

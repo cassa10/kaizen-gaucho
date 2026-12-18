@@ -10,10 +10,11 @@ import (
 )
 
 type fakeRepo struct {
-	user  string
-	saved goal.Goal
-	err   error
-	calls int
+	user    string
+	saved   goal.Goal
+	err     error
+	calls   int
+	deleted string
 }
 
 func (f *fakeRepo) List(_ context.Context, user string) ([]goal.Goal, error) {
@@ -25,6 +26,11 @@ func (f *fakeRepo) Save(_ context.Context, user string, g goal.Goal) (goal.Goal,
 	f.user, f.saved = user, g
 	f.calls++
 	return g, f.err
+}
+
+func (f *fakeRepo) Delete(_ context.Context, user, id string) error {
+	f.user, f.deleted = user, id
+	return f.err
 }
 
 func TestSave(t *testing.T) {
@@ -56,5 +62,17 @@ func TestList(t *testing.T) {
 	list, err := NewService(repo).List(context.Background(), "u")
 	if err != nil || len(list) != 1 || list[0].ID != "g" || repo.user != "u" {
 		t.Fatal(list, err, repo)
+	}
+}
+
+func TestDelete(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := NewService(repo)
+	if err := svc.Delete(context.Background(), "u", "g"); err != nil || repo.user != "u" || repo.deleted != "g" {
+		t.Fatal(err, repo)
+	}
+	repo.err = goal.ErrNotFound
+	if err := svc.Delete(context.Background(), "u", "g"); !errors.Is(err, goal.ErrNotFound) {
+		t.Fatal(err)
 	}
 }

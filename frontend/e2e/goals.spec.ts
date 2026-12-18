@@ -52,4 +52,19 @@ test("Objetivos: crear, editar y ver cada objetivo en su horizonte", async ({ pa
   await page.getByRole("tab", { name: "Largo plazo" }).click();
   await filter.selectOption({ label: area });
   await expect(page.getByRole("heading", { name: `${title} editado` })).toBeVisible();
+
+  await button(`Eliminar objetivo · ${title} editado`).click();
+  await expect(dialog.getByText(`¿Querés eliminar «${title} editado»?`)).toBeVisible();
+  await dialog.getByRole("button", { name: "Eliminar objetivo", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: `${title} editado` })).toHaveCount(0);
+  await expect(page.getByRole("status")).toHaveText("Objetivo eliminado.");
+
+  await page.reload();
+  await page.getByRole("tab", { name: "Largo plazo" }).click();
+  await filter.selectOption({ label: area });
+  await expect(
+    page.getByRole("heading", { name: `¿Qué querés lograr a largo plazo?` }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: `${title} editado` })).toHaveCount(0);
 });

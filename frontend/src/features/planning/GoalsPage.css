@@ -90,7 +90,7 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding-right: 2.75rem;
+  padding-right: 5.5rem;
   color: var(--color-muted);
   overflow-wrap: anywhere;
 }
@@ -120,6 +120,22 @@
   width: var(--control-height);
   padding: 0;
   background: transparent;
+  color: var(--color-green);
+}
+.goals-page .goal-remove {
+  position: absolute;
+  top: 0.5rem;
+  right: calc(var(--control-height) + 0.375rem);
+  width: var(--control-height);
+  padding: 0;
+  background: transparent;
+  color: var(--color-muted);
+}
+.goals-page .goal-remove:hover:not(:disabled) {
+  color: var(--color-danger);
+}
+.goal-notice {
+  margin: 0 0 1rem;
   color: var(--color-green);
 }
 .goals-page .goal-strip {

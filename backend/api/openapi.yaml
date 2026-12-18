@@ -1239,6 +1239,18 @@ paths:
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
+    delete:
+      operationId: deleteGoal
+      summary: Elimina un objetivo propio.
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Objetivo eliminado.
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /annual-vision:
     get:
       operationId: getAnnualVision

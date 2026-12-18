@@ -111,4 +111,16 @@ func registerGoals(mux chi.Router, logger *slog.Logger, svc inbound.Goals) {
 	}
 	mux.Post(path, save)
 	mux.Put(path+"/{id}", save)
+	mux.Delete(path+"/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := canonicalUUID(chi.URLParam(r, "id"))
+		if !ok {
+			fail(w, r, goal.ErrNotFound)
+			return
+		}
+		if err := svc.Delete(r.Context(), userIDFrom(r.Context()), id); err != nil {
+			fail(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 }

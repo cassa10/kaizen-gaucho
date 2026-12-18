@@ -295,3 +295,46 @@ func TestGoalsConstraints(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGoalsDelete(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	owner := e.newUser(identidad.RoleMember).ID
+	other := e.newUser(identidad.RoleMember).ID
+	areas, repo := NewAreaRepository(e.pool), NewGoalRepository(e.pool)
+	salud, err := areas.Save(ctx, owner, area.Area{Name: "Salud", Color: "green"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep, err := repo.Save(ctx, owner, goal.Goal{Title: "Correr", AreaID: salud.ID, Horizon: goal.LongTerm})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, err := repo.Save(ctx, owner, goal.Goal{Title: "Nadar", AreaID: salud.ID, Horizon: goal.LongTerm})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Otra cuenta no puede borrarlo: ErrNotFound y el objetivo sigue.
+	if err = repo.Delete(ctx, other, gone.ID); !errors.Is(err, goal.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if list, err := repo.List(ctx, owner); err != nil || len(list) != 2 {
+		t.Fatal(list, err)
+	}
+	// El dueño lo borra y los demás quedan; el área también.
+	if err = repo.Delete(ctx, owner, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := repo.List(ctx, owner); err != nil || len(list) != 1 || list[0].ID != keep.ID {
+		t.Fatal(list, err)
+	}
+	if list, err := areas.List(ctx, owner); err != nil || len(list) != 1 {
+		t.Fatal(list, err)
+	}
+	// Borrarlo de nuevo, o uno inexistente, es ErrNotFound.
+	for _, id := range []string{gone.ID, e.newID()} {
+		if err = repo.Delete(ctx, owner, id); !errors.Is(err, goal.ErrNotFound) {
+			t.Fatal(id, err)
+		}
+	}
+}

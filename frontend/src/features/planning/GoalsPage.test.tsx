@@ -11,7 +11,7 @@ import { GoalsPage } from "./GoalsPage";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa en tests.
 vi.mock("../../api/client", () => ({
-  api: { GET: vi.fn(), POST: vi.fn(), PUT: vi.fn() },
+  api: { GET: vi.fn(), POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() },
 }));
 
 // openapi-fetch tipa GET genérico: la forma de la llamada se tipa a mano.
@@ -20,6 +20,8 @@ const get = vi.mocked(api.GET) as unknown as Mock<
 >;
 const post = vi.mocked(api.POST);
 const put = vi.mocked(api.PUT);
+const del = vi.mocked(api.DELETE);
+const deleted = () => ({ data: undefined, response: new Response(null, { status: 204 }) }) as never;
 const t = strings.goals;
 
 const ZONE = "America/Argentina/Buenos_Aires";
@@ -514,6 +516,93 @@ describe("GoalsPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: t.editFor(old.title) }));
     expect(yearOptions()).toEqual(["2010", "2025", "2026", "2027", "2028", "2029", "2030", "2031"]);
     expect(dialog().getByLabelText(t.year)).toHaveProperty("value", "2010");
+  });
+
+  it("pide confirmación con el título, con foco en Cancelar, y cancelar no elimina", async () => {
+    mockApi([SALUD], [RUN]);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: t.removeFor(RUN.title) }));
+    const form = dialog();
+    expect(form.getByRole("heading", { name: t.remove })).toBeTruthy();
+    expect(form.getByText(t.confirm(RUN.title))).toBeTruthy();
+    const cancel = form.getByRole("button", { name: strings.planning.cancel });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.click(cancel);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(del).not.toHaveBeenCalled();
+    expect(titles()).toEqual([RUN.title]);
+  });
+
+  it("elimina con DELETE, quita la tarjeta sin volver a pedir la lista, avisa y lleva el foco al título", async () => {
+    mockApi([SALUD, TRABAJO], [RUN, PORTFOLIO]);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: t.removeFor(RUN.title) }));
+    const form = dialog();
+    let finish: (value: unknown) => void = () => undefined;
+    del.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }) as never,
+    );
+    fireEvent.click(form.getByRole("button", { name: t.remove }));
+    await waitFor(() => {
+      expect(form.getByRole("button", { name: t.remove })).toHaveProperty("disabled", true);
+    });
+    expect(form.getByRole("button", { name: strings.planning.cancel })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    finish(deleted());
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(del).toHaveBeenCalledWith("/goals/{id}", { params: { path: { id: RUN.id } } });
+    expect(titles()).toEqual([PORTFOLIO.title]);
+    expect(screen.getByRole("status").textContent).toBe(t.removed);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    });
+    // El aviso se va al abrir otro diálogo.
+    fireEvent.click(button(t.editFor(PORTFOLIO.title)));
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("si el objetivo ya no existe (404) lo quita de la lista y lo avisa en el diálogo", async () => {
+    const server = mockApi([SALUD], [RUN]);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: t.removeFor(RUN.title) }));
+    const form = dialog();
+    // Se reasigna: vaciar el mismo arreglo cambiaría también lo que ya tiene la caché.
+    server.goals = [];
+    del.mockResolvedValueOnce(failure(404));
+    fireEvent.click(form.getByRole("button", { name: t.remove }));
+    await form.findByText(t.missing);
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: RUN.title })).toBeNull();
+    });
+    expect(form.getByRole("button", { name: t.remove })).toHaveProperty("disabled", true);
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.click(form.getByRole("button", { name: strings.planning.cancel }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("heading", { name: t.empty.quarter })).toBeTruthy();
+  });
+
+  it("ante otro error deja el diálogo abierto con el mensaje y permite reintentar", async () => {
+    mockApi([SALUD], [RUN]);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: t.removeFor(RUN.title) }));
+    const form = dialog();
+    del.mockRejectedValueOnce(new Error("red"));
+    fireEvent.click(form.getByRole("button", { name: t.remove }));
+    expect((await form.findByRole("alert")).textContent).toBe(t.removeError);
+    expect(screen.getByRole("heading", { name: RUN.title })).toBeTruthy();
+    expect(form.getByRole("button", { name: t.remove })).toHaveProperty("disabled", false);
+    del.mockResolvedValueOnce(deleted());
+    fireEvent.click(form.getByRole("button", { name: t.remove }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(screen.queryByRole("heading", { name: RUN.title })).toBeNull();
   });
 
   it("ofrece reintentar si no se pudo cargar", async () => {

@@ -14,7 +14,7 @@ import { useMe } from "../auth/queries";
 import { wallClock } from "../inbox/time";
 import { HttpError } from "../inbox/queries";
 import { useAreas, type Area } from "./areaQueries";
-import { useGoals, useSaveGoal, type Goal, type GoalHorizon } from "./goalQueries";
+import { useDeleteGoal, useGoals, useSaveGoal, type Goal, type GoalHorizon } from "./goalQueries";
 import "./AreasPage.css";
 import "./GoalsPage.css";
 
@@ -220,6 +220,64 @@ function GoalEditor({ editing, areas, thisYear, returnFocusTo, onSaved, onClose 
   );
 }
 
+interface RemoverProps {
+  goal: Goal;
+  returnFocusTo: RefObject<HTMLElement | null>;
+  onDeleted: () => void;
+  onClose: () => void;
+}
+
+function GoalRemover({ goal, returnFocusTo, onDeleted, onClose }: RemoverProps) {
+  const remove = useDeleteGoal();
+  const pending = remove.isPending;
+  const dialog = useModalDialog({ returnFocusTo, onClose, pending });
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    cancel.current?.focus();
+  }, []);
+  const error = remove.error;
+  const missing = error instanceof HttpError && error.status === 404;
+
+  return (
+    <dialog
+      {...dialog}
+      aria-labelledby="goal-remove-title"
+      aria-describedby="goal-remove-body"
+      className="area-editor goal-editor"
+    >
+      <h2 id="goal-remove-title">{t.remove}</h2>
+      <p id="goal-remove-body">{t.confirm(goal.title)}</p>
+      {error && <p role="alert">{missing ? t.missing : t.removeError}</p>}
+      <div className="area-actions">
+        <button
+          type="button"
+          className="area-cancel"
+          ref={cancel}
+          disabled={pending}
+          onClick={onClose}
+        >
+          {strings.planning.cancel}
+        </button>
+        <button
+          type="button"
+          className="area-danger"
+          disabled={pending || missing}
+          onClick={() => {
+            remove.mutate(goal.id, {
+              onSuccess: () => {
+                onDeleted();
+                onClose();
+              },
+            });
+          }}
+        >
+          {t.remove}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
 export function GoalsPage() {
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -230,6 +288,8 @@ export function GoalsPage() {
   const [moved, setMoved] = useState<Period | null>(null);
   const [areaFilter, setAreaFilter] = useState("");
   const [editing, setEditing] = useState<Editing | null>(null);
+  const [removing, setRemoving] = useState<Goal | null>(null);
+  const [notice, setNotice] = useState("");
   useEffect(() => {
     heading.current?.focus();
   }, []);
@@ -259,7 +319,14 @@ export function GoalsPage() {
 
   function open(next: Editing, button: HTMLButtonElement) {
     opener.current = button;
+    setNotice("");
     setEditing(next);
+  }
+  // Tras guardar o eliminar, el botón que abrió el diálogo puede haber salido de la vista.
+  function refocus() {
+    requestAnimationFrame(() => {
+      if (!opener.current?.isConnected) heading.current?.focus();
+    });
   }
   function onTabKey(event: KeyboardEvent) {
     const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
@@ -403,6 +470,11 @@ export function GoalsPage() {
                 ))}
               </select>
             </div>
+            {notice && (
+              <p role="status" className="goal-notice">
+                {notice}
+              </p>
+            )}
             {visible.length > 0 ? (
               <>
                 <ul className="goals-list">
@@ -427,6 +499,19 @@ export function GoalsPage() {
                         )}
                       </div>
                       <h2>{goal.title}</h2>
+                      <button
+                        type="button"
+                        className="goal-remove"
+                        aria-label={t.removeFor(goal.title)}
+                        aria-haspopup="dialog"
+                        onClick={(event) => {
+                          opener.current = event.currentTarget;
+                          setNotice("");
+                          setRemoving(goal);
+                        }}
+                      >
+                        <Icon name="trash" />
+                      </button>
                       <button
                         type="button"
                         className="goal-edit"
@@ -477,10 +562,20 @@ export function GoalsPage() {
           onSaved={follow}
           onClose={() => {
             setEditing(null);
-            // Tras guardar, el botón que abrió el diálogo puede haber salido de la vista.
-            requestAnimationFrame(() => {
-              if (!opener.current?.isConnected) heading.current?.focus();
-            });
+            refocus();
+          }}
+        />
+      )}
+      {removing && (
+        <GoalRemover
+          goal={removing}
+          returnFocusTo={opener}
+          onDeleted={() => {
+            setNotice(t.removed);
+          }}
+          onClose={() => {
+            setRemoving(null);
+            refocus();
           }}
         />
       )}

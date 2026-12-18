@@ -174,6 +174,11 @@ export const strings = {
     edit: "Editar objetivo",
     editFor: (title: string) => `Editar «${title}»`,
     create: "Crear objetivo",
+    remove: "Eliminar objetivo",
+    removeFor: (title: string) => `Eliminar objetivo · ${title}`,
+    confirm: (title: string) => `¿Querés eliminar «${title}»? Esta acción es permanente.`,
+    removed: "Objetivo eliminado.",
+    removeError: "No pudimos eliminar el objetivo. Volvé a intentarlo.",
     horizon: "Horizonte",
     horizons: {
       quarter: "Trimestral",

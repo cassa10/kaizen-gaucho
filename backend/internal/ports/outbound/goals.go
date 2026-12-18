@@ -9,4 +9,5 @@ import (
 type GoalRepository interface {
 	List(ctx context.Context, userID string) ([]goal.Goal, error)
 	Save(ctx context.Context, userID string, g goal.Goal) (goal.Goal, error)
+	Delete(ctx context.Context, userID, id string) error
 }

@@ -33,6 +33,7 @@ type fakeGoalRepo struct {
 	calls   int
 	gotUser string
 	gotGoal goal.Goal
+	gotID   string
 }
 
 func (f *fakeGoalRepo) List(_ context.Context, user string) ([]goal.Goal, error) {
@@ -57,6 +58,18 @@ func (f *fakeGoalRepo) Save(_ context.Context, user string, g goal.Goal) (goal.G
 	return g, nil
 }
 
+func (f *fakeGoalRepo) Delete(_ context.Context, user, id string) error {
+	f.calls++
+	f.gotUser, f.gotID = user, id
+	if f.err != nil {
+		return f.err
+	}
+	if id == goalMissingID {
+		return goal.ErrNotFound
+	}
+	return nil
+}
+
 func n(v int) *int { return &v }
 
 // goalContract es una petición a /goals. La respuesta siempre se valida contra el spec; la petición, salvo que sea inválida a propósito.
@@ -73,6 +86,7 @@ type goalContract struct {
 	wantFields []string // campos del 422, en orden
 	wantBody   string   // JSON exacto de la respuesta, si no es vacío
 	wantSaved  *goal.Goal
+	wantDelete string // id que el borrado le pasa al repositorio
 }
 
 func TestGoalsContract(t *testing.T) {
@@ -119,13 +133,17 @@ func TestGoalsContract(t *testing.T) {
 		{name: "reemplazar 422 área ajena", method: http.MethodPut, path: item, body: `{"title":"x","area_id":"` + goalForeignID + `","horizon":"long_term"}`, repo: &fakeGoalRepo{}, wantStatus: 422, wantProb: "validation-error", wantFields: []string{"area_id"}},
 		{name: "reemplazar 422 horizonte y trimestre", method: http.MethodPut, path: item, body: `{"title":"x","area_id":"` + goalAreaID + `","horizon":"medium_term","quarter":3}`, repo: &fakeGoalRepo{}, noRepo: true, wantStatus: 422, wantProb: "validation-error", wantFields: []string{"quarter"}},
 		{name: "reemplazar 500", method: http.MethodPut, path: item, body: goalQuarterIn, repo: &fakeGoalRepo{err: boom}, wantStatus: 500, wantProb: "internal-error"},
+		{name: "eliminar 204", method: http.MethodDelete, path: item, repo: &fakeGoalRepo{}, wantStatus: 204, wantDelete: goalID},
+		{name: "eliminar 404 ajeno o inexistente", method: http.MethodDelete, path: goalsPath + "/" + goalMissingID, repo: &fakeGoalRepo{}, wantStatus: 404, wantProb: "goal-not-found"},
+		{name: "eliminar 404 id malformado", method: http.MethodDelete, path: goalsPath + "/bad", repo: &fakeGoalRepo{}, invalidReq: true, noRepo: true, wantStatus: 404, wantProb: "goal-not-found"},
+		{name: "eliminar 500", method: http.MethodDelete, path: item, repo: &fakeGoalRepo{err: boom}, wantStatus: 500, wantProb: "internal-error"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			h := NewRouter(testDeps(RouterDeps{Goals: app.NewService(tt.repo)}))
 			ctype := ""
-			if tt.method != http.MethodGet {
+			if tt.method == http.MethodPost || tt.method == http.MethodPut {
 				ctype = validJSON
 			}
 			rec := do(h, tt.method, tt.path, ctype, tt.body, nil, map[string]string{"Authorization": bearerGood})
@@ -155,13 +173,16 @@ func TestGoalsContract(t *testing.T) {
 			if tt.wantBody != "" && strings.TrimSpace(rec.Body.String()) != tt.wantBody {
 				t.Fatalf("body = %s, want %s", rec.Body.String(), tt.wantBody)
 			}
-			if tt.wantStatus == 200 || tt.wantStatus == 201 {
+			if tt.wantStatus == 200 || tt.wantStatus == 201 || tt.wantStatus == 204 {
 				if tt.repo.gotUser != "user-1" {
 					t.Fatalf("user_id del caso de uso = %q, want user-1", tt.repo.gotUser)
 				}
 			}
 			if tt.wantSaved != nil && !reflect.DeepEqual(tt.repo.gotGoal, *tt.wantSaved) {
 				t.Fatalf("guardado = %+v, want %+v", tt.repo.gotGoal, *tt.wantSaved)
+			}
+			if tt.wantDelete != "" && tt.repo.gotID != tt.wantDelete {
+				t.Fatalf("id borrado = %q, want %q", tt.repo.gotID, tt.wantDelete)
 			}
 			if tt.noRepo && tt.repo.calls != 0 {
 				t.Fatalf("llegó al repositorio %d veces, want 0", tt.repo.calls)
@@ -208,6 +229,7 @@ func TestGoalsRequireAuth(t *testing.T) {
 		{http.MethodGet, goalsPath, ""},
 		{http.MethodPost, goalsPath, goalQuarterIn},
 		{http.MethodPut, goalsPath + "/" + goalID, goalQuarterIn},
+		{http.MethodDelete, goalsPath + "/" + goalID, ""},
 	} {
 		for _, hdr := range []map[string]string{nil, {"Authorization": "Bearer firma-mala"}} {
 			repo := &fakeGoalRepo{}

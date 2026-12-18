@@ -517,7 +517,8 @@ export interface paths {
         /** Reemplaza los datos de un objetivo propio. */
         put: operations["updateGoal"];
         post?: never;
-        delete?: never;
+        /** Elimina un objetivo propio. */
+        delete: operations["deleteGoal"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2819,6 +2820,29 @@ export interface operations {
             };
             404: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Objetivo inexistente, ajeno o id inválido devuelve 404 (goal-not-found). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Objetivo eliminado. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };
