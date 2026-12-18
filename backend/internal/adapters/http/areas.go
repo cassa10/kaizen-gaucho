@@ -19,6 +19,7 @@ type areaBody struct {
 }
 
 type scoreBody struct {
+	ID       string    `json:"id"`
 	Value    int       `json:"score"`
 	ScoredAt time.Time `json:"scored_at"`
 }
@@ -45,6 +46,8 @@ func registerAreas(mux chi.Router, logger *slog.Logger, svc inbound.Areas) {
 		switch {
 		case errors.Is(err, area.ErrNotFound):
 			writeProblem(w, r, http.StatusNotFound, "area-not-found", "El área no existe.")
+		case errors.Is(err, area.ErrScoreNotFound):
+			writeProblem(w, r, http.StatusNotFound, "area-score-not-found", "La puntuación no existe.")
 		case errors.Is(err, area.ErrScore):
 			writeValidation(w, r, []fieldError{{Field: "score", Message: "Elegí un puntaje del 1 al 10."}})
 		case errors.Is(err, area.ErrEmoji):
@@ -130,6 +133,19 @@ func registerAreas(mux chi.Router, logger *slog.Logger, svc inbound.Areas) {
 			return
 		}
 		writeJSON(w, http.StatusCreated, scoreBody(saved))
+	})
+	mux.Delete(scores+"/{scoreID}", func(w http.ResponseWriter, r *http.Request) {
+		id, validArea := canonicalUUID(chi.URLParam(r, "id"))
+		scoreID, validScore := canonicalUUID(chi.URLParam(r, "scoreID"))
+		if !validArea || !validScore {
+			fail(w, r, area.ErrScoreNotFound)
+			return
+		}
+		if err := svc.DeleteScore(r.Context(), userIDFrom(r.Context()), id, scoreID); err != nil {
+			fail(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.Post(path, save)
 	mux.Put(path+"/{id}", save)

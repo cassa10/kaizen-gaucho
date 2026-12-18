@@ -35,6 +35,10 @@ func (s *Service) Rate(ctx context.Context, userID, id string, value int) (area.
 	return s.repo.Rate(ctx, userID, id, value)
 }
 
+func (s *Service) DeleteScore(ctx context.Context, userID, id, scoreID string) error {
+	return s.repo.DeleteScore(ctx, userID, id, scoreID)
+}
+
 func (s *Service) Delete(ctx context.Context, userID, id string) error {
 	return s.repo.Delete(ctx, userID, id)
 }

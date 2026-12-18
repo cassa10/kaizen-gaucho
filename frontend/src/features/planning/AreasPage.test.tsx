@@ -130,7 +130,7 @@ it("guarda una primera evaluación recién al confirmar y permite reintentar", a
   expect(button(t.saveScore)).toHaveProperty("disabled", true);
   fireEvent.click(button("1"));
   expect(api.POST).not.toHaveBeenCalled();
-  const score = { score: 1, scored_at: new Date().toISOString() };
+  const score = { id: "one", score: 1, scored_at: new Date().toISOString() };
   vi.mocked(api.POST)
     .mockRejectedValueOnce(new Error("red"))
     .mockResolvedValueOnce({ data: score, response: new Response() });
@@ -158,6 +158,7 @@ it("filtra por fecha y descarta el borrador sin alterar el puntaje vigente", asy
   show();
   const card = await screen.findByRole("button", { name: /Pareja.*Sin evaluar/ });
   const data = [500, 150, 60, 1].map((days, i) => ({
+    id: String(i),
     score: i + 3,
     scored_at: new Date(Date.now() - days * 86400000).toISOString(),
   }));
@@ -176,6 +177,58 @@ it("filtra por fecha y descarta el borrador sin alterar el puntaje vigente", asy
   expect(button(t.saveScore + " · 10/10")).toBeTruthy();
   fireEvent.click(button(t.closeScores));
   expect(api.POST).not.toHaveBeenCalled();
+});
+
+it("confirma la eliminación, recalcula la variación y vuelve a Sin evaluar", async () => {
+  show();
+  const card = await screen.findByRole("button", { name: /Pareja.*Sin evaluar/ });
+  const scores = [4, 9, 7].map((score, i) => ({
+    id: String(i),
+    score,
+    scored_at: new Date().toISOString(),
+  }));
+  vi.mocked(api.GET).mockResolvedValueOnce({ data: scores, response: new Response() });
+  fireEvent.click(card);
+  await screen.findByText(t.history);
+  const trash = (value: number) =>
+    screen.getByRole("button", {
+      name: new RegExp("^Eliminar puntuación .* " + String(value) + "/10$"),
+    });
+  fireEvent.click(trash(9));
+  expect(screen.getByRole("dialog", { name: t.removeScore }).textContent).toContain("9/10");
+  fireEvent.click(button(strings.planning.cancel));
+  expect(api.DELETE).not.toHaveBeenCalled();
+  fireEvent.click(trash(9));
+  vi.mocked(api.DELETE).mockRejectedValueOnce(new Error("red"));
+  fireEvent.click(button(t.removeScore));
+  await screen.findByText(t.error);
+  expect(screen.getAllByRole("row")).toHaveLength(3);
+  const remove = async (id: string, remaining: typeof scores) => {
+    vi.mocked(api.DELETE).mockResolvedValueOnce({
+      data: undefined,
+      response: new Response(null, { status: 204 }),
+    });
+    vi.mocked(api.GET)
+      .mockResolvedValueOnce({ data: remaining, response: new Response() })
+      .mockResolvedValueOnce({
+        data: { areas: [{ ...saved, recent: remaining }], emojis: palette },
+        response: new Response(),
+      });
+    fireEvent.click(button(t.removeScore));
+    await screen.findByText(t.removedScore);
+    expect(api.DELETE).toHaveBeenLastCalledWith("/areas/{id}/scores/{scoreID}", {
+      params: { path: { id: saved.id, scoreID: id } },
+    });
+  };
+  await remove("1", [scores[0], scores[2]]);
+  expect(card.textContent).toContain("↑ 3");
+  fireEvent.click(trash(7));
+  await remove("2", [scores[0]]);
+  expect(card.textContent).toContain("4/10");
+  fireEvent.click(trash(4));
+  await remove("0", []);
+  expect(card.textContent).toContain(t.unscored);
+  expect(screen.getByText(t.firstScore)).toBeTruthy();
 });
 
 it("permite volver a cargar las áreas", async () => {

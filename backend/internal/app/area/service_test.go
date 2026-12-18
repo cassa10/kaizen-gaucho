@@ -26,6 +26,9 @@ func (f *fakeRepo) Rate(_ context.Context, _, _ string, value int) (area.Score, 
 func (f *fakeRepo) History(context.Context, string, string) ([]area.Score, error) {
 	return nil, area.ErrNotFound
 }
+func (f *fakeRepo) DeleteScore(context.Context, string, string, string) error {
+	return area.ErrScoreNotFound
+}
 func TestRate(t *testing.T) {
 	svc := NewService(&fakeRepo{})
 	ctx := context.Background()
@@ -38,6 +41,9 @@ func TestRate(t *testing.T) {
 		if s, err := svc.Rate(ctx, "u", "a", v); err != nil || s.Value != v {
 			t.Fatal(s, err)
 		}
+	}
+	if err := svc.DeleteScore(ctx, "u", "a", "other"); !errors.Is(err, area.ErrScoreNotFound) {
+		t.Fatal(err)
 	}
 	if _, err := svc.History(ctx, "u", "other"); !errors.Is(err, area.ErrNotFound) {
 		t.Fatal(err)

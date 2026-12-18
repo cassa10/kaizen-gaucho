@@ -105,6 +105,11 @@ export const strings = {
     high: "Muy satisfecho",
     saveScore: "Guardar puntuación",
     savedScore: "Puntuación guardada.",
+    removeScore: "Eliminar puntuación",
+    removedScore: "Puntuación eliminada.",
+    missingScore: "Esa puntuación ya no está disponible.",
+    confirmScore: (name: string, detail: string) =>
+      `¿Querés eliminar la puntuación de ${name} del ${detail}? Esta acción es permanente.`,
     firstScore: "Tu primera evaluación",
     firstHint:
       "Elegí un número del 1 al 10 y guardalo. Con cada evaluación vas a ver cómo cambia tu puntaje.",

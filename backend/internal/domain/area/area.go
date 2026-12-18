@@ -17,6 +17,7 @@ type Area struct {
 }
 
 type Score struct {
+	ID       string
 	Value    int
 	ScoredAt time.Time
 }
@@ -27,9 +28,10 @@ type Summary struct {
 }
 
 var (
-	ErrScore    = errors.New("puntaje fuera de rango")
-	ErrNotFound = errors.New("el área no existe")
-	ErrEmoji    = errors.New("emoji inválido")
+	ErrScoreNotFound = errors.New("la puntuación no existe")
+	ErrScore         = errors.New("puntaje fuera de rango")
+	ErrNotFound      = errors.New("el área no existe")
+	ErrEmoji         = errors.New("emoji inválido")
 )
 
 // Emojis son los accesos rápidos del editor.

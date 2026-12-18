@@ -1,8 +1,9 @@
-import { useState, type RefObject, type ReactNode } from "react";
+import { Icon } from "../../shared/ui/Icon";
+import { useEffect, useRef, useState, type RefObject, type ReactNode } from "react";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
 import { HttpError } from "../inbox/queries";
-import { useScores, useRate, type Area, type Score } from "./areaQueries";
+import { useScores, useChangeScore, type Area, type Score } from "./areaQueries";
 import "./AreaScores.css";
 
 const t = strings.areas;
@@ -132,7 +133,17 @@ export function ScoreSummary({ scores, color }: TrendProps) {
   );
 }
 
-function Evolution({ scores, color }: TrendProps) {
+function scoreDetail(s: Score) {
+  const when = new Date(s.scored_at);
+  return `${date.format(when)} · ${hour.format(when)} · ${String(s.score)}/10`;
+}
+
+function Evolution({
+  scores,
+  color,
+  disabled,
+  onRemove,
+}: TrendProps & { disabled: boolean; onRemove: (s: Score, button: HTMLButtonElement) => void }) {
   const [period, setPeriod] = useState(3);
   const from = new Date();
   if (period === 2) from.setFullYear(from.getFullYear() - 1);
@@ -182,7 +193,7 @@ function Evolution({ scores, color }: TrendProps) {
           <table aria-labelledby="area-history">
             <tbody>
               {[...visible].reverse().map((s, i) => (
-                <tr key={i}>
+                <tr key={s.id}>
                   <td>
                     <time dateTime={s.scored_at}>
                       {date.format(new Date(s.scored_at))} · {hour.format(new Date(s.scored_at))}
@@ -191,6 +202,20 @@ function Evolution({ scores, color }: TrendProps) {
                   <td>{s.score}/10</td>
                   <td>
                     <Delta current={s} previous={scores.at(-i - 2)} />
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="area-score-remove"
+                      disabled={disabled}
+                      aria-haspopup="dialog"
+                      aria-label={t.removeScore + " · " + scoreDetail(s)}
+                      onClick={(event) => {
+                        onRemove(s, event.currentTarget);
+                      }}
+                    >
+                      <Icon name="trash" />
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -210,99 +235,186 @@ interface Props {
 }
 export function AreaScores({ area, returnFocusTo, onClose, children }: Props) {
   const history = useScores(area.id);
-  const change = useRate(area.id);
+  const change = useChangeScore(area.id);
+  const [removing, setRemoving] = useState<Score>();
+  const opener = useRef<HTMLButtonElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState<number>();
   const dialog = useModalDialog({ returnFocusTo, onClose, pending: change.isPending });
   const scores = history.data;
   const last = scores?.at(-1);
-  const error = change.error ?? history.error;
+  const deleting = change.variables !== undefined && typeof change.variables !== "number";
+  useEffect(() => {
+    if (deleting && change.isSuccess && !removing) close.current?.focus();
+  }, [deleting, change.isSuccess, removing]);
+  const error = deleting ? history.error : (change.error ?? history.error);
   const missing = error instanceof HttpError && error.status === 404;
   return (
-    <dialog {...dialog} className="area-scores" aria-labelledby="score-title">
-      <div className="area-score-head">
-        {t.title}
-        <button
-          type="button"
-          disabled={change.isPending}
-          aria-label={t.closeScores}
-          onClick={onClose}
-        >
-          ×
-        </button>
-      </div>
-      <h2 id="score-title">
-        {children}
-        {area.name}
-      </h2>
-      {history.isPending ? (
-        <p role="status">{t.loadingScores}</p>
-      ) : missing ? (
-        <p role="alert">{t.missing}</p>
-      ) : !scores ? (
-        <>
-          <p role="alert">{t.loadScoresError}</p>
-          <button type="button" onClick={() => void history.refetch()}>
-            {strings.planning.retry}
-          </button>
-        </>
-      ) : (
-        <>
-          <div className="area-summary">
-            <Current scores={scores} />
-            {last && <time dateTime={last.scored_at}>{date.format(new Date(last.scored_at))}</time>}
-          </div>
-          <fieldset disabled={change.isPending}>
-            <legend>{t.question}</legend>
-            <div className="area-values">
-              {Array.from({ length: 10 }, (_, i) => i + 1).map((value) => (
-                <button
-                  type="button"
-                  key={value}
-                  aria-pressed={draft === value}
-                  onClick={() => {
-                    change.reset();
-                    setDraft(value);
-                  }}
-                >
-                  {value}
-                </button>
-              ))}
-            </div>
-            <div className="area-scale">
-              <span>{t.low}</span>
-              <span>{t.high}</span>
-            </div>
-          </fieldset>
+    <>
+      <dialog {...dialog} className="area-scores" aria-labelledby="score-title">
+        <div className="area-score-head">
+          {t.title}
           <button
             type="button"
-            disabled={!draft || change.isPending}
-            className="area-score-save"
-            onClick={() => {
-              if (draft)
-                change.mutate(draft, {
-                  onSuccess: () => {
-                    setDraft(undefined);
-                  },
-                });
-            }}
+            disabled={change.isPending}
+            ref={close}
+            aria-label={t.closeScores}
+            onClick={onClose}
           >
-            {t.saveScore}
-            {draft && ` · ${String(draft)}/10`}
+            ×
           </button>
-          {change.isSuccess && <p role="status">{t.savedScore}</p>}
-          {change.isError && <p role="alert">{t.error}</p>}
-          <hr />
-          {last ? (
-            <Evolution scores={scores} color={area.color} />
-          ) : (
-            <div className="areas-empty">
-              <div className="areas-field" aria-hidden="true" />
-              <h3>{t.firstScore}</h3>
-              <p>{t.firstHint}</p>
+        </div>
+        <h2 id="score-title">
+          {children}
+          {area.name}
+        </h2>
+        {history.isPending ? (
+          <p role="status">{t.loadingScores}</p>
+        ) : missing ? (
+          <p role="alert">{t.missing}</p>
+        ) : !scores ? (
+          <>
+            <p role="alert">{t.loadScoresError}</p>
+            <button type="button" onClick={() => void history.refetch()}>
+              {strings.planning.retry}
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="area-summary">
+              <Current scores={scores} />
+              {last && (
+                <time dateTime={last.scored_at}>{date.format(new Date(last.scored_at))}</time>
+              )}
             </div>
-          )}
-        </>
+            <fieldset disabled={change.isPending}>
+              <legend>{t.question}</legend>
+              <div className="area-values">
+                {Array.from({ length: 10 }, (_, i) => i + 1).map((value) => (
+                  <button
+                    type="button"
+                    key={value}
+                    aria-pressed={draft === value}
+                    onClick={() => {
+                      change.reset();
+                      setDraft(value);
+                    }}
+                  >
+                    {value}
+                  </button>
+                ))}
+              </div>
+              <div className="area-scale">
+                <span>{t.low}</span>
+                <span>{t.high}</span>
+              </div>
+            </fieldset>
+            <button
+              type="button"
+              disabled={!draft || change.isPending}
+              className="area-score-save"
+              onClick={() => {
+                if (draft)
+                  change.mutate(draft, {
+                    onSuccess: () => {
+                      setDraft(undefined);
+                    },
+                  });
+              }}
+            >
+              {t.saveScore}
+              {draft && ` · ${String(draft)}/10`}
+            </button>
+            {change.isSuccess && <p role="status">{deleting ? t.removedScore : t.savedScore}</p>}
+            {change.isError && !deleting && <p role="alert">{t.error}</p>}
+            <hr />
+            {last ? (
+              <Evolution
+                scores={scores}
+                color={area.color}
+                disabled={change.isPending}
+                onRemove={(s, button) => {
+                  opener.current = button;
+                  change.reset();
+                  setRemoving(s);
+                }}
+              />
+            ) : (
+              <div className="areas-empty">
+                <div className="areas-field" aria-hidden="true" />
+                <h3>{t.firstScore}</h3>
+                <p>{t.firstHint}</p>
+              </div>
+            )}
+          </>
+        )}
+      </dialog>
+      {removing && (
+        <RemoveScore
+          area={area}
+          score={removing}
+          returnFocusTo={opener}
+          pending={change.isPending}
+          error={change.error}
+          onClose={() => {
+            change.reset();
+            setRemoving(undefined);
+          }}
+          onConfirm={() => {
+            change.mutate(
+              { remove: removing.id },
+              {
+                onSuccess: () => {
+                  setRemoving(undefined);
+                },
+              },
+            );
+          }}
+        />
       )}
+    </>
+  );
+}
+
+function RemoveScore({
+  area,
+  score,
+  returnFocusTo,
+  pending,
+  error,
+  onClose,
+  onConfirm,
+}: Omit<Props, "children"> & {
+  score: Score;
+  pending: boolean;
+  error: Error | null;
+  onConfirm: () => void;
+}) {
+  const dialog = useModalDialog({ returnFocusTo, pending, onClose });
+  const missing = error instanceof HttpError && error.status === 404;
+  return (
+    <dialog
+      {...dialog}
+      className="area-editor"
+      aria-labelledby="score-remove-title"
+      aria-describedby="score-remove-body"
+    >
+      <h2 id="score-remove-title">{t.removeScore}</h2>
+      <p id="score-remove-body">{t.confirmScore(area.name, scoreDetail(score))}</p>
+      {error && <p role="alert">{missing ? t.missingScore : t.error}</p>}
+      <div className="area-actions">
+        <button type="button" className="area-cancel" disabled={pending} onClick={onClose}>
+          {strings.planning.cancel}
+        </button>
+        <button
+          type="button"
+          className="area-danger"
+          disabled={pending || missing}
+          onClick={onConfirm}
+        >
+          {t.removeScore}
+        </button>
+      </div>
     </dialog>
   );
 }

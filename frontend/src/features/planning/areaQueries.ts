@@ -46,12 +46,19 @@ export function useScores(id: string) {
   });
 }
 
-export function useRate(id: string) {
+export function useChangeScore(id: string) {
   const client = useQueryClient();
   const generation = getGeneration();
   const history = scoreKey(id);
   return useMutation({
-    mutationFn: async (score: number) => {
+    mutationFn: async (score: number | { remove: string }) => {
+      if (typeof score !== "number") {
+        const { response, error } = await api.DELETE("/areas/{id}/scores/{scoreID}", {
+          params: { path: { id, scoreID: score.remove } },
+        });
+        if (!response.ok) throw problemError(response.status, error);
+        return score;
+      }
       const { data, response, error } = await api.POST("/areas/{id}/scores", {
         params: { path: { id } },
         body: { score },
@@ -66,14 +73,21 @@ export function useRate(id: string) {
         client.cancelQueries({ queryKey: key }),
       ]);
       if (generation !== getGeneration()) return;
-      client.setQueryData<Score[]>(history, (old) => old && [...old, saved]);
+      const updated = client.setQueryData<Score[]>(
+        history,
+        (old) =>
+          old &&
+          ("remove" in saved
+            ? old.filter((s) => s.id !== saved.remove)
+            : [...old.filter((s) => s.id !== saved.id), saved]),
+      );
       client.setQueryData<Awaited<ReturnType<typeof listAreas>>>(
         key,
         (old) =>
           old && {
             ...old,
             areas: old.areas.map((a) =>
-              a.id === id ? { ...a, recent: [...a.recent, saved].slice(-6) } : a,
+              a.id === id && updated ? { ...a, recent: updated.slice(-6) } : a,
             ),
           },
       );
@@ -81,8 +95,10 @@ export function useRate(id: string) {
       void client.invalidateQueries({ queryKey: key });
     },
     onError: (err) => {
-      if (generation === getGeneration() && err instanceof HttpError && err.status === 404)
+      if (generation === getGeneration() && err instanceof HttpError && err.status === 404) {
         void client.invalidateQueries({ queryKey: key });
+        void client.invalidateQueries({ queryKey: history });
+      }
     },
   });
 }

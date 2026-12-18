@@ -444,6 +444,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/areas/{id}/scores/{scoreID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Elimina una puntuación de un área propia. */
+        delete: operations["deleteAreaScore"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/areas/{id}": {
         parameters: {
             query?: never;
@@ -616,6 +633,8 @@ export interface components {
         };
         ScoreValue: number;
         AreaScore: {
+            /** Format: uuid */
+            id: string;
             score: components["schemas"]["ScoreValue"];
             /** Format: date-time */
             scored_at: string;
@@ -2570,6 +2589,29 @@ export interface operations {
             };
             404: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteAreaScore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                scoreID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Puntuación eliminada. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

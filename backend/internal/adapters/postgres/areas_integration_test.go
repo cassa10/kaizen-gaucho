@@ -61,6 +61,33 @@ func TestAreaScores(t *testing.T) {
 			t.Fatal(item)
 		}
 	}
+	target := scores[2].ID
+	if target == "" || list[0].Recent[1].ID != target {
+		t.Fatal(list)
+	}
+	if err := repo.DeleteScore(ctx, other, a.ID, target); !errors.Is(err, area.ErrScoreNotFound) {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteScore(ctx, user, b.ID, target); !errors.Is(err, area.ErrScoreNotFound) {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteScore(ctx, user, a.ID, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteScore(ctx, user, a.ID, target); !errors.Is(err, area.ErrScoreNotFound) {
+		t.Fatal(err)
+	}
+	remaining, err := repo.History(ctx, user, a.ID)
+	if err != nil || len(remaining) != 6 || remaining[1].ID != scores[1].ID || remaining[2].ID != scores[3].ID {
+		t.Fatal(remaining, err)
+	}
+	if err := repo.DeleteScore(ctx, user, a.ID, scores[6].ID); err != nil {
+		t.Fatal(err)
+	}
+	list, err = repo.List(ctx, user)
+	if err != nil || len(list) != 2 || len(list[0].Recent) != 5 || list[0].Recent[4].Value != 5 {
+		t.Fatal(list, err)
+	}
 	if err := repo.Delete(ctx, user, a.ID); err != nil {
 		t.Fatal(err)
 	}

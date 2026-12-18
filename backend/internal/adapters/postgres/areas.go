@@ -16,7 +16,7 @@ type AreaRepository struct{ pool *pgxpool.Pool }
 func NewAreaRepository(pool *pgxpool.Pool) AreaRepository { return AreaRepository{pool: pool} }
 
 func (r AreaRepository) List(ctx context.Context, userID string) ([]area.Summary, error) {
-	rows, err := r.pool.Query(ctx, `SELECT a.id,a.name,a.color,a.emoji,s.score,s.scored_at
+	rows, err := r.pool.Query(ctx, `SELECT a.id,a.name,a.color,a.emoji,s.id,s.score,s.scored_at
  FROM areas a LEFT JOIN LATERAL (
    SELECT id,score,scored_at FROM area_scores WHERE area_id=a.id
    ORDER BY scored_at DESC,id DESC LIMIT 6
@@ -28,17 +28,17 @@ func (r AreaRepository) List(ctx context.Context, userID string) ([]area.Summary
 	var result []area.Summary
 	for rows.Next() {
 		var a area.Area
+		var scoreID *string
 		var value *int
-
 		var at *time.Time
-		if err := rows.Scan(&a.ID, &a.Name, &a.Color, &a.Emoji, &value, &at); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Color, &a.Emoji, &scoreID, &value, &at); err != nil {
 			return nil, fmt.Errorf("leer área: %w", err)
 		}
 		if len(result) == 0 || result[len(result)-1].ID != a.ID {
 			result = append(result, area.Summary{Area: a})
 		}
 		if value != nil {
-			score := area.Score{Value: *value, ScoredAt: *at}
+			score := area.Score{ID: *scoreID, Value: *value, ScoredAt: *at}
 			last := &result[len(result)-1]
 			last.Recent = append(last.Recent, score)
 		}
@@ -53,7 +53,7 @@ func (r AreaRepository) Rate(ctx context.Context, userID, id string, value int) 
 	var s area.Score
 	err := r.pool.QueryRow(ctx, `INSERT INTO area_scores(area_id,score)
  SELECT id,$3 FROM areas WHERE user_id=$1 AND id=$2
- RETURNING score,scored_at`, userID, id, value).Scan(&s.Value, &s.ScoredAt)
+ RETURNING id,score,scored_at`, userID, id, value).Scan(&s.ID, &s.Value, &s.ScoredAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return area.Score{}, area.ErrNotFound
 	}
@@ -64,7 +64,7 @@ func (r AreaRepository) Rate(ctx context.Context, userID, id string, value int) 
 }
 
 func (r AreaRepository) History(ctx context.Context, userID, id string) ([]area.Score, error) {
-	rows, err := r.pool.Query(ctx, `SELECT s.score,s.scored_at FROM areas a
+	rows, err := r.pool.Query(ctx, `SELECT s.id,s.score,s.scored_at FROM areas a
  LEFT JOIN area_scores s ON s.area_id=a.id WHERE a.user_id=$1 AND a.id=$2
  ORDER BY s.scored_at,s.id`, userID, id)
 	if err != nil {
@@ -73,15 +73,16 @@ func (r AreaRepository) History(ctx context.Context, userID, id string) ([]area.
 	defer rows.Close()
 	var scores []area.Score
 	for rows.Next() {
+		var scoreID *string
 		var value *int
 		var at *time.Time
-		if err := rows.Scan(&value, &at); err != nil {
+		if err := rows.Scan(&scoreID, &value, &at); err != nil {
 			return nil, fmt.Errorf("leer puntaje: %w", err)
 		}
 		if value == nil {
 			return []area.Score{}, nil
 		}
-		scores = append(scores, area.Score{Value: *value, ScoredAt: *at})
+		scores = append(scores, area.Score{ID: *scoreID, Value: *value, ScoredAt: *at})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("recorrer historial: %w", err)
@@ -106,6 +107,18 @@ func (r AreaRepository) Save(ctx context.Context, userID string, a area.Area) (a
 		return area.Area{}, fmt.Errorf("guardar área: %w", err)
 	}
 	return a, nil
+}
+
+func (r AreaRepository) DeleteScore(ctx context.Context, userID, id, scoreID string) error {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM area_scores s USING areas a
+ WHERE a.user_id=$1 AND a.id=$2 AND s.area_id=a.id AND s.id=$3`, userID, id, scoreID)
+	if err != nil {
+		return fmt.Errorf("eliminar puntuación: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return area.ErrScoreNotFound
+	}
+	return nil
 }
 
 func (r AreaRepository) Delete(ctx context.Context, userID, id string) error {
