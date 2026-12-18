@@ -74,6 +74,22 @@ test.describe("sesión privada", () => {
     ]);
   });
 
+  test("Visión anual desde Planificación conserva la navegación mobile", async ({ page }) => {
+    await signIn(page);
+    await page.setViewportSize({ width: 412, height: 900 });
+    await page.goto("/planificacion");
+    await page.getByRole("link", { name: "Visión anual" }).click();
+    await expect(page).toHaveURL("/planificacion/vision-anual");
+    await expect(page.getByRole("heading", { name: "Visión anual" })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Más" })).toHaveAttribute(
+      "aria-current",
+      "location",
+    );
+    await expect(page.getByRole("button", { name: /^(Guardar|Editar) visión$/ })).toBeVisible();
+    await page.getByRole("link", { name: "Planificación" }).click();
+    await expect(page).toHaveURL("/planificacion");
+  });
+
   test("Planificación desde Más conserva la captura y permite volver con Atrás", async ({
     page,
   }) => {

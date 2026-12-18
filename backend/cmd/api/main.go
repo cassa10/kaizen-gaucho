@@ -18,6 +18,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/settings"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/app/vision"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/weeklyreview"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/config"
@@ -88,6 +89,7 @@ func run() error {
 			Kanban:        kanbanSvc,
 			DailyPlans:    dailyPlanSvc,
 			Settings:      settingsSvc,
+			Visions:       vision.NewService(postgres.NewVisionRepository(pool), clk),
 			WeeklyReviews: weeklyReviewSvc,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,

@@ -960,6 +960,55 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /annual-vision:
+    get:
+      operationId: getAnnualVision
+      summary: Visión del año actual en la zona horaria de la cuenta.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Sin visión, text viene vacío y se omite updated_on.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnnualVision"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      operationId: putAnnualVision
+      summary: Crea o reemplaza la visión del año actual de la cuenta.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [year, text]
+              properties:
+                year:
+                  type: integer
+                text:
+                  type: string
+                  minLength: 1
+      responses:
+        "200":
+          description: Visión guardada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnnualVision"
+        "422":
+          description: Año distinto del actual, texto vacío, solo espacios o con NUL.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /weekly-reviews:
     get:
       operationId: listWeeklyReviews
@@ -1287,6 +1336,19 @@ components:
         timezone:
           type: string
           description: "Zona IANA que cargue, por ejemplo America/Argentina/Buenos_Aires. Vacía y Local no son IANA: 422."
+    AnnualVision:
+      type: object
+      additionalProperties: false
+      required: [year, text]
+      properties:
+        year:
+          type: integer
+        text:
+          type: string
+        updated_on:
+          type: string
+          format: date
+          description: Fecha de la última edición en la zona horaria de la cuenta.
     WeeklyReview:
       type: object
       additionalProperties: false

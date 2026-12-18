@@ -1,0 +1,77 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { beforeEach, expect, it, vi } from "vitest";
+import { api } from "../../api/client";
+import { strings } from "../../shared/lib/i18n";
+import { AnnualVisionPage } from "./AnnualVisionPage";
+
+vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PUT: vi.fn() } }));
+const get = vi.mocked(api.GET);
+const put = vi.mocked(api.PUT);
+const t = strings.planning;
+const empty = { year: 2026, text: "" };
+const saved = { year: 2026, text: "Más tiempo en familia", updated_on: "2026-12-17" };
+beforeEach(() => {
+  vi.resetAllMocks();
+});
+function show() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <AnnualVisionPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+function click(name: string) {
+  fireEvent.click(screen.getByRole("button", { name }));
+}
+
+it("guarda el año de la cuenta y conserva el borrador ante un error", async () => {
+  get.mockResolvedValueOnce({ data: empty, response: new Response() });
+  put
+    .mockRejectedValueOnce(new Error("red"))
+    .mockResolvedValueOnce({ data: saved, response: new Response() });
+  show();
+  const input = await screen.findByRole("textbox");
+  fireEvent.change(input, { target: { value: "   " } });
+  expect(screen.getByRole("button", { name: t.save })).toHaveProperty("disabled", true);
+  fireEvent.change(input, { target: { value: saved.text } });
+  click(t.save);
+  expect((await screen.findByRole("alert")).textContent).toBe(t.saveError);
+  expect(screen.getByDisplayValue(saved.text)).toBe(input);
+  click(t.save);
+  await screen.findByText(saved.text);
+  expect(put).toHaveBeenCalledWith("/annual-vision", { body: { year: 2026, text: saved.text } });
+  expect(screen.getByText("Actualizada el 17 de diciembre")).toBeTruthy();
+});
+
+it("permite cancelar y editar desde la visión guardada", async () => {
+  get.mockResolvedValueOnce({ data: saved, response: new Response() });
+  const text = "Volver a correr";
+  put.mockResolvedValueOnce({ data: { ...saved, text }, response: new Response() });
+  show();
+  await screen.findByText(saved.text);
+  click(t.edit);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: text } });
+  click(t.cancel);
+  expect(put).not.toHaveBeenCalled();
+  click(t.edit);
+  fireEvent.change(screen.getByDisplayValue(saved.text), { target: { value: text } });
+  click(t.update);
+  await screen.findByText(text);
+  expect(put).toHaveBeenCalledWith("/annual-vision", { body: { year: 2026, text } });
+});
+
+it("no confunde una carga fallida con una visión vacía", async () => {
+  get
+    .mockRejectedValueOnce(new Error("red"))
+    .mockResolvedValueOnce({ data: saved, response: new Response() });
+  show();
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  click(t.retry);
+  await screen.findByText(saved.text);
+});

@@ -389,6 +389,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/annual-vision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Visión del año actual en la zona horaria de la cuenta. */
+        get: operations["getAnnualVision"];
+        /** Crea o reemplaza la visión del año actual de la cuenta. */
+        put: operations["putAnnualVision"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weekly-reviews": {
         parameters: {
             query?: never;
@@ -519,6 +537,15 @@ export interface components {
         UpdateMeRequest: {
             /** @description Zona IANA que cargue, por ejemplo America/Argentina/Buenos_Aires. Vacía y Local no son IANA: 422. */
             timezone: string;
+        };
+        AnnualVision: {
+            year: number;
+            text: string;
+            /**
+             * Format: date
+             * @description Fecha de la última edición en la zona horaria de la cuenta.
+             */
+            updated_on?: string;
         };
         WeeklyReview: {
             /** @description Día de la semana: 0 domingo a 6 sábado (como time.Weekday). */
@@ -2308,6 +2335,64 @@ export interface operations {
             };
             413: components["responses"]["Problem"];
             /** @description code validation-error con errors[]: falta una de las tres preferencias; default_segment_id no es uuid; weekly_review no es un objeto con día y hora, o trae un día fuera de 0 a 6 o una hora que no es HH:MM; notebooklm_url no es una URL https absoluta de hasta 2048 caracteres; max_secondaries no es un entero de 0 a 25 o review_history_weeks no es un entero de 1 a 20. code plan-exceeds-max-secondaries: el plan de hoy o el de mañana tiene más secundarias que el máximo pedido; no se guarda nada. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getAnnualVision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sin visión, text viene vacío y se omite updated_on. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnualVision"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    putAnnualVision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    year: number;
+                    text: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Visión guardada. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnualVision"];
+                };
+            };
+            /** @description Año distinto del actual, texto vacío, solo espacios o con NUL. */
             422: {
                 headers: {
                     [name: string]: unknown;

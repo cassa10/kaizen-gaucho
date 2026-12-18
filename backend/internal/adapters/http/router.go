@@ -40,6 +40,7 @@ type RouterDeps struct {
 	Kanban        inbound.Kanban
 	DailyPlans    inbound.DailyPlans
 	Settings      inbound.Settings
+	Visions       inbound.AnnualVisions
 	WeeklyReviews inbound.WeeklyReviews
 }
 
@@ -87,6 +88,7 @@ func newRouter(d RouterDeps) chi.Router {
 		registerKanban(r, logger, d.Kanban)
 		registerDailyPlans(r, logger, d.DailyPlans)
 		registerSettings(r, logger, d.Settings)
+		registerVisions(r, logger, d.Visions)
 		registerWeeklyReviews(r, logger, d.WeeklyReviews)
 	})
 	mux.NotFound(unmatchedRoute)
