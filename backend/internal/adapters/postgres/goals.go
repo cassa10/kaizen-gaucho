@@ -1,0 +1,63 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/goal"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// goalAreaFK es la FK compuesta (area_id, user_id) de la migración 00029.
+const goalAreaFK = "goals_area_id_user_id_fkey"
+
+type GoalRepository struct{ pool *pgxpool.Pool }
+
+func NewGoalRepository(pool *pgxpool.Pool) GoalRepository { return GoalRepository{pool: pool} }
+
+// List devuelve los objetivos de la cuenta: primero los de áreas prioritarias, después por orden de creación del área y del objetivo, como las áreas (RN-56). El id del área mantiene juntos los objetivos de cada una.
+func (r GoalRepository) List(ctx context.Context, userID string) ([]goal.Goal, error) {
+	rows, err := r.pool.Query(ctx, `SELECT g.id,g.title,g.area_id,g.horizon,g.quarter,g.year
+ FROM goals g JOIN areas a ON a.id=g.area_id AND a.user_id=g.user_id
+ WHERE g.user_id=$1 ORDER BY a.priority DESC,a.id,g.id`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("listar objetivos: %w", err)
+	}
+	defer rows.Close()
+	goals := []goal.Goal{}
+	for rows.Next() {
+		var g goal.Goal
+		if err := rows.Scan(&g.ID, &g.Title, &g.AreaID, &g.Horizon, &g.Quarter, &g.Year); err != nil {
+			return nil, fmt.Errorf("leer objetivo: %w", err)
+		}
+		goals = append(goals, g)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("recorrer objetivos: %w", err)
+	}
+	return goals, nil
+}
+
+// Save crea el objetivo si g.ID está vacío y si no lo reemplaza. Un área ajena o inexistente choca con la FK compuesta goals_area_id_user_id_fkey (23503): goal.ErrArea. Un objetivo ajeno o inexistente es goal.ErrNotFound (RN-19).
+func (r GoalRepository) Save(ctx context.Context, userID string, g goal.Goal) (goal.Goal, error) {
+	var row pgx.Row
+	if g.ID == "" {
+		row = r.pool.QueryRow(ctx, `INSERT INTO goals (user_id,area_id,title,horizon,quarter,year) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+			userID, g.AreaID, g.Title, string(g.Horizon), g.Quarter, g.Year)
+	} else {
+		row = r.pool.QueryRow(ctx, `UPDATE goals SET area_id=$3,title=$4,horizon=$5,quarter=$6,year=$7 WHERE user_id=$1 AND id=$2 RETURNING id`,
+			userID, g.ID, g.AreaID, g.Title, string(g.Horizon), g.Quarter, g.Year)
+	}
+	if err := row.Scan(&g.ID); err != nil {
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return goal.Goal{}, goal.ErrNotFound
+		case violates(err, pgForeignKeyViolation, goalAreaFK):
+			return goal.Goal{}, goal.ErrArea
+		}
+		return goal.Goal{}, fmt.Errorf("guardar objetivo: %w", err)
+	}
+	return g, nil
+}

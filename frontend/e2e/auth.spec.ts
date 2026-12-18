@@ -69,7 +69,7 @@ test.describe("sesión privada", () => {
     await expect(page.getByRole("heading", { level: 2 })).toHaveText([
       "Visión anual",
       "Áreas",
-      "Metas",
+      "Objetivos",
       "Revisión mensual",
     ]);
   });

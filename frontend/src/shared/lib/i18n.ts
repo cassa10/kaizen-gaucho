@@ -11,6 +11,8 @@ const contextColorNames = {
   stone: "Piedra",
 } as const satisfies Record<ContextColor, string>;
 
+const quarterRanges = ["Ene – Mar", "Abr – Jun", "Jul – Sep", "Oct – Dic"] as const;
+
 export const strings = {
   appName: "Kaizen Gaucho",
   session: {
@@ -91,7 +93,7 @@ export const strings = {
     visionPrompt: "Cuando termine el año, ¿qué te gustaría haber cambiado en tu vida?",
     areas: "Áreas",
     areasPrompt: "¿Qué partes de tu vida querés cuidar a lo largo del tiempo?",
-    goals: "Metas",
+    goals: "Objetivos",
     goalsPrompt: "¿Qué querés lograr este trimestre y qué te va a llevar más tiempo?",
     monthly: "Revisión mensual",
     monthlyPrompt: "¿Qué proyectos te acercan a tus metas y cuáles querés replantear?",
@@ -159,11 +161,53 @@ export const strings = {
     },
     create: "Crear área",
     remove: "Eliminar área",
-    confirm: (name: string) => `¿Querés eliminar «${name}»? Esta acción es permanente.`,
+    confirm: (name: string) =>
+      `¿Querés eliminar «${name}»? También se eliminan sus objetivos. Esta acción es permanente.`,
     loading: "Cargando tus áreas…",
     loadError: "No pudimos cargar tus áreas.",
     missing: "Esta área ya no existe.",
     error: "No pudimos aplicar el cambio. Volvé a intentarlo.",
+  },
+  goals: {
+    title: "Objetivos",
+    add: "Nuevo objetivo",
+    edit: "Editar objetivo",
+    editFor: (title: string) => `Editar «${title}»`,
+    create: "Crear objetivo",
+    horizon: "Horizonte",
+    horizons: {
+      quarter: "Trimestral",
+      medium_term: "Mediano plazo",
+      long_term: "Largo plazo",
+    },
+    quarterLabel: (quarter: number, year: number) =>
+      `${quarterRanges[quarter - 1]} ${String(year)} · T${String(quarter)}`,
+    quarterOption: (quarter: number) =>
+      `T${String(quarter)} · ${quarterRanges[quarter - 1].replace(" – ", "–")}`,
+    previous: "Trimestre anterior",
+    next: "Trimestre siguiente",
+    quarter: "Trimestre",
+    year: "Año",
+    filter: "Filtrar por área",
+    allAreas: "Todas las áreas",
+    area: "Área",
+    priority: "Área prioritaria",
+    goal: "¿Qué querés lograr?",
+    titleError: "Escribí entre 1 y 200 caracteres.",
+    noAreas: "Primero, creá un área",
+    noAreasDetail: "Cada objetivo pertenece a un área de tu vida, como Salud, Trabajo o Familia.",
+    createArea: "Crear un área",
+    empty: {
+      quarter: "¿Qué querés lograr este trimestre?",
+      medium_term: "¿Qué querés lograr a mediano plazo?",
+      long_term: "¿Qué querés lograr a largo plazo?",
+    },
+    emptyDetail: "Elegí un área y escribí un resultado concreto.",
+    first: "Crear mi primer objetivo",
+    loading: "Cargando tus objetivos…",
+    loadError: "No pudimos cargar tus objetivos.",
+    missing: "Este objetivo ya no existe.",
+    error: "No pudimos guardar el objetivo. Volvé a intentarlo.",
   },
   inbox: {
     title: "Inbox",

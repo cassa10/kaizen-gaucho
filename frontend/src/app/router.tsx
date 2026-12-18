@@ -4,6 +4,7 @@ import { InboxPage } from "../features/inbox/InboxPage";
 import { KanbanPage } from "../features/kanban/KanbanPage";
 import { AreasPage } from "../features/planning/AreasPage";
 import { AnnualVisionPage } from "../features/planning/AnnualVisionPage";
+import { GoalsPage } from "../features/planning/GoalsPage";
 import { PlanningPage } from "../features/planning/PlanningPage";
 import { ProjectDetailPage } from "../features/projects/ProjectDetailPage";
 import { ProjectsPage } from "../features/projects/ProjectsPage";
@@ -44,6 +45,7 @@ export function AppRoutes() {
           <Route path="/proyectos/:id" element={<ProjectDetailPage />} />
           <Route path="/planificacion" element={<PlanningPage />} />
           <Route path="/planificacion/areas" element={<AreasPage />} />
+          <Route path="/planificacion/objetivos" element={<GoalsPage />} />
           <Route path="/planificacion/vision-anual" element={<AnnualVisionPage />} />
           <Route path="/recordatorios" element={<RemindersPage />} />
           <Route path="/revision" element={<WeeklyReviewPage />} />

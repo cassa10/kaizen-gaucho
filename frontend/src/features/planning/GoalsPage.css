@@ -1,0 +1,200 @@
+/* Se apoya en AreasPage.css: encabezado, paisaje, estados vacíos y diálogo son los mismos. */
+.goals-page .goal-tabs {
+  display: flex;
+  gap: 0.25rem;
+  margin-top: 0.375rem;
+  border-bottom: 1px solid var(--color-divider);
+}
+.goals-page .goal-tabs button {
+  min-height: 2.75rem;
+  padding: 0 1.0625rem;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-muted);
+}
+.goals-page .goal-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--color-green);
+  color: var(--color-green);
+  font-weight: 600;
+}
+.goals-page .goal-tabs button:hover:not(:disabled) {
+  border-color: transparent;
+  color: var(--color-heading);
+}
+.goals-page .goal-tabs button[aria-selected="true"]:hover:not(:disabled) {
+  border-bottom-color: var(--color-green);
+}
+.goal-filters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 1.125rem 0 1.375rem;
+}
+.goal-period {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 15.9rem;
+  min-height: 2.75rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+.goal-period span {
+  flex: 1;
+  text-align: center;
+}
+.goals-page .goal-period button {
+  width: 2.5rem;
+  padding: 0;
+  background: transparent;
+  color: var(--color-text);
+}
+.goals-page .goal-period button:first-child svg {
+  transform: rotate(180deg);
+}
+.goals-page .goal-period button:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--color-sunken);
+}
+.goal-filters select {
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  font: inherit;
+}
+.goals-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.goal-card {
+  position: relative;
+  padding: 1rem 1.125rem 1.125rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius);
+}
+.goal-area {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-right: 2.75rem;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+.goal-dot {
+  flex: none;
+  width: 0.8rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--area-color);
+}
+.goal-emoji {
+  flex: none;
+  font: 1.5rem/1 system-ui;
+}
+.goal-star {
+  color: var(--ochre);
+}
+.goal-card h2 {
+  margin: 0.625rem 0 0;
+  font: bold 1.375rem/1.25 var(--font-display);
+  overflow-wrap: anywhere;
+}
+.goals-page .goal-edit {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.375rem;
+  width: var(--control-height);
+  padding: 0;
+  background: transparent;
+  color: var(--color-green);
+}
+.goals-page .goal-strip {
+  height: clamp(6.9rem, 18vw, 9.4rem);
+  margin-top: 1rem;
+}
+.goals-page .goal-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: var(--control-height);
+  padding: 0 1rem;
+  border-radius: var(--radius);
+  background: var(--color-primary);
+  color: white;
+  text-decoration: none;
+}
+.goal-editor {
+  width: min(28.75rem, calc(100% - 2rem));
+  margin: auto;
+  padding: 1.5rem;
+}
+.goal-editor h2 {
+  font-size: 1.75rem;
+  margin-bottom: 1.25rem;
+}
+.goal-quarter-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem 0.75rem;
+}
+.goal-quarter-fields [role="alert"] {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.goals-page .goal-editor .area-actions {
+  justify-content: flex-end;
+  border-top: 0;
+  padding-top: 0.375rem;
+}
+.goals-page .goal-editor .area-cancel {
+  border-color: var(--color-line);
+  padding-inline: 1rem;
+}
+@media (max-width: 47.99rem) {
+  .goals-page .areas-title {
+    flex-direction: row;
+    justify-content: space-between;
+    margin-bottom: 0.75rem;
+  }
+  .goals-page .goal-tabs {
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .goals-page .goal-tabs button {
+    padding-inline: 0.125rem;
+  }
+  .goal-filters {
+    flex-direction: column;
+    align-items: stretch;
+    margin: 0.875rem 0;
+  }
+  .goal-period {
+    min-width: 0;
+  }
+  .goals-list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.625rem;
+  }
+  .goal-card h2 {
+    font-size: 1.1875rem;
+  }
+  .goals-page .goal-editor {
+    border-radius: var(--radius);
+    padding: 1.25rem;
+    max-height: 90dvh;
+  }
+}
