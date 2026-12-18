@@ -26,6 +26,7 @@ function ownGuideUrl(url: string | null | undefined): string | undefined {
 
 const secondary = [
   ["projects", "/proyectos"],
+  ["planning", "/planificacion"],
   ["reminders", "/recordatorios"],
   ["review", "/revision"],
   ["settings", "/configuracion"],
@@ -95,7 +96,7 @@ export function AppShell() {
       {secondary.map(([name, to]) => (
         <NavLink key={name} to={to} className="app-nav-item">
           <Icon name={name} />
-          {name === "review" && !desktop ? strings.shell.weeklyReview : strings.shell[name]}
+          {strings.shell[name]}
           {!desktop && <Icon name="next" />}
         </NavLink>
       ))}
@@ -162,6 +163,7 @@ export function AppShell() {
               ref={moreButton}
               className="app-nav-item"
               aria-expanded={moreOpen}
+              aria-current={secondary.some(([, to]) => pathname === to) ? "location" : undefined}
               onClick={() => {
                 if (moreOpen) closeMore();
                 else {

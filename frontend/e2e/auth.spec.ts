@@ -50,6 +50,58 @@ test.describe("sesión privada", () => {
     await expect(page).toHaveURL("/");
   });
 
+  test("Planificación requiere sesión y conserva el destino al ingresar", async ({ page }) => {
+    await page.goto("/planificacion");
+    await expect(page).toHaveURL("/login");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Contraseña").fill(password);
+    await page.getByRole("button", { name: "Entrar" }).click();
+    await expect(page).toHaveURL("/planificacion");
+    await expect(page.getByRole("heading", { name: "Planificación" })).toBeFocused();
+    await expect(page.getByRole("link", { name: "Planificación" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(page.getByRole("link", { name: "Revisión semanal" })).toHaveCount(1);
+    await page.getByRole("link", { name: /^Inbox/ }).click();
+    await page.getByRole("link", { name: "Planificación" }).press("Enter");
+    await expect(page.getByRole("heading", { name: "Planificación" })).toBeFocused();
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText([
+      "Visión anual",
+      "Áreas",
+      "Metas",
+      "Revisión mensual",
+    ]);
+  });
+
+  test("Planificación desde Más conserva la captura y permite volver con Atrás", async ({
+    page,
+  }) => {
+    await signIn(page);
+    await page.setViewportSize({ width: 412, height: 900 });
+    const more = page.getByRole("button", { name: "Más" });
+    const capture = page.getByRole("button", { name: "Capturar", exact: true });
+    await expect(capture).toBeVisible();
+    const position = await capture.boundingBox();
+    await more.press("Enter");
+    await expect(page.getByRole("heading", { name: "Más" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("link", { name: "Planificación" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "Planificación" })).toBeFocused();
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+    await expect(more).toHaveAttribute("aria-current", "location");
+    expect(await capture.boundingBox()).toEqual(position);
+    await capture.press("Enter");
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(capture).toBeFocused();
+    await page.goBack();
+    await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
+    await expect(more).not.toHaveAttribute("aria-current", "location");
+  });
+
   test("con sesión, volver desde el 404 lleva al Inbox", async ({ page }) => {
     await signIn(page);
     await page.goto("/ruta-inexistente");

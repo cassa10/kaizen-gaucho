@@ -1,0 +1,116 @@
+.planning {
+  display: grid;
+  max-width: 70rem;
+  margin-inline: auto;
+  gap: 0.75rem;
+}
+
+.planning :is(h1, h2, p) {
+  margin: 0;
+}
+
+.planning h1 {
+  width: fit-content;
+  font-size: clamp(2rem, 9vw, 2.75rem);
+  line-height: 1.2;
+  margin-bottom: 0.25rem;
+}
+
+.planning section {
+  padding: 1rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius);
+}
+
+.planning h2 {
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+
+.planning p {
+  margin-top: 0.4rem;
+  color: var(--color-muted);
+  text-wrap: pretty;
+}
+
+.planning-monthly,
+.planning-vision h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.planning-monthly svg {
+  flex: none;
+  color: var(--color-ocre);
+}
+
+.planning .planning-vision {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding-bottom: clamp(9rem, 40vw, 16rem);
+  background: light-dark(#faf7f2, #0c261e);
+}
+
+.planning-vision h2 {
+  color: var(--color-ocre);
+  font:
+    600 1rem/1.5 system-ui,
+    sans-serif;
+}
+
+.planning-vision p {
+  color: var(--color-text);
+  font: clamp(1.3rem, 3vw, 1.6rem)/1.35 var(--font-display);
+  text-wrap: balance;
+}
+
+.planning-vision::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  z-index: -1;
+  background: url("../../app/road-light.webp") center 45% / cover;
+  height: clamp(9rem, 40vw, 16rem);
+  mask-image: linear-gradient(transparent, black 35%);
+}
+
+:root[data-theme="dark"] .planning-vision::before {
+  background-image: url("../../app/road-dark.webp");
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] .planning-vision::before {
+    background-image: url("../../app/road-dark.webp");
+  }
+}
+
+@media (min-width: 48rem) {
+  .planning {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.125rem;
+  }
+
+  .planning h1,
+  .planning-vision,
+  .planning-monthly {
+    grid-column: 1 / -1;
+  }
+
+  .planning section {
+    padding: 1.5rem;
+  }
+
+  .planning .planning-vision {
+    padding-block: clamp(2rem, 4vw, 3.5rem);
+    padding-right: 54%;
+  }
+
+  .planning-vision::before {
+    inset: 0 0 0 43%;
+    height: auto;
+    mask-image: linear-gradient(to right, transparent, black 36%);
+  }
+}
