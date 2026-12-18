@@ -27,10 +27,13 @@ export function PlanningPage() {
         </h2>
         <p>{data?.text || text.visionPrompt}</p>
       </Link>
-      <section>
-        <h2>{text.areas}</h2>
+      <Link to="/planificacion/areas" className="planning-areas" aria-label={text.areas}>
+        <h2>
+          {text.areas}
+          <Icon name="next" />
+        </h2>
         <p>{text.areasPrompt}</p>
-      </section>
+      </Link>
       <section>
         <h2>{text.goals}</h2>
         <p>{text.goalsPrompt}</p>

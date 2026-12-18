@@ -960,6 +960,98 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /areas:
+    get:
+      operationId: listAreas
+      summary: Áreas permanentes de la cuenta en orden de creación y paleta de emojis.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Lista vacía si todavía no hay áreas.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [areas, emojis]
+                properties:
+                  areas:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Area"
+                  emojis:
+                    type: array
+                    items:
+                      type: string
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: createArea
+      summary: Crea un área personal.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AreaInput"
+      responses:
+        "201":
+          description: Área guardada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Area"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /areas/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Área inexistente, ajena o id inválido devuelve 404 (area-not-found).
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: updateArea
+      summary: Reemplaza los datos de un área propia.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AreaInput"
+      responses:
+        "200":
+          description: Área guardada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Area"
+        "422":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      operationId: deleteArea
+      summary: Elimina un área propia.
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Área eliminada.
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /annual-vision:
     get:
       operationId: getAnnualVision
@@ -1336,6 +1428,32 @@ components:
         timezone:
           type: string
           description: "Zona IANA que cargue, por ejemplo America/Argentina/Buenos_Aires. Vacía y Local no son IANA: 422."
+    AreaInput:
+      type: object
+      additionalProperties: false
+      required: [name, color]
+      properties:
+        name:
+          type: string
+          description: Entre 1 y 60 puntos de código tras recortar espacios, sin NUL.
+        color:
+          $ref: "#/components/schemas/ContextColor"
+        emoji:
+          type: string
+          description: Un valor de la paleta de GET /areas. Omitirlo o enviar la cadena vacía quita el emoji.
+    Area:
+      type: object
+      required: [id, name, color, emoji]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        color:
+          $ref: "#/components/schemas/ContextColor"
+        emoji:
+          type: string
     AnnualVision:
       type: object
       additionalProperties: false
