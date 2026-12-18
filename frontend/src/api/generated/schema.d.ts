@@ -643,6 +643,8 @@ export interface components {
             /** @description Entre 1 y 60 puntos de código tras recortar espacios, sin NUL. */
             name: string;
             color: components["schemas"]["ContextColor"];
+            /** @description Indica si el área es prioritaria. Al crear o reemplazar el área, omitirlo equivale a false. */
+            priority?: boolean;
             /** @description Un emoji del catálogo de GET /areas/emojis. Omitirlo o enviar la cadena vacía quita el emoji. */
             emoji?: string;
         };
@@ -651,6 +653,8 @@ export interface components {
             id: string;
             name: string;
             color: components["schemas"]["ContextColor"];
+            /** @description Indica si el área es prioritaria. Al crear o reemplazar el área, omitirlo equivale a false. */
+            priority: boolean;
             emoji: string;
         };
         AnnualVision: {

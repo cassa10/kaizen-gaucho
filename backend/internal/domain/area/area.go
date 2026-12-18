@@ -10,10 +10,11 @@ import (
 )
 
 type Area struct {
-	ID    string
-	Name  string
-	Color string
-	Emoji string
+	ID       string
+	Name     string
+	Color    string
+	Emoji    string
+	Priority bool
 }
 
 type Score struct {

@@ -16,7 +16,7 @@ type AreaRepository struct{ pool *pgxpool.Pool }
 func NewAreaRepository(pool *pgxpool.Pool) AreaRepository { return AreaRepository{pool: pool} }
 
 func (r AreaRepository) List(ctx context.Context, userID string) ([]area.Summary, error) {
-	rows, err := r.pool.Query(ctx, `SELECT a.id,a.name,a.color,a.emoji,s.id,s.score,s.scored_at
+	rows, err := r.pool.Query(ctx, `SELECT a.id,a.name,a.color,a.emoji,a.priority,s.id,s.score,s.scored_at
  FROM areas a LEFT JOIN LATERAL (
    SELECT id,score,scored_at FROM area_scores WHERE area_id=a.id
    ORDER BY scored_at DESC,id DESC LIMIT 6
@@ -31,7 +31,7 @@ func (r AreaRepository) List(ctx context.Context, userID string) ([]area.Summary
 		var scoreID *string
 		var value *int
 		var at *time.Time
-		if err := rows.Scan(&a.ID, &a.Name, &a.Color, &a.Emoji, &scoreID, &value, &at); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Color, &a.Emoji, &a.Priority, &scoreID, &value, &at); err != nil {
 			return nil, fmt.Errorf("leer área: %w", err)
 		}
 		if len(result) == 0 || result[len(result)-1].ID != a.ID {
@@ -96,9 +96,9 @@ func (r AreaRepository) History(ctx context.Context, userID, id string) ([]area.
 func (r AreaRepository) Save(ctx context.Context, userID string, a area.Area) (area.Area, error) {
 	var row pgx.Row
 	if a.ID == "" {
-		row = r.pool.QueryRow(ctx, `INSERT INTO areas (user_id,name,color,emoji) VALUES ($1,$2,$3,$4) RETURNING id`, userID, a.Name, a.Color, a.Emoji)
+		row = r.pool.QueryRow(ctx, `INSERT INTO areas (user_id,name,color,emoji,priority) VALUES ($1,$2,$3,$4,$5) RETURNING id`, userID, a.Name, a.Color, a.Emoji, a.Priority)
 	} else {
-		row = r.pool.QueryRow(ctx, `UPDATE areas SET name=$2,color=$3,emoji=$4 WHERE user_id=$1 AND id=$5 RETURNING id`, userID, a.Name, a.Color, a.Emoji, a.ID)
+		row = r.pool.QueryRow(ctx, `UPDATE areas SET name=$2,color=$3,emoji=$4,priority=$6 WHERE user_id=$1 AND id=$5 RETURNING id`, userID, a.Name, a.Color, a.Emoji, a.ID, a.Priority)
 	}
 	if err := row.Scan(&a.ID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

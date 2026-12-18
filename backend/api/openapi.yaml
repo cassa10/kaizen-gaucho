@@ -1564,12 +1564,15 @@ components:
           description: Entre 1 y 60 puntos de código tras recortar espacios, sin NUL.
         color:
           $ref: "#/components/schemas/ContextColor"
+        priority:
+          type: boolean
+          description: Indica si el área es prioritaria. Al crear o reemplazar el área, omitirlo equivale a false.
         emoji:
           type: string
           description: Un emoji del catálogo de GET /areas/emojis. Omitirlo o enviar la cadena vacía quita el emoji.
     Area:
       type: object
-      required: [id, name, color, emoji]
+      required: [id, name, color, emoji, priority]
       properties:
         id:
           type: string
@@ -1578,6 +1581,9 @@ components:
           type: string
         color:
           $ref: "#/components/schemas/ContextColor"
+        priority:
+          type: boolean
+          description: Indica si el área es prioritaria. Al crear o reemplazar el área, omitirlo equivale a false.
         emoji:
           type: string
     AnnualVision:

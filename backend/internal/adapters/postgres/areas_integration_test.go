@@ -11,6 +11,34 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
 )
 
+func TestAreaPriority(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	user := e.newUser(identidad.RoleMember).ID
+	other := e.newUser(identidad.RoleMember).ID
+	repo := NewAreaRepository(e.pool)
+	a, err := repo.Save(ctx, user, area.Area{Name: "Salud", Color: "green", Priority: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Priority = false
+	if _, err = repo.Save(ctx, other, a); !errors.Is(err, area.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if list, err := repo.List(ctx, other); err != nil || len(list) != 0 {
+		t.Fatal(list, err)
+	}
+	for _, want := range []bool{true, false, true} {
+		if list, err := repo.List(ctx, user); err != nil || len(list) != 1 || list[0].Priority != want {
+			t.Fatal(list, err)
+		}
+		a.Priority = !want
+		if _, err = repo.Save(ctx, user, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestAreaScores(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()

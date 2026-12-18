@@ -61,6 +61,7 @@ func TestAreaRoutes(t *testing.T) {
 		{"GET", path, "", 200, `"areas":[]`},
 		{"POST", path, `{"name":"Pareja","color":"red","emoji":"❤️"}`, 201, `"emoji":"❤️"`},
 		{"PUT", item, `{"name":"Salud","color":"green"}`, 200, `"emoji":""`},
+		{"PUT", item, `{"name":"Salud","color":"green","priority":true}`, 200, `"priority":true`},
 		{"DELETE", item, "", 404, "area-not-found"},
 		{"POST", path, `{"segment_id":"otro"}`, 400, ""},
 		{"POST", path, `{"name":"Salud","color":"green","emoji":"hola"}`, 422, `"field":"emoji"`},

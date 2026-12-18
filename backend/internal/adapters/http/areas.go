@@ -12,10 +12,11 @@ import (
 )
 
 type areaBody struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Color string `json:"color"`
-	Emoji string `json:"emoji"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Color    string `json:"color"`
+	Emoji    string `json:"emoji"`
+	Priority bool   `json:"priority"`
 }
 
 type scoreBody struct {
@@ -76,14 +77,15 @@ func registerAreas(mux chi.Router, logger *slog.Logger, svc inbound.Areas) {
 	})
 	save := func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Name  string `json:"name"`
-			Color string `json:"color"`
-			Emoji string `json:"emoji"`
+			Name     string `json:"name"`
+			Color    string `json:"color"`
+			Emoji    string `json:"emoji"`
+			Priority bool   `json:"priority"`
 		}
 		if !readJSONBody(w, r, &in) {
 			return
 		}
-		a := area.Area{Name: in.Name, Color: in.Color, Emoji: in.Emoji}
+		a := area.Area{Name: in.Name, Color: in.Color, Emoji: in.Emoji, Priority: in.Priority}
 		status := http.StatusCreated
 		if r.Method == http.MethodPut {
 			id, ok := canonicalUUID(chi.URLParam(r, "id"))
