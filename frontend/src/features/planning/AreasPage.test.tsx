@@ -4,20 +4,21 @@ import { MemoryRouter } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
+import type { Area } from "./areaQueries";
 import { AreasPage } from "./AreasPage";
 
 vi.mock("../../api/client", () => ({
   api: { GET: vi.fn(), POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() },
 }));
 const t = strings.areas;
-const saved = { id: "1", name: "Pareja", emoji: "❤️", color: "red" } as const;
+const saved = { id: "1", name: "Pareja", emoji: "❤️", color: "red", priority: false } as const;
 const palette = ["❤️", "👨‍👩‍👧‍👦"];
 
 beforeEach(() => vi.resetAllMocks());
 
-function show(empty = false) {
+function show(empty = false, areas: Area[] = [saved]) {
   vi.mocked(api.GET).mockResolvedValueOnce({
-    data: { areas: empty ? [] : [{ ...saved, recent: [] }], emojis: palette },
+    data: { areas: empty ? [] : areas.map((area) => ({ ...area, recent: [] })), emojis: palette },
     response: new Response(),
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -34,6 +35,40 @@ function button(name: string) {
   return screen.getByRole("button", { name });
 }
 
+it("recomienda dos sin impedir una tercera y retira el consejo al desmarcar", async () => {
+  show(false, [
+    saved,
+    ...["Trabajo", "Salud"].map((name) => ({
+      ...saved,
+      id: name,
+      name,
+      priority: true,
+    })),
+  ]);
+  const label = t.priorityFor(saved.name);
+  await screen.findByRole("button", { name: label });
+  expect(screen.queryByText(t.less)).toBeNull();
+  vi.mocked(api.PUT)
+    .mockRejectedValueOnce(new Error("red"))
+    .mockResolvedValueOnce({ data: { ...saved, priority: true }, response: new Response() })
+    .mockResolvedValueOnce({ data: saved, response: new Response() });
+  fireEvent.click(button(label));
+  await screen.findByRole("alert");
+  expect(button(label).getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(button(label));
+  await screen.findByText(t.less);
+  expect(button(label).getAttribute("aria-pressed")).toBe("true");
+  expect(api.PUT).toHaveBeenLastCalledWith("/areas/{id}", {
+    params: { path: { id: "1" } },
+    body: { name: "Pareja", color: "red", emoji: "❤️", priority: true },
+  });
+  fireEvent.click(button(label));
+  await waitFor(() => {
+    expect(screen.queryByText(t.less)).toBeNull();
+  });
+  expect(button(label).getAttribute("aria-pressed")).toBe("false");
+});
+
 it("valida el nombre y conserva nombre, color y emoji compuesto al reintentar", async () => {
   show(true);
   fireEvent.click(await screen.findByText(t.first));
@@ -45,7 +80,8 @@ it("valida el nombre y conserva nombre, color y emoji compuesto al reintentar", 
   fireEvent.change(name, { target: { value: " Familia " } });
   fireEvent.click(screen.getByRole("radio", { name: palette[1] }));
   fireEvent.click(screen.getByRole("radio", { name: strings.contextColors.red }));
-  const family = { ...saved, name: "Familia", emoji: palette[1] };
+  fireEvent.click(screen.getByRole("switch"));
+  const family = { ...saved, priority: true, name: "Familia", emoji: palette[1] };
   vi.mocked(api.POST)
     .mockRejectedValueOnce(new Error("red"))
     .mockResolvedValueOnce({ data: family, response: new Response() });
@@ -54,7 +90,7 @@ it("valida el nombre y conserva nombre, color y emoji compuesto al reintentar", 
   fireEvent.click(button(t.create));
   await screen.findByText("Familia");
   expect(api.POST).toHaveBeenLastCalledWith("/areas", {
-    body: { name: "Familia", emoji: palette[1], color: "red" },
+    body: { name: "Familia", emoji: palette[1], color: "red", priority: true },
   });
   expect(screen.getByText("Familia").parentElement?.textContent).toContain(palette[1]);
 });
@@ -73,7 +109,7 @@ it("quita el emoji y pide confirmación antes de eliminar", async () => {
   });
   expect(api.PUT).toHaveBeenCalledWith("/areas/{id}", {
     params: { path: { id: "1" } },
-    body: { name: "Pareja", emoji: "", color: "red" },
+    body: { name: "Pareja", emoji: "", color: "red", priority: false },
   });
   expect(screen.getByText("Pareja").parentElement?.textContent).toBe("Pareja");
   fireEvent.click(button(t.options("Pareja")));

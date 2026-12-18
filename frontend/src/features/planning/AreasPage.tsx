@@ -11,7 +11,23 @@ import "./AreasPage.css";
 import { AreaScores, ScoreSummary } from "./AreaScores";
 
 const t = strings.areas;
-const blank: Area = { id: "", name: "", color: "green", emoji: "" };
+const blank: Area = { id: "", name: "", color: "green", emoji: "", priority: false };
+
+function Star({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      className="area-star"
+      viewBox="0 0 24 24"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinejoin="round"
+      fill={active ? "currentColor" : "none"}
+    >
+      <path d="M12 2.4 15 8.7 22 9.6 16.9 14.5 18.2 21.6 12 18.2 5.8 21.6 7.1 14.5 2 9.6 9 8.7Z" />
+    </svg>
+  );
+}
 
 function Marker({ color, emoji }: Area) {
   return (
@@ -64,7 +80,10 @@ function AreaEditor({ area, emojis, returnFocusTo, onClose }: EditorProps) {
           change.mutate(
             confirm
               ? { id: area.id, remove: true }
-              : { id: area.id, body: { name: name.trim(), color, emoji } },
+              : {
+                  id: area.id,
+                  body: { name: name.trim(), color, emoji, priority: draft.priority },
+                },
             { onSuccess: onClose },
           );
         }}
@@ -128,6 +147,23 @@ function AreaEditor({ area, emojis, returnFocusTo, onClose }: EditorProps) {
                 }}
               />
             </fieldset>
+            <label className="area-toggle">
+              <Star active={draft.priority} />
+              <span>
+                <strong>{t.priority}</strong>
+                <small>{t.priorityDetail}</small>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label={t.priority}
+                checked={draft.priority}
+                disabled={pending}
+                onChange={(event) => {
+                  setDraft({ ...draft, priority: event.target.checked });
+                }}
+              />
+            </label>
           </>
         )}
         {error && (
@@ -201,6 +237,23 @@ export function AreasPage() {
     opener.current = button;
     setEditing(area);
   }
+  const priority = useChangeArea();
+  function togglePriority({ id, name, color, emoji, priority: active }: Area, keyboard: boolean) {
+    priority.mutate(
+      { id, body: { name, color, emoji, priority: !active } },
+      {
+        onSettled: () => {
+          if (keyboard)
+            requestAnimationFrame(() => {
+              if (document.activeElement === document.body)
+                document.getElementById(`priority-${id}`)?.focus();
+            });
+        },
+      },
+    );
+  }
+  const priorities = data?.areas.filter((a) => a.priority) ?? [];
+  const others = data?.areas.filter((a) => !a.priority) ?? [];
   const empty = data?.areas.length === 0;
   const add = (
     <button
@@ -244,38 +297,94 @@ export function AreasPage() {
           {add}
         </div>
       ) : (
-        <ul className="areas-list">
-          {data.areas.map((area) => (
-            <li key={area.id}>
-              <button
-                type="button"
-                className="area-card"
-                aria-haspopup="dialog"
-                onClick={(event) => {
-                  opener.current = event.currentTarget;
-                  setScoring(area);
-                }}
-              >
-                <span className="area-card-title">
-                  <Marker {...area} />
-                  <span>{area.name}</span>
-                </span>
-                <ScoreSummary scores={area.recent} color={area.color} />
-              </button>
-              <button
-                type="button"
-                className="area-options"
-                aria-label={t.options(area.name)}
-                aria-haspopup="dialog"
-                onClick={(event) => {
-                  open(area, event.currentTarget);
-                }}
-              >
-                <Icon name="more" />
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="area-groups">
+          {priority.error && <p role="alert">{t.error}</p>}
+          {!priorities.length && (
+            <p className="area-help">
+              <Star />
+              {t.priorityHelp}
+            </p>
+          )}
+          {[priorities, others].map(
+            (group, index) =>
+              group.length > 0 && (
+                <div key={index} className={index === 0 ? "area-priorities" : undefined}>
+                  {priorities.length > 0 && (
+                    <h2 className="area-group-title">
+                      {index === 0 && <Star active />}
+                      {index === 0 ? t.priorities : t.others} <span>{group.length}</span>
+                    </h2>
+                  )}
+                  {index === 0 && priorities.length > 2 && (
+                    <div role="status" className="area-note">
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        width="23"
+                        height="23"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.7"
+                        strokeLinecap="round"
+                      >
+                        <path d="M9 17c0-3-4-3-4-9a7 7 0 0 1 14 0c0 6-4 6-4 9ZM9 20h6M11 23h2" />
+                      </svg>
+                      <div>
+                        <strong>{t.less}</strong>
+                        {t.advice}
+                      </div>
+                    </div>
+                  )}
+                  <ul className="areas-list">
+                    {group.map((area) => (
+                      <li key={area.id}>
+                        <button
+                          type="button"
+                          className="area-card"
+                          aria-haspopup="dialog"
+                          onClick={(event) => {
+                            opener.current = event.currentTarget;
+                            setScoring(area);
+                          }}
+                        >
+                          <span className="area-card-title">
+                            <Marker {...area} />
+                            <span>{area.name}</span>
+                          </span>
+                          <ScoreSummary scores={area.recent} color={area.color} />
+                        </button>
+                        <button
+                          type="button"
+                          className="area-pin"
+                          aria-label={t.priorityFor(area.name)}
+                          aria-pressed={area.priority}
+                          disabled={priority.isPending}
+                          id={`priority-${area.id}`}
+                          onClick={(event) => {
+                            togglePriority(area, event.detail === 0);
+                          }}
+                        >
+                          <Star active={area.priority} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={priority.isPending}
+                          className="area-options"
+                          aria-label={t.options(area.name)}
+                          aria-haspopup="dialog"
+                          onClick={(event) => {
+                            open(area, event.currentTarget);
+                          }}
+                        >
+                          <Icon name="more" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ),
+          )}
+        </div>
       )}
       {scoring && (
         <AreaScores
