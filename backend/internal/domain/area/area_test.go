@@ -5,6 +5,26 @@ import (
 	"testing"
 )
 
+func TestEmojiCatalog(t *testing.T) {
+	count := 0
+	for _, group := range EmojiGroups {
+		for _, emoji := range group {
+			count++
+			a, err := (Area{Name: "Área", Color: "red", Emoji: emoji}).Validate()
+			if err != nil || a.Emoji != emoji {
+				t.Fatal(emoji, a, err)
+			}
+		}
+	}
+	if count != 3963 || len(EmojiGroups) != 9 {
+		t.Fatal(count, len(EmojiGroups))
+	}
+	a, err := (Area{Name: "Pareja", Color: "red", Emoji: " ❤ "}).Validate()
+	if err != nil || a.Emoji != "❤️" {
+		t.Fatal(a, err)
+	}
+}
+
 func TestValidate(t *testing.T) {
 	for _, a := range []Area{
 		{Name: strings.Repeat("á", 61), Color: "red"},

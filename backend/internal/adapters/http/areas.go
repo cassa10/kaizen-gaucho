@@ -28,11 +28,14 @@ func registerAreas(mux chi.Router, logger *slog.Logger, svc inbound.Areas) {
 		case errors.Is(err, area.ErrNotFound):
 			writeProblem(w, r, http.StatusNotFound, "area-not-found", "El área no existe.")
 		case errors.Is(err, area.ErrEmoji):
-			writeValidation(w, r, []fieldError{{Field: "emoji", Message: "Elegí un emoji de la lista."}})
+			writeValidation(w, r, []fieldError{{Field: "emoji", Message: "Elegí o pegá un solo emoji."}})
 		default:
 			errorWriter{logger: logger}.fail(w, r, err)
 		}
 	}
+	mux.Get(path+"/emojis", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, area.EmojiGroups)
+	})
 	mux.Get(path, func(w http.ResponseWriter, r *http.Request) {
 		areas, err := svc.List(r.Context(), userIDFrom(r.Context()))
 		if err != nil {

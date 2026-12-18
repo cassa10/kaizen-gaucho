@@ -963,7 +963,7 @@ paths:
   /areas:
     get:
       operationId: listAreas
-      summary: Áreas permanentes de la cuenta en orden de creación y paleta de emojis.
+      summary: Áreas permanentes de la cuenta en orden de creación y emojis de acceso rápido.
       security:
         - bearerAuth: []
       responses:
@@ -1005,6 +1005,25 @@ paths:
                 $ref: "#/components/schemas/Area"
         "422":
           $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /areas/emojis:
+    get:
+      operationId: listAreaEmojis
+      summary: Catálogo de emojis Unicode por categoría.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Secuencias completas de Emoji 18.0 agrupadas por categoría Unicode.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: array
+                  items:
+                    type: string
         default:
           $ref: "#/components/responses/Problem"
   /areas/{id}:
@@ -1440,7 +1459,7 @@ components:
           $ref: "#/components/schemas/ContextColor"
         emoji:
           type: string
-          description: Un valor de la paleta de GET /areas. Omitirlo o enviar la cadena vacía quita el emoji.
+          description: Un emoji del catálogo de GET /areas/emojis. Omitirlo o enviar la cadena vacía quita el emoji.
     Area:
       type: object
       required: [id, name, color, emoji]

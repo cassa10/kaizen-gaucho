@@ -91,6 +91,36 @@ it("quita el emoji y pide confirmación antes de eliminar", async () => {
   expect(api.DELETE).toHaveBeenCalledWith("/areas/{id}", { params: { path: { id: "1" } } });
 });
 
+it("elige por categoría, cancela y pega un emoji fuera de los accesos rápidos", async () => {
+  show();
+  fireEvent.click(await screen.findByText(saved.name));
+  expect(api.GET).toHaveBeenCalledTimes(1);
+  vi.mocked(api.GET).mockResolvedValueOnce({
+    data: { "Smileys & Emotion": ["❤️"], Flags: ["🇦🇷"], "People & Body": ["👩🏽‍💻"] },
+    response: new Response(),
+  });
+  fireEvent.click(button(t.more));
+  fireEvent.change(await screen.findByRole("combobox"), { target: { value: "Flags" } });
+  fireEvent.click(screen.getByRole("radio", { name: "🇦🇷" }));
+  fireEvent.click(button(t.choose));
+  expect(screen.getByRole("radio", { name: "🇦🇷" })).toHaveProperty("checked", true);
+  fireEvent.click(button(t.more));
+  const paste = screen.getByLabelText(t.paste);
+  fireEvent.change(paste, { target: { value: "❤️❤️" } });
+  expect(button(t.choose)).toHaveProperty("disabled", true);
+  expect(screen.getByRole("alert").textContent).toBe(t.invalidEmoji);
+  fireEvent.change(paste, { target: { value: " 👩🏽‍💻 " } });
+  fireEvent.click(button(t.choose));
+  expect(screen.getByRole("radio", { name: "👩🏽‍💻" })).toHaveProperty("checked", true);
+  fireEvent.click(button(t.more));
+  fireEvent(
+    screen.getByRole("dialog", { name: t.picker }),
+    new Event("cancel", { cancelable: true }),
+  );
+  expect(screen.getByRole("radio", { name: "👩🏽‍💻" })).toHaveProperty("checked", true);
+  expect(api.GET).toHaveBeenCalledTimes(2);
+});
+
 it("permite volver a cargar las áreas", async () => {
   vi.mocked(api.GET).mockRejectedValueOnce(new Error("red"));
   show();

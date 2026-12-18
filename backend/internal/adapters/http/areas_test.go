@@ -32,6 +32,7 @@ func TestAreaRoutes(t *testing.T) {
 		status            int
 		want              string
 	}{
+		{"GET", path + "/emojis", "", 200, "🇦🇷"},
 		{"GET", path, "", 200, `"areas":[]`},
 		{"POST", path, `{"name":"Pareja","color":"red","emoji":"❤️"}`, 201, `"emoji":"❤️"`},
 		{"PUT", item, `{"name":"Salud","color":"green"}`, 200, `"emoji":""`},

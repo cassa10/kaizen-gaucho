@@ -14,6 +14,18 @@ async function listAreas() {
   return data;
 }
 
+export function useAreaEmojis() {
+  return useQuery({
+    queryKey: ["area-emojis"],
+    staleTime: Infinity,
+    queryFn: async () => {
+      const { data, response } = await api.GET("/areas/emojis");
+      if (!data) throw new HttpError(response.status);
+      return data;
+    },
+  });
+}
+
 export function useAreas() {
   return useQuery({ queryKey: key, queryFn: listAreas });
 }

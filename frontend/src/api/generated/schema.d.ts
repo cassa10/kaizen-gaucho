@@ -396,11 +396,28 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Áreas permanentes de la cuenta en orden de creación y paleta de emojis. */
+        /** Áreas permanentes de la cuenta en orden de creación y emojis de acceso rápido. */
         get: operations["listAreas"];
         put?: never;
         /** Crea un área personal. */
         post: operations["createArea"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/areas/emojis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Catálogo de emojis Unicode por categoría. */
+        get: operations["listAreaEmojis"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -581,7 +598,7 @@ export interface components {
             /** @description Entre 1 y 60 puntos de código tras recortar espacios, sin NUL. */
             name: string;
             color: components["schemas"]["ContextColor"];
-            /** @description Un valor de la paleta de GET /areas. Omitirlo o enviar la cadena vacía quita el emoji. */
+            /** @description Un emoji del catálogo de GET /areas/emojis. Omitirlo o enviar la cadena vacía quita el emoji. */
             emoji?: string;
         };
         Area: {
@@ -2446,6 +2463,29 @@ export interface operations {
                 };
             };
             422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAreaEmojis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Secuencias completas de Emoji 18.0 agrupadas por categoría Unicode. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string[];
+                    };
+                };
+            };
             default: components["responses"]["Problem"];
         };
     };

@@ -3,7 +3,7 @@ package area
 
 import (
 	"errors"
-	"slices"
+	"strings"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 )
@@ -17,10 +17,10 @@ type Area struct {
 
 var (
 	ErrNotFound = errors.New("el área no existe")
-	ErrEmoji    = errors.New("emoji fuera de la paleta")
+	ErrEmoji    = errors.New("emoji inválido")
 )
 
-// Emojis contiene secuencias completas, incluidas las de varios puntos de código.
+// Emojis son los accesos rápidos del editor.
 var Emojis = []string{
 	"💼", "🌱", "🧉", "🏡", "❤️", "💰", "👨‍👩‍👧‍👦", "🏃", "🧘", "🌎", "📚", "🎓", "🎨", "🎵", "🎯", "💻", "🐾", "🌻", "⚽", "🚲", "✈️", "🤝", "🛠️", "⭐",
 }
@@ -33,8 +33,12 @@ func (a Area) Validate() (Area, error) {
 	if _, err = kanban.ValidateContextColor(a.Color); err != nil {
 		return Area{}, err
 	}
-	if a.Emoji != "" && !slices.Contains(Emojis, a.Emoji) {
-		return Area{}, ErrEmoji
+	if a.Emoji != "" {
+		emoji, ok := canonicalEmoji[emojiKey(strings.TrimSpace(a.Emoji))]
+		if !ok {
+			return Area{}, ErrEmoji
+		}
+		a.Emoji = emoji
 	}
 	a.Name = name
 	return a, nil

@@ -6,6 +6,7 @@ import { ContextColorPicker } from "../../shared/ui/ContextColorPicker";
 import { Icon } from "../../shared/ui/Icon";
 import { HttpError } from "../inbox/queries";
 import { useAreas, useChangeArea, type Area } from "./areaQueries";
+import { EmojiPicker } from "./EmojiPicker";
 import "./AreasPage.css";
 
 const t = strings.areas;
@@ -32,6 +33,8 @@ interface EditorProps {
 
 function AreaEditor({ area, emojis, returnFocusTo, onClose }: EditorProps) {
   const [draft, setDraft] = useState(area);
+  const [picking, setPicking] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
   const [confirm, setConfirm] = useState(false);
   const change = useChangeArea();
   const pending = change.isPending;
@@ -85,20 +88,33 @@ function AreaEditor({ area, emojis, returnFocusTo, onClose }: EditorProps) {
             <fieldset className="area-emojis" disabled={pending}>
               <legend>{t.emoji}</legend>
               <div>
-                {["", ...emojis].map((value) => (
-                  <label key={value}>
-                    <input
-                      type="radio"
-                      name="emoji"
-                      value={value}
-                      checked={value === emoji}
-                      onChange={() => {
-                        setDraft({ ...draft, emoji: value });
-                      }}
-                    />
-                    {value || t.none}
-                  </label>
-                ))}
+                {["", ...emojis, ...(emoji && !emojis.includes(emoji) ? [emoji] : [])].map(
+                  (value) => (
+                    <label key={value}>
+                      <input
+                        type="radio"
+                        name="emoji"
+                        value={value}
+                        checked={value === emoji}
+                        onChange={() => {
+                          setDraft({ ...draft, emoji: value });
+                        }}
+                      />
+                      {value || t.none}
+                    </label>
+                  ),
+                )}
+                <button
+                  className="area-more"
+                  type="button"
+                  aria-haspopup="dialog"
+                  ref={more}
+                  onClick={() => {
+                    setPicking(true);
+                  }}
+                >
+                  {t.more}
+                </button>
               </div>
             </fieldset>
             <fieldset className="area-colors" disabled={pending}>
@@ -155,6 +171,18 @@ function AreaEditor({ area, emojis, returnFocusTo, onClose }: EditorProps) {
           </button>
         </div>
       </form>
+      {picking && (
+        <EmojiPicker
+          returnFocusTo={more}
+          onClose={() => {
+            setPicking(false);
+          }}
+          onChoose={(value) => {
+            setDraft({ ...draft, emoji: value });
+            setPicking(false);
+          }}
+        />
+      )}
     </dialog>
   );
 }
