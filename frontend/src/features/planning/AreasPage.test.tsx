@@ -29,6 +29,7 @@ function show(empty = false, areas: Area[] = [saved]) {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return client;
 }
 
 function button(name: string) {
@@ -125,6 +126,21 @@ it("quita el emoji y pide confirmación antes de eliminar", async () => {
   fireEvent.click(button(t.remove));
   await screen.findByText(t.first);
   expect(api.DELETE).toHaveBeenCalledWith("/areas/{id}", { params: { path: { id: "1" } } });
+});
+
+it("avisa que se eliminan los objetivos del área y los vuelve a pedir al eliminarla", async () => {
+  const client = show();
+  client.setQueryData(["goals"], { goals: [] });
+  fireEvent.click(await screen.findByRole("button", { name: t.options(saved.name) }));
+  fireEvent.click(button(t.remove));
+  expect(screen.getByText(/También se eliminan sus objetivos/)).toBeTruthy();
+  vi.mocked(api.DELETE).mockResolvedValueOnce({
+    data: undefined,
+    response: new Response(null, { status: 204 }),
+  });
+  fireEvent.click(button(t.remove));
+  await screen.findByText(t.first);
+  expect(client.getQueryState(["goals"])?.isInvalidated).toBe(true);
 });
 
 it("elige por categoría, cancela y pega un emoji fuera de los accesos rápidos", async () => {

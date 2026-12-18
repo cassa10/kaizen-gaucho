@@ -1152,12 +1152,101 @@ paths:
           $ref: "#/components/responses/Problem"
     delete:
       operationId: deleteArea
-      summary: Elimina un área propia.
+      summary: Elimina un área propia junto con sus puntuaciones y sus objetivos.
       security:
         - bearerAuth: []
       responses:
         "204":
           description: Área eliminada.
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /goals:
+    get:
+      operationId: listGoals
+      summary: Objetivos de la cuenta, de todas las áreas y horizontes.
+      description: Orden por áreas prioritarias primero, luego por orden de creación del área y por orden de creación del objetivo (RN-56).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Lista vacía si todavía no hay objetivos.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [goals]
+                properties:
+                  goals:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Goal"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: createGoal
+      summary: Crea un objetivo en un área propia.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GoalInput"
+      responses:
+        "201":
+          description: Objetivo guardado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Goal"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /goals/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Objetivo inexistente, ajeno o id inválido devuelve 404 (goal-not-found).
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: updateGoal
+      summary: Reemplaza los datos de un objetivo propio.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GoalInput"
+      responses:
+        "200":
+          description: Objetivo guardado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Goal"
+        "422":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      operationId: deleteGoal
+      summary: Elimina un objetivo propio.
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Objetivo eliminado.
         "404":
           $ref: "#/components/responses/Problem"
         default:
@@ -1586,6 +1675,53 @@ components:
           description: Indica si el área es prioritaria. Al crear o reemplazar el área, omitirlo equivale a false.
         emoji:
           type: string
+    GoalHorizon:
+      type: string
+      enum: [quarter, medium_term, long_term]
+      description: Trimestral, mediano plazo o largo plazo.
+    GoalInput:
+      type: object
+      additionalProperties: false
+      required: [title, area_id, horizon]
+      description: Con horizon=quarter, quarter y year son obligatorios; con los otros horizontes se omiten o van en null (RN-56).
+      properties:
+        title:
+          type: string
+          description: Hasta 200 caracteres antes de recortar, sin NUL y no vacío tras recortar espacios.
+        area_id:
+          type: string
+          format: uuid
+          description: Un área propia. Un área ajena, inexistente o un id inválido responde 422 en area_id.
+        horizon:
+          $ref: "#/components/schemas/GoalHorizon"
+        quarter:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 4
+        year:
+          type: [integer, "null"]
+          minimum: 2000
+          maximum: 2100
+    Goal:
+      type: object
+      required: [id, title, area_id, horizon, quarter, year]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        area_id:
+          type: string
+          format: uuid
+        horizon:
+          $ref: "#/components/schemas/GoalHorizon"
+        quarter:
+          type: [integer, "null"]
+          description: 1 a 4 en los trimestrales; null en los demás.
+        year:
+          type: [integer, "null"]
+          description: Año del trimestre en los trimestrales; null en los demás.
     AnnualVision:
       type: object
       additionalProperties: false

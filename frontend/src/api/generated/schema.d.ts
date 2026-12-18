@@ -475,8 +475,50 @@ export interface paths {
         /** Reemplaza los datos de un área propia. */
         put: operations["updateArea"];
         post?: never;
-        /** Elimina un área propia. */
+        /** Elimina un área propia junto con sus puntuaciones y sus objetivos. */
         delete: operations["deleteArea"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/goals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Objetivos de la cuenta, de todas las áreas y horizontes.
+         * @description Orden por áreas prioritarias primero, luego por orden de creación del área y por orden de creación del objetivo (RN-56).
+         */
+        get: operations["listGoals"];
+        put?: never;
+        /** Crea un objetivo en un área propia. */
+        post: operations["createGoal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/goals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Objetivo inexistente, ajeno o id inválido devuelve 404 (goal-not-found). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Reemplaza los datos de un objetivo propio. */
+        put: operations["updateGoal"];
+        post?: never;
+        /** Elimina un objetivo propio. */
+        delete: operations["deleteGoal"];
         options?: never;
         head?: never;
         patch?: never;
@@ -656,6 +698,36 @@ export interface components {
             /** @description Indica si el área es prioritaria. Al crear o reemplazar el área, omitirlo equivale a false. */
             priority: boolean;
             emoji: string;
+        };
+        /**
+         * @description Trimestral, mediano plazo o largo plazo.
+         * @enum {string}
+         */
+        GoalHorizon: "quarter" | "medium_term" | "long_term";
+        /** @description Con horizon=quarter, quarter y year son obligatorios; con los otros horizontes se omiten o van en null (RN-56). */
+        GoalInput: {
+            /** @description Hasta 200 caracteres antes de recortar, sin NUL y no vacío tras recortar espacios. */
+            title: string;
+            /**
+             * Format: uuid
+             * @description Un área propia. Un área ajena, inexistente o un id inválido responde 422 en area_id.
+             */
+            area_id: string;
+            horizon: components["schemas"]["GoalHorizon"];
+            quarter?: number | null;
+            year?: number | null;
+        };
+        Goal: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** Format: uuid */
+            area_id: string;
+            horizon: components["schemas"]["GoalHorizon"];
+            /** @description 1 a 4 en los trimestrales; null en los demás. */
+            quarter: number | null;
+            /** @description Año del trimestre en los trimestrales; null en los demás. */
+            year: number | null;
         };
         AnnualVision: {
             year: number;
@@ -2662,6 +2734,108 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Área eliminada. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    listGoals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lista vacía si todavía no hay objetivos. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        goals: components["schemas"]["Goal"][];
+                    };
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoalInput"];
+            };
+        };
+        responses: {
+            /** @description Objetivo guardado. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Goal"];
+                };
+            };
+            422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Objetivo inexistente, ajeno o id inválido devuelve 404 (goal-not-found). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoalInput"];
+            };
+        };
+        responses: {
+            /** @description Objetivo guardado. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Goal"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Objetivo inexistente, ajeno o id inválido devuelve 404 (goal-not-found). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Objetivo eliminado. */
             204: {
                 headers: {
                     [name: string]: unknown;

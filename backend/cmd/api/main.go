@@ -15,6 +15,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/adapters/postgres"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/area"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/dailyplan"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/app/goal"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/identidad"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/kanban"
@@ -91,6 +92,7 @@ func run() error {
 			DailyPlans:    dailyPlanSvc,
 			Settings:      settingsSvc,
 			Areas:         area.NewService(postgres.NewAreaRepository(pool)),
+			Goals:         goal.NewService(postgres.NewGoalRepository(pool)),
 			Visions:       vision.NewService(postgres.NewVisionRepository(pool), clk),
 			WeeklyReviews: weeklyReviewSvc,
 		}),

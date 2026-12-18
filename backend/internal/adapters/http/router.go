@@ -41,6 +41,7 @@ type RouterDeps struct {
 	DailyPlans    inbound.DailyPlans
 	Settings      inbound.Settings
 	Areas         inbound.Areas
+	Goals         inbound.Goals
 	Visions       inbound.AnnualVisions
 	WeeklyReviews inbound.WeeklyReviews
 }
@@ -91,6 +92,7 @@ func newRouter(d RouterDeps) chi.Router {
 		registerSettings(r, logger, d.Settings)
 		registerVisions(r, logger, d.Visions)
 		registerAreas(r, logger, d.Areas)
+		registerGoals(r, logger, d.Goals)
 		registerWeeklyReviews(r, logger, d.WeeklyReviews)
 	})
 	mux.NotFound(unmatchedRoute)

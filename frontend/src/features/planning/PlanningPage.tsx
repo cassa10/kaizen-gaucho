@@ -34,10 +34,13 @@ export function PlanningPage() {
         </h2>
         <p>{text.areasPrompt}</p>
       </Link>
-      <section>
-        <h2>{text.goals}</h2>
+      <Link to="/planificacion/objetivos" className="planning-areas" aria-label={text.goals}>
+        <h2>
+          {text.goals}
+          <Icon name="next" />
+        </h2>
         <p>{text.goalsPrompt}</p>
-      </section>
+      </Link>
       <section className="planning-monthly">
         <Icon name="today" />
         <div>

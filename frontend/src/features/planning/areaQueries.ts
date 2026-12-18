@@ -4,6 +4,7 @@ import type { components } from "../../api/generated/schema";
 import { getGeneration } from "../../state/session";
 import { HttpError } from "../inbox/queries";
 import { problemError } from "../kanban/queries";
+import { GOALS_KEY } from "./goalQueries";
 
 export type Area = components["schemas"]["Area"];
 export type Score = components["schemas"]["AreaScore"];
@@ -136,6 +137,8 @@ export function useChangeArea() {
           : [...old.areas.filter((a) => a.id !== saved.id), { ...saved, recent: [] }];
         return { ...old, areas };
       });
+      // Eliminar un área elimina sus objetivos en el servidor.
+      if (!saved) void client.invalidateQueries({ queryKey: GOALS_KEY });
     },
     onError: (err) => {
       if (generation === getGeneration() && err instanceof HttpError && err.status === 404)
