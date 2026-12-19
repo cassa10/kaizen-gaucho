@@ -305,13 +305,17 @@ describe("ProjectsPage: listado", () => {
       const button = await screen.findByRole("button", { name: strings.projects.showGoal });
       const row = button.closest("li") as HTMLElement;
       expect(button.getAttribute("aria-expanded")).toBe("false");
-      expect(row.querySelector(".projects-row-goal-full")).toBeNull();
+      const text = row.querySelector(".projects-row-goal-text") as HTMLElement;
+      expect(text.classList.contains("is-clipped")).toBe(true);
+      expect(text.getAttribute("title")).toBe(COMER.title);
       fireEvent.click(button);
       expect(button.getAttribute("aria-expanded")).toBe("true");
-      expect(row.querySelector(".projects-row-goal-full")?.textContent).toBe(COMER.title);
+      expect(text.classList.contains("is-clipped")).toBe(false);
+      expect(text.hasAttribute("title")).toBe(false);
+      expect(row.textContent.split(COMER.title)).toHaveLength(2);
       fireEvent.click(button);
       expect(button.getAttribute("aria-expanded")).toBe("false");
-      expect(row.querySelector(".projects-row-goal-full")).toBeNull();
+      expect(text.classList.contains("is-clipped")).toBe(true);
     });
   });
 

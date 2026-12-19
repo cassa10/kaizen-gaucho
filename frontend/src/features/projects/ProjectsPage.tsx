@@ -43,7 +43,7 @@ interface ProjectRowProps {
   sort?: RowSort;
 }
 
-/** Objetivo en la línea de meta: se recorta si no entra y, solo entonces, un botón "…" muestra el título completo. */
+/** Objetivo en la línea de meta: se recorta si no entra y, solo entonces, un botón "…" lo expande en el mismo lugar. */
 function RowGoal({
   title,
   open,
@@ -71,12 +71,12 @@ function RowGoal({
   }, [title]);
 
   return (
-    <span className="projects-row-goal">
+    <span className={`projects-row-goal${open ? " is-open" : ""}`}>
       {/* Con recorte, el degradé reemplaza a los puntos suspensivos: así no se duplican con el botón. */}
       <span
         ref={textRef}
-        className={`projects-row-goal-text${clipped ? " is-clipped" : ""}`}
-        title={clipped ? title : undefined}
+        className={`projects-row-goal-text${clipped && !open ? " is-clipped" : ""}`}
+        title={clipped && !open ? title : undefined}
       >
         {title}
       </span>
@@ -139,7 +139,6 @@ function ProjectRow({ project, segmentName, area, goal, flagged, sort }: Project
             />
           )}
         </span>
-        {area && goal && goalOpen && <span className="projects-row-goal-full">{goal.title}</span>}
         {flagged && <span className="projects-row-flag">{strings.projects.noNextAction}</span>}
       </div>
       <ProjectProgress project={project} />

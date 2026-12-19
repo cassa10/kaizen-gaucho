@@ -167,6 +167,17 @@
 .projects-row-goal-text.is-clipped {
   mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
 }
+/* Abierto: el mismo texto sigue en renglones, sin recorte; el botón queda al final para volver a cerrar. */
+.projects-row-goal.is-open {
+  align-items: flex-end;
+}
+.projects-row-goal.is-open::before {
+  align-self: flex-start;
+}
+.projects-row-goal.is-open .projects-row-goal-text {
+  overflow: visible;
+  white-space: normal;
+}
 /* Por encima del ::after del título, que cubre la fila entera. */
 .projects-row-goal-more {
   position: relative;
@@ -191,10 +202,6 @@
   color: var(--color-green);
   background: var(--color-green-soft);
   border-color: var(--color-green);
-}
-.projects-row-goal-full {
-  font-size: 0.875rem;
-  color: var(--color-muted);
 }
 
 .projects-list {
