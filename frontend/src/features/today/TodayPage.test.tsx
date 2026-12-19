@@ -180,6 +180,7 @@ function otherReply(path: string) {
     return ok({
       default_segment_id: null,
       weekly_review: null,
+      monthly_review: null,
       notebooklm_url: null,
       max_secondaries: 5,
     });

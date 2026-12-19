@@ -727,6 +727,19 @@ export const strings = {
       dayRequired: "Elegí el día de la revisión.",
       hourRequired: "Elegí la hora de la revisión.",
       incomplete: "Día y hora van juntos: completá los dos o dejá los dos sin definir.",
+      monthlyReview: "Revisión mensual",
+      monthlyDayLabel: "Día",
+      noMonthlyReview: "Sin definir",
+      monthlyDayGroup: "Día del mes",
+      monthlyDay: (day: number) => `Día ${String(day)}`,
+      monthEndGroup: "Fin de mes",
+      lastDay: "Último día del mes",
+      // El día de la semana va en minúscula: "Último sábado".
+      lastWeekday: (weekday: string) => `Último ${weekday.toLowerCase()}`,
+      monthlyHelp:
+        "Elegí un día fijo del 1 al 28 o el final del mes. La hora es la de tu zona horaria.",
+      monthlyDayRequired: "Elegí el día de la revisión mensual.",
+      monthlyHourRequired: "Elegí la hora de la revisión mensual.",
     },
     // Índice = día de time.Weekday: 0 domingo.
     weekdays: ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"],

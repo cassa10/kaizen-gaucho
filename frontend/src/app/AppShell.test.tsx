@@ -33,6 +33,7 @@ function renderShell(notebooklmUrl: string | null = null) {
         data: {
           default_segment_id: null,
           weekly_review: null,
+          monthly_review: null,
           notebooklm_url: notebooklmUrl,
           max_secondaries: 5,
           review_history_weeks: 6,
@@ -225,6 +226,7 @@ describe("AppShell", () => {
           data: {
             default_segment_id: null,
             weekly_review: null,
+            monthly_review: null,
             notebooklm_url: null,
             max_secondaries: 5,
             review_history_weeks: 6,

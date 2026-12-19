@@ -17,7 +17,7 @@ type SettingsRepository interface {
 type SettingsTx interface {
 	// Get devuelve las preferencias guardadas del usuario; sin fila, los límites toman sus valores por defecto.
 	Get(ctx context.Context, userID string) (settings.Settings, error)
-	// Save hace upsert de las preferencias del usuario. Los límites nil conservan sus valores guardados. En un alta sin fila, el máximo es s.MaxSecondaries. Un segmento ajeno o inexistente devuelve settings.ErrSegmentNotFound (RN-19).
+	// Save hace upsert de las preferencias del usuario. Los límites nil conservan sus valores guardados; la Revisión mensual se escribe tal cual viene en s (conservarla es cosa del caso de uso). En un alta sin fila, el máximo es s.MaxSecondaries. Un segmento ajeno o inexistente devuelve settings.ErrSegmentNotFound (RN-19).
 	Save(ctx context.Context, userID string, s settings.Settings, maxSecondaries, historyWeeks *int) error
 	// UserTimezone devuelve la zona horaria IANA del usuario (users.timezone), para saber cuáles son hoy y mañana.
 	UserTimezone(ctx context.Context, userID string) (string, error)

@@ -19,11 +19,11 @@ import (
 const (
 	settingsPath = "/api/v1/settings"
 	notebookURL  = "https://notebooklm.google.com/notebook/abc"
-	// settingsFull trae las tres preferencias con valores distintos de null: un campo mal mapeado falla. El enlace va con espacios para ver que se manda sin recortar.
-	settingsFull  = `{"default_segment_id":"` + kanbanSegmentID + `","weekly_review":{"weekday":1,"time":"18:30"},"notebooklm_url":"  ` + notebookURL + `  ","max_secondaries":4,"review_history_weeks":20}`
+	// settingsFull trae las cuatro preferencias con valores distintos de null: un campo mal mapeado falla. El enlace va con espacios para ver que se manda sin recortar.
+	settingsFull  = `{"default_segment_id":"` + kanbanSegmentID + `","weekly_review":{"weekday":1,"time":"18:30"},"monthly_review":{"kind":"last_weekday","weekday":6,"time":"10:00"},"notebooklm_url":"  ` + notebookURL + `  ","max_secondaries":4,"review_history_weeks":20}`
 	settingsEmpty = `{"default_segment_id":null,"weekly_review":null,"notebooklm_url":null}`
 	// settingsEmptyResponse es el vacío que responde la API: sin nada guardado, el máximo de secundarias queda en su valor por defecto.
-	settingsEmptyResponse = `{"default_segment_id":null,"weekly_review":null,"notebooklm_url":null,"max_secondaries":5,"review_history_weeks":6}`
+	settingsEmptyResponse = `{"default_segment_id":null,"weekly_review":null,"monthly_review":null,"notebooklm_url":null,"max_secondaries":5,"review_history_weeks":6}`
 )
 
 // fakeSettings graba lo que recibe y devuelve lo configurado.
@@ -66,15 +66,20 @@ type settingsContract struct {
 // fullSettingsBody es la respuesta de las preferencias de settingsFull, campo por campo.
 func fullSettingsBody() settingsBody {
 	seg := kanbanSegmentID
-	return settingsBody{DefaultSegmentID: &seg, WeeklyReview: &weeklyReviewBody{Weekday: 1, Time: "18:30"}, NotebookLMURL: ptrString(notebookURL), MaxSecondaries: 4, ReviewHistoryWeeks: 20}
+	return settingsBody{DefaultSegmentID: &seg, WeeklyReview: &weeklyReviewBody{Weekday: 1, Time: "18:30"}, MonthlyReview: &monthlyReviewBody{Kind: "last_weekday", Weekday: intPtr(6), Time: "10:00"}, NotebookLMURL: ptrString(notebookURL), MaxSecondaries: 4, ReviewHistoryWeeks: 20}
 }
 
 func ptrString(s string) *string { return &s }
 
+// fullMonthlyReview es la Revisión mensual de settingsFull: el último sábado a las 10:00.
+func fullMonthlyReview() *settings.MonthlyReview {
+	return &settings.MonthlyReview{Kind: settings.MonthlyKindLastWeekday, Weekday: weekdayPtr(time.Saturday), Time: "10:00"}
+}
+
 // fullSettings son las preferencias que devuelve el caso de uso para settingsFull.
 func fullSettings() settings.Settings {
 	seg := kanbanSegmentID
-	return settings.Settings{DefaultSegmentID: &seg, WeeklyReview: &settings.WeeklyReview{Weekday: time.Monday, Time: "18:30"}, NotebookLMURL: ptrString(notebookURL), MaxSecondaries: 4, ReviewHistoryWeeks: 20}
+	return settings.Settings{DefaultSegmentID: &seg, WeeklyReview: &settings.WeeklyReview{Weekday: time.Monday, Time: "18:30"}, MonthlyReview: fullMonthlyReview(), NotebookLMURL: ptrString(notebookURL), MaxSecondaries: 4, ReviewHistoryWeeks: 20}
 }
 
 // checkFullSettingsBody exige que la respuesta traiga las preferencias de settingsFull.
@@ -89,7 +94,7 @@ func checkFullSettingsBody(t *testing.T, _ *fakeSettings, body string) {
 	}
 }
 
-// checkEmptySettingsBody exige las tres preferencias en null, no ausentes, y el máximo por defecto: el cliente las lee siempre.
+// checkEmptySettingsBody exige las cuatro preferencias en null, no ausentes, y el máximo por defecto: el cliente las lee siempre.
 func checkEmptySettingsBody(t *testing.T, _ *fakeSettings, body string) {
 	t.Helper()
 	if strings.TrimSpace(body) != settingsEmptyResponse {
@@ -102,16 +107,16 @@ func checkSettingsInput(t *testing.T, f *fakeSettings, _ string) {
 	t.Helper()
 	seg, four := kanbanSegmentID, 4
 	twenty := 20
-	want := inbound.SettingsInput{DefaultSegmentID: &seg, WeeklyReview: &settings.WeeklyReview{Weekday: time.Monday, Time: "18:30"}, NotebookLMURL: "  " + notebookURL + "  ", MaxSecondaries: &four, ReviewHistoryWeeks: &twenty}
+	want := inbound.SettingsInput{DefaultSegmentID: &seg, WeeklyReview: &settings.WeeklyReview{Weekday: time.Monday, Time: "18:30"}, MonthlyReview: fullMonthlyReview(), SetMonthlyReview: true, NotebookLMURL: "  " + notebookURL + "  ", MaxSecondaries: &four, ReviewHistoryWeeks: &twenty}
 	if f.gotUser != "user-1" || !reflect.DeepEqual(f.gotIn, want) {
 		t.Fatalf("user = %q, entrada = %+v; want user-1 y %+v", f.gotUser, f.gotIn, want)
 	}
 }
 
-// checkEmptySettingsInput exige que el vacío llegue como nil en las tres preferencias, y sin max_secondaries: el caso de uso conserva el guardado.
+// checkEmptySettingsInput exige que el vacío llegue como nil en las cuatro preferencias, sin max_secondaries y con SetMonthlyReview en false: el caso de uso conserva lo guardado.
 func checkEmptySettingsInput(t *testing.T, f *fakeSettings, _ string) {
 	t.Helper()
-	if f.gotIn.DefaultSegmentID != nil || f.gotIn.WeeklyReview != nil || f.gotIn.NotebookLMURL != "" || f.gotIn.MaxSecondaries != nil || f.gotIn.ReviewHistoryWeeks != nil {
+	if f.gotIn.DefaultSegmentID != nil || f.gotIn.WeeklyReview != nil || f.gotIn.MonthlyReview != nil || f.gotIn.SetMonthlyReview || f.gotIn.NotebookLMURL != "" || f.gotIn.MaxSecondaries != nil || f.gotIn.ReviewHistoryWeeks != nil {
 		t.Fatalf("entrada = %+v, want vacía", f.gotIn)
 	}
 }
@@ -140,6 +145,108 @@ func wantsNoSettingsCall(t *testing.T, f *fakeSettings, _ string) {
 	}
 }
 
+// putMonthly arma un PUT sin otras preferencias y con monthly_review tal cual (el texto JSON de m).
+func putMonthly(m string) string {
+	return `{"default_segment_id":null,"weekly_review":null,"monthly_review":` + m + `,"notebooklm_url":null}`
+}
+
+// monthlyResponse es lo que responde la API cuando solo hay una Revisión mensual guardada (m es su texto JSON).
+func monthlyResponse(m string) string {
+	return `{"default_segment_id":null,"weekly_review":null,"monthly_review":` + m + `,"notebooklm_url":null,"max_secondaries":5,"review_history_weeks":6}`
+}
+
+func monthlySettings(m *settings.MonthlyReview) settings.Settings {
+	return settings.Settings{MonthlyReview: m, MaxSecondaries: settings.DefaultMaxSecondaries, ReviewHistoryWeeks: 6}
+}
+
+func intPtr(n int) *int { return &n }
+
+func weekdayPtr(d time.Weekday) *time.Weekday { return &d }
+
+// checkMonthly exige la respuesta exacta y que el caso de uso reciba la Revisión mensual pedida: set es si el cuerpo trajo el campo, y want nil con set es el null que la borra.
+func checkMonthly(wantBody string, want *settings.MonthlyReview, set bool) func(*testing.T, *fakeSettings, string) {
+	return func(t *testing.T, f *fakeSettings, body string) {
+		t.Helper()
+		if strings.TrimSpace(body) != wantBody {
+			t.Fatalf("body = %s, want %s", body, wantBody)
+		}
+		if f.gotIn.SetMonthlyReview != set || !reflect.DeepEqual(f.gotIn.MonthlyReview, want) {
+			t.Fatalf("entrada = %+v / %v, want %+v / %v", f.gotIn.MonthlyReview, f.gotIn.SetMonthlyReview, want, set)
+		}
+	}
+}
+
+// checkMonthlyField exige un 422 en field que no llega al caso de uso.
+func checkMonthlyField(field string) func(*testing.T, *fakeSettings, string) {
+	return func(t *testing.T, f *fakeSettings, body string) {
+		t.Helper()
+		checkSettingsFieldError(field)(t, f, body)
+		wantsNoSettingsCall(t, f, body)
+	}
+}
+
+// monthlyContractCases son los casos de monthly_review (RN-58): las tres formas válidas, null, ausente y los 422. Cada 422 con error del dominio lo inyecta el fake; los que el borde corta solos no llegan al caso de uso.
+func monthlyContractCases() []settingsContract {
+	day := &settings.MonthlyReview{Kind: settings.MonthlyKindDay, Day: intPtr(28), Time: "09:00"}
+	sunday := &settings.MonthlyReview{Kind: settings.MonthlyKindLastWeekday, Weekday: weekdayPtr(time.Sunday), Time: "10:00"}
+	last := &settings.MonthlyReview{Kind: settings.MonthlyKindLastDay, Time: "23:59"}
+	const (
+		dayJSON    = `{"kind":"day","day":28,"time":"09:00"}`
+		sundayJSON = `{"kind":"last_weekday","weekday":0,"time":"10:00"}`
+		lastJSON   = `{"kind":"last_day","time":"23:59"}`
+	)
+	cases := []settingsContract{
+		{name: "mensual obtener 200 con day", method: http.MethodGet, fake: &fakeSettings{st: monthlySettings(day)}, wantStatus: 200, check: checkMonthly(monthlyResponse(dayJSON), nil, false)},
+		{name: "mensual obtener 200 con last_weekday domingo", method: http.MethodGet, fake: &fakeSettings{st: monthlySettings(sunday)}, wantStatus: 200, check: checkMonthly(monthlyResponse(sundayJSON), nil, false)},
+		{name: "mensual obtener 200 con last_day", method: http.MethodGet, fake: &fakeSettings{st: monthlySettings(last)}, wantStatus: 200, check: checkMonthly(monthlyResponse(lastJSON), nil, false)},
+		{name: "mensual guardar 200 day", method: http.MethodPut, body: putMonthly(dayJSON), fake: &fakeSettings{st: monthlySettings(day)}, wantStatus: 200, check: checkMonthly(monthlyResponse(dayJSON), day, true)},
+		{name: "mensual guardar 200 last_weekday domingo", method: http.MethodPut, body: putMonthly(sundayJSON), fake: &fakeSettings{st: monthlySettings(sunday)}, wantStatus: 200, check: checkMonthly(monthlyResponse(sundayJSON), sunday, true)},
+		{name: "mensual guardar 200 last_day", method: http.MethodPut, body: putMonthly(lastJSON), fake: &fakeSettings{st: monthlySettings(last)}, wantStatus: 200, check: checkMonthly(monthlyResponse(lastJSON), last, true)},
+		{name: "mensual guardar 200 null la borra", method: http.MethodPut, body: putMonthly("null"), fake: &fakeSettings{st: monthlySettings(nil)}, wantStatus: 200, check: checkMonthly(monthlyResponse("null"), nil, true)},
+		// Un null en un campo que no es del tipo se toma como ausente: el spec lo rechaza (additionalProperties), pero el borde lo acepta. Se fija para que un cambio de esto sea a propósito.
+		{name: "mensual guardar 200 null en un campo de otro tipo es ausente", method: http.MethodPut, body: putMonthly(`{"kind":"last_day","day":null,"weekday":null,"time":"23:59"}`), fake: &fakeSettings{st: monthlySettings(last)}, invalidReq: true, wantStatus: 200, check: checkMonthly(monthlyResponse(lastJSON), last, true)},
+		{name: "mensual guardar 200 ausente la conserva", method: http.MethodPut, body: settingsEmpty, fake: &fakeSettings{st: monthlySettings(day)}, wantStatus: 200, check: checkMonthly(monthlyResponse(dayJSON), nil, false)},
+	}
+	// Los que valida el dominio: el borde arma la entrada y el fake devuelve el error que daría el caso de uso.
+	domain := []struct {
+		name, body, field string
+		err               error
+	}{
+		{"tipo desconocido", `{"kind":"first_monday","weekday":1,"time":"09:00"}`, "monthly_review.kind", settings.ErrInvalidMonthlyKind},
+		{"sin tipo", `{"day":5,"time":"09:00"}`, "monthly_review.kind", settings.ErrInvalidMonthlyKind},
+		{"day 0", `{"kind":"day","day":0,"time":"09:00"}`, "monthly_review.day", settings.ErrInvalidMonthlyDay},
+		{"day 29", `{"kind":"day","day":29,"time":"09:00"}`, "monthly_review.day", settings.ErrInvalidMonthlyDay},
+		{"day sin día", `{"kind":"day","time":"09:00"}`, "monthly_review.day", settings.ErrInvalidMonthlyDay},
+		{"weekday 7", `{"kind":"last_weekday","weekday":7,"time":"09:00"}`, "monthly_review.weekday", settings.ErrInvalidMonthlyWeekday},
+		{"weekday negativo", `{"kind":"last_weekday","weekday":-1,"time":"09:00"}`, "monthly_review.weekday", settings.ErrInvalidMonthlyWeekday},
+		{"last_weekday sin weekday", `{"kind":"last_weekday","time":"09:00"}`, "monthly_review.weekday", settings.ErrInvalidMonthlyWeekday},
+		{"hora 24:00", `{"kind":"last_day","time":"24:00"}`, "monthly_review.time", settings.ErrInvalidMonthlyTime},
+		{"sin hora", `{"kind":"last_day"}`, "monthly_review.time", settings.ErrInvalidMonthlyTime},
+		{"last_day con day de más", `{"kind":"last_day","day":5,"time":"09:00"}`, "monthly_review", settings.ErrInvalidMonthlyReview},
+		{"last_day con weekday de más", `{"kind":"last_day","weekday":1,"time":"09:00"}`, "monthly_review", settings.ErrInvalidMonthlyReview},
+		{"day con weekday de más", `{"kind":"day","day":5,"weekday":1,"time":"09:00"}`, "monthly_review", settings.ErrInvalidMonthlyReview},
+		{"last_weekday con day de más", `{"kind":"last_weekday","day":5,"weekday":1,"time":"09:00"}`, "monthly_review", settings.ErrInvalidMonthlyReview},
+	}
+	for _, d := range domain {
+		cases = append(cases, settingsContract{name: "mensual guardar 422 " + d.name, method: http.MethodPut, body: putMonthly(d.body), fake: &fakeSettings{err: d.err}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: checkSettingsFieldError(d.field)})
+	}
+	// Los que el borde corta solo: tipo de JSON equivocado, algo que no es un objeto o una clave desconocida. Ninguno llega al caso de uso.
+	edge := []struct{ name, body, field string }{
+		{"day decimal", `{"kind":"day","day":1.5,"time":"09:00"}`, "monthly_review.day"},
+		{"day texto", `{"kind":"day","day":"5","time":"09:00"}`, "monthly_review.day"},
+		{"weekday texto", `{"kind":"last_weekday","weekday":"lunes","time":"09:00"}`, "monthly_review.weekday"},
+		{"tipo numérico", `{"kind":5,"time":"09:00"}`, "monthly_review.kind"},
+		{"hora numérica", `{"kind":"last_day","time":930}`, "monthly_review.time"},
+		{"texto en vez de objeto", `"último sábado"`, "monthly_review"},
+		{"lista en vez de objeto", `[]`, "monthly_review"},
+		{"clave desconocida", `{"kind":"last_day","time":"09:00","zona":"Buenos Aires"}`, "monthly_review"},
+	}
+	for _, e := range edge {
+		cases = append(cases, settingsContract{name: "mensual guardar 422 " + e.name, method: http.MethodPut, body: putMonthly(e.body), fake: &fakeSettings{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: checkMonthlyField(e.field)})
+	}
+	return cases
+}
+
 func TestContractSettings(t *testing.T) {
 	t.Parallel()
 	_, router := loadSpec(t)
@@ -147,7 +254,7 @@ func TestContractSettings(t *testing.T) {
 
 	tests := []settingsContract{
 		{name: "obtener 200", method: http.MethodGet, fake: &fakeSettings{st: fullSettings()}, wantStatus: 200, check: checkFullSettingsBody},
-		// Sin nada guardado, las tres en null.
+		// Sin nada guardado, las cuatro en null.
 		{name: "obtener 200 sin preferencias", method: http.MethodGet, fake: &fakeSettings{st: settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries, ReviewHistoryWeeks: 6}}, wantStatus: 200, check: checkEmptySettingsBody},
 		{name: "guardar 200", method: http.MethodPut, body: settingsFull, fake: &fakeSettings{st: fullSettings()}, wantStatus: 200, check: func(t *testing.T, f *fakeSettings, body string) {
 			checkFullSettingsBody(t, f, body)
@@ -206,6 +313,7 @@ func TestContractSettings(t *testing.T) {
 		{name: "guardar 400 JSON malformado", method: http.MethodPut, body: `{"default_segment_id":`, fake: &fakeSettings{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400, check: wantsNoSettingsCall},
 		{name: "guardar 500 error inesperado", method: http.MethodPut, body: settingsFull, fake: &fakeSettings{err: errBoom}, wantProb: "internal-error", wantStatus: 500},
 	}
+	tests = append(tests, monthlyContractCases()...)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
