@@ -2672,3 +2672,57 @@ func TestUpdateNextActionDayRejectsSomedayAndDelegated(t *testing.T) {
 		})
 	}
 }
+
+func TestLinkProject(t *testing.T) {
+	t.Parallel()
+	area, goal, empty := "area-1", "goal-1", ""
+	t.Run("guarda el vínculo y devuelve el proyecto", func(t *testing.T) {
+		t.Parallel()
+		f := fixture()
+		svc, _ := newService(f)
+		p, err := svc.LinkProject(context.Background(), userA, "proj-1", &area, &goal)
+		if err != nil || p.AreaID != &area || p.GoalID != &goal {
+			t.Fatalf("proyecto = %+v, err = %v", p, err)
+		}
+	})
+	t.Run("sin objetivo y quitar el vínculo", func(t *testing.T) {
+		t.Parallel()
+		svc, _ := newService(fixture())
+		if p, err := svc.LinkProject(context.Background(), userA, "proj-1", &area, nil); err != nil || p.AreaID != &area || p.GoalID != nil {
+			t.Fatalf("proyecto = %+v, err = %v", p, err)
+		}
+		if p, err := svc.LinkProject(context.Background(), userA, "proj-1", nil, nil); err != nil || p.AreaID != nil || p.GoalID != nil {
+			t.Fatalf("proyecto = %+v, err = %v", p, err)
+		}
+	})
+	t.Run("ids inválidos no llegan al repo y suben juntos", func(t *testing.T) {
+		t.Parallel()
+		f := fixture()
+		f.fail["LinkProject"] = errBoom // si llegara al repo, el error sería este
+		svc, _ := newService(f)
+		_, err := svc.LinkProject(context.Background(), userA, "proj-1", &empty, &empty)
+		if !errors.Is(err, kanban.ErrInvalidLinkArea) || !errors.Is(err, kanban.ErrInvalidLinkGoal) || errors.Is(err, errBoom) {
+			t.Fatalf("err = %v, want area y objetivo inválidos", err)
+		}
+	})
+	t.Run("proyecto ajeno o inexistente", func(t *testing.T) {
+		t.Parallel()
+		svc, _ := newService(fixture())
+		if _, err := svc.LinkProject(context.Background(), userB, "proj-1", nil, nil); !errors.Is(err, inbox.ErrProjectNotFound) {
+			t.Fatalf("err = %v, want ErrProjectNotFound", err)
+		}
+	})
+	t.Run("los errores de validación del repo suben, y otro error se envuelve", func(t *testing.T) {
+		t.Parallel()
+		f := fixture()
+		f.fail["LinkProject"] = kanban.ErrInvalidLinkGoal
+		svc, _ := newService(f)
+		if _, err := svc.LinkProject(context.Background(), userA, "proj-1", &area, &goal); !errors.Is(err, kanban.ErrInvalidLinkGoal) {
+			t.Fatalf("err = %v, want ErrInvalidLinkGoal", err)
+		}
+		f.fail["LinkProject"] = errBoom
+		if _, err := svc.LinkProject(context.Background(), userA, "proj-1", &area, &goal); !errors.Is(err, errBoom) {
+			t.Fatalf("err = %v, want errBoom", err)
+		}
+	})
+}

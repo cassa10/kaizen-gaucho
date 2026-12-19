@@ -8,6 +8,7 @@ import { useMe } from "../auth/queries";
 import { formatInstantDay } from "../inbox/time";
 import { ContextBadge } from "../../shared/ui/ContextBadge";
 import { useContexts } from "../inbox/queries";
+import { ProjectLinkSection } from "./ProjectLinkSection";
 import { ProjectProgress } from "./ProjectProgress";
 import { useSegments } from "../kanban/queries";
 import { CloseProjectDialog } from "./CloseProjectDialog";
@@ -198,6 +199,7 @@ export function ProjectDetailPage() {
                   )}
                 </div>
               </header>
+              <ProjectLinkSection project={detail} />
               <ProjectProgress project={detail} detail />
               <img className="project-workshop" alt="" src={workshop} />
               {/* El botón queda montado: al cerrar el formulario el foco vuelve acá. */}

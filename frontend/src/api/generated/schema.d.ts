@@ -267,6 +267,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Reemplaza el vínculo del proyecto del usuario con un área y, opcionalmente, un objetivo de esa área (RN-57). Con area_id y goal_id null quita el vínculo. Exige Content-Type application/json. */
+        put: operations["linkProject"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/kanban": {
         parameters: {
             query?: never;
@@ -475,7 +492,7 @@ export interface paths {
         /** Reemplaza los datos de un área propia. */
         put: operations["updateArea"];
         post?: never;
-        /** Elimina un área propia junto con sus puntuaciones y sus objetivos. */
+        /** Elimina un área propia junto con sus puntuaciones y sus objetivos. Los proyectos vinculados quedan sin área ni objetivo (RN-57). */
         delete: operations["deleteArea"];
         options?: never;
         head?: never;
@@ -514,10 +531,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Reemplaza los datos de un objetivo propio. */
+        /** Reemplaza los datos de un objetivo propio. Si cambia de área, los proyectos vinculados conservan su área y quedan sin objetivo (RN-57). */
         put: operations["updateGoal"];
         post?: never;
-        /** Elimina un objetivo propio. */
+        /** Elimina un objetivo propio. Los proyectos vinculados conservan el área y quedan sin objetivo (RN-57). */
         delete: operations["deleteGoal"];
         options?: never;
         head?: never;
@@ -905,6 +922,16 @@ export interface components {
             id: string;
             /** Format: uuid */
             segment_id: string;
+            /**
+             * Format: uuid
+             * @description Área propia a la que aporta el proyecto (RN-57). Null: sin vínculo.
+             */
+            area_id: string | null;
+            /**
+             * Format: uuid
+             * @description Objetivo propio de esa misma área (RN-57). Null: sin objetivo. Nunca tiene valor si area_id es null.
+             */
+            goal_id: string | null;
             title: string;
             status: components["schemas"]["ProjectStatus"];
             /** @description Null: el proyecto no tiene descripción. */
@@ -958,6 +985,18 @@ export interface components {
             new_date: string;
             /** @description Motivo de la postergación. Se recortan los espacios de los extremos. Tras recortar debe tener entre 1 y 500 caracteres; si no, 422. Un NUL (\u0000) se rechaza con 422. */
             reason: string;
+        };
+        ProjectLinkRequest: {
+            /**
+             * Format: uuid
+             * @description Área propia. Null: quita el vínculo. Una ajena, inexistente o que no es un uuid responde 422 en area_id.
+             */
+            area_id: string | null;
+            /**
+             * Format: uuid
+             * @description Objetivo propio de esa misma área. Null: sin objetivo. Con area_id null, uno ajeno, inexistente, de otra área o que no es un uuid responde 422 en goal_id.
+             */
+            goal_id: string | null;
         };
         Postponement: {
             /** Format: uuid */
@@ -2185,6 +2224,54 @@ export interface operations {
             };
             413: components["responses"]["Problem"];
             /** @description code validation-error con errors[]: un elemento por campo inválido. new_date no es una fecha AAAA-MM-DD, o no es posterior a la fecha objetivo actual. reason queda vacío tras recortar, supera 500 caracteres o tiene caracteres NUL. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    linkProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del proyecto. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Proyecto con el vínculo nuevo y su conteo de acciones. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            /** @description Proyecto inexistente o ajeno (RN-19): code project-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["Problem"];
+            /** @description code validation-error con errors[]: un elemento por campo inválido. area_id ajena, inexistente o que no es un uuid. goal_id ajeno, inexistente, que no es un uuid, de otra área o con area_id null. */
             422: {
                 headers: {
                     [name: string]: unknown;

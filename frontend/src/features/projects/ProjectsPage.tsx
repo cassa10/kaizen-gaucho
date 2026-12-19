@@ -6,6 +6,8 @@ import { Icon } from "../../shared/ui/Icon";
 import { ProjectProgress } from "./ProjectProgress";
 import { ProjectsHeading } from "./ProjectsHeading";
 import { useSegments } from "../kanban/queries";
+import { useAreas, type Area } from "../planning/areaQueries";
+import { AreaMark } from "./AreaMark";
 import { NewProjectDialog } from "./NewProjectDialog";
 import {
   hasNextAction,
@@ -34,12 +36,13 @@ interface RowSort {
 interface ProjectRowProps {
   project: Project;
   segmentName: string;
+  area?: Area;
   flagged: boolean;
   sort?: RowSort;
 }
 
 /** Fila de un proyecto. Con sort (solo en la Bolsa) se arrastra desde su asa y tiene Subir y Bajar como vía de teclado. */
-function ProjectRow({ project, segmentName, flagged, sort }: ProjectRowProps) {
+function ProjectRow({ project, segmentName, area, flagged, sort }: ProjectRowProps) {
   const rowRef = useRef<HTMLLIElement>(null);
   const handleRef = useRef<HTMLSpanElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -68,7 +71,10 @@ function ProjectRow({ project, segmentName, flagged, sort }: ProjectRowProps) {
         <Link to={`/proyectos/${project.id}`} className="projects-row-title">
           {project.title}
         </Link>
-        <span className="projects-row-meta">{segmentName}</span>
+        <span className="projects-row-meta">
+          {segmentName}
+          {area && <AreaMark area={area} />}
+        </span>
         {flagged && <span className="projects-row-flag">{strings.projects.noNextAction}</span>}
       </div>
       <ProjectProgress project={project} />
@@ -113,6 +119,7 @@ export function ProjectsPage() {
       ? projects.data?.filter((p) => !hasNextAction(p))
       : projects.data;
   const segments = useSegments();
+  const areas = useAreas();
   const newRef = useRef<HTMLButtonElement>(null);
   const reorder = useReorderFutureProjects();
   const listRef = useRef<HTMLUListElement>(null);
@@ -230,6 +237,7 @@ export function ProjectsPage() {
                 segments.data?.find((segment) => segment.id === project.segment_id)?.name ??
                 strings.projects.segmentUnknown
               }
+              area={areas.data?.areas.find((area) => area.id === project.area_id)}
               flagged={tab === "active" && !hasNextAction(project)}
               sort={
                 tab === "future"

@@ -29,6 +29,8 @@ type KanbanRepository interface {
 	PostponeTargetDate(ctx context.Context, userID, projectID string, p inbox.Postponement) (inbox.Postponement, error)
 	// UpdateProjectStatus cambia el estado del proyecto del usuario en una transacción que bloquea su fila y aplica la regla de cierre (RN-31). El sello lo pone la base después del bloqueo. Devuelve kanban.OpenActionsError si cierra con acciones abiertas sin confirmar, y kanban.ErrNotFound si no existe o es de otro usuario.
 	UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error)
+	// LinkProject reemplaza el vínculo del proyecto del usuario en una transacción (RN-57): comprueba que el área y el objetivo sean del usuario y el objetivo de esa área, y si no devuelve kanban.ErrInvalidLinkArea y kanban.ErrInvalidLinkGoal (juntos, errors.Join) sin escribir. Devuelve kanban.ErrNotFound si el proyecto no existe o es de otro usuario.
+	LinkProject(ctx context.Context, userID, projectID string, areaID, goalID *string) (inbox.Project, error)
 	// ReorderFutureProjects guarda el orden de la Bolsa del usuario en una transacción que bloquea sus proyectos future y llama a kanban.CheckFutureOrder: ids tiene que ser exactamente esos proyectos. Si no, devuelve kanban.ErrInvalidFutureOrder y no escribe.
 	ReorderFutureProjects(ctx context.Context, userID string, ids []string) error
 	// FindAction devuelve kanban.ErrNotFound si la acción no existe o es de otro usuario.

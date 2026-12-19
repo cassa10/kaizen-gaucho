@@ -383,3 +383,29 @@
     border-radius: 1.25rem;
   }
 }
+
+/* Marca de área (RN-57): punto de su color, emoji, nombre y ★. */
+.project-area-mark {
+  --ochre: light-dark(#915900, #ffcf63);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  vertical-align: middle;
+}
+.projects-row-meta .project-area-mark {
+  margin-inline-start: 0.75rem;
+}
+.project-area-dot {
+  flex: none;
+  width: 0.65rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--area-color);
+}
+.project-area-emoji {
+  flex: none;
+  font: 1rem/1 system-ui;
+}
+.project-area-star {
+  color: var(--ochre);
+}

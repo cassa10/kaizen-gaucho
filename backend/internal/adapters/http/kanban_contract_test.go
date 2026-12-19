@@ -27,6 +27,8 @@ const (
 	kanbanProjectID = "0190a5d4-0000-7000-8000-000000000006"
 	otherProjectID  = "0190a5d4-0000-7000-8000-000000000008"
 	postponementID  = "0190a5d4-0000-7000-8000-00000000000a"
+	kanbanAreaID    = "0190a5d4-0000-7000-8000-00000000000b"
+	kanbanGoalID    = "0190a5d4-0000-7000-8000-00000000000c"
 )
 
 // fakeKanban graba lo que recibe y devuelve lo configurado.
@@ -67,6 +69,8 @@ type fakeKanban struct {
 	gotSegmentID string
 	gotNewDate   string
 	gotReason    string
+	gotLinkArea  *string
+	gotLinkGoal  *string
 }
 
 func (f *fakeKanban) CreateNextAction(_ context.Context, userID string, cmd inbound.CreateNextActionCommand) (inbox.NextAction, error) {
@@ -270,7 +274,7 @@ func checkProjectsBody(t *testing.T, f *fakeKanban, body string) {
 	}
 	want := make([]projectBody, 0, len(f.projs))
 	for _, p := range f.projs {
-		b := projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone}
+		b := projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, AreaID: p.AreaID, GoalID: p.GoalID, ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone}
 		if p.TargetDate != nil {
 			d := p.TargetDate.UTC().Format(time.RFC3339)
 			b.TargetDate = &d
@@ -308,7 +312,7 @@ func checkProjectDetailBody(t *testing.T, f *fakeKanban, body string) {
 		t.Fatalf("body no decodifica: %v", err)
 	}
 	p := f.detail.Project
-	wantProject := projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone}
+	wantProject := projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, AreaID: p.AreaID, GoalID: p.GoalID, ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone}
 	if p.TargetDate != nil {
 		d := p.TargetDate.UTC().Format(time.RFC3339)
 		wantProject.TargetDate = &d
@@ -640,13 +644,15 @@ func TestContractKanban(t *testing.T) {
 		actionPath      = "/api/v1/next-actions/" + nextActionID
 		batchBody       = `{"ids":["` + nextActionID + `","` + otherActionID + `"]}`
 		futureOrderBody = `{"ids":["` + otherProjectID + `","` + kanbanProjectID + `"]}`
+		linkPath        = "/api/v1/projects/" + kanbanProjectID + "/link"
 	)
 	// Un contexto propio con nombre de 61 caracteres: el spec no marca el largo, el servidor responde 422 (tras recortar).
 	longName := `{"name":"` + strings.Repeat("a", 61) + `"}`
 	longProjectTitle := `{"title":"` + strings.Repeat("a", 121) + `","segment_id":"` + kanbanSegmentID + `"}`
 	// El fake devuelve el proyecto armado: estado, descripción, fecha objetivo y conteo salen en la respuesta.
 	desc, target := "Reservar en marzo", time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC)
-	fullProject := inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Viaje a Mendoza", Status: inbox.ProjectFuture, Description: &desc, TargetDate: &target, ActionsTotal: 4, ActionsDone: 2}
+	area, goal := kanbanAreaID, kanbanGoalID
+	fullProject := inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Viaje a Mendoza", Status: inbox.ProjectFuture, Description: &desc, AreaID: &area, GoalID: &goal, TargetDate: &target, ActionsTotal: 4, ActionsDone: 2}
 	// Dos postergaciones del mismo proyecto, de la más vieja a la más nueva; las fechas son el inicio del día en Buenos Aires (UTC-3).
 	ba := time.FixedZone("UTC-3", -3*60*60)
 	firstPostponement := inbox.Postponement{ID: postponementID, PreviousDate: time.Date(2027, 3, 15, 0, 0, 0, 0, ba), NewDate: time.Date(2027, 3, 31, 0, 0, 0, 0, ba), Reason: "Se retrasó el proveedor", PostponedAt: time.Date(2027, 3, 10, 14, 30, 0, 0, time.UTC)}
@@ -938,6 +944,40 @@ func TestContractKanban(t *testing.T) {
 				t.Fatalf("errors = %+v, want title, status y target_date", got.Errors)
 			}
 		}},
+		{name: "vincular 200 área y objetivo", method: http.MethodPut, path: linkPath, ctype: validJSON, body: `{"area_id":"` + kanbanAreaID + `","goal_id":"` + kanbanGoalID + `"}`, fake: &fakeKanban{project: fullProject}, wantStatus: 200, check: checkLinkArgs(&area, &goal)},
+		{name: "vincular 200 solo área", method: http.MethodPut, path: linkPath, ctype: validJSON, body: `{"area_id":"` + kanbanAreaID + `","goal_id":null}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Viaje", Status: inbox.ProjectActive, AreaID: &area}}, wantStatus: 200, check: checkLinkArgs(&area, nil)},
+		{name: "vincular 200 quitar vínculo", method: http.MethodPut, path: linkPath, ctype: validJSON, body: `{"area_id":null,"goal_id":null}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Viaje", Status: inbox.ProjectActive}}, wantStatus: 200, check: checkLinkArgs(nil, nil)},
+		{name: "vincular 200 uuid en mayúsculas llega canónico", method: http.MethodPut, path: linkPath, ctype: validJSON, body: `{"area_id":"` + strings.ToUpper(kanbanAreaID) + `","goal_id":null}`, fake: &fakeKanban{project: fullProject}, wantStatus: 200, check: checkLinkArgs(&area, nil)},
+		{name: "vincular 404 proyecto ajeno o inexistente", method: http.MethodPut, path: linkPath, ctype: validJSON, body: `{"area_id":null,"goal_id":null}`, fake: &fakeKanban{err: inbox.ErrProjectNotFound}, wantProb: "project-not-found", wantStatus: 404},
+		{name: "vincular 404 id de proyecto no es uuid", method: http.MethodPut, path: "/api/v1/projects/abc/link", ctype: validJSON, body: `{"area_id":null,"goal_id":null}`, fake: &fakeKanban{err: inbox.ErrProjectNotFound}, wantProb: "project-not-found", wantStatus: 404},
+		{name: "vincular 422 área ajena", method: http.MethodPut, path: linkPath, ctype: validJSON, body: `{"area_id":"` + kanbanAreaID + `","goal_id":null}`, fake: &fakeKanban{err: kanban.ErrInvalidLinkArea}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("area_id", 1)},
+		{name: "vincular 422 objetivo de otra área", method: http.MethodPut, path: linkPath, ctype: validJSON, body: `{"area_id":"` + kanbanAreaID + `","goal_id":"` + kanbanGoalID + `"}`, fake: &fakeKanban{err: kanban.ErrInvalidLinkGoal}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("goal_id", 1)},
+		{name: "vincular 422 área y objetivo juntos, con la causa envuelta", method: http.MethodPut, path: linkPath, ctype: validJSON, body: `{"area_id":"` + kanbanAreaID + `","goal_id":"` + kanbanGoalID + `"}`, fake: &fakeKanban{err: fmt.Errorf("vincular proyecto: %w", errors.Join(kanban.ErrInvalidLinkArea, kanban.ErrInvalidLinkGoal))}, wantProb: "validation-error", wantStatus: 422, check: func(t *testing.T, _ *fakeKanban, body string) {
+			t.Helper()
+			var got struct {
+				Errors []fieldError `json:"errors"`
+			}
+			if err := json.Unmarshal([]byte(body), &got); err != nil || len(got.Errors) != 2 || got.Errors[0].Field != "area_id" || got.Errors[1].Field != "goal_id" {
+				t.Fatalf("errors = %+v (%v), want area_id y goal_id", got.Errors, err)
+			}
+		}},
+		// Un id que no es uuid, o un campo ausente, llega vacío al caso de uso: él lo rechaza por campo.
+		{name: "vincular area_id no es uuid llega vacío", method: http.MethodPut, path: linkPath, ctype: validJSON, body: `{"area_id":"abc","goal_id":null}`, fake: &fakeKanban{err: kanban.ErrInvalidLinkArea}, wantProb: "validation-error", wantStatus: 422, check: func(t *testing.T, f *fakeKanban, _ string) {
+			t.Helper()
+			if f.gotLinkArea == nil || *f.gotLinkArea != "" || f.gotLinkGoal != nil {
+				t.Fatalf("area = %v, goal = %v", f.gotLinkArea, f.gotLinkGoal)
+			}
+		}},
+		{name: "vincular falta goal_id llega vacío", method: http.MethodPut, path: linkPath, ctype: validJSON, body: `{"area_id":null}`, fake: &fakeKanban{err: kanban.ErrInvalidLinkGoal}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: func(t *testing.T, f *fakeKanban, _ string) {
+			t.Helper()
+			if f.gotLinkArea != nil || f.gotLinkGoal == nil || *f.gotLinkGoal != "" {
+				t.Fatalf("area = %v, goal = %v", f.gotLinkArea, f.gotLinkGoal)
+			}
+		}},
+		{name: "vincular 400 campo desconocido", method: http.MethodPut, path: linkPath, ctype: validJSON, body: `{"area_id":null,"goal_id":null,"x":1}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
+		{name: "vincular 400 area_id no es texto", method: http.MethodPut, path: linkPath, ctype: validJSON, body: `{"area_id":5,"goal_id":null}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
+		{name: "vincular 400 JSON malformado", method: http.MethodPut, path: linkPath, ctype: validJSON, body: `{"area_id":`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
+		{name: "vincular 413 cuerpo demasiado grande", method: http.MethodPut, path: linkPath, ctype: validJSON, body: `{"area_id":"` + strings.Repeat("a", maxBodyBytes) + `","goal_id":null}`, fake: &fakeKanban{}, wantProb: "payload-too-large", wantStatus: 413},
 		{name: "proyectos 422 status repetido", method: http.MethodGet, path: "/api/v1/projects?status=active&status=future", fake: &fakeKanban{}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("status", 0)},
 		{name: "proyectos 422 status vacío", method: http.MethodGet, path: "/api/v1/projects?status=", fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("status", 0)},
 		{name: "tablero 422 segment_id repetido", method: http.MethodGet, path: "/api/v1/kanban?segment_id=" + kanbanSegmentID + "&segment_id=" + kanbanSegmentID, fake: &fakeKanban{}, wantStatus: 422, check: wantsFieldError("segment_id", 0)},
@@ -1118,6 +1158,7 @@ func TestKanbanRequiresAuth(t *testing.T) {
 		{http.MethodPatch, "/api/v1/segments/" + kanbanSegmentID, `{"name":"Oficina"}`},
 		{http.MethodDelete, "/api/v1/segments/" + kanbanSegmentID, ""},
 		{http.MethodPost, "/api/v1/projects", `{"title":"Armar el huerto","segment_id":"` + kanbanSegmentID + `"}`},
+		{http.MethodPut, "/api/v1/projects/" + kanbanProjectID + "/link", `{"area_id":null,"goal_id":null}`},
 		{http.MethodPost, "/api/v1/next-actions", `{"title":"Llamar al banco","context_id":"` + contextID + `","project_id":"` + kanbanProjectID + `"}`},
 		{http.MethodPost, "/api/v1/next-actions/" + nextActionID + "/done", ""},
 	}
@@ -1183,8 +1224,8 @@ func TestKanbanProjectFields(t *testing.T) {
 		project inbox.Project
 		want    string
 	}{
-		{name: "sin descripción ni fecha", project: inbox.Project{ID: kanbanProjectID, Status: inbox.ProjectActive}, want: `"description":null,"target_date":null,"actions_total":0,"actions_done":0,"actions_someday":0`},
-		{name: "con descripción y fecha", project: inbox.Project{ID: kanbanProjectID, Status: inbox.ProjectActive, Description: &desc, TargetDate: &target, ActionsTotal: 5, ActionsDone: 2, ActionsSomeday: 1}, want: `"description":"Reservar en marzo","target_date":"2027-03-15T03:00:00Z","actions_total":5,"actions_done":2,"actions_someday":1`},
+		{name: "sin descripción ni fecha", project: inbox.Project{ID: kanbanProjectID, Status: inbox.ProjectActive}, want: `"description":null,"area_id":null,"goal_id":null,"target_date":null,"actions_total":0,"actions_done":0,"actions_someday":0`},
+		{name: "con descripción y fecha", project: inbox.Project{ID: kanbanProjectID, Status: inbox.ProjectActive, Description: &desc, TargetDate: &target, ActionsTotal: 5, ActionsDone: 2, ActionsSomeday: 1}, want: `"description":"Reservar en marzo","area_id":null,"goal_id":null,"target_date":"2027-03-15T03:00:00Z","actions_total":5,"actions_done":2,"actions_someday":1`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1447,5 +1488,26 @@ func TestKanbanCreateProjectRejectsNonJSON(t *testing.T) {
 	}
 	if fake.calls != 0 {
 		t.Fatalf("la petición mala llegó al caso de uso")
+	}
+}
+
+func (f *fakeKanban) LinkProject(_ context.Context, userID, projectID string, areaID, goalID *string) (inbox.Project, error) {
+	f.calls++
+	f.gotUser, f.gotProjectID, f.gotLinkArea, f.gotLinkGoal = userID, projectID, areaID, goalID
+	return f.project, f.err
+}
+
+// checkLinkArgs exige que el caso de uso reciba exactamente esos ids (nil: null) y devuelva el proyecto del fake con su vínculo.
+func checkLinkArgs(wantArea, wantGoal *string) func(*testing.T, *fakeKanban, string) {
+	same := func(a, b *string) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+	return func(t *testing.T, f *fakeKanban, body string) {
+		t.Helper()
+		if f.calls != 1 || f.gotUser != "user-1" || !same(f.gotLinkArea, wantArea) || !same(f.gotLinkGoal, wantGoal) || f.gotProjectID != kanbanProjectID {
+			t.Fatalf("llamadas = %d, area = %v, goal = %v, proyecto = %q", f.calls, f.gotLinkArea, f.gotLinkGoal, f.gotProjectID)
+		}
+		var got projectBody
+		if err := json.Unmarshal([]byte(body), &got); err != nil || !same(got.AreaID, f.project.AreaID) || !same(got.GoalID, f.project.GoalID) {
+			t.Fatalf("body = %s (%v)", body, err)
+		}
 	}
 }

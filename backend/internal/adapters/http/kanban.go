@@ -36,6 +36,7 @@ func registerKanban(mux chi.Router, logger *slog.Logger, svc inbound.Kanban) {
 	mux.Put("/api/v1/projects/future-order", h.reorderFutureProjects)
 	mux.Get("/api/v1/projects/{id}", h.getProject)
 	mux.Patch("/api/v1/projects/{id}", h.updateProject)
+	mux.Put("/api/v1/projects/{id}/link", h.linkProject)
 	mux.Post("/api/v1/projects/{id}/postponements", h.postponeTargetDate)
 	mux.Get("/api/v1/kanban", h.board)
 	mux.Get("/api/v1/kanban/filters", h.filters)
@@ -88,6 +89,8 @@ type projectBody struct {
 	Title          string  `json:"title"`
 	Status         string  `json:"status"`
 	Description    *string `json:"description"`
+	AreaID         *string `json:"area_id"`
+	GoalID         *string `json:"goal_id"`
 	TargetDate     *string `json:"target_date"`
 	ActionsTotal   int     `json:"actions_total"`
 	ActionsDone    int     `json:"actions_done"`
@@ -756,7 +759,7 @@ func toNextActionBody(a inbox.NextAction) nextActionBody {
 }
 
 func toProjectBody(p inbox.Project) projectBody {
-	return projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, TargetDate: rfc3339Ptr(p.TargetDate), ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone, ActionsSomeday: p.ActionsSomeday}
+	return projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, AreaID: p.AreaID, GoalID: p.GoalID, TargetDate: rfc3339Ptr(p.TargetDate), ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone, ActionsSomeday: p.ActionsSomeday}
 }
 
 func toPostponementBody(p inbox.Postponement) postponementBody {
@@ -783,6 +786,10 @@ func kanbanFieldError(err error) (fieldError, bool) {
 		return fieldError{Field: "name", Message: "Enviá un nombre, un color o los dos."}, true
 	case errors.Is(err, kanban.ErrSegmentNameTaken):
 		return fieldError{Field: "name", Message: "Ya tenés un segmento con ese nombre."}, true
+	case errors.Is(err, kanban.ErrInvalidLinkArea):
+		return fieldError{Field: "area_id", Message: "Elegí un área tuya."}, true
+	case errors.Is(err, kanban.ErrInvalidLinkGoal):
+		return fieldError{Field: "goal_id", Message: "Elegí un objetivo tuyo de esa área."}, true
 	case errors.Is(err, kanban.ErrInvalidBatch):
 		return fieldError{Field: "ids", Message: "Elegí de 2 a 10 acciones, sin repetir."}, true
 	case errors.Is(err, kanban.ErrBatchNotEligible):
@@ -809,4 +816,47 @@ func kanbanFieldError(err error) (fieldError, bool) {
 		return fieldError{Field: "reminder.warn_before_hours", Message: warnBeforeHoursMessage}, true
 	}
 	return fieldError{}, false
+}
+
+// linkField es un campo del vínculo: en el cuerpo es obligatorio, pero puede ser null. set distingue el null del ausente.
+type linkField struct {
+	set bool
+	val *string
+}
+
+func (f *linkField) UnmarshalJSON(b []byte) error {
+	f.set = true
+	return json.Unmarshal(b, &f.val)
+}
+
+// id devuelve el uuid canónico, nil si el campo es null, y "" si falta o no es un uuid: el caso de uso lo rechaza (422).
+func (f linkField) id() *string {
+	if !f.set {
+		return new(string)
+	}
+	if f.val == nil {
+		return nil
+	}
+	id, _ := canonicalUUID(*f.val)
+	return &id
+}
+
+// linkProjectRequest: area_id y goal_id son obligatorios, null incluido.
+type linkProjectRequest struct {
+	AreaID linkField `json:"area_id"`
+	GoalID linkField `json:"goal_id"`
+}
+
+// linkProject reemplaza el vínculo del proyecto con un área y un objetivo (RN-57). Un id que no es uuid responde 422 por campo, junto con el resto.
+func (h *kanbanHandler) linkProject(w http.ResponseWriter, r *http.Request) {
+	var body linkProjectRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	p, err := h.kanban.LinkProject(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"), body.AreaID.id(), body.GoalID.id())
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toProjectBody(p))
 }

@@ -3,7 +3,7 @@ import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { getGeneration } from "../../state/session";
 import { HttpError } from "../inbox/queries";
-import { problemError } from "../kanban/queries";
+import { PROJECTS_KEY, problemError } from "../kanban/queries";
 
 export type Goal = components["schemas"]["Goal"];
 export type GoalInput = components["schemas"]["GoalInput"];
@@ -49,6 +49,8 @@ export function useSaveGoal() {
       );
       // El servidor ordena por prioridad y nombre del área: se pide de nuevo para respetarlo.
       void client.invalidateQueries({ queryKey: GOALS_KEY });
+      // Cambiar el área de un objetivo deja a sus proyectos sin objetivo (RN-57).
+      void client.invalidateQueries({ queryKey: PROJECTS_KEY });
     },
     onError: (err) => {
       if (generation === getGeneration() && err instanceof HttpError && err.status === 404)
@@ -74,7 +76,11 @@ export function useDeleteGoal() {
       const { response, error } = await api.DELETE("/goals/{id}", { params: { path: { id } } });
       if (!response.ok) throw problemError(response.status, error);
     },
-    onSuccess: (_, id) => forget(id),
+    onSuccess: async (_, id) => {
+      await forget(id);
+      // Sus proyectos conservan el área y quedan sin objetivo (RN-57).
+      void client.invalidateQueries({ queryKey: PROJECTS_KEY });
+    },
     // Un 404 es que el objetivo ya no existe: sale de la lista igual.
     onError: async (err, id) => {
       if (err instanceof HttpError && err.status === 404) {

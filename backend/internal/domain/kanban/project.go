@@ -1,6 +1,7 @@
 package kanban
 
 import (
+	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -124,4 +125,16 @@ func CheckFutureOrder(requested, current []string) error {
 		delete(pending, id)
 	}
 	return nil
+}
+
+// ValidateProjectLink aplica lo que se ve sin consultar la base del vínculo de un proyecto (RN-57): un id vacío es uno que el borde no pudo canonizar, y un objetivo exige área. Junta los errores de los dos campos. Que el área y el objetivo sean propios y del mismo área lo resuelve el repositorio.
+func ValidateProjectLink(areaID, goalID *string) error {
+	var areaErr, goalErr error
+	if areaID != nil && *areaID == "" {
+		areaErr = ErrInvalidLinkArea
+	}
+	if goalID != nil && (*goalID == "" || areaID == nil) {
+		goalErr = ErrInvalidLinkGoal
+	}
+	return errors.Join(areaErr, goalErr)
 }

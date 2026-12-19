@@ -10,6 +10,7 @@ import { MemoryRouter } from "react-router";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
 import { ProjectsPage } from "./ProjectsPage";
+import type { Area } from "../planning/areaQueries";
 import type { Project } from "./queries";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
@@ -35,11 +36,26 @@ const put = vi.mocked(api.PUT);
 
 const LABORAL = { id: "50000000-0000-4000-8000-000000000001", name: "Laboral" };
 const PERSONAL = { id: "50000000-0000-4000-8000-000000000002", name: "Personal" };
+const SALUD: Area = {
+  id: "a0000000-0000-4000-8000-000000000001",
+  name: "Salud",
+  color: "green",
+  emoji: "🌱",
+  priority: true,
+};
+const HOGAR: Area = {
+  ...SALUD,
+  id: "a0000000-0000-4000-8000-000000000002",
+  name: "Hogar",
+  priority: false,
+};
 
 function project(n: number, overrides: Partial<Project> = {}): Project {
   return {
     id: `b0000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
     segment_id: LABORAL.id,
+    area_id: null,
+    goal_id: null,
     title: `Proyecto ${String(n)}`,
     status: "active",
     description: null,
@@ -82,9 +98,11 @@ function mockGets(
   byStatus: Record<string, Project[]>,
   segments: () => Promise<unknown> = segmentsOk,
   defaultSegmentId: string | null = null,
+  areas: Area[] = [],
 ) {
   get.mockImplementation(((path: string, init?: { params?: { query?: { status?: string } } }) => {
     if (path === "/segments") return segments();
+    if (path === "/areas") return Promise.resolve(ok({ areas, emojis: [] }));
     if (path === "/settings") {
       return Promise.resolve(
         ok({ default_segment_id: defaultSegmentId, weekly_review: null, notebooklm_url: null }),
@@ -188,6 +206,33 @@ describe("ProjectsPage: listado", () => {
     expect(within(mudanza as HTMLElement).getByText(PERSONAL.name)).toBeTruthy();
     expect(within(mudanza as HTMLElement).getByText("67 % · 3 acciones")).toBeTruthy();
     expect(get).toHaveBeenCalledWith("/projects", { params: { query: { status: "active" } } });
+  });
+
+  it("muestra el área tras el segmento, con ★ si es prioritaria, y nada si no hay vínculo", async () => {
+    mockGets(
+      {
+        active: [
+          project(1, { title: "Armar el huerto", area_id: SALUD.id }),
+          project(2, { title: "Pintar la pieza", area_id: HOGAR.id }),
+          project(3, { title: "Mudanza" }),
+        ],
+      },
+      segmentsOk,
+      null,
+      [SALUD, HOGAR],
+    );
+    renderProjects();
+
+    const huerto = (await screen.findByText("Armar el huerto")).closest("li") as HTMLElement;
+    const pieza = screen.getByText("Pintar la pieza").closest("li") as HTMLElement;
+    const mudanza = screen.getByText("Mudanza").closest("li") as HTMLElement;
+    expect(await within(huerto).findByText(SALUD.name)).toBeTruthy();
+    expect(within(huerto).getByText(SALUD.emoji)).toBeTruthy();
+    expect(within(huerto).getByRole("img", { name: strings.goals.priority })).toBeTruthy();
+    expect(within(pieza).getByText(HOGAR.name)).toBeTruthy();
+    expect(within(pieza).queryByRole("img", { name: strings.goals.priority })).toBeNull();
+    expect(within(mudanza).queryByText(SALUD.name)).toBeNull();
+    expect(mudanza.querySelector(".project-area-mark")).toBeNull();
   });
 
   it("el título de cada fila es un link a su detalle", async () => {
