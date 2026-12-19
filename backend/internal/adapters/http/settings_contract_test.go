@@ -185,7 +185,7 @@ func checkMonthlyField(field string) func(*testing.T, *fakeSettings, string) {
 	}
 }
 
-// monthlyContractCases son los casos de monthly_review (RN-58): las tres formas válidas, null, ausente y los 422. Cada 422 con error del dominio lo inyecta el fake; los que el borde corta solos no llegan al caso de uso.
+// monthlyContractCases son los casos de monthly_review (RN-58): las tres formas válidas, null, ausente, los 422 y el 400 de una clave desconocida. Cada 422 con error del dominio lo inyecta el fake; los que el borde corta solos no llegan al caso de uso.
 func monthlyContractCases() []settingsContract {
 	day := &settings.MonthlyReview{Kind: settings.MonthlyKindDay, Day: intPtr(28), Time: "09:00"}
 	sunday := &settings.MonthlyReview{Kind: settings.MonthlyKindLastWeekday, Weekday: weekdayPtr(time.Sunday), Time: "10:00"}
@@ -230,7 +230,7 @@ func monthlyContractCases() []settingsContract {
 	for _, d := range domain {
 		cases = append(cases, settingsContract{name: "mensual guardar 422 " + d.name, method: http.MethodPut, body: putMonthly(d.body), fake: &fakeSettings{err: d.err}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: checkSettingsFieldError(d.field)})
 	}
-	// Los que el borde corta solo: tipo de JSON equivocado, algo que no es un objeto o una clave desconocida. Ninguno llega al caso de uso.
+	// Los que el borde corta solo: tipo de JSON equivocado o algo que no es un objeto. Ninguno llega al caso de uso.
 	edge := []struct{ name, body, field string }{
 		{"day decimal", `{"kind":"day","day":1.5,"time":"09:00"}`, "monthly_review.day"},
 		{"day texto", `{"kind":"day","day":"5","time":"09:00"}`, "monthly_review.day"},
@@ -239,11 +239,12 @@ func monthlyContractCases() []settingsContract {
 		{"hora numérica", `{"kind":"last_day","time":930}`, "monthly_review.time"},
 		{"texto en vez de objeto", `"último sábado"`, "monthly_review"},
 		{"lista en vez de objeto", `[]`, "monthly_review"},
-		{"clave desconocida", `{"kind":"last_day","time":"09:00","zona":"Buenos Aires"}`, "monthly_review"},
 	}
 	for _, e := range edge {
 		cases = append(cases, settingsContract{name: "mensual guardar 422 " + e.name, method: http.MethodPut, body: putMonthly(e.body), fake: &fakeSettings{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: checkMonthlyField(e.field)})
 	}
+	// Una clave desconocida es 400, como en weekly_review y en el nivel de arriba: el spec la rechaza (#217).
+	cases = append(cases, settingsContract{name: "mensual guardar 400 clave desconocida", method: http.MethodPut, body: putMonthly(`{"kind":"last_day","time":"09:00","zona":"Buenos Aires"}`), fake: &fakeSettings{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400, check: wantsNoSettingsCall})
 	return cases
 }
 
