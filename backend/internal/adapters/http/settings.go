@@ -99,7 +99,11 @@ func (h *settingsHandler) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeBodyError(w, r, err)
 		return
 	}
-	in.MonthlyReview, in.SetMonthlyReview, errs = monthlyReviewFrom(errs, body.MonthlyReview)
+	in.MonthlyReview, in.SetMonthlyReview, errs, err = monthlyReviewFrom(errs, body.MonthlyReview)
+	if err != nil {
+		writeBodyError(w, r, err)
+		return
+	}
 	in.NotebookLMURL, errs = nullableString(errs, "notebooklm_url", body.NotebookLMURL)
 	in.MaxSecondaries, errs = optionalInt(errs, body.MaxSecondaries, "max_secondaries", maxSecondariesMessage)
 	in.ReviewHistoryWeeks, errs = optionalInt(errs, body.ReviewHistoryWeeks, "review_history_weeks", historyWeeksMessage)
@@ -134,25 +138,28 @@ func weeklyReviewFrom(errs []fieldError, raw json.RawMessage) (*settings.WeeklyR
 	return &settings.WeeklyReview{Weekday: time.Weekday(*body.Weekday), Time: *body.Time}, errs, nil
 }
 
-// monthlyReviewFrom lee la Revisión mensual (RN-58): ausente conserva la guardada (false), null la borra (true, nil) y un objeto la reemplaza (true). Como en la semanal, un valor de otro tipo o algo que no es un objeto responden 422; lo único distinto es una clave desconocida dentro del objeto, que acá es 422 y en la semanal 400. Los campos de más o de menos según el tipo y los rangos los valida el dominio.
-func monthlyReviewFrom(errs []fieldError, raw json.RawMessage) (*settings.MonthlyReview, bool, []fieldError) {
+// monthlyReviewFrom lee la Revisión mensual (RN-58): ausente conserva la guardada (false), null la borra (true, nil) y un objeto la reemplaza (true). Como en la semanal, una clave desconocida es error de formato del cuerpo (400) y un valor de otro tipo o algo que no es un objeto responden 422. Los campos de más o de menos según el tipo y los rangos los valida el dominio.
+func monthlyReviewFrom(errs []fieldError, raw json.RawMessage) (*settings.MonthlyReview, bool, []fieldError, error) {
 	if raw == nil {
-		return nil, false, errs
+		return nil, false, errs, nil
 	}
 	if string(raw) == "null" {
-		return nil, true, errs
+		return nil, true, errs, nil
 	}
 	var body monthlyReviewRequest
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
-		field := "monthly_review"
 		var typeErr *json.UnmarshalTypeError
-		// Field vacío: el valor entero no es un objeto. Una clave desconocida no es un error de tipo y queda en monthly_review.
-		if errors.As(err, &typeErr) && typeErr.Field != "" {
+		if !errors.As(err, &typeErr) {
+			return nil, true, errs, err
+		}
+		field := "monthly_review"
+		// Field vacío: el valor entero no es un objeto.
+		if typeErr.Field != "" {
 			field += "." + typeErr.Field
 		}
-		return nil, true, append(errs, fieldError{Field: field, Message: monthlyReviewMessages[field]})
+		return nil, true, append(errs, fieldError{Field: field, Message: monthlyReviewMessages[field]}), nil
 	}
 	// Un campo en null llega como nil, igual que uno ausente: {"kind":"last_day","day":null} se acepta aunque el spec no admita day en last_day.
 	m := &settings.MonthlyReview{Day: body.Day}
@@ -166,7 +173,7 @@ func monthlyReviewFrom(errs []fieldError, raw json.RawMessage) (*settings.Monthl
 	if body.Time != nil {
 		m.Time = *body.Time
 	}
-	return m, true, errs
+	return m, true, errs, nil
 }
 
 // monthlyReviewMessages es el texto del 422 de cada campo de la Revisión mensual, por su ruta.
