@@ -61,6 +61,8 @@ function detail(overrides: Partial<ProjectDetail> = {}): ProjectDetail {
   return {
     id: PROJECT_ID,
     segment_id: LABORAL.id,
+    area_id: null,
+    goal_id: null,
     title: "Armar el huerto",
     status: "active",
     description: null,
@@ -112,6 +114,8 @@ function serveReads(
     if (path === "/segments") return segments();
     if (path === "/contexts") return Promise.resolve(ok({ items: [CONTEXT, DELEGAR] }));
     if (path === "/me") return Promise.resolve(ok({ timezone: ZONE }));
+    if (path === "/areas") return Promise.resolve(ok({ areas: [], emojis: [] }));
+    if (path === "/goals") return Promise.resolve(ok({ goals: [] }));
     throw new Error(`GET sin mock: ${path}`);
   });
 }
@@ -289,6 +293,19 @@ describe("ProjectDetailPage: detalle y acciones", () => {
       expect(detailReads()).toBeGreaterThan(1);
     });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: KANBAN_KEY });
+  });
+
+  it("muestra Contribuye a entre el encabezado y el avance", async () => {
+    serve(detail());
+    await loadDetail();
+
+    const section = screen.getByRole("heading", { name: strings.projectLink.title });
+    const header = screen.getByRole("heading", { name: "Armar el huerto", level: 1 });
+    const progress = screen.getByRole("progressbar");
+    expect(header.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      section.compareDocumentPosition(progress) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   describe("foco al completar", () => {

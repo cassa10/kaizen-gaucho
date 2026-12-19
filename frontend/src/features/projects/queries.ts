@@ -18,6 +18,7 @@ export type ProjectStatus = components["schemas"]["ProjectStatus"];
 export type CreateProjectBody = components["schemas"]["CreateProjectRequest"];
 export type CreateNextActionBody = components["schemas"]["CreateNextActionRequest"];
 export type PostponeProjectBody = components["schemas"]["PostponeProjectRequest"];
+export type LinkProjectBody = components["schemas"]["ProjectLinkRequest"];
 type UpdateProjectBody = components["schemas"]["UpdateProjectRequest"];
 type OpenActionsProblem = components["schemas"]["OpenActionsProblem"];
 
@@ -217,6 +218,23 @@ export function postponeFailure(error: unknown): string {
   return error instanceof HttpError && error.code === NO_TARGET_DATE_CODE
     ? strings.projectDetail.postpone.noTargetDate
     : strings.projectDetail.postpone.error;
+}
+
+/** Vincula el proyecto a un área y un objetivo, o quita el vínculo con nulls (RN-57). */
+export function useLinkProject(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: LinkProjectBody) => {
+      const { data, error, response } = await api.PUT("/projects/{id}/link", {
+        params: { path: { id } },
+        body,
+      });
+      if (!data) throw problemError(response.status, error);
+      return data;
+    },
+    // También tras un error: un 404 significa que el proyecto que se ve está viejo.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: PROJECTS_KEY }),
+  });
 }
 
 export function useCreateNextAction() {

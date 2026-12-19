@@ -1,15 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import {
   draggable,
   dropTargetForElements,
 } from "@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter";
-import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { MemoryRouter } from "react-router";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
 import { ProjectsPage } from "./ProjectsPage";
+import type { Area } from "../planning/areaQueries";
+import type { Goal } from "../planning/goalQueries";
 import type { Project } from "./queries";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
@@ -35,11 +37,35 @@ const put = vi.mocked(api.PUT);
 
 const LABORAL = { id: "50000000-0000-4000-8000-000000000001", name: "Laboral" };
 const PERSONAL = { id: "50000000-0000-4000-8000-000000000002", name: "Personal" };
+const SALUD: Area = {
+  id: "a0000000-0000-4000-8000-000000000001",
+  name: "Salud",
+  color: "green",
+  emoji: "🌱",
+  priority: true,
+};
+const HOGAR: Area = {
+  ...SALUD,
+  id: "a0000000-0000-4000-8000-000000000002",
+  name: "Hogar",
+  priority: false,
+};
+
+const COMER: Goal = {
+  id: "c0000000-0000-4000-8000-000000000001",
+  title: "Comer mejor",
+  area_id: SALUD.id,
+  horizon: "medium_term",
+  quarter: null,
+  year: null,
+};
 
 function project(n: number, overrides: Partial<Project> = {}): Project {
   return {
     id: `b0000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
     segment_id: LABORAL.id,
+    area_id: null,
+    goal_id: null,
     title: `Proyecto ${String(n)}`,
     status: "active",
     description: null,
@@ -82,9 +108,13 @@ function mockGets(
   byStatus: Record<string, Project[]>,
   segments: () => Promise<unknown> = segmentsOk,
   defaultSegmentId: string | null = null,
+  areas: Area[] = [],
+  goals: Goal[] = [],
 ) {
   get.mockImplementation(((path: string, init?: { params?: { query?: { status?: string } } }) => {
     if (path === "/segments") return segments();
+    if (path === "/areas") return Promise.resolve(ok({ areas, emojis: [] }));
+    if (path === "/goals") return Promise.resolve(ok({ goals }));
     if (path === "/settings") {
       return Promise.resolve(
         ok({ default_segment_id: defaultSegmentId, weekly_review: null, notebooklm_url: null }),
@@ -188,6 +218,109 @@ describe("ProjectsPage: listado", () => {
     expect(within(mudanza as HTMLElement).getByText(PERSONAL.name)).toBeTruthy();
     expect(within(mudanza as HTMLElement).getByText("67 % · 3 acciones")).toBeTruthy();
     expect(get).toHaveBeenCalledWith("/projects", { params: { query: { status: "active" } } });
+  });
+
+  it("muestra el área tras el segmento, con ★ si es prioritaria, y nada si no hay vínculo", async () => {
+    mockGets(
+      {
+        active: [
+          project(1, { title: "Armar el huerto", area_id: SALUD.id }),
+          project(2, { title: "Pintar la pieza", area_id: HOGAR.id }),
+          project(3, { title: "Mudanza" }),
+        ],
+      },
+      segmentsOk,
+      null,
+      [SALUD, HOGAR],
+    );
+    renderProjects();
+
+    const huerto = (await screen.findByText("Armar el huerto")).closest("li") as HTMLElement;
+    const pieza = screen.getByText("Pintar la pieza").closest("li") as HTMLElement;
+    const mudanza = screen.getByText("Mudanza").closest("li") as HTMLElement;
+    expect(await within(huerto).findByText(SALUD.name)).toBeTruthy();
+    expect(within(huerto).getByText(SALUD.emoji)).toBeTruthy();
+    expect(within(huerto).getByRole("img", { name: strings.goals.priority })).toBeTruthy();
+    expect(within(pieza).getByText(HOGAR.name)).toBeTruthy();
+    expect(within(pieza).queryByRole("img", { name: strings.goals.priority })).toBeNull();
+    expect(within(mudanza).queryByText(SALUD.name)).toBeNull();
+    expect(mudanza.querySelector(".project-area-mark")).toBeNull();
+  });
+
+  describe("objetivo en la fila", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+    const withGoal = () => {
+      mockGets(
+        {
+          active: [
+            project(1, { title: "Armar el huerto", area_id: SALUD.id, goal_id: COMER.id }),
+            project(2, { title: "Pintar la pieza", area_id: HOGAR.id }),
+          ],
+        },
+        segmentsOk,
+        null,
+        [SALUD, HOGAR],
+        [COMER],
+      );
+      renderProjects();
+    };
+    const overflowing = (clipped: boolean) => {
+      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(clipped ? 300 : 100);
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
+    };
+    const more = () => screen.queryByRole("button", { name: strings.projects.showGoal });
+
+    it("muestra el título del objetivo tras el área, y nada sin objetivo", async () => {
+      overflowing(false);
+      withGoal();
+      const huerto = (await screen.findByText("Armar el huerto")).closest("li") as HTMLElement;
+      const pieza = screen.getByText("Pintar la pieza").closest("li") as HTMLElement;
+      const meta = huerto.querySelector(".projects-row-meta") as HTMLElement;
+      const goal = await within(meta).findByText(COMER.title);
+      expect(
+        goal.compareDocumentPosition(meta.querySelector(".project-area-mark") as Element),
+      ).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+      expect(within(meta).queryByText(/Mediano plazo/)).toBeNull();
+      const row = meta.querySelector(".projects-row-goal") as HTMLElement;
+      expect(row.textContent).toBe(`🎯Objetivo: ${COMER.title}`);
+      expect(row.querySelector("[aria-hidden='true']")?.textContent).toBe("🎯");
+      expect(meta.textContent).not.toContain("·");
+      expect(pieza.querySelector(".projects-row-goal")).toBeNull();
+    });
+
+    it('el botón "…" aparece solo si el título no entra', async () => {
+      overflowing(false);
+      withGoal();
+      await screen.findByText(COMER.title);
+      expect(more()).toBeNull();
+      cleanup();
+      vi.restoreAllMocks();
+      overflowing(true);
+      withGoal();
+      await screen.findByText(COMER.title);
+      expect(more()).toBeTruthy();
+    });
+
+    it("el botón muestra y oculta el título completo, con aria-expanded", async () => {
+      overflowing(true);
+      withGoal();
+      const button = await screen.findByRole("button", { name: strings.projects.showGoal });
+      const row = button.closest("li") as HTMLElement;
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+      const text = row.querySelector(".projects-row-goal-text") as HTMLElement;
+      expect(text.classList.contains("is-clipped")).toBe(true);
+      expect(text.getAttribute("title")).toBe(COMER.title);
+      fireEvent.click(button);
+      expect(button.getAttribute("aria-expanded")).toBe("true");
+      expect(text.classList.contains("is-clipped")).toBe(false);
+      expect(text.hasAttribute("title")).toBe(false);
+      expect(row.textContent.split(COMER.title)).toHaveLength(2);
+      fireEvent.click(button);
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+      expect(text.classList.contains("is-clipped")).toBe(true);
+    });
   });
 
   it("el título de cada fila es un link a su detalle", async () => {

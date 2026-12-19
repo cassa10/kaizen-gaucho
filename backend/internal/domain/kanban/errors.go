@@ -31,6 +31,8 @@ var (
 	ErrInvalidPostponementDate   = errors.New("kanban: la nueva fecha no es posterior a la actual") // 422 new_date
 	ErrInvalidPostponementReason = errors.New("kanban: motivo de postergación inválido")            // 422 reason
 	ErrNoTargetDate              = errors.New("kanban: el proyecto no tiene fecha objetivo")        // 409 no-target-date
+	ErrInvalidLinkArea           = errors.New("kanban: área del vínculo inválida")                  // 422 area_id
+	ErrInvalidLinkGoal           = errors.New("kanban: objetivo del vínculo inválido")              // 422 goal_id
 )
 
 // OpenActionsError: cerrar un proyecto con acciones abiertas sin confirmar (RN-31). El handler la responde 409 con open_actions = Count.

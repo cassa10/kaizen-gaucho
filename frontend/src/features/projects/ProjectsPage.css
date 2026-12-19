@@ -132,6 +132,78 @@
   color: var(--color-muted);
 }
 
+.projects-row-meta {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  /* Solo el objetivo se recorta: segmento y área no se parten. Si no le queda lugar, baja a su renglón. */
+  flex-wrap: wrap;
+  column-gap: 0;
+  white-space: nowrap;
+}
+/* Objetivo: tras el área, con un 🎯 delante. Si no entra, el texto se recorta con degradé y aparece el botón "…". */
+.projects-row-goal {
+  display: flex;
+  flex: 1 1 8rem;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  margin-inline-start: 0.5rem;
+}
+.projects-row-goal-mark {
+  flex: none;
+}
+@media (max-width: 47.99rem) {
+  /* En móvil el objetivo suele quedar en su propio renglón: sin sangría. */
+  .projects-row-goal {
+    margin-inline-start: 0;
+  }
+}
+.projects-row-goal-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.projects-row-goal-text.is-clipped {
+  mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
+}
+/* Abierto: el mismo texto sigue en renglones, sin recorte; el botón queda al final para volver a cerrar. */
+.projects-row-goal.is-open {
+  align-items: flex-end;
+}
+.projects-row-goal.is-open .projects-row-goal-mark {
+  align-self: flex-start;
+}
+.projects-row-goal.is-open .projects-row-goal-text {
+  overflow: visible;
+  white-space: normal;
+}
+/* Por encima del ::after del título, que cubre la fila entera. */
+.projects-row-goal-more {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 1.5rem;
+  padding: 0;
+  color: var(--color-muted);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: 1rem;
+  cursor: pointer;
+}
+.projects-row-goal-more svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+.projects-row-goal-more[aria-expanded="true"] {
+  color: var(--color-green);
+  background: var(--color-green-soft);
+  border-color: var(--color-green);
+}
+
 .projects-list {
   margin: 0;
   padding: 0;
@@ -382,4 +454,30 @@
     border-bottom: 1px solid var(--color-line);
     border-radius: 1.25rem;
   }
+}
+
+/* Marca de área (RN-57): punto de su color, emoji, nombre y ★. */
+.project-area-mark {
+  --ochre: light-dark(#915900, #ffcf63);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  vertical-align: middle;
+}
+.projects-row-meta .project-area-mark {
+  margin-inline-start: 0.75rem;
+}
+.project-area-dot {
+  flex: none;
+  width: 0.65rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--area-color);
+}
+.project-area-emoji {
+  flex: none;
+  font: 1rem/1 system-ui;
+}
+.project-area-star {
+  color: var(--ochre);
 }

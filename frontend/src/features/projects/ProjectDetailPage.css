@@ -236,3 +236,108 @@
     order: 1;
   }
 }
+
+/* "Contribuye a": mismo aspecto que la tarjeta de un objetivo. */
+.project-link-card {
+  position: relative;
+  display: grid;
+  justify-items: start;
+  gap: 0.625rem;
+  padding: 1rem 1.125rem 1.125rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius);
+}
+.project-link-card .project-area-mark {
+  color: var(--color-muted);
+  padding-inline-end: 3rem;
+  overflow-wrap: anywhere;
+}
+.project-link-card .project-area-emoji {
+  font-size: 1.5rem;
+}
+.project-link-goal {
+  font: bold 1.125rem/1.25 var(--font-display);
+  overflow-wrap: anywhere;
+  padding-inline-end: 3rem;
+}
+.project-link-edit {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.375rem;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0;
+  color: var(--color-green);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.project-link-edit:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.project-link-actions {
+  justify-content: flex-end;
+}
+.project-link-remove {
+  min-height: 2.75rem;
+  margin-inline-end: auto;
+  padding: 0.5rem;
+  font: inherit;
+  font-weight: 600;
+  color: var(--color-danger);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.project-link-remove:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.project-link-dialog [role="alert"] {
+  color: var(--color-danger);
+}
+
+/* Editor del vínculo: mismo aspecto que el editor de objetivos (.area-editor .goal-editor), centrado también en móvil. */
+.project-dialog.project-link-dialog {
+  inset: 0;
+  width: min(28.75rem, calc(100% - 2rem));
+  max-height: 90dvh;
+  margin: auto;
+  translate: none;
+  padding: 1.25rem;
+  border-bottom: 1px solid var(--color-line);
+  border-radius: var(--radius);
+}
+.project-link-dialog::backdrop {
+  background: rgb(0 15 12 / 55%);
+}
+.project-link-dialog form {
+  gap: 1rem;
+}
+.project-link-dialog .project-dialog-title {
+  margin-bottom: 0.125rem;
+  font-size: 1.75rem;
+  line-height: 1.6;
+}
+.project-link-dialog .project-field {
+  gap: 0.375rem;
+}
+.project-link-dialog .project-field select {
+  background: var(--color-bg);
+}
+@media (min-width: 48rem) {
+  .project-dialog.project-link-dialog {
+    padding: 1.5rem;
+  }
+}
+/* Móvil: "Quitar vínculo" ocupa su propia fila, centrada, sobre Cancelar y Guardar. */
+@media (max-width: 47.99rem) {
+  .project-link-dialog .project-link-remove {
+    width: 100%;
+  }
+}

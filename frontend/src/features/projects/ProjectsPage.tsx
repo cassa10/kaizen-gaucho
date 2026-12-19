@@ -6,6 +6,9 @@ import { Icon } from "../../shared/ui/Icon";
 import { ProjectProgress } from "./ProjectProgress";
 import { ProjectsHeading } from "./ProjectsHeading";
 import { useSegments } from "../kanban/queries";
+import { useAreas, type Area } from "../planning/areaQueries";
+import { useGoals, type Goal } from "../planning/goalQueries";
+import { AreaMark } from "./AreaMark";
 import { NewProjectDialog } from "./NewProjectDialog";
 import {
   hasNextAction,
@@ -34,15 +37,75 @@ interface RowSort {
 interface ProjectRowProps {
   project: Project;
   segmentName: string;
+  area?: Area;
+  goal?: Goal;
   flagged: boolean;
   sort?: RowSort;
 }
 
+/** Objetivo en la línea de meta: se recorta si no entra y, solo entonces, un botón "…" lo expande en el mismo lugar. */
+function RowGoal({
+  title,
+  open,
+  onToggle,
+}: {
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const textRef = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useEffect(() => {
+    const element = textRef.current;
+    if (!element) return;
+    const check = () => {
+      setClipped(element.scrollWidth > element.clientWidth);
+    };
+    check();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(check);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [title]);
+
+  return (
+    <span className={`projects-row-goal${open ? " is-open" : ""}`}>
+      {/* El 🎯 queda fuera del texto recortado para que se vea siempre. */}
+      <span aria-hidden="true" className="projects-row-goal-mark">
+        🎯
+      </span>
+      <span className="visually-hidden">{strings.projectLink.goalPrefix}</span>
+      {/* Con recorte, el degradé reemplaza a los puntos suspensivos: así no se duplican con el botón. */}
+      <span
+        ref={textRef}
+        className={`projects-row-goal-text${clipped && !open ? " is-clipped" : ""}`}
+        title={clipped && !open ? title : undefined}
+      >
+        {title}
+      </span>
+      {(clipped || open) && (
+        <button
+          type="button"
+          className="projects-row-goal-more"
+          aria-label={strings.projects.showGoal}
+          aria-expanded={open}
+          onClick={onToggle}
+        >
+          <Icon name="more" />
+        </button>
+      )}
+    </span>
+  );
+}
+
 /** Fila de un proyecto. Con sort (solo en la Bolsa) se arrastra desde su asa y tiene Subir y Bajar como vía de teclado. */
-function ProjectRow({ project, segmentName, flagged, sort }: ProjectRowProps) {
+function ProjectRow({ project, segmentName, area, goal, flagged, sort }: ProjectRowProps) {
   const rowRef = useRef<HTMLLIElement>(null);
   const handleRef = useRef<HTMLSpanElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [goalOpen, setGoalOpen] = useState(false);
   useSortableRow(
     rowRef,
     handleRef,
@@ -68,7 +131,19 @@ function ProjectRow({ project, segmentName, flagged, sort }: ProjectRowProps) {
         <Link to={`/proyectos/${project.id}`} className="projects-row-title">
           {project.title}
         </Link>
-        <span className="projects-row-meta">{segmentName}</span>
+        <span className="projects-row-meta">
+          {segmentName}
+          {area && <AreaMark area={area} />}
+          {area && goal && (
+            <RowGoal
+              title={goal.title}
+              open={goalOpen}
+              onToggle={() => {
+                setGoalOpen(!goalOpen);
+              }}
+            />
+          )}
+        </span>
         {flagged && <span className="projects-row-flag">{strings.projects.noNextAction}</span>}
       </div>
       <ProjectProgress project={project} />
@@ -113,6 +188,8 @@ export function ProjectsPage() {
       ? projects.data?.filter((p) => !hasNextAction(p))
       : projects.data;
   const segments = useSegments();
+  const areas = useAreas();
+  const goals = useGoals();
   const newRef = useRef<HTMLButtonElement>(null);
   const reorder = useReorderFutureProjects();
   const listRef = useRef<HTMLUListElement>(null);
@@ -230,6 +307,8 @@ export function ProjectsPage() {
                 segments.data?.find((segment) => segment.id === project.segment_id)?.name ??
                 strings.projects.segmentUnknown
               }
+              area={areas.data?.areas.find((area) => area.id === project.area_id)}
+              goal={goals.data?.goals.find((goal) => goal.id === project.goal_id)}
               flagged={tab === "active" && !hasNextAction(project)}
               sort={
                 tab === "future"

@@ -58,6 +58,8 @@ type Kanban interface {
 	PostponeTargetDate(ctx context.Context, userID, projectID, newDate, reason string) (inbox.Postponement, error)
 	// UpdateProjectStatus cambia el estado de un proyecto. Cerrar con acciones abiertas exige closeOpen (RN-31); lo ajeno o inexistente responde inbox.ErrProjectNotFound.
 	UpdateProjectStatus(ctx context.Context, userID string, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error)
+	// LinkProject reemplaza el vínculo del proyecto con un área y un objetivo (RN-57); nil y nil lo quitan. Un id vacío o un objetivo sin área responden kanban.ErrInvalidLinkArea y kanban.ErrInvalidLinkGoal (juntos, errors.Join); lo mismo un área o un objetivo ajenos o de otra área. Un proyecto ajeno o inexistente responde inbox.ErrProjectNotFound (RN-19).
+	LinkProject(ctx context.Context, userID, projectID string, areaID, goalID *string) (inbox.Project, error)
 	// ReorderFutureProjects guarda el orden de la Bolsa (RN-44): ids tiene que ser exactamente los proyectos future del usuario, sin repetir, en el orden pedido. Otra cosa, un id ajeno incluido, responde kanban.ErrInvalidFutureOrder.
 	ReorderFutureProjects(ctx context.Context, userID string, ids []string) error
 	// CreateNextAction crea una Acción Siguiente abierta en un proyecto del usuario y hereda su segmento. Lo ajeno o inexistente, proyecto o contexto, responde inbox.ErrProjectNotFound o inbox.ErrContextNotFound (RN-19). Con el contexto Delegar exige persona y fecha; fuera de Delegar no las admite (RN-37).

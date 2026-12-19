@@ -40,14 +40,28 @@ func (r GoalRepository) List(ctx context.Context, userID string) ([]goal.Goal, e
 	return goals, nil
 }
 
-// Save crea el objetivo si g.ID está vacío y si no lo reemplaza. Un área ajena o inexistente choca con la FK compuesta goals_area_id_user_id_fkey (23503): goal.ErrArea. Un objetivo ajeno o inexistente es goal.ErrNotFound (RN-19).
+// Save crea el objetivo si g.ID está vacío y si no lo reemplaza. Un área ajena o inexistente choca con la FK compuesta goals_area_id_user_id_fkey (23503): goal.ErrArea. Un objetivo ajeno o inexistente es goal.ErrNotFound (RN-19). Al reemplazar, los proyectos vinculados al objetivo que quedan en otra área pierden el objetivo y conservan su área, en la misma transacción (RN-57).
 func (r GoalRepository) Save(ctx context.Context, userID string, g goal.Goal) (goal.Goal, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return goal.Goal{}, fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
 	var row pgx.Row
 	if g.ID == "" {
-		row = r.pool.QueryRow(ctx, `INSERT INTO goals (user_id,area_id,title,horizon,quarter,year) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+		row = tx.QueryRow(ctx, `INSERT INTO goals (user_id,area_id,title,horizon,quarter,year) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
 			userID, g.AreaID, g.Title, string(g.Horizon), g.Quarter, g.Year)
 	} else {
-		row = r.pool.QueryRow(ctx, `UPDATE goals SET area_id=$3,title=$4,horizon=$5,quarter=$6,year=$7 WHERE user_id=$1 AND id=$2 RETURNING id`,
+		// FOR UPDATE espera a un LinkProject en curso (su KEY SHARE por FK): el UPDATE de abajo ya ve el vínculo. Si el objetivo es ajeno no devuelve fila y el UPDATE de goals da ErrNotFound.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM goals WHERE user_id = $1 AND id = $2 FOR UPDATE`, userID, g.ID); err != nil {
+			return goal.Goal{}, fmt.Errorf("bloquear objetivo: %w", err)
+		}
+		// La FK de projects (objetivo, área, usuario) no admite cambiar el área de un objetivo con proyectos: se desvinculan antes. Si el objetivo es ajeno, no toca nada.
+		if _, err := tx.Exec(ctx, `UPDATE projects SET goal_id = NULL WHERE user_id = $1 AND goal_id = $2 AND area_id <> $3`, userID, g.ID, g.AreaID); err != nil {
+			return goal.Goal{}, fmt.Errorf("desvincular proyectos: %w", err)
+		}
+		row = tx.QueryRow(ctx, `UPDATE goals SET area_id=$3,title=$4,horizon=$5,quarter=$6,year=$7 WHERE user_id=$1 AND id=$2 RETURNING id`,
 			userID, g.ID, g.AreaID, g.Title, string(g.Horizon), g.Quarter, g.Year)
 	}
 	if err := row.Scan(&g.ID); err != nil {
@@ -58,6 +72,9 @@ func (r GoalRepository) Save(ctx context.Context, userID string, g goal.Goal) (g
 			return goal.Goal{}, goal.ErrArea
 		}
 		return goal.Goal{}, fmt.Errorf("guardar objetivo: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return goal.Goal{}, fmt.Errorf("confirmar objetivo: %w", err)
 	}
 	return g, nil
 }

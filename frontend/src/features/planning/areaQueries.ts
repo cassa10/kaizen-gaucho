@@ -3,7 +3,7 @@ import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { getGeneration } from "../../state/session";
 import { HttpError } from "../inbox/queries";
-import { problemError } from "../kanban/queries";
+import { PROJECTS_KEY, problemError } from "../kanban/queries";
 import { GOALS_KEY } from "./goalQueries";
 
 export type Area = components["schemas"]["Area"];
@@ -137,8 +137,11 @@ export function useChangeArea() {
           : [...old.areas.filter((a) => a.id !== saved.id), { ...saved, recent: [] }];
         return { ...old, areas };
       });
-      // Eliminar un área elimina sus objetivos en el servidor.
-      if (!saved) void client.invalidateQueries({ queryKey: GOALS_KEY });
+      // Eliminar un área elimina sus objetivos y deja sus proyectos sin vínculo en el servidor (RN-57).
+      if (!saved) {
+        void client.invalidateQueries({ queryKey: GOALS_KEY });
+        void client.invalidateQueries({ queryKey: PROJECTS_KEY });
+      }
     },
     onError: (err) => {
       if (generation === getGeneration() && err instanceof HttpError && err.status === 404)

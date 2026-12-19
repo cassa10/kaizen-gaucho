@@ -505,3 +505,38 @@ func TestGroupByContext(t *testing.T) {
 		t.Fatalf("Compu = %+v, want a1 y a2 en ese orden", groups[1].Actions)
 	}
 }
+
+func TestValidateProjectLink(t *testing.T) {
+	area, goal, empty := "a", "g", ""
+	for _, tc := range []struct {
+		name       string
+		area, goal *string
+		want       []error
+	}{
+		{"sin vínculo", nil, nil, nil},
+		{"solo área", &area, nil, nil},
+		{"área y objetivo", &area, &goal, nil},
+		{"objetivo sin área", nil, &goal, []error{ErrInvalidLinkGoal}},
+		{"área malformada", &empty, nil, []error{ErrInvalidLinkArea}},
+		{"objetivo malformado", &area, &empty, []error{ErrInvalidLinkGoal}},
+		{"los dos malformados", &empty, &empty, []error{ErrInvalidLinkArea, ErrInvalidLinkGoal}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateProjectLink(tc.area, tc.goal)
+			if len(tc.want) == 0 {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			for _, want := range tc.want {
+				if !errors.Is(err, want) {
+					t.Fatalf("falta %v en %v", want, err)
+				}
+			}
+			if u, ok := err.(interface{ Unwrap() []error }); !ok || len(u.Unwrap()) != len(tc.want) {
+				t.Fatalf("errores = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}

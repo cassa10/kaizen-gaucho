@@ -7,6 +7,7 @@ import { strings } from "../../shared/lib/i18n";
 import { endSession, startSession } from "../../state/session";
 import type { Area } from "./areaQueries";
 import type { Goal } from "./goalQueries";
+import { PROJECTS_KEY } from "../kanban/queries";
 import { GoalsPage } from "./GoalsPage";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa en tests.
@@ -565,6 +566,30 @@ describe("GoalsPage", () => {
     // El aviso se va al abrir otro diálogo.
     fireEvent.click(button(t.editFor(PORTFOLIO.title)));
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("guardar un objetivo y eliminarlo vuelven a pedir los proyectos (RN-57)", async () => {
+    mockApi([SALUD, TRABAJO], [RUN, PORTFOLIO]);
+    const client = renderPage();
+    client.setQueryData(PROJECTS_KEY, { projects: [] });
+    fireEvent.click(await screen.findByRole("button", { name: t.editFor(RUN.title) }));
+    put.mockResolvedValueOnce(ok(RUN));
+    fireEvent.click(dialog().getByRole("button", { name: strings.planning.update }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(client.getQueryState(PROJECTS_KEY)?.isInvalidated).toBe(true);
+    });
+
+    client.setQueryData(PROJECTS_KEY, { projects: [] });
+    expect(client.getQueryState(PROJECTS_KEY)?.isInvalidated).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: t.removeFor(PORTFOLIO.title) }));
+    del.mockResolvedValueOnce(deleted());
+    fireEvent.click(dialog().getByRole("button", { name: t.remove }));
+    await waitFor(() => {
+      expect(client.getQueryState(PROJECTS_KEY)?.isInvalidated).toBe(true);
+    });
   });
 
   it("si el objetivo ya no existe (404) lo quita de la lista y lo avisa en el diálogo", async () => {

@@ -128,12 +128,13 @@ it("quita el emoji y pide confirmación antes de eliminar", async () => {
   expect(api.DELETE).toHaveBeenCalledWith("/areas/{id}", { params: { path: { id: "1" } } });
 });
 
-it("avisa que se eliminan los objetivos del área y los vuelve a pedir al eliminarla", async () => {
+it("avisa que se eliminan los objetivos del área y los vuelve a pedir, junto con los proyectos, al eliminarla", async () => {
   const client = show();
   client.setQueryData(["goals"], { goals: [] });
+  client.setQueryData(["projects"], { projects: [] });
   fireEvent.click(await screen.findByRole("button", { name: t.options(saved.name) }));
   fireEvent.click(button(t.remove));
-  expect(screen.getByText(/También se eliminan sus objetivos/)).toBeTruthy();
+  expect(screen.getByText(/sus proyectos quedan sin vínculo/)).toBeTruthy();
   vi.mocked(api.DELETE).mockResolvedValueOnce({
     data: undefined,
     response: new Response(null, { status: 204 }),
@@ -141,6 +142,7 @@ it("avisa que se eliminan los objetivos del área y los vuelve a pedir al elimin
   fireEvent.click(button(t.remove));
   await screen.findByText(t.first);
   expect(client.getQueryState(["goals"])?.isInvalidated).toBe(true);
+  expect(client.getQueryState(["projects"])?.isInvalidated).toBe(true);
 });
 
 it("elige por categoría, cancela y pega un emoji fuera de los accesos rápidos", async () => {
