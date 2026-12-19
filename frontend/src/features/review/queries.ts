@@ -1,3 +1,4 @@
+import type { OptionalQuery } from "../../state/optionalQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
@@ -15,8 +16,9 @@ const VALIDATION_CODE = "validation-error";
 const WEEK_NOT_EDITABLE_CODE = "week-not-editable";
 
 /** Revisiones guardadas, más reciente primero, y las dos semanas editables (RN-48, RN-49). */
-export function useWeeklyReviews(scope?: "current") {
+export function useWeeklyReviews(scope?: "current", options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: scope ? [...WEEKLY_REVIEWS_KEY, scope] : WEEKLY_REVIEWS_KEY,
     queryFn: async () => {
       const { data, response } = scope

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { throwUnlessNotFound } from "../../state/queryClient";
 import { HttpError } from "../inbox/queries";
 import { KANBAN_KEY, problemError, TODAY_KEY } from "../kanban/queries";
 
@@ -25,6 +26,8 @@ export function useDailyPlan(date: string) {
       if (!data) throw new HttpError(response.status);
       return data;
     },
+    // Un 404 es un usuario sin plan guardado: no sube a ErrorView, la pantalla lo muestra como un plan vacío.
+    throwOnError: throwUnlessNotFound,
     // Un 404 no se reintenta: el estado vacío tiene que llegar sin esperar (como en useToday).
     retry: (failureCount, error) =>
       !(error instanceof HttpError && error.status === 404) && failureCount < 3,

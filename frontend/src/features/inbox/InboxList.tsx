@@ -1,3 +1,4 @@
+import { OPTIONAL } from "../../state/optionalQuery";
 import type { components } from "../../api/generated/schema";
 import { Icon } from "../../shared/ui/Icon";
 import { useMe } from "../auth/queries";
@@ -15,7 +16,7 @@ interface InboxListProps {
 }
 
 export function InboxList({ items, selectedId, onSelect }: InboxListProps) {
-  const timeZone = useMe().data?.timezone;
+  const timeZone = useMe(OPTIONAL).data?.timezone;
   if (items.length === 0) return null;
   return (
     <ul className="inbox-items">

@@ -1,3 +1,5 @@
+import type { OptionalQuery } from "../../state/optionalQuery";
+import { throwUnlessNotFound } from "../../state/queryClient";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
@@ -26,8 +28,9 @@ const SEGMENT_NOT_FOUND_CODE = "segment-not-found";
 const NO_TARGET_DATE_CODE = "no-target-date";
 
 /** Proyectos de un estado. La clave cuelga de ["projects"]: crear uno refresca todas las vistas. */
-export function useProjectsByStatus(status: ProjectStatus) {
+export function useProjectsByStatus(status: ProjectStatus, options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: [...PROJECTS_KEY, status],
     queryFn: async () => {
       const { data, response } = await api.GET("/projects", { params: { query: { status } } });
@@ -143,7 +146,8 @@ export function useProject(id: string) {
       if (!data) throw new HttpError(response.status);
       return data;
     },
-    // Un 404 no se reintenta: el proyecto no existe y el aviso tiene que llegar sin esperar.
+    // Un 404 lo maneja la pantalla (el proyecto ya no existe): no sube a ErrorView ni se reintenta, el aviso tiene que llegar sin esperar.
+    throwOnError: throwUnlessNotFound,
     retry: (failureCount, error) => !isProjectGone(error) && failureCount < 3,
   });
 }

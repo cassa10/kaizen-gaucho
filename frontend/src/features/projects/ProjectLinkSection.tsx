@@ -1,8 +1,13 @@
+import { OPTIONAL } from "../../state/optionalQuery";
 import { useId, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router";
+import { classifyError } from "../../shared/lib/classifyError";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
+import { Notice } from "../../shared/ui/Notice";
+import { PendingFieldset, SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { HttpError } from "../inbox/queries";
 import { useAreas, type Area } from "../planning/areaQueries";
 import { useGoals, type Goal } from "../planning/goalQueries";
@@ -30,6 +35,7 @@ interface EditorProps {
 function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorProps) {
   const id = useId();
   const link = useLinkProject(project.id);
+  const showError = useErrorDialog();
   const pending = link.isPending;
   const dialog = useModalDialog({ returnFocusTo, onClose, pending });
   // Un vínculo a un área que ya no está en la lista queda sin elegir: no se muestra una opción que no existe.
@@ -47,11 +53,16 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
   const areaGoals = goals.filter((goal) => goal.area_id === areaId);
   const error = link.error;
   const fields: Partial<Record<string, string>> = error instanceof HttpError ? error.fields : {};
+  const info = error ? classifyError(error) : undefined;
   const gone = isProjectGone(error);
   const blocked = pending || gone || areaId === "";
 
+  // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
   function save(body: { area_id: string | null; goal_id: string | null }) {
-    link.mutate(body, { onSuccess: onClose });
+    const run = () => link.mutateAsync(body).then(onClose);
+    run().catch((failure: unknown) => {
+      showError(failure, { title: t.errorTitle, retry: run });
+    });
   }
 
   return (
@@ -74,7 +85,7 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
             {t.noAreas} <Link to="/planificacion/areas">{strings.goals.createArea}</Link>
           </p>
         ) : (
-          <>
+          <PendingFieldset pending={pending}>
             <div className="project-field">
               <label htmlFor={`${id}-area`}>{t.area}</label>
               <select
@@ -142,11 +153,12 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
                 {reset ? t.goalReset : ""}
               </p>
             </div>
-          </>
+          </PendingFieldset>
         )}
-        {error && !fields.area_id && !fields.goal_id && (
+        {info?.display === "form" && !fields.area_id && !fields.goal_id && (
           <p role="alert">{gone ? strings.projectDetail.notFound : t.error}</p>
         )}
+        {info?.display === "warning" && <Notice role="alert">{info.message}</Notice>}
         <div className="project-dialog-actions project-link-actions">
           {project.area_id !== null && (
             <button
@@ -164,9 +176,11 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
             {strings.projects.cancel}
           </button>
           <button type="submit" className="project-save" disabled={blocked}>
+            {pending && <Spinner />}
             {t.save}
           </button>
         </div>
+        <SlowNotice pending={pending} />
       </form>
     </dialog>
   );
@@ -174,8 +188,8 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
 
 /** Sección "Contribuye a" del detalle: el área y el objetivo del proyecto, y el diálogo para cambiarlos (RN-57). */
 export function ProjectLinkSection({ project }: { project: Project }) {
-  const areas = useAreas();
-  const goals = useGoals();
+  const areas = useAreas(OPTIONAL);
+  const goals = useGoals(OPTIONAL);
   const [editing, setEditing] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const area = areas.data?.areas.find((item) => item.id === project.area_id);

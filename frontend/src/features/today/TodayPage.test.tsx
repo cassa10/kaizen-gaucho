@@ -5,9 +5,13 @@ import { MemoryRouter } from "react-router";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
+import { renderLoadFailure } from "../../test/renderLoadFailure";
 import { endSession, startSession } from "../../state/session";
 import { formatDay } from "../inbox/time";
 import { TodayPage } from "./TodayPage";
+import { findStatusWith, queryStatusWith } from "../../test/status";
+import { throwOnLoadFailure } from "../../state/queryClient";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
 vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PATCH: vi.fn(), POST: vi.fn() } }));
@@ -218,13 +222,15 @@ function todayReads() {
 function renderToday() {
   // Sin espera entre reintentos: useToday reintenta los errores del servidor y el test no tiene que esperarlos.
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, retryDelay: 0 } },
+    defaultOptions: { queries: { retry: false, retryDelay: 0, throwOnError: throwOnLoadFailure } },
   });
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <TodayPage />
-      </MemoryRouter>
+      <ErrorDialogProvider>
+        <MemoryRouter>
+          <TodayPage />
+        </MemoryRouter>
+      </ErrorDialogProvider>
     </QueryClientProvider>,
   );
 }
@@ -396,7 +402,7 @@ describe("TodayPage", () => {
     });
   });
 
-  it("si falla quitar de hoy muestra el aviso y la acción sigue en la lista", async () => {
+  it("si falla quitar de hoy abre el diálogo de error y la acción sigue en la lista", async () => {
     mockToday(todayReply([CALL]));
     patch.mockResolvedValueOnce({
       error: problem(500),
@@ -408,26 +414,57 @@ describe("TodayPage", () => {
       await screen.findByRole("button", { name: strings.today.removeFor(CALL.title) }),
     );
 
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      strings.today.errors.set,
-    );
+    const failed = await screen.findByRole("alertdialog");
+    expect(within(failed).getByText(strings.today.errors.setTitle)).toBeTruthy();
     expect(screen.getByText(CALL.title)).toBeTruthy();
   });
 
-  it("si falla la carga muestra el aviso", async () => {
+  it("si falla la carga cae en ErrorView, y Reintentar la vuelve a pedir", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
     mockToday(failure(500));
-    renderToday();
+    renderLoadFailure(<TodayPage />);
 
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent", strings.today.loadError);
+    expect(await screen.findByRole("heading", { name: strings.errors.view.title })).toBeTruthy();
+
+    mockToday(todayReply([CALL]));
+    fireEvent.click(screen.getByRole("button", { name: strings.errors.retry }));
+
+    expect(await screen.findByText(CALL.title)).toBeTruthy();
   });
 
-  it("un 404 se pide una sola vez: no se reintenta", async () => {
-    mockToday(failure(404));
+  it("mientras llega la lista muestra el esqueleto", async () => {
+    get.mockImplementation(() => new Promise<never>(() => undefined));
     renderToday();
 
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent", strings.today.loadError);
+    expect(await findStatusWith(strings.today.loading)).toBeTruthy();
+  });
+
+  it("un 404 en Hoy no tiene pantalla propia: cae en ErrorView y se pide una sola vez, sin reintentar", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mockToday(failure(404));
+    renderLoadFailure(<TodayPage />);
+
+    expect(await screen.findByRole("heading", { name: strings.errors.view.title })).toBeTruthy();
+    expect(queryStatusWith(strings.today.loading)).toBeNull();
     expect(todayReads()).toHaveLength(1);
+  });
+
+  it("si fallan las metas de la semana (no son la pantalla), Hoy sigue sin esa sección", async () => {
+    mockToday(todayReply([CALL]));
+    const withToday = get.getMockImplementation();
+    get.mockImplementation((path, ...rest) =>
+      path === "/weekly-reviews"
+        ? Promise.resolve(failure(500))
+        : (withToday?.(path, ...rest) ?? Promise.reject(new Error("sin mock"))),
+    );
+    renderLoadFailure(<TodayPage />);
+
+    expect(await screen.findByText(CALL.title)).toBeTruthy();
+    await waitFor(() => {
+      expect(get).toHaveBeenCalledWith("/weekly-reviews", expect.anything());
+    });
+    expect(screen.queryByText(strings.today.goals.title)).toBeNull();
+    expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
   });
 
   describe("En Espera", () => {
@@ -644,7 +681,7 @@ describe("TodayPage", () => {
         });
       });
 
-      it("si falla el PATCH avisa dentro del diálogo y lo deja abierto", async () => {
+      it("si falla el PATCH abre el diálogo de error y deja abierto el de reprogramar", async () => {
         mockToday(todayReply([], [QUOTE]));
         patch.mockResolvedValueOnce({
           error: problem(500),
@@ -656,12 +693,8 @@ describe("TodayPage", () => {
         fill(dialog, strings.delegation.followUpLabel, "2026-12-16");
         fireEvent.click(saveIn(dialog));
 
-        await waitFor(() => {
-          expect(within(dialog).getByRole("alert")).toHaveProperty(
-            "textContent",
-            strings.today.waiting.errors.reschedule,
-          );
-        });
+        const failed = await screen.findByRole("alertdialog");
+        expect(within(failed).getByText(strings.today.waiting.errors.rescheduleTitle)).toBeTruthy();
         expect(screen.getByRole("dialog")).toBe(dialog);
       });
 
@@ -773,7 +806,7 @@ describe("TodayPage", () => {
         expect(screen.getByText(kept.title)).toBeTruthy();
       });
 
-      it("si falla muestra el aviso y la acción sigue en la lista", async () => {
+      it("si falla abre el diálogo de error y la acción sigue en la lista", async () => {
         mockToday(todayReply([], [CALL_BACK]));
         post.mockResolvedValueOnce(failure(500));
         renderToday();
@@ -784,10 +817,8 @@ describe("TodayPage", () => {
           }),
         );
 
-        expect(await screen.findByRole("alert")).toHaveProperty(
-          "textContent",
-          strings.today.waiting.errors.complete,
-        );
+        const failed = await screen.findByRole("alertdialog");
+        expect(within(failed).getByText(strings.today.waiting.errors.completeTitle)).toBeTruthy();
         expect(screen.getByText(CALL_BACK.title)).toBeTruthy();
       });
     });

@@ -2,8 +2,14 @@ import { useEffect, useRef, useState, type RefObject, type CSSProperties } from 
 import { Link } from "react-router";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
+import { classifyError } from "../../shared/lib/classifyError";
+import { ActionError } from "../../shared/ui/ActionError";
 import { ContextColorPicker } from "../../shared/ui/ContextColorPicker";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
+import { Notice } from "../../shared/ui/Notice";
+import { PendingFieldset, SlowNotice, Spinner } from "../../shared/ui/Pending";
+import { Skeleton } from "../../shared/ui/Skeleton";
 import { HttpError } from "../inbox/queries";
 import { useAreas, useChangeArea, type Area } from "./areaQueries";
 import { EmojiPicker } from "./EmojiPicker";
@@ -54,6 +60,7 @@ function AreaEditor({ area, emojis, returnFocusTo, onClose }: EditorProps) {
   const more = useRef<HTMLButtonElement>(null);
   const [confirm, setConfirm] = useState(false);
   const change = useChangeArea();
+  const showError = useErrorDialog();
   const pending = change.isPending;
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -63,6 +70,7 @@ function AreaEditor({ area, emojis, returnFocusTo, onClose }: EditorProps) {
   const { name, color, emoji } = draft;
   const invalid = Array.from(name.trim()).length > 60;
   const error = change.error;
+  const info = error ? classifyError(error) : undefined;
   const missing = error instanceof HttpError && error.status === 404;
   const blocked = pending || missing || (!confirm && (invalid || !name.trim()));
   const title = confirm ? t.remove : area.id ? t.edit : t.add;
@@ -77,21 +85,27 @@ function AreaEditor({ area, emojis, returnFocusTo, onClose }: EditorProps) {
         onSubmit={(event) => {
           event.preventDefault();
           if (blocked) return;
-          change.mutate(
-            confirm
-              ? { id: area.id, remove: true }
-              : {
-                  id: area.id,
-                  body: { name: name.trim(), color, emoji, priority: draft.priority },
-                },
-            { onSuccess: onClose },
-          );
+          // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
+          const run = () =>
+            change
+              .mutateAsync(
+                confirm
+                  ? { id: area.id, remove: true }
+                  : {
+                      id: area.id,
+                      body: { name: name.trim(), color, emoji, priority: draft.priority },
+                    },
+              )
+              .then(onClose);
+          run().catch((failure: unknown) => {
+            showError(failure, { title: t.errorTitle, retry: run });
+          });
         }}
       >
         {confirm ? (
           <p>{t.confirm(area.name)}</p>
         ) : (
-          <>
+          <PendingFieldset pending={pending}>
             <label className="area-name">
               {t.name}
               <input
@@ -164,9 +178,9 @@ function AreaEditor({ area, emojis, returnFocusTo, onClose }: EditorProps) {
                 }}
               />
             </label>
-          </>
+          </PendingFieldset>
         )}
-        {error && (
+        {info?.display === "form" && (
           <p role="alert">
             {missing
               ? t.missing
@@ -175,6 +189,7 @@ function AreaEditor({ area, emojis, returnFocusTo, onClose }: EditorProps) {
                 : t.error}
           </p>
         )}
+        {info?.display === "warning" && <Notice role="alert">{info.message}</Notice>}
         <div className="area-actions">
           {area.id && !confirm && (
             <button
@@ -204,9 +219,11 @@ function AreaEditor({ area, emojis, returnFocusTo, onClose }: EditorProps) {
             {strings.planning.cancel}
           </button>
           <button type="submit" className={confirm ? "area-danger" : ""} disabled={blocked}>
+            {pending && <Spinner />}
             {confirm ? t.remove : area.id ? strings.planning.update : t.create}
           </button>
         </div>
+        <SlowNotice pending={pending} />
       </form>
       {picking && (
         <EmojiPicker
@@ -227,7 +244,7 @@ function AreaEditor({ area, emojis, returnFocusTo, onClose }: EditorProps) {
 export function AreasPage() {
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
-  const { data, isPending, refetch } = useAreas();
+  const { data, isPending } = useAreas();
   const [scoring, setScoring] = useState<Area | null>(null);
   const [editing, setEditing] = useState<Area | null>(null);
   useEffect(() => {
@@ -238,19 +255,19 @@ export function AreasPage() {
     setEditing(area);
   }
   const priority = useChangeArea();
+  const showError = useErrorDialog();
   function togglePriority({ id, name, color, emoji, priority: active }: Area, keyboard: boolean) {
-    priority.mutate(
-      { id, body: { name, color, emoji, priority: !active } },
-      {
-        onSettled: () => {
-          if (keyboard)
-            requestAnimationFrame(() => {
-              if (document.activeElement === document.body)
-                document.getElementById(`priority-${id}`)?.focus();
-            });
-        },
-      },
-    );
+    const run = () =>
+      priority.mutateAsync({ id, body: { name, color, emoji, priority: !active } }).finally(() => {
+        if (keyboard)
+          requestAnimationFrame(() => {
+            if (document.activeElement === document.body)
+              document.getElementById(`priority-${id}`)?.focus();
+          });
+      });
+    run().catch((error: unknown) => {
+      showError(error, { title: t.errorTitle, retry: run });
+    });
   }
   const priorities = data?.areas.filter((a) => a.priority) ?? [];
   const others = data?.areas.filter((a) => !a.priority) ?? [];
@@ -280,15 +297,8 @@ export function AreasPage() {
       </div>
       <div className={empty ? "areas-field is-empty" : "areas-field"} aria-hidden="true" />
       {isPending ? (
-        <p role="status">{t.loading}</p>
-      ) : !data ? (
-        <>
-          <p role="alert">{t.loadError}</p>
-          <button type="button" onClick={() => void refetch()}>
-            {strings.planning.retry}
-          </button>
-        </>
-      ) : empty ? (
+        <Skeleton label={t.loading} rows={3} />
+      ) : !data ? null : empty ? (
         <div className="areas-empty">
           <h2>{t.empty}</h2>
           <p>
@@ -298,7 +308,7 @@ export function AreasPage() {
         </div>
       ) : (
         <div className="area-groups">
-          {priority.error && <p role="alert">{t.error}</p>}
+          <ActionError error={priority.error} text={() => t.error} />
           {!priorities.length && (
             <p className="area-help">
               <Star />

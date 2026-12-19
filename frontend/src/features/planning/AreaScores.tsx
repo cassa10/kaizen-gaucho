@@ -1,4 +1,9 @@
+import { OPTIONAL } from "../../state/optionalQuery";
+import { ActionError } from "../../shared/ui/ActionError";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
+import { PendingFieldset, SlowNotice, Spinner } from "../../shared/ui/Pending";
+import { Skeleton } from "../../shared/ui/Skeleton";
 import { useEffect, useRef, useState, type RefObject, type ReactNode } from "react";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
@@ -234,8 +239,9 @@ interface Props {
   children: ReactNode;
 }
 export function AreaScores({ area, returnFocusTo, onClose, children }: Props) {
-  const history = useScores(area.id);
+  const history = useScores(area.id, OPTIONAL);
   const change = useChangeScore(area.id);
+  const showError = useErrorDialog();
   const [removing, setRemoving] = useState<Score>();
   const opener = useRef<HTMLButtonElement>(null);
   const close = useRef<HTMLButtonElement>(null);
@@ -249,6 +255,15 @@ export function AreaScores({ area, returnFocusTo, onClose, children }: Props) {
   }, [deleting, change.isSuccess, removing]);
   const error = deleting ? history.error : (change.error ?? history.error);
   const missing = error instanceof HttpError && error.status === 404;
+
+  // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
+  function send(variables: Parameters<typeof change.mutate>[0], done: () => void) {
+    const run = () => change.mutateAsync(variables).then(done);
+    run().catch((failure: unknown) => {
+      showError(failure, { title: t.errorTitle, retry: run });
+    });
+  }
+
   return (
     <>
       <dialog {...dialog} className="area-scores" aria-labelledby="score-title">
@@ -269,7 +284,7 @@ export function AreaScores({ area, returnFocusTo, onClose, children }: Props) {
           {area.name}
         </h2>
         {history.isPending ? (
-          <p role="status">{t.loadingScores}</p>
+          <Skeleton label={t.loadingScores} rows={2} />
         ) : missing ? (
           <p role="alert">{t.missing}</p>
         ) : !scores ? (
@@ -287,46 +302,48 @@ export function AreaScores({ area, returnFocusTo, onClose, children }: Props) {
                 <time dateTime={last.scored_at}>{date.format(new Date(last.scored_at))}</time>
               )}
             </div>
-            <fieldset disabled={change.isPending}>
-              <legend>{t.question}</legend>
-              <div className="area-values">
-                {Array.from({ length: 10 }, (_, i) => i + 1).map((value) => (
-                  <button
-                    type="button"
-                    key={value}
-                    aria-pressed={draft === value}
-                    onClick={() => {
-                      change.reset();
-                      setDraft(value);
-                    }}
-                  >
-                    {value}
-                  </button>
-                ))}
-              </div>
-              <div className="area-scale">
-                <span>{t.low}</span>
-                <span>{t.high}</span>
-              </div>
-            </fieldset>
+            <PendingFieldset pending={change.isPending}>
+              <fieldset disabled={change.isPending}>
+                <legend>{t.question}</legend>
+                <div className="area-values">
+                  {Array.from({ length: 10 }, (_, i) => i + 1).map((value) => (
+                    <button
+                      type="button"
+                      key={value}
+                      aria-pressed={draft === value}
+                      onClick={() => {
+                        change.reset();
+                        setDraft(value);
+                      }}
+                    >
+                      {value}
+                    </button>
+                  ))}
+                </div>
+                <div className="area-scale">
+                  <span>{t.low}</span>
+                  <span>{t.high}</span>
+                </div>
+              </fieldset>
+            </PendingFieldset>
             <button
               type="button"
               disabled={!draft || change.isPending}
               className="area-score-save"
               onClick={() => {
                 if (draft)
-                  change.mutate(draft, {
-                    onSuccess: () => {
-                      setDraft(undefined);
-                    },
+                  send(draft, () => {
+                    setDraft(undefined);
                   });
               }}
             >
+              {change.isPending && <Spinner />}
               {t.saveScore}
               {draft && ` · ${String(draft)}/10`}
             </button>
+            <SlowNotice pending={change.isPending} />
             {change.isSuccess && <p role="status">{deleting ? t.removedScore : t.savedScore}</p>}
-            {change.isError && !deleting && <p role="alert">{t.error}</p>}
+            <ActionError error={deleting ? null : change.error} text={() => t.error} />
             <hr />
             {last ? (
               <Evolution
@@ -361,14 +378,9 @@ export function AreaScores({ area, returnFocusTo, onClose, children }: Props) {
             setRemoving(undefined);
           }}
           onConfirm={() => {
-            change.mutate(
-              { remove: removing.id },
-              {
-                onSuccess: () => {
-                  setRemoving(undefined);
-                },
-              },
-            );
+            send({ remove: removing.id }, () => {
+              setRemoving(undefined);
+            });
           }}
         />
       )}
@@ -401,7 +413,7 @@ function RemoveScore({
     >
       <h2 id="score-remove-title">{t.removeScore}</h2>
       <p id="score-remove-body">{t.confirmScore(area.name, scoreDetail(score))}</p>
-      {error && <p role="alert">{missing ? t.missingScore : t.error}</p>}
+      <ActionError error={error} text={() => (missing ? t.missingScore : t.error)} />
       <div className="area-actions">
         <button type="button" className="area-cancel" disabled={pending} onClick={onClose}>
           {strings.planning.cancel}
@@ -412,6 +424,7 @@ function RemoveScore({
           disabled={pending || missing}
           onClick={onConfirm}
         >
+          {pending && <Spinner />}
           {t.removeScore}
         </button>
       </div>

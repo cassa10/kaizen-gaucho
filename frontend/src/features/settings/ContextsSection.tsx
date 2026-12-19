@@ -5,8 +5,13 @@ import type { components } from "../../api/generated/schema";
 import { Icon } from "../../shared/ui/Icon";
 import { ContextColorPicker } from "../../shared/ui/ContextColorPicker";
 import type { ContextColor } from "../../shared/lib/contextColors";
+import { classifyError } from "../../shared/lib/classifyError";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
+import { ActionWarning } from "../../shared/ui/ActionError";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
+import { PendingFieldset, SlowNotice, Spinner } from "../../shared/ui/Pending";
+import { Skeleton } from "../../shared/ui/Skeleton";
 import { HttpError, useContexts } from "../inbox/queries";
 import { isValidName } from "./SegmentsSection";
 import { useFocusInvalid } from "./useFocusInvalid";
@@ -14,9 +19,9 @@ import { useDeleteContext, useUpdateContext } from "./queries";
 
 type Context = components["schemas"]["Context"];
 
-/** Texto de un fallo al guardar o borrar. Los 409 y el 404 tienen el suyo; un 422 de nombre o de color trae su motivo; lo demás, el genérico. */
+/** Texto de un fallo al guardar o borrar. Los 409 y el 404 tienen el suyo; un 422 de nombre o de color trae su motivo; lo demás, el genérico. Un 5xx lo cuenta el diálogo y un 401 o un 429, el aviso amarillo. */
 function failureText(error: unknown, generic: string): string {
-  if (!error) return "";
+  if (!error || classifyError(error).display !== "form") return "";
   if (error instanceof HttpError) {
     if (error.code === "context-in-use") return strings.settings.contexts.errors.inUse;
     if (error.code === "context-system") return strings.settings.contexts.errors.system;
@@ -38,12 +43,7 @@ export function ContextsSection() {
   }, [deletions]);
   return (
     <SettingsGroup title={strings.settings.contexts.title} headingRef={heading} initiallyOpen>
-      {contexts.isPending && <p role="status">{strings.settings.contexts.loading}</p>}
-      {contexts.isError && (
-        <p role="alert" className="settings-error">
-          {strings.settings.contexts.loadError}
-        </p>
-      )}
+      {contexts.isPending && <Skeleton label={strings.settings.contexts.loading} rows={3} />}
       {contexts.data && (
         <>
           <p className="settings-help">{strings.settings.contexts.systemNote}</p>
@@ -82,6 +82,7 @@ function ContextRow({ context, initiallyOpen, onDeleted }: ContextRowProps) {
   const deleteButton = useRef<HTMLButtonElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const update = useUpdateContext();
+  const showError = useErrorDialog();
   useFocusInvalid(formRef, update.error);
   const trimmed = name.trim();
   // Un predefinido no manda nombre: no hay nada que validar.
@@ -97,20 +98,27 @@ function ContextRow({ context, initiallyOpen, onDeleted }: ContextRowProps) {
   const message = hint || failureText(update.error, strings.settings.contexts.errors.save);
 
   // mutateAsync y no mutate: el refetch de onSettled puede desmontar la fila antes de que corran onSuccess/onError. 404: aviso al lector de pantalla y foco al título.
-  async function submit() {
-    try {
-      const updated = await update.mutateAsync({
-        id: context.id,
-        ...(renamed ? { name: trimmed } : {}),
-        ...(recolored ? { color } : {}),
-      });
-      setSaved({ name: updated.name, color: updated.color });
-    } catch (error) {
-      if (error instanceof HttpError && error.code === "context-not-found") {
-        announce(strings.settings.contexts.errors.gone);
-        onDeleted();
-      }
-    }
+  function submit() {
+    const run = () =>
+      update
+        .mutateAsync({
+          id: context.id,
+          ...(renamed ? { name: trimmed } : {}),
+          ...(recolored ? { color } : {}),
+        })
+        .then(
+          (updated) => {
+            setSaved({ name: updated.name, color: updated.color });
+          },
+          (error: unknown) => {
+            if (!(error instanceof HttpError && error.code === "context-not-found")) throw error;
+            announce(strings.settings.contexts.errors.gone);
+            onDeleted();
+          },
+        );
+    run().catch((error: unknown) => {
+      showError(error, { title: strings.settings.contexts.errors.saveTitle, retry: run });
+    });
   }
 
   return (
@@ -133,46 +141,50 @@ function ContextRow({ context, initiallyOpen, onDeleted }: ContextRowProps) {
           className="settings-segment-form"
           onSubmit={(event) => {
             event.preventDefault();
-            if (valid && changed && !update.isPending) void submit();
+            if (valid && changed && !update.isPending) submit();
           }}
           onChange={() => {
             if (!update.isPending) update.reset();
           }}
         >
-          {!context.is_system && (
-            <div className="settings-field">
-              <label htmlFor={`${id}-name`}>
-                {strings.settings.contexts.rowLabel(context.name)}
-              </label>
-              <input
-                id={`${id}-name`}
-                type="text"
-                autoComplete="off"
-                value={name}
-                aria-invalid={nameInvalid}
-                aria-describedby={nameInvalid ? `${id}-error` : undefined}
-                onChange={(event) => {
-                  setName(event.target.value);
-                }}
-              />
-            </div>
-          )}
-          <ContextColorPicker
-            name={context.name}
-            color={color}
-            onChange={setColor}
-            preview={false}
-          />
-          <span className="settings-help">{strings.contextColors[color]}</span>
+          <PendingFieldset pending={update.isPending}>
+            {!context.is_system && (
+              <div className="settings-field">
+                <label htmlFor={`${id}-name`}>
+                  {strings.settings.contexts.rowLabel(context.name)}
+                </label>
+                <input
+                  id={`${id}-name`}
+                  type="text"
+                  autoComplete="off"
+                  value={name}
+                  aria-invalid={nameInvalid}
+                  aria-describedby={nameInvalid ? `${id}-error` : undefined}
+                  onChange={(event) => {
+                    setName(event.target.value);
+                  }}
+                />
+              </div>
+            )}
+            <ContextColorPicker
+              name={context.name}
+              color={color}
+              onChange={setColor}
+              preview={false}
+            />
+            <span className="settings-help">{strings.contextColors[color]}</span>
+          </PendingFieldset>
           <p id={`${id}-error`} role="alert" className="settings-error">
             {message}
           </p>
+          <ActionWarning error={update.error} />
           <div className="settings-segment-actions">
             <button
               type="submit"
               className="settings-primary"
               disabled={!valid || !changed || update.isPending}
             >
+              {update.isPending && <Spinner />}
               {update.isPending ? strings.inbox.saving : strings.inbox.save}
             </button>
             {!context.is_system && (
@@ -192,6 +204,7 @@ function ContextRow({ context, initiallyOpen, onDeleted }: ContextRowProps) {
           </div>
           {/* Contenedor siempre montado: los lectores de pantalla anuncian el texto que se agrega. */}
           <p role="status">{update.isSuccess ? strings.settings.contexts.saved : ""}</p>
+          <SlowNotice pending={update.isPending} />
         </form>
       </details>
       {deleting && (
@@ -224,6 +237,7 @@ function DeleteContextDialog({
 }: DeleteContextDialogProps) {
   const id = useId();
   const remove = useDeleteContext();
+  const showError = useErrorDialog();
   const modal = useModalDialog({ returnFocusTo, onClose, pending: remove.isPending });
   const cancel = useRef<HTMLButtonElement>(null);
   // Después de abrirlo (el efecto de arriba va primero): el foco inicial es Cancelar, no lo destructivo.
@@ -232,21 +246,25 @@ function DeleteContextDialog({
   }, []);
 
   // mutateAsync y no mutate con onSuccess: el refetch de onSettled puede desmontar esta fila antes de que termine, y entonces el aviso y el foco no corren.
-  async function confirm() {
-    try {
-      await remove.mutateAsync(context.id);
-    } catch (error) {
-      // 404: el contexto ya no existe y la lista lo saca. El aviso va al lector de pantalla y el foco al título; otros errores quedan en el diálogo.
-      if (error instanceof HttpError && error.code === "context-not-found") {
-        announce(strings.settings.contexts.errors.gone);
-        onDeleted();
-        onClose();
-      }
-      return;
-    }
-    announce(strings.settings.contexts.deleted(context.name));
-    onDeleted();
-    onClose();
+  function confirm() {
+    const run = () =>
+      remove.mutateAsync(context.id).then(
+        () => {
+          announce(strings.settings.contexts.deleted(context.name));
+          onDeleted();
+          onClose();
+        },
+        (error: unknown) => {
+          // 404: el contexto ya no existe y la lista lo saca. El aviso va al lector de pantalla y el foco al título; otros errores quedan en el diálogo o en el de error.
+          if (!(error instanceof HttpError && error.code === "context-not-found")) throw error;
+          announce(strings.settings.contexts.errors.gone);
+          onDeleted();
+          onClose();
+        },
+      );
+    run().catch((error: unknown) => {
+      showError(error, { title: strings.settings.contexts.errors.deleteTitle, retry: run });
+    });
   }
 
   return (
@@ -264,15 +282,15 @@ function DeleteContextDialog({
       <p role="alert" className="settings-error">
         {remove.isError ? failureText(remove.error, strings.settings.contexts.errors.delete) : ""}
       </p>
+      <ActionWarning error={remove.error} />
       <div className="settings-dialog-actions">
         <button
           type="button"
           className="settings-danger"
           disabled={remove.isPending}
-          onClick={() => {
-            void confirm();
-          }}
+          onClick={confirm}
         >
+          {remove.isPending && <Spinner />}
           {remove.isPending ? strings.inbox.saving : strings.settings.contexts.confirmDelete}
         </button>
         <button

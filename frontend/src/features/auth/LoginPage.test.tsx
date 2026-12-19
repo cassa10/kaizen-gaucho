@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
+import { statusWith } from "../../test/status";
 import { getSession, setSession, startSession } from "../../state/session";
 import { LoginPage } from "./LoginPage";
 
@@ -40,7 +42,9 @@ describe("LoginPage", () => {
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <LoginPage />
+        <ErrorDialogProvider>
+          <LoginPage />
+        </ErrorDialogProvider>
       </QueryClientProvider>,
     );
   });
@@ -143,8 +147,7 @@ describe("LoginPage", () => {
     act(() => {
       setSession({ status: "anonymous", expired: true });
     });
-    expect(screen.getByRole("status").textContent).toBe(strings.session.expired);
-    expect(screen.getByRole("status").className).toBe("notice");
+    expect(statusWith(strings.session.expired).className).toBe("notice");
 
     act(() => {
       setSession({ status: "anonymous" });
@@ -152,21 +155,103 @@ describe("LoginPage", () => {
     expect(screen.queryByText(strings.session.expired)).toBeNull();
   });
 
-  it("sin conexión muestra el aviso de reintento", async () => {
+  it("sin conexión abre el diálogo de error con Reintentar, y los campos no se marcan", async () => {
     post.mockRejectedValueOnce(new TypeError("Failed to fetch"));
 
     fillAndSubmit("usuario@example.com", "contraseña-de-prueba-1");
 
-    await screen.findByText(strings.login.errors.unavailable);
-    expect(screen.getByRole("alert")).toHaveProperty(
-      "textContent",
-      strings.login.errors.unavailable,
-    );
-    // Sin servicio es una advertencia amarilla: no dice que los datos estén mal.
-    expect(screen.getByRole("alert").className).toBe("notice");
+    const dialog = await screen.findByRole("alertdialog", {
+      name: strings.login.errors.unavailableTitle,
+    });
+    expect(within(dialog).getByText(strings.errors.network)).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: strings.errors.retry })).toBeTruthy();
+    // Sin servicio no dice que los datos estén mal.
     expect(screen.getByLabelText(strings.login.emailLabel).getAttribute("aria-invalid")).toBe(
       "false",
     );
+    expect(screen.queryByText(strings.login.errors.invalid)).toBeNull();
+  });
+
+  it.each([500, 503])(
+    "un %i abre el diálogo de error y Reintentar repite el mismo envío",
+    async (status) => {
+      post
+        .mockResolvedValueOnce({ error: undefined, response: new Response(null, { status }) })
+        .mockResolvedValueOnce({
+          data: { access_token: "token-3", token_type: "Bearer", expires_in: 900 },
+          response: new Response(),
+        });
+      fillAndSubmit("usuario@example.com", "contraseña-de-prueba-1");
+
+      const dialog = await screen.findByRole("alertdialog");
+      expect(within(dialog).getByText(strings.errors.server)).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole("button", { name: strings.errors.retry }));
+
+      await vi.waitFor(() => {
+        expect(getSession()).toMatchObject({ status: "authenticated", accessToken: "token-3" });
+      });
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+      await waitFor(() => {
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+      });
+    },
+  );
+
+  it("si Reintentar vuelve a fallar con credenciales malas, el diálogo se va y la pantalla lo dice en rojo", async () => {
+    post
+      .mockResolvedValueOnce({ error: undefined, response: new Response(null, { status: 500 }) })
+      .mockResolvedValueOnce({ error: problem, response: new Response(null, { status: 401 }) });
+    fillAndSubmit("usuario@example.com", "mal");
+    const dialog = await screen.findByRole("alertdialog");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.errors.retry }));
+
+    await screen.findByText(strings.login.errors.invalid);
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(screen.getByRole("alert").className).toBe("login-error");
+  });
+
+  it("si Reintentar vuelve a fallar con 429, el diálogo se va y la pantalla avisa en amarillo", async () => {
+    post
+      .mockResolvedValueOnce({ error: undefined, response: new Response(null, { status: 500 }) })
+      .mockResolvedValueOnce({
+        error: { ...problem, status: 429, code: "rate-limited" },
+        response: new Response(null, { status: 429 }),
+      });
+    fillAndSubmit("usuario@example.com", "mal");
+    const dialog = await screen.findByRole("alertdialog");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.errors.retry }));
+
+    await screen.findByText(strings.login.errors.rateLimited);
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(screen.getByRole("alert").className).toBe("notice");
+  });
+
+  it("un error desconocido también abre el diálogo", async () => {
+    post.mockRejectedValueOnce(new RangeError("inesperado"));
+
+    fillAndSubmit("usuario@example.com", "contraseña-de-prueba-1");
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(strings.errors.unknown)).toBeTruthy();
+  });
+
+  it("un 422 es de datos mal escritos: se queda en rojo en la pantalla, sin diálogo", async () => {
+    post.mockResolvedValueOnce({
+      error: { ...problem, status: 422, code: "validation-error" },
+      response: new Response(null, { status: 422 }),
+    });
+
+    fillAndSubmit("usuario@example.com", "x");
+
+    await screen.findByText(strings.login.errors.invalid);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("deshabilita el botón mientras el login está en curso", () => {

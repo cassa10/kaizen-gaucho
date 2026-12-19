@@ -1,8 +1,12 @@
+import { OPTIONAL } from "../../state/optionalQuery";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import { strings } from "../../shared/lib/i18n";
+import { ActionError } from "../../shared/ui/ActionError";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
+import { Skeleton } from "../../shared/ui/Skeleton";
 import { ProjectProgress } from "./ProjectProgress";
 import { ProjectsHeading } from "./ProjectsHeading";
 import { useSegments } from "../kanban/queries";
@@ -187,11 +191,12 @@ export function ProjectsPage() {
     tab === "active" && onlyNoNextAction
       ? projects.data?.filter((p) => !hasNextAction(p))
       : projects.data;
-  const segments = useSegments();
-  const areas = useAreas();
-  const goals = useGoals();
+  const segments = useSegments(OPTIONAL);
+  const areas = useAreas(OPTIONAL);
+  const goals = useGoals(OPTIONAL);
   const newRef = useRef<HTMLButtonElement>(null);
   const reorder = useReorderFutureProjects();
+  const showError = useErrorDialog();
   const listRef = useRef<HTMLUListElement>(null);
   const focusAfterMove = useRef<string | null>(null);
 
@@ -211,10 +216,13 @@ export function ProjectsPage() {
     if (next.every((id, i) => id === ids[i])) return;
     const title = current.find((project) => project.id === sourceId)?.title ?? "";
     focusAfterMove.current = sourceId;
-    reorder.mutate(next, {
-      onSuccess: () => {
+    // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
+    const run = () =>
+      reorder.mutateAsync(next).then(() => {
         announce(strings.projects.reordered(title, next.indexOf(sourceId) + 1, next.length));
-      },
+      });
+    run().catch((error: unknown) => {
+      showError(error, { title: strings.projects.errors.reorderTitle, retry: run });
     });
   }
 
@@ -264,23 +272,7 @@ export function ProjectsPage() {
           </button>
         )}
       </div>
-      {projects.isPending && <p role="status">{strings.projects.loading}</p>}
-      {projects.isError && (
-        <>
-          <p role="alert" className="projects-error">
-            {strings.projects.loadError}
-          </p>
-          <button
-            type="button"
-            className="projects-retry"
-            onClick={() => {
-              void projects.refetch();
-            }}
-          >
-            {strings.projects.retry}
-          </button>
-        </>
-      )}
+      {projects.isPending && <Skeleton label={strings.projects.loading} rows={4} />}
       {tab === "active" && projects.data && projects.data.length > FOCUS_LIMIT && (
         <p role="status" className="projects-note">
           {strings.projects.focusNote(projects.data.length)}
@@ -292,10 +284,8 @@ export function ProjectsPage() {
       {projects.data && projects.data.length > 0 && visible?.length === 0 && (
         <p className="projects-empty">{strings.projects.emptyNoNextAction}</p>
       )}
-      {tab === "future" && reorder.isError && (
-        <p role="alert" className="projects-error">
-          {reorderFailure(reorder.error)}
-        </p>
+      {tab === "future" && (
+        <ActionError error={reorder.error} text={reorderFailure} className="projects-error" />
       )}
       {visible && visible.length > 0 && (
         <ul ref={listRef} className="projects-list">

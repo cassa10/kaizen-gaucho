@@ -3,8 +3,13 @@ import { SettingsGroup } from "./SettingsGroup";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import type { components } from "../../api/generated/schema";
+import { classifyError } from "../../shared/lib/classifyError";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
+import { ActionWarning } from "../../shared/ui/ActionError";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
+import { PendingFieldset, SlowNotice, Spinner } from "../../shared/ui/Pending";
+import { Skeleton } from "../../shared/ui/Skeleton";
 import { HttpError } from "../inbox/queries";
 import { useSegments } from "../kanban/queries";
 import { useFocusInvalid } from "./useFocusInvalid";
@@ -21,9 +26,9 @@ export function isValidName(trimmed: string): boolean {
   return length >= 1 && length <= NAME_MAX;
 }
 
-/** Texto de un fallo al guardar o borrar. Los 409 y el 404 tienen el suyo; un 422 de nombre trae su motivo; lo demás, el genérico. */
+/** Texto de un fallo al guardar o borrar. Los 409 y el 404 tienen el suyo; un 422 de nombre trae su motivo; lo demás, el genérico. Un 5xx lo cuenta el diálogo y un 401 o un 429, el aviso amarillo. */
 function failureText(error: unknown, generic: string): string {
-  if (!error) return "";
+  if (!error || classifyError(error).display !== "form") return "";
   if (error instanceof HttpError) {
     if (error.code === "segment-in-use") return strings.settings.segments.errors.inUse;
     if (error.code === "last-segment") return strings.settings.segments.errors.last;
@@ -48,12 +53,7 @@ export function SegmentsSection() {
       headingRef={heading}
       initiallyOpen={false}
     >
-      {segments.isPending && <p role="status">{strings.settings.segments.loading}</p>}
-      {segments.isError && (
-        <p role="alert" className="settings-error">
-          {strings.settings.segments.loadError}
-        </p>
-      )}
+      {segments.isPending && <Skeleton label={strings.settings.segments.loading} rows={2} />}
       {segments.data && (
         <ul className="settings-list settings-segments">
           {segments.data.map((segment) => (
@@ -90,6 +90,7 @@ function SegmentRow({ segment, onDeleted }: SegmentRowProps) {
   const deleteButton = useRef<HTMLButtonElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const rename = useRenameSegment();
+  const showError = useErrorDialog();
   useFocusInvalid(formRef, rename.error);
   const trimmed = name.trim();
   const valid = isValidName(trimmed);
@@ -97,15 +98,16 @@ function SegmentRow({ segment, onDeleted }: SegmentRowProps) {
   const message = hint || failureText(rename.error, strings.settings.segments.errors.save);
 
   // mutateAsync y no mutate: el refetch de onSettled puede desmontar la fila antes de que corran onSuccess/onError. 404: aviso al lector de pantalla y foco al título.
-  async function submit() {
-    try {
-      await rename.mutateAsync({ id: segment.id, name: trimmed });
-    } catch (error) {
-      if (error instanceof HttpError && error.code === "segment-not-found") {
+  function submit() {
+    const run = () =>
+      rename.mutateAsync({ id: segment.id, name: trimmed }).catch((error: unknown) => {
+        if (!(error instanceof HttpError && error.code === "segment-not-found")) throw error;
         announce(strings.settings.segments.errors.gone);
         onDeleted();
-      }
-    }
+      });
+    run().catch((error: unknown) => {
+      showError(error, { title: strings.settings.segments.errors.saveTitle, retry: run });
+    });
   }
 
   return (
@@ -120,38 +122,45 @@ function SegmentRow({ segment, onDeleted }: SegmentRowProps) {
           className="settings-segment-form"
           onSubmit={(event) => {
             event.preventDefault();
-            if (valid && !rename.isPending) void submit();
+            if (valid && !rename.isPending) submit();
           }}
           onChange={() => {
             if (!rename.isPending) rename.reset();
           }}
         >
-          <div className="settings-field">
-            <label htmlFor={`${id}-name`}>{strings.settings.segments.rowLabel(segment.name)}</label>
-            <input
-              id={`${id}-name`}
-              type="text"
-              autoComplete="off"
-              value={name}
-              aria-invalid={message !== ""}
-              aria-describedby={`${id}-error`}
-              onChange={(event) => {
-                setName(event.target.value);
-              }}
-            />
-            <p id={`${id}-error`} role="alert" className="settings-error">
-              {message}
-            </p>
-          </div>
+          <PendingFieldset pending={rename.isPending}>
+            <div className="settings-field">
+              <label htmlFor={`${id}-name`}>
+                {strings.settings.segments.rowLabel(segment.name)}
+              </label>
+              <input
+                id={`${id}-name`}
+                type="text"
+                autoComplete="off"
+                value={name}
+                aria-invalid={message !== ""}
+                aria-describedby={`${id}-error`}
+                onChange={(event) => {
+                  setName(event.target.value);
+                }}
+              />
+              <p id={`${id}-error`} role="alert" className="settings-error">
+                {message}
+              </p>
+            </div>
+          </PendingFieldset>
+          <ActionWarning error={rename.error} />
           <div className="settings-segment-actions">
             <button
               type="submit"
               className="settings-primary"
               disabled={!valid || rename.isPending}
             >
+              {rename.isPending && <Spinner />}
               {rename.isPending ? strings.inbox.saving : strings.inbox.save}
             </button>
           </div>
+          <SlowNotice pending={rename.isPending} />
           {/* Contenedor siempre montado: los lectores de pantalla anuncian el texto que se agrega. */}
           <p role="status">{rename.isSuccess ? strings.settings.segments.renamed : ""}</p>
         </form>
@@ -199,6 +208,7 @@ function DeleteSegmentDialog({
 }: DeleteSegmentDialogProps) {
   const id = useId();
   const remove = useDeleteSegment();
+  const showError = useErrorDialog();
   const modal = useModalDialog({ returnFocusTo, onClose, pending: remove.isPending });
   const cancel = useRef<HTMLButtonElement>(null);
   // Después de abrirlo (el efecto de arriba va primero): el foco inicial es Cancelar, no lo destructivo.
@@ -207,21 +217,25 @@ function DeleteSegmentDialog({
   }, []);
 
   // mutateAsync y no mutate con onSuccess: el refetch de onSettled puede desmontar esta fila antes de que termine, y entonces el aviso y el foco no corren.
-  async function confirm() {
-    try {
-      await remove.mutateAsync(segment.id);
-    } catch (error) {
-      // 404: el segmento ya no existe y la lista lo saca. El aviso va al lector de pantalla y el foco al título; otros errores quedan en el diálogo.
-      if (error instanceof HttpError && error.code === "segment-not-found") {
-        announce(strings.settings.segments.errors.gone);
-        onDeleted();
-        onClose();
-      }
-      return;
-    }
-    announce(strings.settings.segments.deleted(segment.name));
-    onDeleted();
-    onClose();
+  function confirm() {
+    const run = () =>
+      remove.mutateAsync(segment.id).then(
+        () => {
+          announce(strings.settings.segments.deleted(segment.name));
+          onDeleted();
+          onClose();
+        },
+        (error: unknown) => {
+          // 404: el segmento ya no existe y la lista lo saca. El aviso va al lector de pantalla y el foco al título; otros errores quedan en el diálogo o en el de error.
+          if (!(error instanceof HttpError && error.code === "segment-not-found")) throw error;
+          announce(strings.settings.segments.errors.gone);
+          onDeleted();
+          onClose();
+        },
+      );
+    run().catch((error: unknown) => {
+      showError(error, { title: strings.settings.segments.errors.deleteTitle, retry: run });
+    });
   }
 
   return (
@@ -239,15 +253,15 @@ function DeleteSegmentDialog({
       <p role="alert" className="settings-error">
         {remove.isError ? failureText(remove.error, strings.settings.segments.errors.delete) : ""}
       </p>
+      <ActionWarning error={remove.error} />
       <div className="settings-dialog-actions">
         <button
           type="button"
           className="settings-danger"
           disabled={remove.isPending}
-          onClick={() => {
-            void confirm();
-          }}
+          onClick={confirm}
         >
+          {remove.isPending && <Spinner />}
           {remove.isPending ? strings.inbox.saving : strings.settings.segments.confirmDelete}
         </button>
         <button
@@ -271,8 +285,13 @@ function NewSegmentForm() {
   const formRef = useRef<HTMLFormElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const create = useCreateSegment();
+  const showError = useErrorDialog();
   useFocusInvalid(formRef, create.error);
   const trimmed = name.trim();
+  // El campo está bajo el fieldset que se deshabilita mientras se envía: el foco vuelve cuando la mutación terminó y el campo ya está habilitado.
+  useEffect(() => {
+    if (create.isSuccess) input.current?.focus();
+  }, [create.isSuccess]);
   const valid = isValidName(trimmed);
   const hint = !valid && name !== "" ? strings.settings.segments.nameLength : "";
   const message = hint || failureText(create.error, strings.settings.segments.errors.save);
@@ -284,11 +303,13 @@ function NewSegmentForm() {
       onSubmit={(event) => {
         event.preventDefault();
         if (valid && !create.isPending) {
-          create.mutate(trimmed, {
-            onSuccess: () => {
+          // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
+          const run = () =>
+            create.mutateAsync(trimmed).then(() => {
               setName("");
-              input.current?.focus();
-            },
+            });
+          run().catch((error: unknown) => {
+            showError(error, { title: strings.settings.segments.errors.createTitle, retry: run });
           });
         }
       }}
@@ -296,28 +317,33 @@ function NewSegmentForm() {
         if (create.isError) create.reset();
       }}
     >
-      <div className="settings-field">
-        <label htmlFor={`${id}-name`}>{strings.settings.segments.newLabel}</label>
-        <input
-          ref={input}
-          id={`${id}-name`}
-          type="text"
-          autoComplete="off"
-          value={name}
-          aria-invalid={message !== ""}
-          aria-describedby={`${id}-error`}
-          onChange={(event) => {
-            setName(event.target.value);
-          }}
-        />
-        <p id={`${id}-error`} role="alert" className="settings-error">
-          {message}
-        </p>
-      </div>
+      <PendingFieldset pending={create.isPending}>
+        <div className="settings-field">
+          <label htmlFor={`${id}-name`}>{strings.settings.segments.newLabel}</label>
+          <input
+            ref={input}
+            id={`${id}-name`}
+            type="text"
+            autoComplete="off"
+            value={name}
+            aria-invalid={message !== ""}
+            aria-describedby={`${id}-error`}
+            onChange={(event) => {
+              setName(event.target.value);
+            }}
+          />
+          <p id={`${id}-error`} role="alert" className="settings-error">
+            {message}
+          </p>
+        </div>
+      </PendingFieldset>
+      <ActionWarning error={create.error} />
       <p role="status">{create.isSuccess ? strings.settings.segments.created : ""}</p>
       <button type="submit" className="settings-primary" disabled={!valid || create.isPending}>
+        {create.isPending && <Spinner />}
         {create.isPending ? strings.inbox.saving : strings.settings.segments.create}
       </button>
+      <SlowNotice pending={create.isPending} />
     </form>
   );
 }

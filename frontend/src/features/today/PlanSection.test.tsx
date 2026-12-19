@@ -6,8 +6,11 @@ import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
+import { renderLoadFailure } from "../../test/renderLoadFailure";
 import { formatDay } from "../inbox/time";
 import { PlanSection } from "./PlanSection";
+import { findStatusWith } from "../../test/status";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
 vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PUT: vi.fn() } }));
@@ -178,7 +181,9 @@ function renderPlan(today = TODAY) {
   function wrapper({ children }: { children: ReactNode }) {
     return (
       <MemoryRouter>
-        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        <QueryClientProvider client={queryClient}>
+          <ErrorDialogProvider>{children}</ErrorDialogProvider>
+        </QueryClientProvider>
       </MemoryRouter>
     );
   }
@@ -439,6 +444,24 @@ describe("PlanSection", () => {
 
     expect(await within(picker).findByText(plan.pickerEmpty)).toBeTruthy();
     expect(within(picker).queryByRole("link")).toBeNull();
+  });
+
+  it("si falla la lista de acciones para elegir, el selector lo avisa en línea (no es la pantalla)", async () => {
+    serve([view(TODAY, { rock: CALL })]);
+    get.mockImplementation((path, options) => {
+      if (path === "/kanban") {
+        return Promise.resolve({ error: undefined, response: new Response(null, { status: 500 }) });
+      }
+      if (path === "/settings") return Promise.resolve(ok({ max_secondaries: 5 }));
+      return Promise.resolve(ok(view(pathDate(options))));
+    });
+    renderLoadFailure(<PlanSection today={TODAY} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
+    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+
+    expect(await within(picker).findByText(plan.pickerError)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
   });
 
   it("guardar el plan refresca el tablero y Hoy, porque la Roca pasa al contexto Roca", async () => {
@@ -863,12 +886,25 @@ describe("PlanSection", () => {
     expect(planReads()).toHaveLength(1);
   });
 
-  it("si falla la carga del plan muestra el aviso", async () => {
+  it("si falla la carga del plan cae en ErrorView, y Reintentar lo vuelve a pedir", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
     serve([], failure(500));
+    renderLoadFailure(<PlanSection today={TODAY} />);
+
+    expect(await screen.findByRole("heading", { name: strings.errors.view.title })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: plan.chooseRock })).toBeNull();
+
+    serve([]);
+    fireEvent.click(screen.getByRole("button", { name: strings.errors.retry }));
+
+    expect(await screen.findByRole("button", { name: plan.chooseRock })).toBeTruthy();
+  });
+
+  it("mientras llega el plan muestra el esqueleto", async () => {
+    get.mockImplementation(() => new Promise<never>(() => undefined));
     renderPlan();
 
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent", plan.loadError);
-    expect(screen.queryByRole("button", { name: plan.chooseRock })).toBeNull();
+    expect(await findStatusWith(plan.loading)).toBeTruthy();
   });
 
   describe("errores del PUT", () => {
@@ -914,10 +950,29 @@ describe("PlanSection", () => {
       expect(alert.textContent).toBe(plan.errors.notFound);
     });
 
-    it("cualquier otro error muestra el aviso general", async () => {
-      const alert = await toggleWaitingWith(failure(500));
+    it("cualquier otro error abre el diálogo de error y Reintentar manda el mismo plan", async () => {
+      serve([view(TODAY, { rock: CALL })]);
+      put.mockResolvedValueOnce(failure(500));
+      renderPlan();
+      await openRitual();
+      fireEvent.click(await screen.findByRole("checkbox", { name: plan.ritual.waiting }));
 
-      expect(alert.textContent).toBe(plan.errors.save);
+      const failed = await screen.findByRole("alertdialog");
+      expect(within(failed).getByText(plan.errors.saveTitle)).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+
+      fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
+
+      await waitFor(() => {
+        expect(put).toHaveBeenCalledTimes(2);
+      });
+      expect(put.mock.calls[1]).toEqual(put.mock.calls[0]);
+      await waitFor(() => {
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+      });
+      await waitFor(() => {
+        expect(checkbox(plan.ritual.waiting).checked).toBe(true);
+      });
     });
   });
 

@@ -7,9 +7,15 @@ import {
   type RefObject,
 } from "react";
 import { Link } from "react-router";
+import { classifyError } from "../../shared/lib/classifyError";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
+import { ActionError } from "../../shared/ui/ActionError";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
+import { Notice } from "../../shared/ui/Notice";
+import { PendingFieldset, SlowNotice, Spinner } from "../../shared/ui/Pending";
+import { Skeleton } from "../../shared/ui/Skeleton";
 import { useMe } from "../auth/queries";
 import { wallClock } from "../inbox/time";
 import { HttpError } from "../inbox/queries";
@@ -68,11 +74,13 @@ interface EditorProps {
 function GoalEditor({ editing, areas, thisYear, returnFocusTo, onSaved, onClose }: EditorProps) {
   const [draft, setDraft] = useState(editing.draft);
   const save = useSaveGoal();
+  const showError = useErrorDialog();
   const pending = save.isPending;
   const dialog = useModalDialog({ returnFocusTo, onClose, pending });
   const { title, area_id, horizon, quarter, year } = draft;
   const tooLong = Array.from(title).length > 200;
   const error = save.error;
+  const info = error ? classifyError(error) : undefined;
   const fields: Partial<Record<string, string>> = error instanceof HttpError ? error.fields : {};
   const missing = error instanceof HttpError && error.status === 404;
   const blocked = pending || missing || tooLong || !title.trim();
@@ -90,115 +98,122 @@ function GoalEditor({ editing, areas, thisYear, returnFocusTo, onSaved, onClose 
         onSubmit={(event) => {
           event.preventDefault();
           if (blocked) return;
-          save.mutate(
-            {
-              id: editing.id,
-              body: {
-                title: title.trim(),
-                area_id,
-                horizon,
-                quarter: quarterly ? quarter : null,
-                year: quarterly ? year : null,
-              },
-            },
-            {
-              onSuccess: (saved) => {
+          // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
+          const run = () =>
+            save
+              .mutateAsync({
+                id: editing.id,
+                body: {
+                  title: title.trim(),
+                  area_id,
+                  horizon,
+                  quarter: quarterly ? quarter : null,
+                  year: quarterly ? year : null,
+                },
+              })
+              .then((saved) => {
                 onSaved(saved);
                 onClose();
-              },
-            },
-          );
+              });
+          run().catch((failure: unknown) => {
+            showError(failure, { title: t.errorTitle, retry: run });
+          });
         }}
       >
-        <label className="area-name">
-          {t.goal}
-          <input
-            required
-            value={title}
-            disabled={pending}
-            aria-invalid={tooLong || fields.title !== undefined}
-            onChange={(event) => {
-              setDraft({ ...draft, title: event.target.value });
-            }}
-          />
-        </label>
-        {(tooLong || fields.title) && <p role="alert">{tooLong ? t.titleError : fields.title}</p>}
-        <label className="area-name">
-          {t.area}
-          <select
-            value={area_id}
-            disabled={pending}
-            aria-invalid={fields.area_id !== undefined}
-            onChange={(event) => {
-              setDraft({ ...draft, area_id: event.target.value });
-            }}
-          >
-            {areas.map((area) => (
-              <option key={area.id} value={area.id}>
-                {areaLabel(area)}
-              </option>
-            ))}
-          </select>
-        </label>
-        {fields.area_id && <p role="alert">{fields.area_id}</p>}
-        <label className="area-name">
-          {t.horizon}
-          <select
-            value={horizon}
-            disabled={pending}
-            aria-invalid={fields.horizon !== undefined}
-            onChange={(event) => {
-              setDraft({ ...draft, horizon: event.target.value as GoalHorizon });
-            }}
-          >
-            {HORIZONS.map((value) => (
-              <option key={value} value={value}>
-                {t.horizons[value]}
-              </option>
-            ))}
-          </select>
-        </label>
-        {fields.horizon && <p role="alert">{fields.horizon}</p>}
-        {quarterly && (
-          <div className="goal-quarter-fields">
-            <label className="area-name">
-              {t.quarter}
-              <select
-                value={quarter}
-                disabled={pending}
-                aria-invalid={fields.quarter !== undefined}
-                onChange={(event) => {
-                  setDraft({ ...draft, quarter: Number(event.target.value) });
-                }}
-              >
-                {QUARTERS.map((value) => (
-                  <option key={value} value={value}>
-                    {t.quarterOption(value)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="area-name">
-              {t.year}
-              <select
-                value={year}
-                disabled={pending}
-                aria-invalid={fields.year !== undefined}
-                onChange={(event) => {
-                  setDraft({ ...draft, year: Number(event.target.value) });
-                }}
-              >
-                {years.map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {(fields.quarter ?? fields.year) && <p role="alert">{fields.quarter ?? fields.year}</p>}
-          </div>
-        )}
-        {error && !FIELDS.some((field) => fields[field]) && (
+        <PendingFieldset pending={pending}>
+          <label className="area-name">
+            {t.goal}
+            <input
+              required
+              value={title}
+              disabled={pending}
+              aria-invalid={tooLong || fields.title !== undefined}
+              onChange={(event) => {
+                setDraft({ ...draft, title: event.target.value });
+              }}
+            />
+          </label>
+          {(tooLong || fields.title) && <p role="alert">{tooLong ? t.titleError : fields.title}</p>}
+          <label className="area-name">
+            {t.area}
+            <select
+              value={area_id}
+              disabled={pending}
+              aria-invalid={fields.area_id !== undefined}
+              onChange={(event) => {
+                setDraft({ ...draft, area_id: event.target.value });
+              }}
+            >
+              {areas.map((area) => (
+                <option key={area.id} value={area.id}>
+                  {areaLabel(area)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {fields.area_id && <p role="alert">{fields.area_id}</p>}
+          <label className="area-name">
+            {t.horizon}
+            <select
+              value={horizon}
+              disabled={pending}
+              aria-invalid={fields.horizon !== undefined}
+              onChange={(event) => {
+                setDraft({ ...draft, horizon: event.target.value as GoalHorizon });
+              }}
+            >
+              {HORIZONS.map((value) => (
+                <option key={value} value={value}>
+                  {t.horizons[value]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {fields.horizon && <p role="alert">{fields.horizon}</p>}
+          {quarterly && (
+            <div className="goal-quarter-fields">
+              <label className="area-name">
+                {t.quarter}
+                <select
+                  value={quarter}
+                  disabled={pending}
+                  aria-invalid={fields.quarter !== undefined}
+                  onChange={(event) => {
+                    setDraft({ ...draft, quarter: Number(event.target.value) });
+                  }}
+                >
+                  {QUARTERS.map((value) => (
+                    <option key={value} value={value}>
+                      {t.quarterOption(value)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="area-name">
+                {t.year}
+                <select
+                  value={year}
+                  disabled={pending}
+                  aria-invalid={fields.year !== undefined}
+                  onChange={(event) => {
+                    setDraft({ ...draft, year: Number(event.target.value) });
+                  }}
+                >
+                  {years.map((value) => (
+                    <option key={value} value={value}>
+                      {value}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {(fields.quarter ?? fields.year) && (
+                <p role="alert">{fields.quarter ?? fields.year}</p>
+              )}
+            </div>
+          )}
+        </PendingFieldset>
+        {info?.display === "warning" && <Notice role="alert">{info.message}</Notice>}
+        {info?.display === "form" && !FIELDS.some((field) => fields[field]) && (
           <p role="alert">
             {missing
               ? t.missing
@@ -212,9 +227,11 @@ function GoalEditor({ editing, areas, thisYear, returnFocusTo, onSaved, onClose 
             {strings.planning.cancel}
           </button>
           <button type="submit" disabled={blocked}>
+            {pending && <Spinner />}
             {editing.id ? strings.planning.update : t.create}
           </button>
         </div>
+        <SlowNotice pending={pending} />
       </form>
     </dialog>
   );
@@ -229,6 +246,7 @@ interface RemoverProps {
 
 function GoalRemover({ goal, returnFocusTo, onDeleted, onClose }: RemoverProps) {
   const remove = useDeleteGoal();
+  const showError = useErrorDialog();
   const pending = remove.isPending;
   const dialog = useModalDialog({ returnFocusTo, onClose, pending });
   const cancel = useRef<HTMLButtonElement>(null);
@@ -247,7 +265,7 @@ function GoalRemover({ goal, returnFocusTo, onDeleted, onClose }: RemoverProps) 
     >
       <h2 id="goal-remove-title">{t.remove}</h2>
       <p id="goal-remove-body">{t.confirm(goal.title)}</p>
-      {error && <p role="alert">{missing ? t.missing : t.removeError}</p>}
+      <ActionError error={error} text={() => (missing ? t.missing : t.removeError)} />
       <div className="area-actions">
         <button
           type="button"
@@ -263,14 +281,18 @@ function GoalRemover({ goal, returnFocusTo, onDeleted, onClose }: RemoverProps) 
           className="area-danger"
           disabled={pending || missing}
           onClick={() => {
-            remove.mutate(goal.id, {
-              onSuccess: () => {
+            // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
+            const run = () =>
+              remove.mutateAsync(goal.id).then(() => {
                 onDeleted();
                 onClose();
-              },
+              });
+            run().catch((failure: unknown) => {
+              showError(failure, { title: t.removeErrorTitle, retry: run });
             });
           }}
         >
+          {pending && <Spinner />}
           {t.remove}
         </button>
       </div>
@@ -379,20 +401,8 @@ export function GoalsPage() {
       </div>
       {!view ? (
         me.isPending || areas.isPending || goals.isPending ? (
-          <p role="status">{t.loading}</p>
-        ) : (
-          <>
-            <p role="alert">{t.loadError}</p>
-            <button
-              type="button"
-              onClick={() => {
-                void Promise.all([me.refetch(), areas.refetch(), goals.refetch()]);
-              }}
-            >
-              {strings.planning.retry}
-            </button>
-          </>
-        )
+          <Skeleton label={t.loading} rows={3} />
+        ) : null
       ) : view.areas.length === 0 ? (
         <>
           <div className="areas-field is-empty" aria-hidden="true" />

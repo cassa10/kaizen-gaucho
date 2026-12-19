@@ -12,6 +12,7 @@ describe("classifyError", () => {
   it.each<[string, unknown, ErrorKind, ErrorDisplay, boolean]>([
     ["400", new HttpError(400), "validation", "form", false],
     ["422", new HttpError(422), "validation", "form", false],
+    ["413 (el texto es demasiado largo)", new HttpError(413), "validation", "form", false],
     ["401", new HttpError(401), "unauthorized", "warning", false],
     ["403", new HttpError(403), "forbidden", "modal", false],
     ["404", new HttpError(404), "not-found", "form", false],

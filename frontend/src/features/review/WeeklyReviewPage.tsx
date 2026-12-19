@@ -1,6 +1,12 @@
+import { OPTIONAL } from "../../state/optionalQuery";
 import { createContext, useContext, type ReactNode, useId, useRef, useState } from "react";
 import { Link } from "react-router";
+import { classifyError } from "../../shared/lib/classifyError";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
+import { Notice } from "../../shared/ui/Notice";
+import { SlowNotice, Spinner } from "../../shared/ui/Pending";
+import { Skeleton } from "../../shared/ui/Skeleton";
 import { strings } from "../../shared/lib/i18n";
 import { HttpError, useInboxItems } from "../inbox/queries";
 import { formatDay } from "../inbox/time";
@@ -70,12 +76,7 @@ export function WeeklyReviewPage() {
   return (
     <div className="review">
       <h1 className="review-title">{copy.title}</h1>
-      {reviews.isPending && <p role="status">{copy.loading}</p>}
-      {reviews.isError && (
-        <p role="alert" className="review-error">
-          {copy.loadError}
-        </p>
-      )}
+      {reviews.isPending && <Skeleton label={copy.loading} rows={4} />}
       {reviews.data && <ReviewWeeks list={reviews.data} />}
     </div>
   );
@@ -211,7 +212,7 @@ function ReviewWeeks({ list }: ReviewWeeksProps) {
 interface StepHint {
   to: string;
   link: string;
-  /** Sin dato todavía (cargando o con error), el paso queda solo con su enlace. */
+  /** Sin dato (todavía cargando o la consulta falló), el paso queda solo con su enlace: son pistas, no la pantalla. */
   count: string | undefined;
 }
 
@@ -219,10 +220,10 @@ type StepHints = Partial<Record<Step, StepHint>>;
 
 /** Qué hay por revisar en cada paso y adónde ir a hacerlo. Los datos son los de cada pantalla. goals_reviewed no lleva: las metas se editan acá mismo. Es un componente para que solo una semana editable se suscriba a esos datos. */
 function WithStepHints({ children }: { children: (hints: StepHints) => ReactNode }) {
-  const inbox = useInboxItems();
-  const active = useProjectsByStatus("active");
-  const paused = useProjectsByStatus("paused");
-  const today = useToday();
+  const inbox = useInboxItems(OPTIONAL);
+  const active = useProjectsByStatus("active", OPTIONAL);
+  const paused = useProjectsByStatus("paused", OPTIONAL);
+  const today = useToday(OPTIONAL);
   return children({
     inbox_empty: {
       to: "/",
@@ -273,6 +274,7 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
   const id = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const save = usePutWeeklyReview(weekStart);
+  const showError = useErrorDialog();
   const { drafts, setDrafts } = useDrafts();
   const draft = editable ? drafts[weekStart] : undefined;
   const checklist = draft?.checklist ?? saved?.checklist ?? EMPTY_CHECKLIST;
@@ -292,6 +294,7 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
   }
 
   useFocusInvalid(formRef, save.error);
+  const info = save.error ? classifyError(save.error) : undefined;
   const fields: Partial<Record<string, string>> =
     save.error instanceof HttpError ? save.error.fields : {};
   // El servidor no dice cuál meta falla: el mensaje es de todas, pero solo se marcan las que el borrador ya delata, para que el foco vaya a la mala y no a la primera.
@@ -309,19 +312,18 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
       checklist,
       goals: goals.map((goal) => ({ title: goal.title, progress: Number(goal.progress) })),
     };
-    // La respuesta puede llegar en otra pantalla o después de una edición nueva.
-    void save.mutateAsync(body).then(
-      () => {
+    // La respuesta puede llegar en otra pantalla o después de una edición nueva. Si falla, el borrador queda disponible para reintentar.
+    const run = () =>
+      save.mutateAsync(body).then(() => {
         if (!draft) return;
         setDrafts((previous) => {
           if (previous[weekStart] !== draft) return previous;
           return { ...previous, [weekStart]: undefined };
         });
-      },
-      () => {
-        // El error lo muestra la mutación y el borrador queda disponible para reintentar.
-      },
-    );
+      });
+    run().catch((error: unknown) => {
+      showError(error, { title: copy.errors.saveTitle, retry: run });
+    });
   }
 
   function renderSteps(hints: StepHints) {
@@ -369,7 +371,8 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
       }}
     >
       {!editable && <p className="review-hint">{copy.readOnly}</p>}
-      <fieldset className="review-group">
+      {/* disabled sin aria-busy: la cuenta de pasos de este grupo es una región en vivo. */}
+      <fieldset className="review-group" disabled={save.isPending}>
         <legend>
           <span className="review-subtitle">
             <span>{copy.checklist.legend}</span>
@@ -380,7 +383,12 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
         </legend>
         {renderSteps(hints)}
       </fieldset>
-      <fieldset className="review-group" aria-describedby={`${id}-goals-error`}>
+      <fieldset
+        className="review-group"
+        aria-describedby={`${id}-goals-error`}
+        disabled={save.isPending}
+        aria-busy={save.isPending}
+      >
         <legend>
           <span className="review-subtitle">
             <span>{copy.goals.legend}</span>
@@ -447,8 +455,9 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
       {editable && (
         <>
           <p role="alert" className="review-error">
-            {save.isError ? reviewFailure(save.error) : ""}
+            {info?.display === "form" ? reviewFailure(save.error) : ""}
           </p>
+          {info?.display === "warning" && <Notice role="alert">{info.message}</Notice>}
           <p role="status">{save.isSuccess && !draft ? copy.saved : ""}</p>
           <div className="review-actions">
             {goals.length < MAX_GOALS && (
@@ -465,9 +474,11 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
             )}
             <button type="submit" className="review-primary" disabled={save.isPending}>
               <Icon name="check" />
+              {save.isPending && <Spinner />}
               {save.isPending ? strings.inbox.saving : copy.save}
             </button>
           </div>
+          <SlowNotice pending={save.isPending} />
         </>
       )}
     </form>

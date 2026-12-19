@@ -3,6 +3,9 @@
   position: relative;
   display: inline-block;
   flex: none;
+  /* Va antes del texto del botón ("Guardando…"): sin este margen quedaría pegado. */
+  margin-inline-end: 0.5em;
+  vertical-align: middle;
   width: 1em;
   height: 1em;
   box-sizing: border-box;
@@ -21,4 +24,13 @@
   to {
     transform: rotate(1turn);
   }
+}
+
+/* Sin caja propia: el fieldset solo bloquea. Mientras guarda, el contenido se atenúa. */
+.pending-fieldset {
+  display: contents;
+}
+
+.pending-fieldset[aria-busy="true"] > * {
+  opacity: 0.6;
 }

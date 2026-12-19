@@ -67,7 +67,6 @@
 
 .projects-new,
 .projects-tab,
-.projects-retry,
 .projects-move,
 .project-save,
 .project-cancel {
@@ -87,10 +86,6 @@
   color: #fff;
   background: var(--color-primary);
   border-color: var(--color-primary);
-}
-
-.projects-retry {
-  justify-self: start;
 }
 
 .projects-move:disabled,

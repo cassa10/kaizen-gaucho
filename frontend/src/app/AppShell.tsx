@@ -1,3 +1,4 @@
+import { OPTIONAL } from "../state/optionalQuery";
 import { useRef, useState, type MouseEvent } from "react";
 import { flushSync } from "react-dom";
 import { useIsDesktop } from "../shared/lib/useIsDesktop";
@@ -44,8 +45,9 @@ function Brand() {
 
 /** Marco de la app privada: barra lateral en escritorio, barra inferior y botón "+" en móvil. */
 export function AppShell() {
-  const inbox = useInboxItems();
-  const settings = useSettings();
+  // El marco no se cae por sus propias consultas: sin conteo o sin enlace a la guía, el menú queda igual.
+  const inbox = useInboxItems(OPTIONAL);
+  const settings = useSettings(OPTIONAL);
   const { pathname, key } = useLocation();
   const desktop = useIsDesktop();
   const [moreFrom, setMoreFrom] = useState<string | null>(null);

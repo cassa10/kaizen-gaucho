@@ -1,6 +1,9 @@
 import { useRef, useState, type MouseEvent } from "react";
 import { strings } from "../../shared/lib/i18n";
+import { ActionError } from "../../shared/ui/ActionError";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
+import { Skeleton } from "../../shared/ui/Skeleton";
 import { useMe } from "../auth/queries";
 import { wallClock } from "../inbox/time";
 import { useCompleteNextAction } from "../projects/queries";
@@ -28,13 +31,20 @@ export function RemindersPage() {
   const me = useMe();
   const reminders = useReminders();
   const complete = useCompleteNextAction();
+  const showError = useErrorDialog();
   const [editing, setEditing] = useState<Reminder | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const timeZone = me.data?.timezone;
   // Sin la zona de la cuenta no se muestra ni se reprograma nada: no se usa la del navegador.
   const loading = reminders.isPending || me.isPending;
-  const loadFailed = reminders.isError || me.isError;
   const completingId = complete.isPending ? complete.variables : null;
+
+  function completeReminder(id: string) {
+    const run = () => complete.mutateAsync(id);
+    run().catch((error: unknown) => {
+      showError(error, { title: strings.reminders.errors.completeTitle, retry: run });
+    });
+  }
 
   function reschedule(event: MouseEvent<HTMLElement>, reminder: Reminder) {
     openerRef.current = event.currentTarget;
@@ -52,12 +62,7 @@ export function RemindersPage() {
       <div className="reminders-banner" aria-hidden="true">
         {strings.reminders.title}
       </div>
-      {loading && !loadFailed && <p role="status">{strings.reminders.loading}</p>}
-      {loadFailed && (
-        <p role="alert" className="reminders-error">
-          {strings.reminders.loadError}
-        </p>
-      )}
+      {loading && <Skeleton label={strings.reminders.loading} rows={4} />}
       {reminders.data && timeZone !== undefined && reminders.data.length === 0 && (
         <p className="reminders-empty">{strings.reminders.empty}</p>
       )}
@@ -98,7 +103,7 @@ export function RemindersPage() {
                   disabled={completingId === reminder.id}
                   aria-label={strings.reminders.completeFor(reminder.title)}
                   onClick={() => {
-                    complete.mutate(reminder.id);
+                    completeReminder(reminder.id);
                   }}
                 >
                   <Icon name="check" />
@@ -131,11 +136,7 @@ export function RemindersPage() {
           ))}
         </ul>
       )}
-      {complete.isError && (
-        <p role="alert" className="reminders-error">
-          {completeFailure(complete.error)}
-        </p>
-      )}
+      <ActionError error={complete.error} text={completeFailure} className="reminders-error" />
       {editing && timeZone !== undefined && (
         <RescheduleDialog
           key={editing.id}

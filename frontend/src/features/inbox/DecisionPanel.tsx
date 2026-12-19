@@ -1,3 +1,4 @@
+import { OPTIONAL } from "../../state/optionalQuery";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useIsDesktop } from "../../shared/lib/useIsDesktop";
@@ -14,8 +15,11 @@ import { REMINDERS_KEY } from "../reminders/queries";
 import { DEFAULT_WARN_BEFORE_HOURS, parseWarnBeforeHours } from "../reminders/warn";
 import { useSettings } from "../settings/queries";
 import { strings } from "../../shared/lib/i18n";
+import { ActionError } from "../../shared/ui/ActionError";
 import { ContextBadge } from "../../shared/ui/ContextBadge";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
+import { PendingFieldset, SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { LIST_TITLE_ID, type InboxItem } from "./InboxList";
 import {
   isContextGone,
@@ -134,12 +138,14 @@ interface DecisionPanelProps {
 /** Panel de decisión: columna en escritorio y vista propia en móvil. El padre lo remonta por ítem. */
 export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
   const desktop = useIsDesktop();
-  const me = useMe();
-  const contexts = useContexts();
-  const segments = useSegments();
-  const settings = useSettings();
+  // Las cuatro son opciones del formulario: si una falla, su aviso en línea lo dice y Guardar queda a la espera.
+  const me = useMe(OPTIONAL);
+  const contexts = useContexts(OPTIONAL);
+  const segments = useSegments(OPTIONAL);
+  const settings = useSettings(OPTIONAL);
   const queryClient = useQueryClient();
   const decision = useProcessInboxItem();
+  const showError = useErrorDialog();
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [fields, setFields] = useState<Fields>(EMPTY_FIELDS);
   const [confirming, setConfirming] = useState(false);
@@ -158,7 +164,6 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
     (needsSegment && segments.isError) ||
     (needsContext && contexts.isError) ||
     (outcome === "reminder" && timeZone === undefined);
-  const failure = decision.isError ? processFailure(decision.error, decision.variables.body) : null;
   // Sin elección rige el segmento por defecto si sigue en la lista; si el elegido ya no está, queda vacío.
   const picked = fields.segmentId ?? settings.data?.default_segment_id ?? "";
   const resolved: ResolvedFields = {
@@ -190,24 +195,27 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
     if (!item || outcome === null) return;
     const body = buildBody(outcome, resolved, timeZone, delegate);
     if (body === null) return;
-    decision.mutate(
-      { id: item.id, body },
-      {
-        onSuccess: () => {
+    // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido del panel.
+    const run = () =>
+      decision.mutateAsync({ id: item.id, body }).then(
+        () => {
           // Un recordatorio nuevo entra en la lista de Recordatorios.
           void queryClient.invalidateQueries({ queryKey: REMINDERS_KEY });
           closeItem(true);
         },
-        onError: (error) => {
+        (error: unknown) => {
           // El contexto o el segmento ya no existe: se borra la elección para que Guardar exija otro.
           if (isContextGone(error, body)) setFields((prev) => ({ ...prev, contextId: "" }));
           if (isSegmentGone(error, body)) {
             setFields((prev) => ({ ...prev, segmentId: "" }));
             void queryClient.invalidateQueries({ queryKey: SEGMENTS_KEY });
           }
+          throw error;
         },
-      },
-    );
+      );
+    run().catch((error: unknown) => {
+      showError(error, { title: strings.inbox.errors.processTitle, retry: run });
+    });
   }
 
   function save() {
@@ -264,214 +272,223 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
       {item ? (
         <>
           <p className="decision-item">{item.title}</p>
-          <div className="outcomes">
-            {OUTCOMES.map((value) => (
-              <button
-                key={value}
-                type="button"
-                className="outcome"
-                aria-pressed={outcome === value}
-                disabled={pending}
-                onClick={() => {
-                  chooseOutcome(value);
-                }}
-              >
-                <Icon name={outcomeIcons[value]} />
-                {strings.inbox.outcomes[value]}
-              </button>
-            ))}
-          </div>
-          {needsSegment && (
-            <div className="field">
-              <label htmlFor="inbox-segment">{strings.inbox.segmentLabel}</label>
-              <select
-                id="inbox-segment"
-                value={resolved.segmentId}
-                onChange={(event) => {
-                  const segmentId = event.target.value;
-                  setFields((prev) => ({ ...prev, segmentId }));
-                }}
-              >
-                <option value="" disabled>
-                  {strings.inbox.segmentPlaceholder}
-                </option>
-                {segments.data?.map((segment) => (
-                  <option key={segment.id} value={segment.id}>
-                    {segment.name}
-                  </option>
-                ))}
-              </select>
-              {segments.isError && (
-                <p role="alert" className="inbox-error">
-                  {strings.inbox.errors.segments}
-                </p>
-              )}
-            </div>
-          )}
-          {needsContext && (
-            <div className="field">
-              <label htmlFor="inbox-context">{strings.inbox.contextLabel}</label>
-              <select
-                id="inbox-context"
-                value={fields.contextId}
-                onChange={(event) => {
-                  const contextId = event.target.value;
-                  setFields((prev) => ({ ...prev, contextId }));
-                }}
-              >
-                <button type="button" aria-hidden="true">
-                  {selectedContext ? (
-                    <ContextBadge name={selectedContext.name} color={selectedContext.color} />
-                  ) : (
-                    strings.inbox.contextPlaceholder
-                  )}
-                </button>
-                <option value="" disabled>
-                  {strings.inbox.contextPlaceholder}
-                </option>
-                {contexts.data?.map((context) => (
-                  <option
-                    key={context.id}
-                    value={context.id}
-                    disabled={outcome === "reminder" && context.code === DELEGATE_CONTEXT_CODE}
-                  >
-                    <ContextBadge name={context.name} color={context.color} />
-                  </option>
-                ))}
-              </select>
-              {contexts.isError && (
-                <p role="alert" className="inbox-error">
-                  {strings.inbox.errors.contexts}
-                </p>
-              )}
-            </div>
-          )}
-          {needsDelegation && (
-            <DelegationFields
-              value={fields.delegation}
-              onChange={(delegation) => {
-                setFields((prev) => ({ ...prev, delegation }));
-              }}
-            />
-          )}
-          {outcome === "project" && (
-            <fieldset className="field">
-              <legend>{strings.inbox.projectStatusLabel}</legend>
-              {PROJECT_STATUSES.map((value) => (
-                <label key={value} className="choice">
-                  <input
-                    type="radio"
-                    name="project-status"
-                    value={value}
-                    checked={fields.projectStatus === value}
-                    onChange={() => {
-                      setFields((prev) => ({ ...prev, projectStatus: value }));
-                    }}
-                  />
-                  {strings.inbox.projectStatus[value]}
-                </label>
-              ))}
-            </fieldset>
-          )}
-          {outcome === "reminder" && (
-            <>
-              <div className="field">
-                <label htmlFor="inbox-date">{strings.inbox.dateLabel}</label>
-                <input
-                  id="inbox-date"
-                  type="date"
-                  value={fields.date}
-                  onChange={(event) => {
-                    const date = event.target.value;
-                    setFields((prev) => ({ ...prev, date }));
-                  }}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="inbox-time">{strings.inbox.timeLabel}</label>
-                <input
-                  id="inbox-time"
-                  type="time"
-                  value={fields.time}
-                  onChange={(event) => {
-                    const time = event.target.value;
-                    setFields((prev) => ({ ...prev, time }));
-                  }}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="inbox-warn">{strings.reminders.warnLabel}</label>
-                <input
-                  id="inbox-warn"
-                  type="number"
-                  min={0}
-                  max={720}
-                  step={1}
-                  aria-describedby="inbox-warn-hint"
-                  value={fields.warn}
-                  onChange={(event) => {
-                    const warn = event.target.value;
-                    setFields((prev) => ({ ...prev, warn }));
-                  }}
-                />
-                <p id="inbox-warn-hint" className="decision-zone">
-                  {strings.reminders.warnHint}
-                </p>
-              </div>
-              {me.isError && (
-                <p role="alert" className="inbox-error">
-                  {strings.inbox.errors.timezone}
-                </p>
-              )}
-              {timeZone !== undefined && (
-                <p className="decision-zone">
-                  {strings.inbox.timezoneHint(
-                    timeZone,
-                    fields.date && fields.time
-                      ? zoneOffset(timeZone, fields.date, fields.time)
-                      : undefined,
-                  )}
-                </p>
-              )}
-            </>
-          )}
-          {confirming ? (
-            <div role="group" aria-labelledby="discard-question" className="discard">
-              <p id="discard-question">{strings.inbox.discardQuestion}</p>
-              <div className="discard-actions">
-                <button type="button" className="discard-confirm" disabled={pending} onClick={send}>
-                  {strings.inbox.discard}
-                </button>
+          <PendingFieldset pending={pending}>
+            <div className="outcomes">
+              {OUTCOMES.map((value) => (
                 <button
+                  key={value}
                   type="button"
+                  className="outcome"
+                  aria-pressed={outcome === value}
+                  disabled={pending}
                   onClick={() => {
-                    // Cancelar desmonta el botón enfocado: Guardar vuelve al DOM antes de recibir el foco.
-                    flushSync(() => {
-                      setConfirming(false);
-                    });
-                    saveRef.current?.focus();
+                    chooseOutcome(value);
                   }}
                 >
-                  {strings.inbox.cancel}
+                  <Icon name={outcomeIcons[value]} />
+                  {strings.inbox.outcomes[value]}
                 </button>
-              </div>
+              ))}
             </div>
-          ) : (
-            <button
-              ref={saveRef}
-              type="button"
-              className="decision-save"
-              disabled={!isComplete(outcome, resolved, delegate) || blocked || pending}
-              onClick={save}
-            >
-              {pending ? strings.inbox.saving : strings.inbox.saveDecision}
-            </button>
-          )}
-          {failure && (
-            <p role="alert" className="inbox-error">
-              {failure}
-            </p>
-          )}
+            {needsSegment && (
+              <div className="field">
+                <label htmlFor="inbox-segment">{strings.inbox.segmentLabel}</label>
+                <select
+                  id="inbox-segment"
+                  value={resolved.segmentId}
+                  onChange={(event) => {
+                    const segmentId = event.target.value;
+                    setFields((prev) => ({ ...prev, segmentId }));
+                  }}
+                >
+                  <option value="" disabled>
+                    {strings.inbox.segmentPlaceholder}
+                  </option>
+                  {segments.data?.map((segment) => (
+                    <option key={segment.id} value={segment.id}>
+                      {segment.name}
+                    </option>
+                  ))}
+                </select>
+                {segments.isError && (
+                  <p role="alert" className="inbox-error">
+                    {strings.inbox.errors.segments}
+                  </p>
+                )}
+              </div>
+            )}
+            {needsContext && (
+              <div className="field">
+                <label htmlFor="inbox-context">{strings.inbox.contextLabel}</label>
+                <select
+                  id="inbox-context"
+                  value={fields.contextId}
+                  onChange={(event) => {
+                    const contextId = event.target.value;
+                    setFields((prev) => ({ ...prev, contextId }));
+                  }}
+                >
+                  <button type="button" aria-hidden="true">
+                    {selectedContext ? (
+                      <ContextBadge name={selectedContext.name} color={selectedContext.color} />
+                    ) : (
+                      strings.inbox.contextPlaceholder
+                    )}
+                  </button>
+                  <option value="" disabled>
+                    {strings.inbox.contextPlaceholder}
+                  </option>
+                  {contexts.data?.map((context) => (
+                    <option
+                      key={context.id}
+                      value={context.id}
+                      disabled={outcome === "reminder" && context.code === DELEGATE_CONTEXT_CODE}
+                    >
+                      <ContextBadge name={context.name} color={context.color} />
+                    </option>
+                  ))}
+                </select>
+                {contexts.isError && (
+                  <p role="alert" className="inbox-error">
+                    {strings.inbox.errors.contexts}
+                  </p>
+                )}
+              </div>
+            )}
+            {needsDelegation && (
+              <DelegationFields
+                value={fields.delegation}
+                onChange={(delegation) => {
+                  setFields((prev) => ({ ...prev, delegation }));
+                }}
+              />
+            )}
+            {outcome === "project" && (
+              <fieldset className="field">
+                <legend>{strings.inbox.projectStatusLabel}</legend>
+                {PROJECT_STATUSES.map((value) => (
+                  <label key={value} className="choice">
+                    <input
+                      type="radio"
+                      name="project-status"
+                      value={value}
+                      checked={fields.projectStatus === value}
+                      onChange={() => {
+                        setFields((prev) => ({ ...prev, projectStatus: value }));
+                      }}
+                    />
+                    {strings.inbox.projectStatus[value]}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            {outcome === "reminder" && (
+              <>
+                <div className="field">
+                  <label htmlFor="inbox-date">{strings.inbox.dateLabel}</label>
+                  <input
+                    id="inbox-date"
+                    type="date"
+                    value={fields.date}
+                    onChange={(event) => {
+                      const date = event.target.value;
+                      setFields((prev) => ({ ...prev, date }));
+                    }}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="inbox-time">{strings.inbox.timeLabel}</label>
+                  <input
+                    id="inbox-time"
+                    type="time"
+                    value={fields.time}
+                    onChange={(event) => {
+                      const time = event.target.value;
+                      setFields((prev) => ({ ...prev, time }));
+                    }}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="inbox-warn">{strings.reminders.warnLabel}</label>
+                  <input
+                    id="inbox-warn"
+                    type="number"
+                    min={0}
+                    max={720}
+                    step={1}
+                    aria-describedby="inbox-warn-hint"
+                    value={fields.warn}
+                    onChange={(event) => {
+                      const warn = event.target.value;
+                      setFields((prev) => ({ ...prev, warn }));
+                    }}
+                  />
+                  <p id="inbox-warn-hint" className="decision-zone">
+                    {strings.reminders.warnHint}
+                  </p>
+                </div>
+                {me.isError && (
+                  <p role="alert" className="inbox-error">
+                    {strings.inbox.errors.timezone}
+                  </p>
+                )}
+                {timeZone !== undefined && (
+                  <p className="decision-zone">
+                    {strings.inbox.timezoneHint(
+                      timeZone,
+                      fields.date && fields.time
+                        ? zoneOffset(timeZone, fields.date, fields.time)
+                        : undefined,
+                    )}
+                  </p>
+                )}
+              </>
+            )}
+            {confirming ? (
+              <div role="group" aria-labelledby="discard-question" className="discard">
+                <p id="discard-question">{strings.inbox.discardQuestion}</p>
+                <div className="discard-actions">
+                  <button
+                    type="button"
+                    className="discard-confirm"
+                    disabled={pending}
+                    onClick={send}
+                  >
+                    {strings.inbox.discard}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      // Cancelar desmonta el botón enfocado: Guardar vuelve al DOM antes de recibir el foco.
+                      flushSync(() => {
+                        setConfirming(false);
+                      });
+                      saveRef.current?.focus();
+                    }}
+                  >
+                    {strings.inbox.cancel}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                ref={saveRef}
+                type="button"
+                className="decision-save"
+                disabled={!isComplete(outcome, resolved, delegate) || blocked || pending}
+                onClick={save}
+              >
+                {pending && <Spinner />}
+                {pending ? strings.inbox.saving : strings.inbox.saveDecision}
+              </button>
+            )}
+          </PendingFieldset>
+          <SlowNotice pending={pending} />
+          <ActionError
+            error={decision.error}
+            text={(error) => processFailure(error, decision.variables?.body)}
+            className="inbox-error"
+          />
         </>
       ) : (
         <p>{strings.inbox.decisionEmpty}</p>

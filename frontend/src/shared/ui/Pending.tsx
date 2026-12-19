@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { strings } from "../lib/i18n";
 import { useDelayed } from "../lib/useDelayed";
 import { Notice } from "./Notice";
@@ -29,4 +30,13 @@ export function Spinner({ label }: { label?: string }) {
 export function SlowNotice({ pending }: { pending: boolean }) {
   const slow = useDelayed(pending, SLOW_DELAY_MS);
   return <div role="status">{slow && <Notice>{strings.errors.slow}</Notice>}</div>;
+}
+
+/** Bloquea el formulario o diálogo con una acción en curso (sin doble envío) y no toca el resto de la app. No genera caja, así que no cambia la maquetación. aria-busy va acá y no en el form: SlowNotice y las regiones en vivo no pueden quedar bajo un aria-busy. */
+export function PendingFieldset({ pending, children }: { pending: boolean; children: ReactNode }) {
+  return (
+    <fieldset className="pending-fieldset" disabled={pending} aria-busy={pending}>
+      {children}
+    </fieldset>
+  );
 }

@@ -3,10 +3,12 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
 import { endSession, startSession } from "../../state/session";
 import { REMINDERS_KEY } from "../reminders/queries";
 import type { InboxItem } from "./InboxList";
 import { DecisionPanel } from "./DecisionPanel";
+import { throwOnLoadFailure } from "../../state/queryClient";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
 vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
@@ -111,10 +113,14 @@ function mockAccount({
 const contextCalls = () => get.mock.calls.filter(([path]) => path === "/contexts").length;
 
 function renderPanel(selected: InboxItem | null = item, onClose = vi.fn()) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, throwOnError: throwOnLoadFailure } },
+  });
   render(
     <QueryClientProvider client={queryClient}>
-      <DecisionPanel item={selected} onClose={onClose} />
+      <ErrorDialogProvider>
+        <DecisionPanel item={selected} onClose={onClose} />
+      </ErrorDialogProvider>
     </QueryClientProvider>,
   );
   return { onClose, queryClient };
@@ -819,16 +825,30 @@ describe("DecisionPanel", () => {
     );
   });
 
-  it("si falla la red muestra el aviso de guardado", async () => {
-    post.mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    renderPanel();
+  it("si falla la red abre el diálogo de error y Reintentar manda el mismo proceso", async () => {
+    post.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({
+      data: { id: item.id, outcome: "done_now", processed_at: item.created_at },
+      response: new Response(null, { status: 200 }),
+    });
+    const { onClose } = renderPanel();
     choose(strings.inbox.outcomes.done_now);
     save();
 
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      strings.inbox.errors.save,
-    );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(strings.inbox.errors.processTitle)).toBeTruthy();
+    expect(within(dialog).getByText(strings.errors.network)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.errors.retry }));
+
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledTimes(2);
+    });
+    expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
   });
 
   describe("en móvil", () => {

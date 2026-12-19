@@ -5,6 +5,7 @@ import { refreshAccessToken } from "../api/client";
 import { strings } from "../shared/lib/i18n";
 import { setSession } from "../state/session";
 import { PublicOnly, RequireAuth } from "./guards";
+import { findStatusWith } from "../test/status";
 
 // El botón de reintento solo tiene que pedir un refresh: el cliente se mockea.
 vi.mock("../api/client", () => ({ refreshAccessToken: vi.fn() }));
@@ -84,10 +85,10 @@ describe("guards de sesión", () => {
     expect(screen.queryByText("zona privada")).toBeNull();
   });
 
-  it("mientras se renueva la sesión muestra un estado neutro", () => {
+  it("mientras se renueva la sesión muestra un estado neutro", async () => {
     renderAt("/");
 
-    expect(screen.getByText(strings.session.loading)).toBeTruthy();
+    expect(await findStatusWith(strings.session.loading)).toBeTruthy();
     expect(screen.queryByText("zona privada")).toBeNull();
   });
 

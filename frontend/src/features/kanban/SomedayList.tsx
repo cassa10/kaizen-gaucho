@@ -1,3 +1,4 @@
+import { OPTIONAL } from "../../state/optionalQuery";
 import { useRef, useState, type ReactNode, type CSSProperties } from "react";
 import type { components } from "../../api/generated/schema";
 import { Icon } from "../../shared/ui/Icon";
@@ -30,7 +31,7 @@ export function SomedayList({
   const ref = useRef<HTMLElement>(null);
   const [over, setOver] = useState(false);
   useDropColumn(ref, group?.context.id ?? "", setOver, onMove);
-  const someday = useSomeday();
+  const someday = useSomeday(OPTIONAL);
   const items = someday.data ?? [];
   const headingId = "kanban-someday";
   return (

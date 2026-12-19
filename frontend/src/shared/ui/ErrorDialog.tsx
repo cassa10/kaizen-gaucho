@@ -13,6 +13,7 @@ import { classifyError } from "../lib/classifyError";
 import { strings } from "../lib/i18n";
 import { useModalDialog } from "../lib/modal";
 import { Icon } from "./Icon";
+import { Spinner } from "./Pending";
 import "./ErrorDialog.css";
 
 interface ErrorDialogProps {
@@ -20,14 +21,28 @@ interface ErrorDialogProps {
   message: string;
   /** Sin esto el diálogo solo ofrece Cerrar. */
   onRetry?: () => void;
+  /** Con la acción repitiéndose el diálogo sigue abierto y bloqueado: un segundo toque no puede caer en lo que hay detrás. */
+  retrying?: boolean;
   onClose: () => void;
   returnFocusTo: RefObject<HTMLElement | null>;
 }
 
 /** Error de una acción (guardar, borrar) por 5xx, red o error desconocido. Bloquea la app hasta cerrarlo. */
-export function ErrorDialog({ title, message, onRetry, onClose, returnFocusTo }: ErrorDialogProps) {
+export function ErrorDialog({
+  title,
+  message,
+  onRetry,
+  retrying = false,
+  onClose,
+  returnFocusTo,
+}: ErrorDialogProps) {
   const id = useId();
-  const modal = useModalDialog({ returnFocusTo, onClose, pending: false });
+  const modal = useModalDialog({ returnFocusTo, onClose, pending: retrying });
+  const primary = useRef<HTMLButtonElement>(null);
+  // El botón se deshabilita al reintentar y pierde el foco: si el reintento falla y el diálogo vuelve a pedir una decisión, se lo devuelve.
+  useEffect(() => {
+    if (!retrying) primary.current?.focus();
+  }, [retrying, message]);
 
   return (
     <dialog
@@ -45,17 +60,23 @@ export function ErrorDialog({ title, message, onRetry, onClose, returnFocusTo }:
       <div className="error-dialog-actions">
         {onRetry && (
           <button
+            ref={primary}
             type="button"
             className="error-dialog-primary"
-            onClick={() => {
-              onClose();
-              onRetry();
-            }}
+            disabled={retrying}
+            aria-busy={retrying}
+            onClick={onRetry}
           >
-            {strings.errors.retry}
+            {retrying && <Spinner />}
+            {retrying ? strings.errors.retrying : strings.errors.retry}
           </button>
         )}
-        <button type="button" className="error-dialog-secondary" onClick={onClose}>
+        <button
+          type="button"
+          className="error-dialog-secondary"
+          disabled={retrying}
+          onClick={onClose}
+        >
           {strings.errors.close}
         </button>
       </div>
@@ -65,25 +86,53 @@ export function ErrorDialog({ title, message, onRetry, onClose, returnFocusTo }:
 
 interface ShowErrorOptions {
   title: string;
-  /** Qué repetir si la persona elige Reintentar. */
-  retry: () => void;
+  /**
+   * Qué repetir si la persona elige Reintentar. El diálogo queda abierto hasta que la promesa termina:
+   * si sale bien se cierra; si falla con un error de los que piden diálogo, muestra el nuevo; si no, lo muestra la pantalla.
+   */
+  retry: () => Promise<unknown>;
 }
 
 /** Abre el diálogo si el error es de los que lo piden (classifyError). Devuelve si lo abrió: si no, lo muestra el llamador. */
 type ShowError = (error: unknown, options: ShowErrorOptions) => boolean;
 
 interface OpenDialog {
+  /** Identifica al diálogo aunque su estado cambie (reintentando, mensaje nuevo): es la clave y lo que cada respuesta usa para encontrarlo. */
+  id: number;
   title: string;
   message: string;
-  retry: (() => void) | undefined;
+  retry: (() => Promise<unknown>) | undefined;
+  retrying: boolean;
+  returnFocusTo: RefObject<HTMLElement | null>;
 }
 
 const ErrorDialogContext = createContext<ShowError | null>(null);
 
-/** Un solo diálogo de error para toda la app. Las pantallas lo abren con useErrorDialog. */
+/** Después de un Reintentar que salió bien el botón que abrió el diálogo puede haber cambiado (deshabilitado, desmontado): el foco no se pierde en el body, va al título de la pantalla. */
+function returnFocus(target: RefObject<HTMLElement | null>) {
+  // Un turno después: React ya quitó el diálogo y las consultas ya habilitaron de nuevo los controles de la pantalla.
+  setTimeout(() => {
+    const opener = target.current;
+    if (opener?.isConnected && !opener.matches(":disabled")) {
+      opener.focus();
+      return;
+    }
+    const heading =
+      document.querySelector<HTMLElement>('main h1[tabindex="-1"]') ??
+      document.querySelector<HTMLElement>("h1, h2");
+    if (!heading) return;
+    if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+    heading.focus();
+  }, 0);
+}
+
+/**
+ * Un solo diálogo de error para toda la app. Las pantallas lo abren con useErrorDialog.
+ * Si otra acción falla con uno abierto, su error espera en fila y se muestra al cerrarse el anterior: descartarlo dejaría una falla sin avisar.
+ */
 export function ErrorDialogProvider({ children }: { children: ReactNode }) {
-  const [open, setOpen] = useState<OpenDialog | null>(null);
-  const opener = useRef<HTMLElement | null>(null);
+  const [queue, setQueue] = useState<OpenDialog[]>([]);
+  const nextId = useRef(0);
   // El botón que envía se deshabilita y pierde el foco antes de que llegue el error: se vuelve al último elemento enfocado, no al activo al fallar.
   const lastFocused = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -98,25 +147,74 @@ export function ErrorDialogProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  /** Cambia un diálogo por otro estado suyo (o lo saca con null) solo si sigue siendo ese: una respuesta tardía no pisa lo que la persona ya hizo. */
+  const settle = useCallback((sent: OpenDialog, next: OpenDialog | null) => {
+    setQueue((current) => current.flatMap((d) => (d !== sent ? [d] : next ? [next] : [])));
+  }, []);
+
   const showError = useCallback<ShowError>((error, { title, retry }) => {
     const info = classifyError(error);
     if (info.display !== "modal") return false;
-    opener.current = lastFocused.current;
-    setOpen({ title, message: info.message, retry: info.retryable ? retry : undefined });
+    nextId.current += 1;
+    const added: OpenDialog = {
+      id: nextId.current,
+      title,
+      message: info.message,
+      retry: info.retryable ? retry : undefined,
+      retrying: false,
+      returnFocusTo: { current: lastFocused.current },
+    };
+    setQueue((current) => [...current, added]);
     return true;
   }, []);
 
+  function retry(dialog: OpenDialog) {
+    const again = dialog.retry;
+    if (!again || dialog.retrying) return;
+    const sent: OpenDialog = { ...dialog, retrying: true };
+    settle(dialog, sent);
+    again().then(
+      () => {
+        settle(sent, null);
+        returnFocus(sent.returnFocusTo);
+      },
+      (error: unknown) => {
+        const info = classifyError(error);
+        // Un error de formulario o un aviso lo muestra la pantalla: el diálogo se va.
+        settle(
+          sent,
+          info.display === "modal"
+            ? {
+                ...sent,
+                message: info.message,
+                retry: info.retryable ? again : undefined,
+                retrying: false,
+              }
+            : null,
+        );
+      },
+    );
+  }
+
+  const open = queue.at(0);
   return (
     <ErrorDialogContext value={showError}>
       {children}
       {open && (
         <ErrorDialog
+          key={open.id}
           title={open.title}
           message={open.message}
-          onRetry={open.retry}
-          returnFocusTo={opener}
+          onRetry={
+            open.retry &&
+            (() => {
+              retry(open);
+            })
+          }
+          retrying={open.retrying}
+          returnFocusTo={open.returnFocusTo}
           onClose={() => {
-            setOpen(null);
+            setQueue((current) => current.filter((d) => d.id !== open.id));
           }}
         />
       )}

@@ -1,3 +1,4 @@
+import type { OptionalQuery } from "../../state/optionalQuery";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
@@ -18,8 +19,8 @@ async function listGoals() {
 
 type GoalList = Awaited<ReturnType<typeof listGoals>>;
 
-export function useGoals() {
-  return useQuery({ queryKey: GOALS_KEY, queryFn: listGoals });
+export function useGoals(options: OptionalQuery = {}) {
+  return useQuery({ ...options, queryKey: GOALS_KEY, queryFn: listGoals });
 }
 
 /** Crea el objetivo, o lo reemplaza si trae id. */

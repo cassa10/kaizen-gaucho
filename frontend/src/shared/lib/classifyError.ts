@@ -90,6 +90,7 @@ export function classifyError(error: unknown): ErrorInfo {
 function classifyStatus(status: number): ErrorInfo {
   switch (status) {
     case 400:
+    case 413:
     case 422:
       return VALIDATION;
     case 401:

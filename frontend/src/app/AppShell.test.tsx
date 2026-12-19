@@ -1,13 +1,24 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from "react-router";
+import {
+  createMemoryRouter,
+  createRoutesFromElements,
+  MemoryRouter,
+  Route,
+  RouterProvider,
+  Routes,
+} from "react-router";
 import { api } from "../api/client";
 import { InboxPage } from "../features/inbox/InboxPage";
 import { strings } from "../shared/lib/i18n";
+import { ErrorDialogProvider } from "../shared/ui/ErrorDialog";
+import { queryClient as appQueryClient } from "../state/queryClient";
 import { setSession } from "../state/session";
 import { AppShell } from "./AppShell";
+import { ErrorView } from "./ErrorView";
 import { appRoutes } from "./router";
+import { findStatusWith, statusWith } from "../test/status";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
 vi.mock("../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
@@ -49,13 +60,15 @@ function renderShell(notebooklmUrl: string | null = null) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/"]}>
-        <Routes>
-          <Route element={<AppShell />}>
-            <Route path="/" element={<InboxPage />} />
-          </Route>
-        </Routes>
-      </MemoryRouter>
+      <ErrorDialogProvider>
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route path="/" element={<InboxPage />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </ErrorDialogProvider>
     </QueryClientProvider>,
   );
 }
@@ -245,7 +258,9 @@ describe("AppShell", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <RouterProvider router={routerAt("/configuracion")} />
+        <ErrorDialogProvider>
+          <RouterProvider router={routerAt("/configuracion")} />
+        </ErrorDialogProvider>
       </QueryClientProvider>,
     );
 
@@ -268,7 +283,9 @@ describe("AppShell", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <RouterProvider router={routerAt("/")} />
+        <ErrorDialogProvider>
+          <RouterProvider router={routerAt("/")} />
+        </ErrorDialogProvider>
       </QueryClientProvider>,
     );
 
@@ -316,7 +333,9 @@ describe("AppShell", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <RouterProvider router={routerAt("/revision")} />
+        <ErrorDialogProvider>
+          <RouterProvider router={routerAt("/revision")} />
+        </ErrorDialogProvider>
       </QueryClientProvider>,
     );
 
@@ -371,7 +390,9 @@ describe("AppShell", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <RouterProvider router={routerAt("/recordatorios")} />
+        <ErrorDialogProvider>
+          <RouterProvider router={routerAt("/recordatorios")} />
+        </ErrorDialogProvider>
       </QueryClientProvider>,
     );
 
@@ -398,7 +419,9 @@ describe("AppShell", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <RouterProvider router={routerAt("/proyectos")} />
+        <ErrorDialogProvider>
+          <RouterProvider router={routerAt("/proyectos")} />
+        </ErrorDialogProvider>
       </QueryClientProvider>,
     );
 
@@ -421,7 +444,9 @@ describe("AppShell", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <RouterProvider router={routerAt("/kanban")} />
+        <ErrorDialogProvider>
+          <RouterProvider router={routerAt("/kanban")} />
+        </ErrorDialogProvider>
       </QueryClientProvider>,
     );
 
@@ -464,7 +489,9 @@ describe("AppShell", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <RouterProvider router={routerAt("/hoy")} />
+        <ErrorDialogProvider>
+          <RouterProvider router={routerAt("/hoy")} />
+        </ErrorDialogProvider>
       </QueryClientProvider>,
     );
 
@@ -560,7 +587,9 @@ describe("AppShell", () => {
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       render(
         <QueryClientProvider client={queryClient}>
-          <RouterProvider router={routerAt("/kanban")} />
+          <ErrorDialogProvider>
+            <RouterProvider router={routerAt("/kanban")} />
+          </ErrorDialogProvider>
         </QueryClientProvider>,
       );
       await screen.findByRole("heading", { level: 1, name: strings.kanban.title });
@@ -577,20 +606,42 @@ describe("AppShell", () => {
       fireEvent.click(screen.getByRole("button", { name: strings.shell.captureDialogSave }));
 
       await waitFor(() => {
-        expect(within(screen.getByRole("dialog")).getByRole("status").textContent).toBe(
-          strings.shell.captureDialogAdded,
-        );
+        expect(
+          statusWith(strings.shell.captureDialogAdded, screen.getByRole("dialog")),
+        ).toBeTruthy();
       });
       expect(post).toHaveBeenCalledWith("/inbox-items", { body: { title: "Comprar yerba" } });
       expect(input).toHaveProperty("value", "");
       expect(document.activeElement).toBe(input);
     });
 
-    it("si falla, muestra la alerta y conserva el texto", async () => {
-      post.mockResolvedValue({
-        data: undefined,
-        response: new Response(null, { status: 500 }),
+    it("si falla con un 5xx, abre el diálogo de error, conserva el texto y Reintentar lo vuelve a mandar", async () => {
+      post
+        .mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 500 }) })
+        .mockResolvedValueOnce({ data: { id: "1" }, response: new Response() });
+      await renderKanban();
+
+      fireEvent.click(screen.getByRole("button", { name: strings.shell.capture }));
+      const input = screen.getByLabelText(strings.shell.captureDialogLabel);
+      fireEvent.change(input, { target: { value: "Comprar yerba" } });
+      fireEvent.click(screen.getByRole("button", { name: strings.shell.captureDialogSave }));
+
+      const alert = await screen.findByRole("alertdialog");
+      expect(within(alert).getByText(strings.inbox.errors.captureTitle)).toBeTruthy();
+      expect(input).toHaveProperty("value", "Comprar yerba");
+
+      fireEvent.click(within(alert).getByRole("button", { name: strings.errors.retry }));
+
+      await waitFor(() => {
+        expect(screen.queryByRole("alertdialog")).toBeNull();
       });
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(post).toHaveBeenLastCalledWith("/inbox-items", { body: { title: "Comprar yerba" } });
+      expect(statusWith(strings.shell.captureDialogAdded, screen.getByRole("dialog"))).toBeTruthy();
+    });
+
+    it("con un 422 el motivo queda en el diálogo de captura, sin diálogo de error", async () => {
+      post.mockResolvedValue({ data: undefined, response: new Response(null, { status: 422 }) });
       await renderKanban();
 
       fireEvent.click(screen.getByRole("button", { name: strings.shell.capture }));
@@ -599,12 +650,12 @@ describe("AppShell", () => {
       fireEvent.click(screen.getByRole("button", { name: strings.shell.captureDialogSave }));
 
       await waitFor(() => {
-        expect(screen.getByRole("alert").textContent).toBe(strings.inbox.errors.save);
+        expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).not.toBe("");
       });
-      expect(input).toHaveProperty("value", "Comprar yerba");
+      expect(screen.queryByRole("alertdialog")).toBeNull();
 
       fireEvent.change(input, { target: { value: "Comprar yerba y azúcar" } });
-      expect(screen.getByRole("alert").textContent).toBe("");
+      expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toBe("");
     });
 
     it("cierra el diálogo al cambiar de ruta", async () => {
@@ -639,5 +690,128 @@ describe("AppShell", () => {
 
       expect(screen.getByRole("dialog")).toBeTruthy();
     });
+  });
+});
+
+describe("AppShell: sus consultas con las reglas reales de queryClient", () => {
+  // Las reglas de la app (sube toda carga fallida, con dos reintentos), sin la espera entre reintentos.
+  const defaults = appQueryClient.getDefaultOptions();
+  const client = () =>
+    new QueryClient({
+      defaultOptions: { ...defaults, queries: { ...defaults.queries, retryDelay: 0 } },
+    });
+
+  const callsTo = (path: string) =>
+    (get.mock.calls as unknown as [string][]).filter(([requested]) => requested === path);
+
+  function renderApp(failing: string, path = "/otra") {
+    setSession({ status: "authenticated", accessToken: "t", expiresAt: Date.now() + 900_000 });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    get.mockImplementation((requested) => {
+      if (requested === failing) {
+        return Promise.resolve({
+          data: undefined,
+          error: undefined,
+          response: new Response(null, { status: 500 }),
+        } as never);
+      }
+      if (requested === "/inbox-items") {
+        return Promise.resolve({ data: { items: [], count: 3 }, response: new Response() });
+      }
+      if (requested === "/me") {
+        return Promise.resolve({
+          data: { display_name: "Ana Pérez", timezone: "America/Argentina/Buenos_Aires" } as never,
+          response: new Response(),
+        });
+      }
+      if (requested === "/settings") {
+        return Promise.resolve({
+          data: { notebooklm_url: null, max_secondaries: 5 } as never,
+          response: new Response(),
+        });
+      }
+      return Promise.resolve({ data: { items: [] }, response: new Response() });
+    });
+    const router = createMemoryRouter(
+      createRoutesFromElements(
+        <Route element={<AppShell />}>
+          <Route errorElement={<ErrorView />}>
+            <Route path="/" element={<InboxPage />} />
+            <Route path="/otra" element={<p>otra pantalla</p>} />
+          </Route>
+        </Route>,
+      ),
+      { initialEntries: [path] },
+    );
+    render(
+      <QueryClientProvider client={client()}>
+        <ErrorDialogProvider>
+          <RouterProvider router={router} />
+        </ErrorDialogProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  beforeEach(() => {
+    get.mockReset();
+    post.mockReset();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("si falla el conteo del Inbox, el menú queda sin número y la pantalla sigue", async () => {
+    renderApp("/inbox-items");
+
+    expect(await screen.findByText("otra pantalla")).toBeTruthy();
+    expect(await screen.findByText(/Hola, Ana Pérez/)).toBeTruthy();
+    // Las tres consultas del marco ya terminaron de fallar o de cargar: el menú sigue entero.
+    await waitFor(() => {
+      expect(callsTo("/inbox-items")).toHaveLength(3);
+    });
+    expect(screen.getByRole("link", { name: strings.shell.inbox })).toBeTruthy();
+    expect(screen.getByRole("link", { name: strings.shell.today })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
+  });
+
+  it("si falla la configuración, el menú sigue y la guía queda sin enlace propio", async () => {
+    vi.stubEnv("VITE_GUIDE_URL", "");
+    try {
+      renderApp("/settings");
+
+      expect(await screen.findByText("otra pantalla")).toBeTruthy();
+      await waitFor(() => {
+        expect(callsTo("/settings")).toHaveLength(3);
+      });
+      expect(screen.getByRole("link", { name: "Inbox 3" })).toBeTruthy();
+      expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
+      expect(screen.getByRole("button", { name: strings.shell.guide })).toHaveProperty(
+        "disabled",
+        true,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("si falla el saludo, el marco dice que no pudo saludar y el menú sigue", async () => {
+    renderApp("/me");
+
+    expect(await screen.findByText("otra pantalla")).toBeTruthy();
+    await waitFor(() => {
+      expect(callsTo("/me")).toHaveLength(3);
+    });
+    expect(await findStatusWith(strings.home.greetingError)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Inbox 3" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
+  });
+
+  it("el Inbox comparte la consulta del conteo y, si falla de entrada, sí cae en ErrorView con el menú en pie", async () => {
+    renderApp("/inbox-items", "/");
+
+    expect(await screen.findByRole("heading", { name: strings.errors.view.title })).toBeTruthy();
+    expect(screen.getByRole("link", { name: strings.shell.today })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /^Inbox \d/ })).toBeNull();
   });
 });

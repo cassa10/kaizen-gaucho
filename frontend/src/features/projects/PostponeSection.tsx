@@ -1,6 +1,11 @@
+import { OPTIONAL } from "../../state/optionalQuery";
 import { useId, useState } from "react";
 import type { components } from "../../api/generated/schema";
+import { classifyError } from "../../shared/lib/classifyError";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
+import { Notice } from "../../shared/ui/Notice";
+import { PendingFieldset, SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { strings } from "../../shared/lib/i18n";
 import { useMe } from "../auth/queries";
 import { HttpError } from "../inbox/queries";
@@ -16,8 +21,9 @@ const copy = strings.projectDetail.postpone;
 /** Fecha objetivo del proyecto: postergarla con un motivo (RN-47) y ver el historial de postergaciones. */
 export function PostponeSection({ detail }: { detail: ProjectDetail }) {
   const id = useId();
-  const me = useMe();
+  const me = useMe(OPTIONAL);
   const postpone = usePostponeProject(detail.id);
+  const showError = useErrorDialog();
   const [newDate, setNewDate] = useState("");
   const [reason, setReason] = useState("");
   const { target_date: targetDate, postponements } = detail;
@@ -27,9 +33,10 @@ export function PostponeSection({ detail }: { detail: ProjectDetail }) {
   const blocked = newDate === "" || trimmed === "" || postpone.isPending;
   const fields: Partial<Record<string, string>> =
     postpone.error instanceof HttpError ? postpone.error.fields : {};
-  // El 422 con motivo por campo se ve junto al campo; cualquier otro fallo, en el aviso general.
+  const info = postpone.isError ? classifyError(postpone.error) : undefined;
+  // El 422 con motivo por campo se ve junto al campo; cualquier otro error de formulario, en el aviso general. Un 5xx va al diálogo.
   const failure =
-    postpone.isError && fields.new_date === undefined && fields.reason === undefined
+    info?.display === "form" && fields.new_date === undefined && fields.reason === undefined
       ? postponeFailure(postpone.error)
       : "";
 
@@ -40,15 +47,15 @@ export function PostponeSection({ detail }: { detail: ProjectDetail }) {
 
   function submit() {
     if (blocked) return;
-    postpone.mutate(
-      { new_date: newDate, reason: trimmed },
-      {
-        onSuccess: () => {
-          setNewDate("");
-          setReason("");
-        },
-      },
-    );
+    // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
+    const run = () =>
+      postpone.mutateAsync({ new_date: newDate, reason: trimmed }).then(() => {
+        setNewDate("");
+        setReason("");
+      });
+    run().catch((error: unknown) => {
+      showError(error, { title: copy.errorTitle, retry: run });
+    });
   }
 
   return (
@@ -72,52 +79,57 @@ export function PostponeSection({ detail }: { detail: ProjectDetail }) {
                   submit();
                 }}
               >
-                <div className="project-field">
-                  <label htmlFor={`${id}-date`}>{copy.newDateLabel}</label>
-                  <input
-                    id={`${id}-date`}
-                    type="date"
-                    required
-                    aria-invalid={fields.new_date !== undefined}
-                    aria-describedby={`${id}-date-error`}
-                    value={newDate}
-                    onChange={(event) => {
-                      setNewDate(event.target.value);
-                      edited();
-                    }}
-                  />
-                  {/* Contenedor siempre montado: los lectores de pantalla anuncian el texto que se agrega. */}
-                  <p id={`${id}-date-error`} role="alert" className="project-action-error">
-                    {fields.new_date}
-                  </p>
-                </div>
-                <div className="project-field">
-                  <label htmlFor={`${id}-reason`}>{copy.reasonLabel}</label>
-                  <textarea
-                    id={`${id}-reason`}
-                    rows={2}
-                    required
-                    aria-invalid={fields.reason !== undefined}
-                    aria-describedby={`${id}-reason-error`}
-                    value={reason}
-                    onChange={(event) => {
-                      setReason(event.target.value);
-                      edited();
-                    }}
-                  />
-                  <p id={`${id}-reason-error`} role="alert" className="project-action-error">
-                    {fields.reason}
-                  </p>
-                </div>
+                <PendingFieldset pending={postpone.isPending}>
+                  <div className="project-field">
+                    <label htmlFor={`${id}-date`}>{copy.newDateLabel}</label>
+                    <input
+                      id={`${id}-date`}
+                      type="date"
+                      required
+                      aria-invalid={fields.new_date !== undefined}
+                      aria-describedby={`${id}-date-error`}
+                      value={newDate}
+                      onChange={(event) => {
+                        setNewDate(event.target.value);
+                        edited();
+                      }}
+                    />
+                    {/* Contenedor siempre montado: los lectores de pantalla anuncian el texto que se agrega. */}
+                    <p id={`${id}-date-error`} role="alert" className="project-action-error">
+                      {fields.new_date}
+                    </p>
+                  </div>
+                  <div className="project-field">
+                    <label htmlFor={`${id}-reason`}>{copy.reasonLabel}</label>
+                    <textarea
+                      id={`${id}-reason`}
+                      rows={2}
+                      required
+                      aria-invalid={fields.reason !== undefined}
+                      aria-describedby={`${id}-reason-error`}
+                      value={reason}
+                      onChange={(event) => {
+                        setReason(event.target.value);
+                        edited();
+                      }}
+                    />
+                    <p id={`${id}-reason-error`} role="alert" className="project-action-error">
+                      {fields.reason}
+                    </p>
+                  </div>
+                </PendingFieldset>
                 <p role="alert" className="project-action-error">
                   {failure}
                 </p>
+                {info?.display === "warning" && <Notice role="alert">{info.message}</Notice>}
                 <p role="status">{postpone.isSuccess ? copy.saved : ""}</p>
                 <div className="project-dialog-actions">
                   <button type="submit" className="project-save" disabled={blocked}>
+                    {postpone.isPending && <Spinner />}
                     {copy.submit}
                   </button>
                 </div>
+                <SlowNotice pending={postpone.isPending} />
               </form>
             </details>
             {postponements.length >= NOTICE_FROM && (

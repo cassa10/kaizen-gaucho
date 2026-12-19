@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
 import { getSession, setSession } from "../../state/session";
 import { LogoutButton } from "./LogoutButton";
 
@@ -15,12 +16,14 @@ const post = vi.mocked(api.POST);
 function renderLogout(queryClient: QueryClient) {
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/"]}>
-        <Routes>
-          <Route path="/login" element={<p>pantalla de acceso</p>} />
-          <Route path="/" element={<LogoutButton />} />
-        </Routes>
-      </MemoryRouter>
+      <ErrorDialogProvider>
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route path="/login" element={<p>pantalla de acceso</p>} />
+            <Route path="/" element={<LogoutButton />} />
+          </Routes>
+        </MemoryRouter>
+      </ErrorDialogProvider>
     </QueryClientProvider>,
   );
 }
@@ -64,7 +67,7 @@ describe("LogoutButton", () => {
     expect(queryClient.getQueryData(["contexts"])).toBeUndefined();
   });
 
-  it("si el logout falla por red, conserva la sesión y deja reintentar", async () => {
+  it("si el logout falla por red, abre el diálogo de error, conserva la sesión y Reintentar cierra la sesión", async () => {
     post
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
@@ -74,15 +77,13 @@ describe("LogoutButton", () => {
 
     fireEvent.click(screen.getByRole("button", { name: strings.session.logout }));
 
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      strings.session.logoutError,
-    );
+    const alert = await screen.findByRole("alertdialog");
+    expect(within(alert).getByText(strings.session.logoutErrorTitle)).toBeTruthy();
     expect(screen.queryByText("pantalla de acceso")).toBeNull();
     expect(getSession()).toMatchObject({ status: "authenticated" });
     expect(queryClient.getQueryData(["me"])).toBeDefined();
 
-    fireEvent.click(screen.getByRole("button", { name: strings.session.logout }));
+    fireEvent.click(within(alert).getByRole("button", { name: strings.errors.retry }));
 
     expect(await screen.findByText("pantalla de acceso")).toHaveProperty(
       "textContent",
@@ -92,7 +93,7 @@ describe("LogoutButton", () => {
     expect(queryClient.getQueryData(["me"])).toBeUndefined();
   });
 
-  it("si el servidor responde 5xx, muestra el aviso y no cierra la sesión", async () => {
+  it("si el servidor responde 5xx, abre el diálogo de error y no cierra la sesión", async () => {
     post.mockResolvedValueOnce({
       error: {
         type: "https://kaicho.jocasforge.com.ar/problems/internal",
@@ -106,10 +107,9 @@ describe("LogoutButton", () => {
 
     fireEvent.click(screen.getByRole("button", { name: strings.session.logout }));
 
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      strings.session.logoutError,
-    );
+    expect(
+      within(await screen.findByRole("alertdialog")).getByText(strings.session.logoutErrorTitle),
+    ).toBeTruthy();
     expect(screen.queryByText("pantalla de acceso")).toBeNull();
     expect(getSession().status).toBe("authenticated");
   });

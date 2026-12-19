@@ -1,3 +1,4 @@
+import type { OptionalQuery } from "../../state/optionalQuery";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
@@ -16,8 +17,9 @@ async function listAreas() {
   return data;
 }
 
-export function useAreaEmojis() {
+export function useAreaEmojis(options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: ["area-emojis"],
     staleTime: Infinity,
     queryFn: async () => {
@@ -28,14 +30,15 @@ export function useAreaEmojis() {
   });
 }
 
-export function useAreas() {
-  return useQuery({ queryKey: key, queryFn: listAreas });
+export function useAreas(options: OptionalQuery = {}) {
+  return useQuery({ ...options, queryKey: key, queryFn: listAreas });
 }
 
 const scoreKey = (id: string) => ["area-scores", id];
 
-export function useScores(id: string) {
+export function useScores(id: string, options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: scoreKey(id),
     queryFn: async () => {
       const { data, response, error } = await api.GET("/areas/{id}/scores", {

@@ -1,3 +1,4 @@
+import type { OptionalQuery } from "../../state/optionalQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
@@ -40,8 +41,9 @@ export function isWaitingStale(item: WaitingItem): item is WaitingStale {
 }
 
 /** Para hoy del usuario, con el vencimiento que calcula el servidor (ADR-0011). */
-export function useToday() {
+export function useToday(options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: TODAY_KEY,
     queryFn: async () => {
       const { data, response } = await api.GET("/today");

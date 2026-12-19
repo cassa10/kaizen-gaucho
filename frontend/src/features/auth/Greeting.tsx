@@ -1,8 +1,9 @@
+import { OPTIONAL } from "../../state/optionalQuery";
 import { strings } from "../../shared/lib/i18n";
 import { useMe } from "./queries";
 
 export function Greeting() {
-  const me = useMe();
+  const me = useMe(OPTIONAL);
 
   if (me.isPending) return <p role="status">{strings.home.loadingGreeting}</p>;
   if (me.isError || !me.data.display_name) return <p role="status">{strings.home.greetingError}</p>;

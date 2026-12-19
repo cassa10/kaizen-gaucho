@@ -1,9 +1,13 @@
+import { OPTIONAL } from "../../state/optionalQuery";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { ActionError } from "../../shared/ui/ActionError";
 import { ContextBadge } from "../../shared/ui/ContextBadge";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
+import { Skeleton } from "../../shared/ui/Skeleton";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { HttpError } from "../inbox/queries";
 import { addDays, formatDay } from "../inbox/time";
@@ -113,13 +117,7 @@ function PlanBody({ date, editable, ritualSlot }: PlanBodyProps) {
   const plan = planQuery.data ?? (notFound ? emptyPlan(date) : undefined);
   if (plan)
     return <PlanEditor date={date} editable={editable} plan={plan} ritualSlot={ritualSlot} />;
-  return planQuery.isError ? (
-    <p role="alert" className="plan-error">
-      {copy.loadError}
-    </p>
-  ) : (
-    <p role="status">{copy.loading}</p>
-  );
+  return planQuery.isPending ? <Skeleton label={copy.loading} rows={2} /> : null;
 }
 
 interface PlanEditorProps extends PlanBodyProps {
@@ -128,7 +126,8 @@ interface PlanEditorProps extends PlanBodyProps {
 
 function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
   const put = usePutDailyPlan(date);
-  const maxSecondary = useSettings().data?.max_secondaries ?? DEFAULT_MAX_SECONDARY;
+  const showError = useErrorDialog();
+  const maxSecondary = useSettings(OPTIONAL).data?.max_secondaries ?? DEFAULT_MAX_SECONDARY;
   const [ritualOpen, setRitualOpen] = useState(false);
   const ritualId = useId();
   const completedSteps = RITUAL_STEPS.filter((step) => plan.ritual[step]).length;
@@ -158,11 +157,16 @@ function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
 
   /** El PUT lleva siempre el plan completo: los valores actuales con el cambio encima. */
   function save(change: Partial<DailyPlanInput>) {
-    put.mutate({
+    const body = {
       rock_id: plan.rock?.id ?? null,
       secondary_ids: secondaryIds,
       ritual: plan.ritual,
       ...change,
+    };
+    // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
+    const run = () => put.mutateAsync(body);
+    run().catch((error: unknown) => {
+      showError(error, { title: copy.errors.saveTitle, retry: run });
     });
   }
 
@@ -336,11 +340,7 @@ function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
           {copy.saving}
         </p>
       )}
-      {put.isError && (
-        <p role="alert" className="plan-error">
-          {planFailure(put.error)}
-        </p>
-      )}
+      <ActionError error={put.error} text={planFailure} className="plan-error" />
       {candidate && plan.rock && (
         <SecondRockDialog
           currentTitle={plan.rock.title}
@@ -412,7 +412,7 @@ function ActionPicker({
   onPick,
   onCancel,
 }: ActionPickerProps) {
-  const board = useKanban(ALL_ACTIONS);
+  const board = useKanban(ALL_ACTIONS, OPTIONAL);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const id = useId();
 
@@ -438,7 +438,7 @@ function ActionPicker({
       <h3 ref={headingRef} tabIndex={-1} id={`${id}-heading`} className="plan-subtitle">
         {title}
       </h3>
-      {board.isPending && <p role="status">{copy.pickerLoading}</p>}
+      {board.isPending && <Skeleton label={copy.pickerLoading} rows={3} />}
       {board.isError && (
         <p role="alert" className="plan-error">
           {copy.pickerError}

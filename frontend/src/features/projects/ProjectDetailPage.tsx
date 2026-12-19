@@ -1,9 +1,13 @@
+import { OPTIONAL } from "../../state/optionalQuery";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { ProjectsHeading } from "./ProjectsHeading";
+import { ActionError } from "../../shared/ui/ActionError";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
+import { Skeleton } from "../../shared/ui/Skeleton";
 import { useMe } from "../auth/queries";
 import { formatInstantDay } from "../inbox/time";
 import { ContextBadge } from "../../shared/ui/ContextBadge";
@@ -40,12 +44,13 @@ interface PendingClose {
 export function ProjectDetailPage() {
   const { id = "" } = useParams();
   const project = useProject(id);
-  const segments = useSegments();
-  const contexts = useContexts();
-  const zone = useMe().data?.timezone;
+  const segments = useSegments(OPTIONAL);
+  const contexts = useContexts(OPTIONAL);
+  const zone = useMe(OPTIONAL).data?.timezone;
   const [choosingClose, setChoosingClose] = useState(false);
   const changeStatus = useUpdateProjectStatus(id);
   const completeAction = useCompleteNextAction();
+  const showError = useErrorDialog();
   const statusRef = useRef<HTMLSelectElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const [adding, setAdding] = useState(false);
@@ -56,32 +61,31 @@ export function ProjectDetailPage() {
   const pendingActions = detail?.actions.filter((action) => !action.done && !action.someday) ?? [];
   const doneActions = detail?.actions.filter((action) => action.done) ?? [];
   // El 409 no cuenta como fallo: lo resuelve el diálogo.
-  const statusFailed =
-    changeStatus.error !== null && !(changeStatus.error instanceof OpenActionsError);
+  const statusError = changeStatus.error instanceof OpenActionsError ? null : changeStatus.error;
+
+  // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
+  function failedStatus(run: () => Promise<unknown>) {
+    run().catch((error: unknown) => {
+      showError(error, { title: strings.projectDetail.statusErrorTitle, retry: run });
+    });
+  }
 
   // Sin close_open_actions, el servidor responde 409 solo al cerrar con acciones abiertas.
   function changeTo(status: ProjectStatus) {
     setChoosingClose(false);
-    changeStatus.mutate(
-      { status, close_open_actions: false },
-      {
-        onError: (failure) => {
-          if (failure instanceof OpenActionsError) {
-            setClosing({ status, openActions: failure.openActions });
-          }
-        },
-      },
+    failedStatus(() =>
+      changeStatus.mutateAsync({ status, close_open_actions: false }).catch((failure: unknown) => {
+        if (!(failure instanceof OpenActionsError)) throw failure;
+        setClosing({ status, openActions: failure.openActions });
+      }),
     );
   }
 
   function confirmClose(status: ProjectStatus) {
-    changeStatus.mutate(
-      { status, close_open_actions: true },
-      {
-        onSettled: () => {
-          setClosing(null);
-        },
-      },
+    failedStatus(() =>
+      changeStatus.mutateAsync({ status, close_open_actions: true }).finally(() => {
+        setClosing(null);
+      }),
     );
   }
 
@@ -99,7 +103,10 @@ export function ProjectDetailPage() {
   function complete(id: string) {
     const at = pendingActions.findIndex((action) => action.id === id);
     focusRef.current = { from: id, next: pendingActions.at(at + 1)?.id };
-    completeAction.mutate(id);
+    const run = () => completeAction.mutateAsync(id);
+    run().catch((error: unknown) => {
+      showError(error, { title: strings.projectDetail.completeErrorTitle, retry: run });
+    });
   }
 
   // El aviso de TanStack llega en un turno posterior: la casilla se guarda también en el handler.
@@ -158,12 +165,10 @@ export function ProjectDetailPage() {
       <Link to="/proyectos" className="project-back">
         {strings.projectDetail.back}
       </Link>
-      {project.isPending && <p role="status">{strings.projectDetail.loading}</p>}
-      {!detail && project.isError && (
+      {project.isPending && <Skeleton label={strings.projectDetail.loading} rows={4} />}
+      {!detail && isProjectGone(project.error) && (
         <p role="alert" className="projects-error">
-          {isProjectGone(project.error)
-            ? strings.projectDetail.notFound
-            : strings.projectDetail.loadError}
+          {strings.projectDetail.notFound}
         </p>
       )}
       {detail && (
@@ -192,11 +197,11 @@ export function ProjectDetailPage() {
                       </option>
                     ))}
                   </select>
-                  {statusFailed && (
-                    <p role="alert" className="projects-error">
-                      {strings.projectDetail.statusError}
-                    </p>
-                  )}
+                  <ActionError
+                    error={statusError}
+                    text={() => strings.projectDetail.statusError}
+                    className="projects-error"
+                  />
                 </div>
               </header>
               <ProjectLinkSection project={detail} />
@@ -245,11 +250,11 @@ export function ProjectDetailPage() {
                   )}
                 </details>
               </section>
-              {completeAction.isError && (
-                <p role="alert" className="projects-error">
-                  {strings.projectDetail.completeError}
-                </p>
-              )}
+              <ActionError
+                error={completeAction.error}
+                text={() => strings.projectDetail.completeError}
+                className="projects-error"
+              />
             </div>
             <aside className="project-side">
               <PostponeSection detail={detail} />
