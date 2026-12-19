@@ -283,6 +283,10 @@ describe("ProjectsPage: listado", () => {
         goal.compareDocumentPosition(meta.querySelector(".project-area-mark") as Element),
       ).toBe(Node.DOCUMENT_POSITION_PRECEDING);
       expect(within(meta).queryByText(/Mediano plazo/)).toBeNull();
+      const row = meta.querySelector(".projects-row-goal") as HTMLElement;
+      expect(row.textContent).toBe(`🎯Objetivo: ${COMER.title}`);
+      expect(row.querySelector("[aria-hidden='true']")?.textContent).toBe("🎯");
+      expect(meta.textContent).not.toContain("·");
       expect(pieza.querySelector(".projects-row-goal")).toBeNull();
     });
 

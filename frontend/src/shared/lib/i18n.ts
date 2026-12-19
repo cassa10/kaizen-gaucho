@@ -403,6 +403,7 @@ export const strings = {
     error: "No pudimos guardar el vínculo. Volvé a intentarlo.",
     quarter: (quarter: number, year: number) => `T${String(quarter)} ${String(year)}`,
     goalLabel: (title: string, horizon: string) => `${title} · ${horizon}`,
+    goalPrefix: "Objetivo: ",
   },
   projectDetail: {
     back: "← Volver a proyectos",

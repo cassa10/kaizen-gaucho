@@ -216,7 +216,13 @@ export function ProjectLinkSection({ project }: { project: Project }) {
         ) : (
           <>
             {area && <AreaMark area={area} />}
-            {goal && <p className="project-link-goal">{goalLabel(goal)}</p>}
+            {goal && (
+              <p className="project-link-goal">
+                <span aria-hidden="true">🎯</span>{" "}
+                <span className="visually-hidden">{t.goalPrefix}</span>
+                {goalLabel(goal)}
+              </p>
+            )}
             <button
               ref={opener}
               type="button"

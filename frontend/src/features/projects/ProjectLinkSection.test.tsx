@@ -150,7 +150,9 @@ describe("ProjectLinkSection: vista", () => {
     expect(await screen.findByText(SALUD.name)).toBeTruthy();
     expect(screen.getByText(SALUD.emoji)).toBeTruthy();
     expect(screen.getByRole("img", { name: strings.goals.priority })).toBeTruthy();
-    expect(screen.getByText("Comer mejor · Mediano plazo")).toBeTruthy();
+    const goalLine = screen.getByText("Comer mejor · Mediano plazo");
+    expect(goalLine.textContent).toBe("🎯 Objetivo: Comer mejor · Mediano plazo");
+    expect(goalLine.querySelector("[aria-hidden='true']")?.textContent).toBe("🎯");
     expect(screen.getByRole("button", { name: t.edit })).toBeTruthy();
     expect(screen.queryByText(t.empty)).toBeNull();
   });

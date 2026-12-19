@@ -141,22 +141,22 @@
   column-gap: 0;
   white-space: nowrap;
 }
-/* Objetivo: tras el área, con un punto medio. Si no entra, el texto se recorta con degradé y aparece el botón "…". */
+/* Objetivo: tras el área, con un 🎯 delante. Si no entra, el texto se recorta con degradé y aparece el botón "…". */
 .projects-row-goal {
   display: flex;
   flex: 1 1 8rem;
   align-items: center;
   gap: 0.25rem;
   min-width: 0;
+  margin-inline-start: 0.5rem;
 }
-.projects-row-goal::before {
-  content: "·" / "";
-  margin-inline: 0.5rem 0.25rem;
+.projects-row-goal-mark {
+  flex: none;
 }
 @media (max-width: 47.99rem) {
-  /* En móvil el objetivo suele quedar en su propio renglón: sin punto de separación. */
-  .projects-row-goal::before {
-    content: none;
+  /* En móvil el objetivo suele quedar en su propio renglón: sin sangría. */
+  .projects-row-goal {
+    margin-inline-start: 0;
   }
 }
 .projects-row-goal-text {
@@ -171,7 +171,7 @@
 .projects-row-goal.is-open {
   align-items: flex-end;
 }
-.projects-row-goal.is-open::before {
+.projects-row-goal.is-open .projects-row-goal-mark {
   align-self: flex-start;
 }
 .projects-row-goal.is-open .projects-row-goal-text {

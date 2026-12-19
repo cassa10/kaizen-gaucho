@@ -72,6 +72,11 @@ function RowGoal({
 
   return (
     <span className={`projects-row-goal${open ? " is-open" : ""}`}>
+      {/* El 🎯 queda fuera del texto recortado para que se vea siempre. */}
+      <span aria-hidden="true" className="projects-row-goal-mark">
+        🎯
+      </span>
+      <span className="visually-hidden">{strings.projectLink.goalPrefix}</span>
       {/* Con recorte, el degradé reemplaza a los puntos suspensivos: así no se duplican con el botón. */}
       <span
         ref={textRef}
