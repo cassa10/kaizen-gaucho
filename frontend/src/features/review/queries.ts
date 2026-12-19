@@ -1,10 +1,10 @@
-import type { OptionalQuery } from "../../state/optionalQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { HttpError } from "../inbox/queries";
 import { problemError } from "../kanban/queries";
+import type { OptionalQuery } from "../../state/optionalQuery";
 
 export type WeekReview = components["schemas"]["WeekReview"];
 export type WeekReviewInput = components["schemas"]["WeekReviewInput"];

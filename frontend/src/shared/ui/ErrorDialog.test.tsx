@@ -446,6 +446,60 @@ describe("ErrorDialogProvider", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("un Reintentar que no responde se corta a los 20 s: muestra el error de red y vuelve a ofrecer Reintentar", async () => {
+    vi.useFakeTimers();
+    try {
+      const retry = vi.fn(() => new Promise<void>(() => undefined));
+      open(new HttpError(500), retry);
+
+      fireEvent.click(screen.getByRole("button", { name: strings.errors.retry }));
+      expect(screen.getByRole("button", { name: strings.errors.retrying })).toBeTruthy();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(19_999);
+      });
+      expect(screen.getByRole("button", { name: strings.errors.retrying })).toBeTruthy();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+
+      const dialog = screen.getByRole("alertdialog");
+      expect(dialog.textContent).toContain(strings.errors.network);
+      expect(within(dialog).getByRole("button", { name: strings.errors.retry })).toHaveProperty(
+        "disabled",
+        false,
+      );
+      expect(within(dialog).getByRole("button", { name: strings.errors.close })).toHaveProperty(
+        "disabled",
+        false,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("si el diálogo se cierra por fuera de React (close() nativo), el provider lo da por cerrado y el siguiente error se ve", async () => {
+    open(new HttpError(500));
+    const dialog = screen.getByRole("alertdialog");
+
+    // Algo llama a close() sin pasar por Cerrar ni por Esc.
+    dialog.removeAttribute("open");
+    fireEvent(dialog, new Event("close"));
+
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Guardar", hidden: true }));
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+  });
+
+  it("un close que llega con el diálogo ya abierto de nuevo (StrictMode cierra y reabre al montar) no lo cierra", () => {
+    open(new HttpError(500));
+    const dialog = screen.getByRole("alertdialog");
+
+    fireEvent(dialog, new Event("close"));
+
+    expect(screen.getByRole("alertdialog")).toBe(dialog);
+  });
+
   it("sin el provider, el hook avisa en vez de callar el error", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
 

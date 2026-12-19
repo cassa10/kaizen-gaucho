@@ -1,10 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useRouteError } from "react-router";
 import logoUrl from "../../../assets/brand/kaizen-gaucho-logo.webp";
 import { classifyError } from "../shared/lib/classifyError";
 import { strings } from "../shared/lib/i18n";
 import { Icon } from "../shared/ui/Icon";
 import { Notice } from "../shared/ui/Notice";
+import { Spinner } from "../shared/ui/Pending";
 import "./ErrorView.css";
 
 /** errorElement de las rutas: un error de render o de carga nunca deja la pantalla en blanco. */
@@ -14,12 +16,34 @@ export function ErrorView() {
   const queryClient = useQueryClient();
   // Un 429 no es una falla de la pantalla sino un aviso: dice que hay que esperar. Cualquier otro error, el texto común.
   const info = classifyError(useRouteError());
-  // Si el render se rompió por datos corruptos en la caché, volver a montar con ellos rompe otra vez; una consulta fallida tampoco se reintenta sola.
+  // Qué control está recuperando: ambos se bloquean hasta que termina, así un segundo toque no lanza otra recuperación.
+  const [recovering, setRecovering] = useState<"retry" | "home" | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // Una consulta que falló sin datos y quedó sin pantalla no se reintenta sola al volver a montarse (con throwOnError, TanStack no la pide de nuevo): se descarta apenas aparece este error, así volver a la pantalla, por donde sea, la pide de nuevo.
+  useEffect(() => {
+    queryClient.removeQueries({
+      type: "inactive",
+      predicate: (query) => query.state.status === "error" && query.state.data === undefined,
+    });
+  }, [queryClient]);
+
+  // Si el render se rompió por datos corruptos en la caché, volver a montar con ellos rompe otra vez.
   // Las inactivas (las de la pantalla que se cayó) se vacían. Las activas son las del marco, que sigue montado: conservan lo que muestran y se vuelven a pedir, así un dato envenenado que comparten con la pantalla se reemplaza sin que el menú pierda su conteo.
-  const recover = async () => {
+  async function recover(kind: "retry" | "home", go: () => void) {
+    setRecovering(kind);
     await queryClient.resetQueries({ type: "inactive" });
     await queryClient.refetchQueries({ type: "active" });
-  };
+    // Si la persona ya se fue a otra pantalla mientras tanto, no se la trae de vuelta.
+    if (!mounted.current) return;
+    go();
+    setRecovering(null);
+  }
 
   return (
     <section className="error-view" role="alert">
@@ -45,20 +69,41 @@ export function ErrorView() {
         <button
           type="button"
           className="error-view-primary"
+          disabled={recovering !== null}
+          aria-busy={recovering === "retry"}
           onClick={() => {
-            void recover().then(() => navigate(location, { replace: true }));
+            void recover("retry", () => {
+              void navigate(location, { replace: true });
+            });
           }}
         >
+          {recovering === "retry" && <Spinner />}
           {strings.errors.retry}
         </button>
         <Link
           to="/"
           className="error-view-secondary"
+          aria-disabled={recovering !== null}
+          aria-busy={recovering === "home"}
           onClick={(event) => {
+            // Un clic con modificador (ctrl, cmd, shift, alt) o que no es el principal abre el enlace aparte: no es de esta pantalla.
+            if (
+              event.button !== 0 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.altKey
+            ) {
+              return;
+            }
             event.preventDefault();
-            void recover().then(() => navigate("/"));
+            if (recovering !== null) return;
+            void recover("home", () => {
+              void navigate("/");
+            });
           }}
         >
+          {recovering === "home" && <Spinner />}
           {strings.errors.view.home}
         </Link>
       </div>

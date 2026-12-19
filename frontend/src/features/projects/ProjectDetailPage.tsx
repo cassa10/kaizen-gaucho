@@ -1,4 +1,3 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import type { components } from "../../api/generated/schema";
@@ -29,6 +28,7 @@ import {
 import "./ProjectsPage.css";
 import workshop from "./workshop.webp";
 import "./ProjectDetailPage.css";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 type NextAction = components["schemas"]["NextAction"];
 

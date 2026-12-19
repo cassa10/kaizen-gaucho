@@ -1,4 +1,3 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import { useRef, useState, type ReactNode, type CSSProperties } from "react";
 import type { components } from "../../api/generated/schema";
 import { Icon } from "../../shared/ui/Icon";
@@ -6,6 +5,7 @@ import type { MoveRequest } from "./dnd";
 import { useDropColumn } from "./useCardDnd";
 import { strings } from "../../shared/lib/i18n";
 import { useSomeday } from "./queries";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 interface SomedayListProps {
   group: components["schemas"]["KanbanBoard"]["groups"][number] | undefined;

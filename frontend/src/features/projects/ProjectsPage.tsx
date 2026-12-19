@@ -1,4 +1,3 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
@@ -24,6 +23,7 @@ import {
 import { reorderIds, useSortableRow } from "./useRowDnd";
 import books from "./books.webp";
 import "./ProjectsPage.css";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 type Tab = "active" | "future" | "paused";
 const TABS: Tab[] = ["active", "future", "paused"];

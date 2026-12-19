@@ -1,7 +1,8 @@
-import type { OptionalQuery } from "../../state/optionalQuery";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { useSession } from "../../state/session";
+import { HttpError } from "../inbox/queries";
+import type { OptionalQuery } from "../../state/optionalQuery";
 
 /** Usuario autenticado. El saludo y el Inbox (zona horaria de la cuenta) comparten la clave ["me"]. El saludo del marco y quien solo formatea fechas la piden con OPTIONAL. */
 export function useMe(options: OptionalQuery = {}) {
@@ -12,8 +13,8 @@ export function useMe(options: OptionalQuery = {}) {
     // Sin sesión no se pide nada: al salir, la caché se limpia y esta consulta no vuelve a correr.
     enabled: session.status === "authenticated",
     queryFn: async () => {
-      const { data } = await api.GET("/me");
-      if (!data) throw new Error("GET /me returned no data");
+      const { data, response } = await api.GET("/me");
+      if (!data) throw new HttpError(response.status);
       return data;
     },
   });

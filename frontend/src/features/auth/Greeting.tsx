@@ -1,6 +1,6 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import { strings } from "../../shared/lib/i18n";
 import { useMe } from "./queries";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 export function Greeting() {
   const me = useMe(OPTIONAL);

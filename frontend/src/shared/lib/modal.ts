@@ -48,5 +48,9 @@ export function useModalDialog({ returnFocusTo, onClose, pending }: ModalDialogO
       event.preventDefault();
       if (!pending) onClose();
     },
+    // Un cierre nativo que no pasó por acá (otro código llamó a close()) deja al padre creyendo que sigue abierto. Con el diálogo ya abierto de nuevo (StrictMode cierra y reabre al montar) no es un cierre.
+    onClose: (event: SyntheticEvent<HTMLDialogElement>) => {
+      if (!event.currentTarget.open) onClose();
+    },
   };
 }

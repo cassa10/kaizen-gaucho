@@ -84,6 +84,23 @@ export function ErrorDialog({
   );
 }
 
+/** Un Reintentar que no responde no deja el diálogo bloqueado para siempre: pasado este tiempo se da por caído (error de red) y se vuelve a ofrecer. */
+const RETRY_TIMEOUT_MS = 20_000;
+
+/** Corta la espera, no el pedido: si el original termina tarde, su resultado ya no cuenta (el diálogo lo ignora por identidad). */
+function withTimeout(task: () => Promise<unknown>): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new TypeError("El reintento no respondió"));
+    }, RETRY_TIMEOUT_MS);
+    task()
+      .then(resolve, reject)
+      .finally(() => {
+        clearTimeout(timer);
+      });
+  });
+}
+
 interface ShowErrorOptions {
   title: string;
   /**
@@ -173,7 +190,7 @@ export function ErrorDialogProvider({ children }: { children: ReactNode }) {
     if (!again || dialog.retrying) return;
     const sent: OpenDialog = { ...dialog, retrying: true };
     settle(dialog, sent);
-    again().then(
+    withTimeout(again).then(
       () => {
         settle(sent, null);
         returnFocus(sent.returnFocusTo);

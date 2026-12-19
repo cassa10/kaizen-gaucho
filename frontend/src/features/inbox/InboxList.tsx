@@ -1,8 +1,8 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import type { components } from "../../api/generated/schema";
 import { Icon } from "../../shared/ui/Icon";
 import { useMe } from "../auth/queries";
 import { formatCaptureTime } from "./time";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 export type InboxItem = components["schemas"]["InboxItem"];
 

@@ -1,4 +1,3 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
@@ -30,6 +29,7 @@ import {
 } from "./queries";
 import { useDropColumn } from "./useCardDnd";
 import "./KanbanPage.css";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 type Context = components["schemas"]["Context"];
 

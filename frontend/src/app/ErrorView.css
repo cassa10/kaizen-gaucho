@@ -85,6 +85,16 @@
   border: 1px solid var(--color-line);
 }
 
+.error-view-primary:disabled,
+.error-view-secondary[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.error-view-secondary[aria-disabled="true"] {
+  pointer-events: none;
+}
+
 .error-view-secondary:hover {
   text-decoration: underline;
 }

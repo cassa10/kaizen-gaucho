@@ -1,8 +1,7 @@
-import type { OptionalQuery } from "../../state/optionalQuery";
-import { throwUnlessNotFound } from "../../state/queryClient";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
+import { classifyError } from "../../shared/lib/classifyError";
 import { strings } from "../../shared/lib/i18n";
 import { HttpError } from "../inbox/queries";
 import {
@@ -14,6 +13,8 @@ import {
   problemError,
 } from "../kanban/queries";
 import { REMINDERS_KEY } from "../reminders/queries";
+import type { OptionalQuery } from "../../state/optionalQuery";
+import { throwUnlessNotFound } from "../../state/queryClient";
 
 export type Project = components["schemas"]["Project"];
 export type ProjectStatus = components["schemas"]["ProjectStatus"];
@@ -148,7 +149,7 @@ export function useProject(id: string) {
     },
     // Un 404 lo maneja la pantalla (el proyecto ya no existe): no sube a ErrorView ni se reintenta, el aviso tiene que llegar sin esperar.
     throwOnError: throwUnlessNotFound,
-    retry: (failureCount, error) => !isProjectGone(error) && failureCount < 3,
+    retry: (failureCount, error) => failureCount < 3 && classifyError(error).retryable,
   });
 }
 

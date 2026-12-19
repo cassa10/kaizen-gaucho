@@ -1,4 +1,3 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import { useId, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router";
 import { classifyError } from "../../shared/lib/classifyError";
@@ -13,6 +12,7 @@ import { useAreas, type Area } from "../planning/areaQueries";
 import { useGoals, type Goal } from "../planning/goalQueries";
 import { AreaMark } from "./AreaMark";
 import { isProjectGone, useLinkProject, type Project } from "./queries";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 const t = strings.projectLink;
 

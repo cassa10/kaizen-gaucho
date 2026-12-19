@@ -1,9 +1,9 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import { useMemo, useState, type RefObject } from "react";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
 import { Skeleton } from "../../shared/ui/Skeleton";
 import { useAreaEmojis } from "./areaQueries";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 const t = strings.areas;
 

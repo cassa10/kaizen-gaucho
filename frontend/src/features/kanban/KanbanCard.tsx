@@ -1,4 +1,3 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import { useEffect, useEffectEvent, useId, useRef, useState, type RefObject } from "react";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
@@ -14,6 +13,7 @@ import { useSetToday, useToday } from "../today/queries";
 import type { MoveRequest } from "./dnd";
 import { todayFailure } from "./queries";
 import { useDraggableCard } from "./useCardDnd";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 type Action = components["schemas"]["NextAction"];
 type Context = components["schemas"]["Context"];

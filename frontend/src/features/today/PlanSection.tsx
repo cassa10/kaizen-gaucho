@@ -1,4 +1,3 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
@@ -16,6 +15,7 @@ import { DEFAULT_MAX_SECONDARY, useSettings } from "../settings/queries";
 import { planFailure, useDailyPlan, usePutDailyPlan } from "./dailyPlanQueries";
 import { SecondRockDialog } from "./SecondRockDialog";
 import "./PlanSection.css";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 type DailyPlanView = components["schemas"]["DailyPlanView"];
 type DailyPlanInput = components["schemas"]["DailyPlanInput"];

@@ -1,4 +1,3 @@
-import { OPTIONAL } from "../state/optionalQuery";
 import { useRef, useState, type MouseEvent } from "react";
 import { flushSync } from "react-dom";
 import { useIsDesktop } from "../shared/lib/useIsDesktop";
@@ -15,6 +14,7 @@ import { useSettings } from "../features/settings/queries";
 import { strings } from "../shared/lib/i18n";
 import { OfflineNotice } from "./OfflineNotice";
 import "./AppShell.css";
+import { OPTIONAL } from "../state/optionalQuery";
 
 /** RN-40: el enlace propio solo vale si es una URL https absoluta; si no, queda undefined y rige la guía del build. */
 function ownGuideUrl(url: string | null | undefined): string | undefined {

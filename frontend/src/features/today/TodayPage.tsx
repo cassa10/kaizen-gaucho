@@ -1,4 +1,3 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import { useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { components } from "../../api/generated/schema";
@@ -24,6 +23,7 @@ import {
   type WaitingReminder,
 } from "./queries";
 import "./TodayPage.css";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 type TodayAction = components["schemas"]["TodayAction"];
 type WaitingItem = components["schemas"]["WaitingItem"];

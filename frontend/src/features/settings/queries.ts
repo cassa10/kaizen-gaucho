@@ -1,10 +1,10 @@
-import type { OptionalQuery } from "../../state/optionalQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { HttpError } from "../inbox/queries";
 import { problemError, SEGMENTS_KEY } from "../kanban/queries";
 import { WEEKLY_REVIEWS_KEY } from "../review/queries";
+import type { OptionalQuery } from "../../state/optionalQuery";
 
 export type UserSettings = components["schemas"]["UserSettings"];
 export type UserSettingsInput = components["schemas"]["UserSettingsInput"];

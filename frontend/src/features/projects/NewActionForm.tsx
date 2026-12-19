@@ -1,4 +1,3 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { classifyError } from "../../shared/lib/classifyError";
 import { strings } from "../../shared/lib/i18n";
@@ -13,6 +12,7 @@ import {
 } from "../delegation/DelegationFields";
 import { useContexts } from "../inbox/queries";
 import { actionFailure, useCreateNextAction } from "./queries";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 interface NewActionFormProps {
   projectId: string;

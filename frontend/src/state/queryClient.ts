@@ -1,5 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { classifyError } from "../shared/lib/classifyError";
+import { getSession } from "./session";
 
 /** Solo mira el dato en caché: pedir eso y no un Query completo deja que cada consulta (con su tipo de dato) la use como throwOnError. */
 interface QueryWithData {
@@ -8,11 +9,13 @@ interface QueryWithData {
 
 /**
  * Una carga que falla sin datos en caché sube al errorElement (ErrorView): una pantalla nunca queda en blanco ni en un esqueleto eterno.
- * Salvedades: el 401 lo resuelve el flujo de sesión (renueva o manda a /login), y con datos en caché un refetch de fondo que falla deja la vista como está.
+ * Salvedades: el 401 lo resuelve el flujo de sesión (la sesión ya quedó anónima y /login lo avisa), y con datos en caché un refetch de fondo que falla deja la vista como está.
+ * Un 401 con la sesión todavía abierta es otra cosa: la renovación falló por otra razón (red, 5xx) y nadie va a redirigir, así que también sube.
  * Va en los defaults y no por consulta: una pantalla nueva no se olvida de cubrirlo. Lo que no es la pantalla (el marco, etiquetas, pistas) lo evita con OPTIONAL (state/optionalQuery.ts).
  */
 export function throwOnLoadFailure(error: Error, query: QueryWithData): boolean {
-  return query.state.data === undefined && classifyError(error).kind !== "unauthorized";
+  if (query.state.data !== undefined) return false;
+  return classifyError(error).kind !== "unauthorized" || getSession().status === "authenticated";
 }
 
 /** Para las consultas cuyo 404 es parte de la pantalla (un proyecto que ya no existe, un plan sin guardar): ese error lo maneja la pantalla, el resto sube. */

@@ -1,4 +1,3 @@
-import type { OptionalQuery } from "../../state/optionalQuery";
 import {
   keepPreviousData,
   useMutation,
@@ -11,6 +10,7 @@ import type { components } from "../../api/generated/schema";
 import type { ContextColor } from "../../shared/lib/contextColors";
 import { strings } from "../../shared/lib/i18n";
 import { CONTEXTS_KEY, HttpError } from "../inbox/queries";
+import type { OptionalQuery } from "../../state/optionalQuery";
 
 export const KANBAN_KEY = ["kanban"];
 

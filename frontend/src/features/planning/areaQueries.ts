@@ -1,4 +1,3 @@
-import type { OptionalQuery } from "../../state/optionalQuery";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
@@ -6,6 +5,7 @@ import { getGeneration } from "../../state/session";
 import { HttpError } from "../inbox/queries";
 import { PROJECTS_KEY, problemError } from "../kanban/queries";
 import { GOALS_KEY } from "./goalQueries";
+import type { OptionalQuery } from "../../state/optionalQuery";
 
 export type Area = components["schemas"]["Area"];
 export type Score = components["schemas"]["AreaScore"];

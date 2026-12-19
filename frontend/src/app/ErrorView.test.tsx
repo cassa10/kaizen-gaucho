@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
+import { createMemoryRouter, Link, Outlet, RouterProvider } from "react-router";
 import { HttpError } from "../features/inbox/queries";
 import { strings } from "../shared/lib/i18n";
 import { OPTIONAL } from "../state/optionalQuery";
@@ -37,6 +37,8 @@ function ListPage() {
 
 /** Una consulta del marco, que sigue montado y activa mientras la pantalla se cae. */
 let shellCalls = 0;
+/** Mientras no se resuelva, la consulta del marco tarda: así Reintentar queda recuperando. */
+let shellGate: Promise<void> = Promise.resolve();
 /** El marco también puede leer la lista de la pantalla (como el conteo del Inbox): la consulta es la misma. */
 let shellReadsList = false;
 function ShellList() {
@@ -51,15 +53,18 @@ function Shell() {
   const shell = useQuery({
     ...OPTIONAL,
     queryKey: ["marco"],
-    queryFn: () => {
+    queryFn: async () => {
       shellCalls += 1;
-      return Promise.resolve(`conteo ${String(shellCalls)}`);
+      const call = shellCalls;
+      await shellGate;
+      return `conteo ${String(call)}`;
     },
   });
   return (
     <nav>
       marco de la app {shell.data}
       {shellReadsList && <ShellList />}
+      <Link to="/">ir al inicio</Link> <Link to="/lista">ir a la lista</Link>
     </nav>
   );
 }
@@ -100,6 +105,7 @@ describe("ErrorView", () => {
   beforeEach(() => {
     crash = true;
     shellCalls = 0;
+    shellGate = Promise.resolve();
     shellReadsList = false;
     serverList = () => ["uno"];
     queryClient.clear();
@@ -156,6 +162,95 @@ describe("ErrorView", () => {
     expect(await screen.findByText("la vista anda")).toBeTruthy();
     // Se vuelve a pedir, pero el dato nuevo reemplaza al viejo sin pasar por vacío.
     expect(await screen.findByText("marco de la app conteo 2")).toBeTruthy();
+  });
+
+  it("mientras recupera bloquea los dos controles y muestra el anillo, y un segundo toque no repite nada", async () => {
+    const router = renderAt("/rota");
+    await screen.findByText(/conteo 1/);
+    let release: () => void = () => undefined;
+    shellGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    crash = false;
+
+    const retry = screen.getByRole("button", { name: strings.errors.retry });
+    fireEvent.click(retry);
+
+    expect(retry).toHaveProperty("disabled", true);
+    expect(retry.getAttribute("aria-busy")).toBe("true");
+    const home = screen.getByRole("link", { name: strings.errors.view.home });
+    expect(home.getAttribute("aria-disabled")).toBe("true");
+    await waitFor(() => {
+      expect(retry.querySelector(".spinner")).toBeTruthy();
+    });
+    fireEvent.click(home);
+    fireEvent.click(retry);
+    expect(router.state.location.pathname).toBe("/rota");
+
+    release();
+    expect(await screen.findByText("la vista anda")).toBeTruthy();
+    // Un solo pedido de más al marco: el segundo toque no lanzó otra recuperación.
+    expect(shellCalls).toBe(2);
+  });
+
+  it("si la persona se va a otra pantalla mientras recupera, no se la trae de vuelta", async () => {
+    const router = renderAt("/rota");
+    await screen.findByText(/conteo 1/);
+    let release: () => void = () => undefined;
+    shellGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    crash = false;
+    fireEvent.click(screen.getByRole("button", { name: strings.errors.retry }));
+
+    fireEvent.click(screen.getByRole("link", { name: "ir al inicio" }));
+    expect(await screen.findByText("inicio")).toBeTruthy();
+    release();
+    await waitFor(() => {
+      expect(shellCalls).toBe(2);
+    });
+    await screen.findByText(/conteo 2/);
+
+    expect(router.state.location.pathname).toBe("/");
+    expect(screen.queryByText("la vista anda")).toBeNull();
+  });
+
+  it.each([
+    ["ctrl", { ctrlKey: true }],
+    ["cmd", { metaKey: true }],
+    ["shift", { shiftKey: true }],
+    ["botón del medio", { button: 1 }],
+  ])("Volver al inicio con %s no se intercepta: lo abre el navegador", async (_, init) => {
+    const router = renderAt("/rota");
+    await screen.findByText(/conteo 1/);
+
+    const notPrevented = fireEvent.click(
+      screen.getByRole("link", { name: strings.errors.view.home }),
+      init,
+    );
+
+    expect(notPrevented).toBe(true);
+    expect(router.state.location.pathname).toBe("/rota");
+    expect(shellCalls).toBe(1);
+  });
+
+  it("una consulta que falló y quedó sin pantalla se vuelve a pedir al volver, aunque no se haya usado Reintentar", async () => {
+    let calls = 0;
+    serverList = () => {
+      calls += 1;
+      if (calls === 1) throw new HttpError(503);
+      return ["uno"];
+    };
+    renderAt("/lista");
+    await screen.findByRole("heading", { name: strings.errors.view.title });
+
+    // Se sale por el menú, sin tocar los botones de ErrorView, y el servidor ya anda.
+    fireEvent.click(screen.getByRole("link", { name: "ir al inicio" }));
+    expect(await screen.findByText("inicio")).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "ir a la lista" }));
+
+    expect(await screen.findByText("uno")).toBeTruthy();
+    expect(calls).toBe(2);
   });
 
   it("un 429 no es una falla de la pantalla: ErrorView muestra el aviso de esperar", async () => {

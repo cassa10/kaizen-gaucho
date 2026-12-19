@@ -1,4 +1,3 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import { classifyError } from "../../shared/lib/classifyError";
@@ -10,6 +9,7 @@ import { Skeleton } from "../../shared/ui/Skeleton";
 import { useSegments } from "../kanban/queries";
 import { useSettings } from "../settings/queries";
 import { isSegmentGone, projectFailure, useCreateProject } from "./queries";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 type NewStatus = "active" | "future";
 const STATUSES: NewStatus[] = ["active", "future"];

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router";
 import { strings } from "../../shared/lib/i18n";
 import { Icon } from "../../shared/ui/Icon";
+import { OPTIONAL } from "../../state/optionalQuery";
 import { useAnnualVision } from "./queries";
 import "./PlanningPage.css";
 
@@ -9,7 +10,8 @@ export function PlanningPage() {
   const heading = useRef<HTMLHeadingElement>(null);
   const { key } = useLocation();
   const text = strings.planning;
-  const { data } = useAnnualVision();
+  // La visión es un adelanto de la tarjeta: si falla, la tarjeta pide escribirla y la pantalla sigue.
+  const { data } = useAnnualVision(OPTIONAL);
 
   useEffect(() => {
     heading.current?.focus();

@@ -1,4 +1,3 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useIsDesktop } from "../../shared/lib/useIsDesktop";
@@ -30,6 +29,7 @@ import {
   type InboxBody,
 } from "./queries";
 import { toRfc3339, zoneOffset } from "./time";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 type Outcome = InboxBody["outcome"];
 type ProjectStatus = NonNullable<InboxBody["project_status"]>;

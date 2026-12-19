@@ -2,6 +2,7 @@ import { MutationObserver, onlineManager, QueryObserver, type Query } from "@tan
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "../features/inbox/queries";
 import { queryClient, retryLoad, throwOnLoadFailure, throwUnlessNotFound } from "./queryClient";
+import { endSession, setSession } from "./session";
 
 describe("queryClient", () => {
   afterEach(() => {
@@ -37,6 +38,7 @@ describe("throwOnLoadFailure", () => {
 
   afterEach(() => {
     queryClient.clear();
+    endSession();
   });
 
   it.each([
@@ -52,8 +54,16 @@ describe("throwOnLoadFailure", () => {
     expect(throwOnLoadFailure(error, queryWith(undefined))).toBe(true);
   });
 
-  it("sin datos en caché, un 401 no sube: la sesión vencida la resuelve el flujo de /login", () => {
+  it("sin datos en caché, un 401 no sube si la sesión ya no está abierta: lo resuelve el flujo de /login", () => {
+    setSession({ status: "anonymous", expired: true });
     expect(throwOnLoadFailure(new HttpError(401), queryWith(undefined))).toBe(false);
+  });
+
+  it("sin datos en caché, un 401 con la sesión todavía abierta sube: la renovación falló por otra razón y nadie redirige", () => {
+    setSession({ status: "authenticated", accessToken: "t", expiresAt: Date.now() + 900_000 });
+    expect(throwOnLoadFailure(new HttpError(401), queryWith(undefined))).toBe(true);
+    // Con datos en caché sigue sin subir.
+    expect(throwOnLoadFailure(new HttpError(401), queryWith([{ id: "1" }]))).toBe(false);
   });
 
   it("con datos en caché, un refetch de fondo que falla deja la vista como está", () => {
@@ -102,7 +112,8 @@ describe("throwUnlessNotFound", () => {
     expect(throwUnlessNotFound(error, queryWith(undefined))).toBe(true);
   });
 
-  it("un 401 sin datos no sube", () => {
+  it("un 401 sin datos no sube si la sesión ya no está abierta", () => {
+    setSession({ status: "anonymous" });
     expect(throwUnlessNotFound(new HttpError(401), queryWith(undefined))).toBe(false);
   });
 });

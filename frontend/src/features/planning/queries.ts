@@ -1,13 +1,15 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
+import type { OptionalQuery } from "../../state/optionalQuery";
 import { getGeneration } from "../../state/session";
 import { HttpError } from "../inbox/queries";
 import { problemError } from "../kanban/queries";
 
 const key = ["annual-vision"];
 
-export function useAnnualVision() {
+export function useAnnualVision(options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: key,
     queryFn: async () => {
       const { data, response } = await api.GET("/annual-vision");

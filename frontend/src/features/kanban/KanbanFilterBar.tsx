@@ -1,4 +1,3 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import { useEffect, useEffectEvent, useId, type ReactNode } from "react";
 import { strings } from "../../shared/lib/i18n";
 import { ActionError } from "../../shared/ui/ActionError";
@@ -10,6 +9,7 @@ import {
   useSegments,
   type KanbanFilters,
 } from "./queries";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 /** Filtros del tablero: segmento, proyecto y Mostrar pausados (RN-46). Se guardan en el servidor: el tablero los usa al cargar. */
 export function KanbanFilterBar() {

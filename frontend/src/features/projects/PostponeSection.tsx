@@ -1,4 +1,3 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import { useId, useState } from "react";
 import type { components } from "../../api/generated/schema";
 import { classifyError } from "../../shared/lib/classifyError";
@@ -11,6 +10,7 @@ import { useMe } from "../auth/queries";
 import { HttpError } from "../inbox/queries";
 import { formatInstantDay } from "../inbox/time";
 import { postponeFailure, usePostponeProject } from "./queries";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 type ProjectDetail = components["schemas"]["ProjectDetail"];
 

@@ -1,4 +1,3 @@
-import { OPTIONAL } from "../../state/optionalQuery";
 import { createContext, useContext, type ReactNode, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { classifyError } from "../../shared/lib/classifyError";
@@ -22,6 +21,7 @@ import {
   type WeekReviewList,
 } from "./queries";
 import "./WeeklyReviewPage.css";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 type Checklist = WeekReview["checklist"];
 type Step = keyof Checklist;
