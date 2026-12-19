@@ -320,3 +320,8 @@
     display: none;
   }
 }
+
+/* El aviso de sin conexión queda arriba de la pantalla, separado de su contenido. */
+.app-main > div > .offline-notice:not(:empty) {
+  margin-bottom: var(--space);
+}

@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
 import { endSession, startSession } from "../../state/session";
 import { WEEKLY_REVIEWS_KEY } from "../review/queries";
 import type { UserSettings } from "./queries";
@@ -84,6 +86,11 @@ function segmentGone() {
   };
 }
 
+/** Un 5xx sin cuerpo, como lo deja un proxy o un servidor caído. */
+function serverError() {
+  return { error: undefined, response: new Response(null, { status: 500 }) } as never;
+}
+
 /** Responde por ruta: la cuenta (zona horaria), las preferencias guardadas y los segmentos. */
 function mockApi(settings: UserSettings = NONE, timezone = ZONE, segments = [SEGMENT]) {
   get.mockImplementation((path) => {
@@ -109,7 +116,9 @@ function renderPage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <SettingsPage />
+      <ErrorDialogProvider>
+        <SettingsPage />
+      </ErrorDialogProvider>
     </QueryClientProvider>,
   );
   return queryClient;
@@ -951,6 +960,188 @@ describe("SettingsPage", () => {
     expect(monthly().getByLabelText(strings.settings.preferences.time)).toHaveProperty(
       "value",
       "10:00",
+    );
+  });
+
+  describe("cuando guardar falla", () => {
+    async function saveWith(failure: unknown) {
+      mockApi();
+      put.mockImplementationOnce(() =>
+        failure instanceof Error ? Promise.reject(failure) : Promise.resolve(failure as never),
+      );
+      renderPage();
+      await segmentsLoaded();
+      fireEvent.change(screen.getByLabelText(strings.settings.preferences.maxSecondaries), {
+        target: { value: "3" },
+      });
+      fireEvent.click(saveIn(preferencesForm()));
+      return screen.findByRole("alertdialog");
+    }
+
+    it.each([
+      ["un 5xx", serverError(), strings.errors.server],
+      ["la red caída", new TypeError("Failed to fetch"), strings.errors.network],
+      ["un error desconocido", new RangeError("inesperado"), strings.errors.unknown],
+    ])(
+      "con %s abre el diálogo con Reintentar y no repite el aviso en el formulario",
+      async (_, failure, message) => {
+        const dialog = await saveWith(failure);
+
+        expect(within(dialog).getByRole("heading").textContent).toBe(
+          strings.settings.errors.saveTitle,
+        );
+        expect(dialog.textContent).toContain(message);
+        expect(within(dialog).getByRole("button", { name: strings.errors.retry })).toBeTruthy();
+        expect(within(preferencesForm()).getByRole("alert").textContent).toBe("");
+      },
+    );
+
+    it("Reintentar cierra el diálogo y vuelve a mandar lo mismo", async () => {
+      const dialog = await saveWith(serverError());
+      put.mockResolvedValueOnce(ok({ ...NONE, max_secondaries: 3 }));
+
+      fireEvent.click(within(dialog).getByRole("button", { name: strings.errors.retry }));
+
+      await screen.findByText(strings.settings.preferences.saved);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(put).toHaveBeenCalledTimes(2);
+      expect(put.mock.calls[1]).toEqual(put.mock.calls[0]);
+    });
+
+    it("si la persona se va de la pantalla mientras guarda, un 5xx igual abre el diálogo", async () => {
+      mockApi();
+      let finish: (response: never) => void = () => undefined;
+      put.mockReturnValueOnce(
+        new Promise<never>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      // El provider vive arriba del outlet del router: sigue montado cuando la pantalla se desmonta.
+      const tree = (page: ReactNode) => (
+        <QueryClientProvider client={queryClient}>
+          <ErrorDialogProvider>{page}</ErrorDialogProvider>
+        </QueryClientProvider>
+      );
+      const view = render(tree(<SettingsPage />));
+      await segmentsLoaded();
+      fireEvent.click(saveIn(preferencesForm()));
+      await within(preferencesForm()).findByRole("button", { name: strings.inbox.saving });
+
+      view.rerender(tree(null));
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      finish(serverError());
+
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog.textContent).toContain(strings.errors.server);
+    });
+
+    it("con la zona guardada y un 5xx en las preferencias avisa lo parcial y Reintentar manda solo las preferencias", async () => {
+      mockApi();
+      patch.mockImplementationOnce(() => {
+        mockApi(NONE, "Europe/Madrid");
+        return Promise.resolve(ok({ timezone: "Europe/Madrid" })) as never;
+      });
+      put
+        .mockResolvedValueOnce(serverError())
+        .mockResolvedValueOnce(ok({ ...NONE, max_secondaries: 1 }));
+      renderPage();
+      await segmentsLoaded();
+      fireEvent.change(screen.getByLabelText(strings.settings.timezone.label), {
+        target: { value: "Europe/Madrid" },
+      });
+      fireEvent.change(screen.getByLabelText(strings.settings.preferences.maxSecondaries), {
+        target: { value: "1" },
+      });
+      fireEvent.click(saveIn(preferencesForm()));
+
+      const dialog = await screen.findByRole("alertdialog");
+      // El resumen del formulario dice que la zona sí se guardó, aunque el diálogo ya cuente el 5xx.
+      expect(within(preferencesForm()).getByRole("alert").textContent).toBe(
+        strings.settings.preferences.partial,
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: strings.errors.retry }));
+
+      await screen.findByText(strings.settings.preferences.saved);
+      expect(patch).toHaveBeenCalledTimes(1);
+      expect(put).toHaveBeenCalledTimes(2);
+      expect(put.mock.calls[1]).toEqual(put.mock.calls[0]);
+    });
+
+    it.each([
+      [429, strings.errors.rateLimited],
+      [401, strings.session.expired],
+    ])("un %i se avisa en amarillo: sin diálogo ni resumen rojo", async (status, message) => {
+      mockApi();
+      put.mockResolvedValueOnce({ error: undefined, response: new Response(null, { status }) });
+      renderPage();
+      await segmentsLoaded();
+
+      fireEvent.click(saveIn(preferencesForm()));
+
+      const notice = await within(preferencesForm()).findByText(message);
+      expect(notice.closest(".notice")).not.toBeNull();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(preferencesForm().querySelector("p.settings-error:not(:empty)")).toBeNull();
+    });
+
+    it("Cerrar deja el formulario con lo que había escrito y sin aviso", async () => {
+      const dialog = await saveWith(serverError());
+
+      fireEvent.click(within(dialog).getByRole("button", { name: strings.errors.close }));
+
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(screen.getByLabelText(strings.settings.preferences.maxSecondaries)).toHaveProperty(
+        "value",
+        "3",
+      );
+      expect(within(preferencesForm()).getByRole("alert").textContent).toBe("");
+      expect(put).toHaveBeenCalledTimes(1);
+    });
+
+    it("con un 422 no abre el diálogo: el error queda junto al campo y en el resumen", async () => {
+      mockApi();
+      put.mockResolvedValueOnce(
+        fail(422, [{ field: "max_secondaries", message: "El máximo va de 0 a 25." }]),
+      );
+      renderPage();
+      await segmentsLoaded();
+
+      fireEvent.click(saveIn(preferencesForm()));
+
+      await waitFor(() => {
+        expect(within(preferencesForm()).getByRole("alert").textContent).not.toBe("");
+      });
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+  });
+
+  it("mientras guarda bloquea solo el formulario y no deja mandar dos veces", async () => {
+    mockApi();
+    put.mockReturnValueOnce(new Promise<never>(() => undefined));
+    renderPage();
+    await segmentsLoaded();
+
+    fireEvent.click(saveIn(preferencesForm()));
+    const saving = await within(preferencesForm()).findByRole("button", {
+      name: strings.inbox.saving,
+    });
+
+    const inputs = preferencesForm().querySelector("fieldset.settings-inputs");
+    expect(inputs?.getAttribute("aria-busy")).toBe("true");
+    expect(inputs).toHaveProperty("disabled", true);
+    // Ninguna región en vivo queda bajo un aria-busy: no se anunciarían.
+    for (const live of document.querySelectorAll("[role='status'], [role='alert']")) {
+      expect(live.closest("[aria-busy='true']")).toBeNull();
+    }
+    expect(saving).toHaveProperty("disabled", true);
+    expect(saving.getAttribute("aria-busy")).toBe("true");
+    fireEvent.submit(preferencesForm());
+    expect(put).toHaveBeenCalledTimes(1);
+    // El resto de la app sigue a mano: solo el formulario está bloqueado.
+    expect(screen.getByRole("button", { name: strings.settings.preferences.title })).toHaveProperty(
+      "disabled",
+      false,
     );
   });
 

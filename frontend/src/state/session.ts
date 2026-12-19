@@ -5,7 +5,8 @@ export type Session =
   | { status: "loading" }
   // Arranque sin respuesta válida (red, 5xx o 429): se ofrece reintentar, no se manda al login.
   | { status: "unavailable" }
-  | { status: "anonymous" }
+  // expired: había sesión y el servidor la dio por vencida (401 al renovar). /login lo avisa; al arrancar o tras un logout no hay nada que avisar.
+  | { status: "anonymous"; expired?: boolean }
   | { status: "authenticated"; accessToken: string; expiresAt: number };
 
 let current: Session = { status: "loading" };

@@ -1,19 +1,21 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from "react-router";
 import { api } from "../api/client";
 import { InboxPage } from "../features/inbox/InboxPage";
 import { strings } from "../shared/lib/i18n";
 import { setSession } from "../state/session";
 import { AppShell } from "./AppShell";
-import { AppRoutes } from "./router";
+import { appRoutes } from "./router";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
 vi.mock("../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
 
 const get = vi.mocked(api.GET);
 const post = vi.mocked(api.POST);
+
+const routerAt = (path: string) => createMemoryRouter(appRoutes, { initialEntries: [path] });
 
 function renderShell(notebooklmUrl: string | null = null) {
   get.mockImplementation((path) => {
@@ -62,6 +64,10 @@ describe("AppShell", () => {
   beforeEach(() => {
     get.mockReset();
     post.mockReset();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("enlaza Inbox, con su contador, y Hoy", async () => {
@@ -239,9 +245,7 @@ describe("AppShell", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/configuracion"]}>
-          <AppRoutes />
-        </MemoryRouter>
+        <RouterProvider router={routerAt("/configuracion")} />
       </QueryClientProvider>,
     );
 
@@ -251,6 +255,31 @@ describe("AppShell", () => {
     expect(
       screen.getByRole("link", { name: strings.shell.settings }).getAttribute("aria-current"),
     ).toBe("page");
+  });
+
+  it("si una pantalla se rompe al renderizar, muestra el error dentro del marco y se puede seguir navegando", async () => {
+    setSession({ status: "authenticated", accessToken: "t", expiresAt: Date.now() + 900_000 });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    get.mockImplementation((path) => {
+      // Sin items, la lista del Inbox se rompe al renderizar; el marco solo usa count.
+      const data = path === "/inbox-items" ? { count: 1 } : { items: [] };
+      return Promise.resolve({ data: data as never, response: new Response() });
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={routerAt("/")} />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: strings.errors.view.title }),
+    ).toBeTruthy();
+    expect(screen.getByRole("link", { name: strings.shell.today })).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: strings.shell.today }));
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
+    });
   });
 
   it("el link Revisión lleva a /revision", async () => {
@@ -287,9 +316,7 @@ describe("AppShell", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/revision"]}>
-          <AppRoutes />
-        </MemoryRouter>
+        <RouterProvider router={routerAt("/revision")} />
       </QueryClientProvider>,
     );
 
@@ -344,9 +371,7 @@ describe("AppShell", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/recordatorios"]}>
-          <AppRoutes />
-        </MemoryRouter>
+        <RouterProvider router={routerAt("/recordatorios")} />
       </QueryClientProvider>,
     );
 
@@ -373,9 +398,7 @@ describe("AppShell", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/proyectos"]}>
-          <AppRoutes />
-        </MemoryRouter>
+        <RouterProvider router={routerAt("/proyectos")} />
       </QueryClientProvider>,
     );
 
@@ -398,9 +421,7 @@ describe("AppShell", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/kanban"]}>
-          <AppRoutes />
-        </MemoryRouter>
+        <RouterProvider router={routerAt("/kanban")} />
       </QueryClientProvider>,
     );
 
@@ -443,9 +464,7 @@ describe("AppShell", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/hoy"]}>
-          <AppRoutes />
-        </MemoryRouter>
+        <RouterProvider router={routerAt("/hoy")} />
       </QueryClientProvider>,
     );
 
@@ -541,9 +560,7 @@ describe("AppShell", () => {
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       render(
         <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={["/kanban"]}>
-            <AppRoutes />
-          </MemoryRouter>
+          <RouterProvider router={routerAt("/kanban")} />
         </QueryClientProvider>,
       );
       await screen.findByRole("heading", { level: 1, name: strings.kanban.title });

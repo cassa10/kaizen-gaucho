@@ -6,7 +6,7 @@ import { problemError, SEGMENTS_KEY } from "../kanban/queries";
 import { WEEKLY_REVIEWS_KEY } from "../review/queries";
 
 export type UserSettings = components["schemas"]["UserSettings"];
-type UserSettingsInput = components["schemas"]["UserSettingsInput"];
+export type UserSettingsInput = components["schemas"]["UserSettingsInput"];
 
 const SETTINGS_KEY = ["settings"];
 // Máximo de secundarias que el servidor manda sin preferencias guardadas: el plan lo usa mientras no llega.

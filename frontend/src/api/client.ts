@@ -56,7 +56,12 @@ async function refreshOnce(generation: number): Promise<boolean> {
     return true;
   }
   if (result?.response.status === 401) {
-    setSession({ status: "anonymous" });
+    // Con sesión abierta, un 401 al renovar significa que venció: /login lo avisa. Al arrancar no había sesión y no hay nada que avisar.
+    const before = getSession();
+    const expired =
+      before.status === "authenticated" ||
+      (before.status === "anonymous" && before.expired === true);
+    setSession(expired ? { status: "anonymous", expired: true } : { status: "anonymous" });
     // La caché es del usuario que se fue: el siguiente que entre no debe verla.
     queryClient.clear();
   } else if (getSession().status === "loading") {

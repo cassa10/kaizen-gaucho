@@ -73,11 +73,28 @@ describe("refreshAccessToken", () => {
     expect(await request.text()).toBe("{}");
   });
 
-  it("si el refresh responde 401, cierra la sesión", async () => {
+  it("si el refresh responde 401, cierra la sesión sin marcarla como vencida", async () => {
     fetchMock.mockResolvedValue(jsonResponse(401, problem));
 
     expect(await refreshAccessToken()).toBe(false);
     expect(getSession()).toEqual({ status: "anonymous" });
+  });
+
+  it("si el refresh responde 401 con una sesión abierta, la marca como vencida", async () => {
+    signedIn("token-viejo");
+    fetchMock.mockResolvedValue(jsonResponse(401, problem));
+
+    expect(await refreshAccessToken()).toBe(false);
+    expect(getSession()).toEqual({ status: "anonymous", expired: true });
+  });
+
+  it("un segundo 401 con la sesión ya vencida no borra el aviso de vencida", async () => {
+    setSession({ status: "anonymous", expired: true });
+    fetchMock.mockResolvedValue(jsonResponse(401, problem));
+
+    await refreshAccessToken();
+
+    expect(getSession()).toEqual({ status: "anonymous", expired: true });
   });
 
   it("si el refresh responde 401, vacía la caché del usuario anterior", async () => {
@@ -318,7 +335,7 @@ describe("authFetch", () => {
 
     expect(response.status).toBe(401);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(getSession()).toEqual({ status: "anonymous" });
+    expect(getSession()).toEqual({ status: "anonymous", expired: true });
   });
 
   it("renueva antes de pedir la ruta si el access token está por vencer", async () => {
