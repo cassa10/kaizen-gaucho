@@ -395,9 +395,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Preferencias del usuario (RN-39 y RN-40). Sin nada guardado, las tres en null y max_secondaries en 5 y review_history_weeks en 6. */
+        /** Preferencias del usuario (RN-39, RN-40 y RN-58). Sin nada guardado, las cuatro en null y max_secondaries en 5 y review_history_weeks en 6. */
         get: operations["getSettings"];
-        /** Guarda las preferencias del usuario completas: reemplaza las anteriores (RN-39 y RN-40), salvo max_secondaries y review_history_weeks, que conservan su valor si se omiten. Exige Content-Type application/json. */
+        /** Guarda las preferencias del usuario completas: reemplaza las anteriores (RN-39, RN-40 y RN-58), salvo max_secondaries, review_history_weeks y monthly_review, que conservan su valor si se omiten. Exige Content-Type application/json. */
         put: operations["updateSettings"];
         post?: never;
         delete?: never;
@@ -761,6 +761,38 @@ export interface components {
             /** @description Hora local de 24 horas, HH:MM, en la zona de users.timezone. */
             time: string;
         };
+        /** @description Hora local de 24 horas, HH:MM, en la zona de users.timezone. */
+        ReviewTime: string;
+        MonthlyReviewDay: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "day";
+            /** @description Día del mes, de 1 a 28 para que exista en todos los meses. */
+            day: number;
+            time: components["schemas"]["ReviewTime"];
+        };
+        MonthlyReviewLastWeekday: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "last_weekday";
+            /** @description Día de la semana: 0 domingo a 6 sábado (como en la Revisión semanal). Cae en la última ocurrencia de ese día del mes. */
+            weekday: number;
+            time: components["schemas"]["ReviewTime"];
+        };
+        MonthlyReviewLastDay: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "last_day";
+            time: components["schemas"]["ReviewTime"];
+        };
+        /** @description Revisión mensual (RN-58), de tres tipos según kind: un día fijo del mes (day), la última ocurrencia de un día de la semana (last_weekday) o el último día del mes (last_day). Cada tipo lleva exactamente sus campos. */
+        MonthlyReview: components["schemas"]["MonthlyReviewDay"] | components["schemas"]["MonthlyReviewLastWeekday"] | components["schemas"]["MonthlyReviewLastDay"];
         UserSettings: {
             /**
              * Format: uuid
@@ -769,6 +801,8 @@ export interface components {
             default_segment_id: string | null;
             /** @description Revisión semanal (RN-39). Null: sin revisión. */
             weekly_review: components["schemas"]["WeeklyReview"] | null;
+            /** @description Revisión mensual (RN-58), opcional e independiente de la semanal. Null: sin revisión. */
+            monthly_review: components["schemas"]["MonthlyReview"] | null;
             /** @description Enlace https propio de NotebookLM (RN-40). Los espacios de los extremos se recortan antes del límite de 2048 caracteres. Null o texto vacío: sin enlace. */
             notebooklm_url: string | null;
             /** @description Cantidad de revisiones anteriores guardadas, sin contar semanas vacías. Por defecto 6. Si se omite al guardar, conserva el valor. */
@@ -784,6 +818,8 @@ export interface components {
             default_segment_id: string | null;
             /** @description Revisión semanal (RN-39). Null: sin revisión. */
             weekly_review: components["schemas"]["WeeklyReview"] | null;
+            /** @description Revisión mensual (RN-58). Sin el campo, conserva la guardada. Null: sin revisión. */
+            monthly_review?: components["schemas"]["MonthlyReview"] | null;
             /** @description Enlace https propio de NotebookLM (RN-40). Los espacios de los extremos se recortan antes del límite de 2048 caracteres. Null o texto vacío: sin enlace. */
             notebooklm_url: string | null;
             /** @description Cantidad de revisiones anteriores guardadas, sin contar semanas vacías. Por defecto 6. Si se omite al guardar, conserva el valor. */
@@ -2612,7 +2648,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description code validation-error con errors[]: falta una de las tres preferencias; default_segment_id no es uuid; weekly_review no es un objeto con día y hora, o trae un día fuera de 0 a 6 o una hora que no es HH:MM; notebooklm_url no es una URL https absoluta de hasta 2048 caracteres; max_secondaries no es un entero de 0 a 25 o review_history_weeks no es un entero de 1 a 20. code plan-exceeds-max-secondaries: el plan de hoy o el de mañana tiene más secundarias que el máximo pedido; no se guarda nada. */
+            /** @description code validation-error con errors[]: falta una de las tres preferencias; default_segment_id no es uuid; weekly_review no es un objeto con día y hora, o trae un día fuera de 0 a 6 o una hora que no es HH:MM; monthly_review no es null ni un objeto con kind (day, last_weekday o last_day) y solo los campos de ese tipo (RN-58), o trae un day fuera de 1 a 28 o que no es entero, un weekday fuera de 0 a 6 o una hora que no es HH:MM, y el error va en monthly_review, monthly_review.kind, monthly_review.day, monthly_review.weekday o monthly_review.time; notebooklm_url no es una URL https absoluta de hasta 2048 caracteres; max_secondaries no es un entero de 0 a 25 o review_history_weeks no es un entero de 1 a 20. code plan-exceeds-max-secondaries: el plan de hoy o el de mañana tiene más secundarias que el máximo pedido; no se guarda nada. */
             422: {
                 headers: {
                     [name: string]: unknown;

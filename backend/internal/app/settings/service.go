@@ -1,4 +1,4 @@
-// Package settings tiene los casos de uso de las preferencias del usuario (RN-39 y RN-40). Depende solo de domain y ports.
+// Package settings tiene los casos de uso de las preferencias del usuario (RN-39, RN-40 y RN-58). Depende solo de domain y ports.
 package settings
 
 import (
@@ -32,10 +32,15 @@ func (s *Service) Get(ctx context.Context, userID string) (settings.Settings, er
 	return st, nil
 }
 
-// Save valida la Revisión semanal, el enlace y el máximo de secundarias antes de tocar la base: si algo no pasa, no se guarda nada. Sin max_secondaries conserva el guardado. Bajar el máximo por debajo de las secundarias del plan de hoy o de mañana (fechas locales del usuario) responde settings.ErrPlanExceedsMaxSecondaries; los planes pasados no se miran.
+// Save valida las revisiones semanal y mensual, el enlace y el máximo de secundarias antes de tocar la base: si algo no pasa, no se guarda nada. Sin max_secondaries, review_history_weeks ni Revisión mensual (SetMonthlyReview en false) conserva el guardado. Bajar el máximo por debajo de las secundarias del plan de hoy o de mañana (fechas locales del usuario) responde settings.ErrPlanExceedsMaxSecondaries; los planes pasados no se miran.
 func (s *Service) Save(ctx context.Context, userID string, in inbound.SettingsInput) (settings.Settings, error) {
 	if in.WeeklyReview != nil {
 		if err := in.WeeklyReview.Validate(); err != nil {
+			return settings.Settings{}, err
+		}
+	}
+	if in.MonthlyReview != nil {
+		if err := in.MonthlyReview.Validate(); err != nil {
 			return settings.Settings{}, err
 		}
 	}
@@ -67,7 +72,10 @@ func (s *Service) Save(ctx context.Context, userID string, in inbound.SettingsIn
 				}
 			}
 		}
-		st = settings.Settings{DefaultSegmentID: in.DefaultSegmentID, WeeklyReview: in.WeeklyReview, NotebookLMURL: url, MaxSecondaries: limit, ReviewHistoryWeeks: cur.ReviewHistoryWeeks}
+		st = settings.Settings{DefaultSegmentID: in.DefaultSegmentID, WeeklyReview: in.WeeklyReview, MonthlyReview: cur.MonthlyReview, NotebookLMURL: url, MaxSecondaries: limit, ReviewHistoryWeeks: cur.ReviewHistoryWeeks}
+		if in.SetMonthlyReview {
+			st.MonthlyReview = in.MonthlyReview
+		}
 		if in.ReviewHistoryWeeks != nil {
 			st.ReviewHistoryWeeks = *in.ReviewHistoryWeeks
 		}

@@ -13,6 +13,8 @@ import "./SettingsPage.css";
 
 // Lunes primero. El valor es el día de time.Weekday: 0 domingo.
 const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+// Del 1 al 28 para que el día exista en todos los meses (RN-58).
+const MONTH_DAYS = Array.from({ length: 28 }, (_, index) => index + 1);
 // Algunos navegadores solo enumeran el alias America/Buenos_Aires.
 const ZONES = [
   ...new Set([...Intl.supportedValuesOf("timeZone"), "America/Argentina/Buenos_Aires"]),
@@ -21,6 +23,25 @@ const ZONES = [
 const SEGMENT_NOT_FOUND_CODE = "segment-not-found";
 // 422 cuando el plan de hoy o el de mañana tiene más secundarias que el máximo pedido (no guarda nada).
 const PLAN_EXCEEDS_CODE = "plan-exceeds-max-secondaries";
+
+type MonthlyReview = NonNullable<UserSettings["monthly_review"]>;
+
+/** Valor del select de la revisión mensual: "" sin definir, "day:N", "last_weekday:N" (N como time.Weekday) o "last_day". */
+function monthlyValue(review: UserSettings["monthly_review"]): string {
+  if (!review) return "";
+  if (review.kind === "day") return `day:${String(review.day)}`;
+  if (review.kind === "last_weekday") return `last_weekday:${String(review.weekday)}`;
+  return "last_day";
+}
+
+/** Arma la revisión mensual del PUT con el valor del select y la hora; sin valor, null. */
+function monthlyReviewOf(value: string, time: string): MonthlyReview | null {
+  const [kind, number] = value.split(":");
+  if (kind === "day") return { kind, day: Number(number), time };
+  if (kind === "last_weekday") return { kind, weekday: Number(number), time };
+  if (kind === "last_day") return { kind, time };
+  return null;
+}
 
 function accountDate(timeZone: string) {
   try {
@@ -102,6 +123,8 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
     settings.weekly_review ? String(settings.weekly_review.weekday) : "",
   );
   const [time, setTime] = useState(settings.weekly_review?.time ?? "");
+  const [monthly, setMonthly] = useState(monthlyValue(settings.monthly_review));
+  const [monthlyTime, setMonthlyTime] = useState(settings.monthly_review?.time ?? "");
   const [notebooklmUrl, setNotebooklmUrl] = useState(settings.notebooklm_url ?? "");
   const [maxSecondaries, setMaxSecondaries] = useState(String(settings.max_secondaries));
   const [history, setHistory] = useState(String(settings.review_history_weeks));
@@ -110,11 +133,20 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
   // Día y hora van juntos (RN-39): sin el que falta no se guarda, y el campo lo dice.
   const dayMissing = weekday === "" && time !== "";
   const hourMissing = weekday !== "" && time === "";
+  // Lo mismo para la revisión mensual (RN-58).
+  const monthlyDayMissing = monthly === "" && monthlyTime !== "";
+  const monthlyHourMissing = monthly !== "" && monthlyTime === "";
   const weeks = Number(history);
   const invalidHistory = !Number.isInteger(weeks) || weeks < 1 || weeks > 20;
   const max = Number(maxSecondaries);
   const invalidMax = maxSecondaries === "" || !Number.isInteger(max) || max < 0 || max > 25;
-  const incomplete = dayMissing || hourMissing || invalidMax || invalidHistory;
+  const incomplete =
+    dayMissing ||
+    hourMissing ||
+    monthlyDayMissing ||
+    monthlyHourMissing ||
+    invalidMax ||
+    invalidHistory;
   const fields: Partial<Record<string, string>> =
     save.error instanceof HttpError ? save.error.fields : {};
   const segmentGone =
@@ -138,6 +170,15 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
   const timeError =
     fields["weekly_review.time"] ??
     (hourMissing ? strings.settings.preferences.hourRequired : undefined);
+  // El select del día elige el tipo y su día: los errores de kind, day y weekday caen ahí.
+  const monthlyDayError =
+    fields["monthly_review.kind"] ??
+    fields["monthly_review.day"] ??
+    fields["monthly_review.weekday"] ??
+    (monthlyDayMissing ? strings.settings.preferences.monthlyDayRequired : undefined);
+  const monthlyTimeError =
+    fields["monthly_review.time"] ??
+    (monthlyHourMissing ? strings.settings.preferences.monthlyHourRequired : undefined);
   const names = namesOf([
     [strings.settings.timezone.label, zoneError],
     [strings.settings.preferences.defaultSegment, segmentError],
@@ -145,6 +186,10 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
     [strings.settings.preferences.weeklyReview, fields.weekly_review],
     [strings.settings.preferences.weekday, weekdayError],
     [strings.settings.preferences.time, timeError],
+    [
+      strings.settings.preferences.monthlyReview,
+      fields.monthly_review ?? monthlyDayError ?? monthlyTimeError,
+    ],
     [strings.settings.preferences.history, historyError],
     [strings.settings.preferences.notebooklmUrl, fields.notebooklm_url],
   ]);
@@ -154,6 +199,7 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
     const body = {
       default_segment_id: segmentId || null,
       weekly_review: weekday === "" ? null : { weekday: Number(weekday), time },
+      monthly_review: monthlyReviewOf(monthly, monthlyTime),
       notebooklm_url: notebooklmUrl || null,
       max_secondaries: max,
       review_history_weeks: weeks,
@@ -167,6 +213,8 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
       body.default_segment_id !== settings.default_segment_id ||
       body.weekly_review?.weekday !== settings.weekly_review?.weekday ||
       body.weekly_review?.time !== settings.weekly_review?.time ||
+      monthly !== monthlyValue(settings.monthly_review) ||
+      body.monthly_review?.time !== settings.monthly_review?.time ||
       body.notebooklm_url !== settings.notebooklm_url ||
       max !== settings.max_secondaries ||
       weeks !== settings.review_history_weeks;
@@ -331,6 +379,69 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
             {fields.weekly_review}
           </p>
         </fieldset>
+        <fieldset
+          className="settings-group"
+          aria-describedby={`${id}-monthly-error ${id}-monthly-help`}
+        >
+          <legend>{strings.settings.preferences.monthlyReview}</legend>
+          <div className="settings-field">
+            <label htmlFor={`${id}-monthly-day`}>
+              {strings.settings.preferences.monthlyDayLabel}
+            </label>
+            <select
+              id={`${id}-monthly-day`}
+              value={monthly}
+              aria-invalid={monthlyDayError !== undefined}
+              aria-describedby={`${id}-monthly-day-error`}
+              onChange={(event) => {
+                setMonthly(event.target.value);
+              }}
+            >
+              <option value="">{strings.settings.preferences.noMonthlyReview}</option>
+              <optgroup label={strings.settings.preferences.monthlyDayGroup}>
+                {MONTH_DAYS.map((day) => (
+                  <option key={day} value={`day:${String(day)}`}>
+                    {strings.settings.preferences.monthlyDay(day)}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label={strings.settings.preferences.monthEndGroup}>
+                <option value="last_day">{strings.settings.preferences.lastDay}</option>
+                {WEEKDAY_ORDER.map((day) => (
+                  <option key={day} value={`last_weekday:${String(day)}`}>
+                    {strings.settings.preferences.lastWeekday(strings.settings.weekdays[day])}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+            <p id={`${id}-monthly-day-error`} className="settings-error">
+              {monthlyDayError}
+            </p>
+          </div>
+          <div className="settings-field">
+            <label htmlFor={`${id}-monthly-time`}>{strings.settings.preferences.time}</label>
+            <input
+              id={`${id}-monthly-time`}
+              type="time"
+              required={monthly !== ""}
+              value={monthlyTime}
+              aria-invalid={monthlyTimeError !== undefined}
+              aria-describedby={`${id}-monthly-time-error`}
+              onChange={(event) => {
+                setMonthlyTime(event.target.value);
+              }}
+            />
+            <p id={`${id}-monthly-time-error`} className="settings-error">
+              {monthlyTimeError}
+            </p>
+          </div>
+          <p id={`${id}-monthly-help`} className="settings-help">
+            {strings.settings.preferences.monthlyHelp}
+          </p>
+          <p id={`${id}-monthly-error`} className="settings-error">
+            {fields.monthly_review}
+          </p>
+        </fieldset>
         <div className="settings-field">
           <label htmlFor={`${id}-notebooklm`}>{strings.settings.preferences.notebooklmUrl}</label>
           <input
@@ -376,7 +487,9 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
         {pending ? strings.inbox.saving : strings.inbox.save}
       </button>
       <p id={`${id}-help`} className="settings-help">
-        {dayMissing || hourMissing ? strings.settings.preferences.incomplete : ""}
+        {dayMissing || hourMissing || monthlyDayMissing || monthlyHourMissing
+          ? strings.settings.preferences.incomplete
+          : ""}
       </p>
     </form>
   );

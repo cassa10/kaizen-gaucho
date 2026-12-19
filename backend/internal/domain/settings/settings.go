@@ -1,4 +1,4 @@
-// Package settings tiene las reglas de las preferencias del usuario (user_settings, RN-39 y RN-40). Sin imports de infraestructura.
+// Package settings tiene las reglas de las preferencias del usuario (user_settings, RN-39, RN-40 y RN-58). Sin imports de infraestructura.
 package settings
 
 import (
@@ -23,6 +23,7 @@ const maxSecondariesLimit = 25
 type Settings struct {
 	DefaultSegmentID   *string
 	WeeklyReview       *WeeklyReview
+	MonthlyReview      *MonthlyReview
 	NotebookLMURL      *string
 	MaxSecondaries     int
 	ReviewHistoryWeeks int
@@ -47,12 +48,64 @@ func (w WeeklyReview) Validate() error {
 	if w.Weekday < time.Sunday || w.Weekday > time.Saturday {
 		return ErrInvalidWeekday
 	}
-	// time.Parse acepta "9:05": el largo fija los dos dígitos de la hora.
-	if len(w.Time) != 5 {
+	if !validReviewTime(w.Time) {
 		return ErrInvalidReviewTime
 	}
-	if _, err := time.Parse("15:04", w.Time); err != nil {
-		return ErrInvalidReviewTime
+	return nil
+}
+
+// validReviewTime dice si s es una hora HH:MM de 24 horas. time.Parse acepta "9:05": el largo fija los dos dígitos de la hora.
+func validReviewTime(s string) bool {
+	if len(s) != 5 {
+		return false
+	}
+	_, err := time.Parse("15:04", s)
+	return err == nil
+}
+
+// MonthlyKind es cómo la Revisión mensual elige su día (RN-58).
+type MonthlyKind string
+
+const (
+	MonthlyKindDay         MonthlyKind = "day"          // un día fijo del 1 al 28
+	MonthlyKindLastWeekday MonthlyKind = "last_weekday" // la última vez que cae un día de la semana en el mes
+	MonthlyKindLastDay     MonthlyKind = "last_day"     // el último día del mes
+)
+
+// MonthlyReview es la regla y la hora de la Revisión mensual (RN-58). Day solo va con MonthlyKindDay y Weekday solo con MonthlyKindLastWeekday: los punteros distinguen un campo ausente de un 0 (domingo). Time es HH:MM de 24 horas, en la zona de users.timezone.
+type MonthlyReview struct {
+	Kind    MonthlyKind
+	Day     *int
+	Weekday *time.Weekday
+	Time    string
+}
+
+// Validate exige un tipo conocido con exactamente sus campos: day de 1 a 28, weekday de domingo (0) a sábado (6) y una hora HH:MM de 24 horas.
+func (m MonthlyReview) Validate() error {
+	switch m.Kind {
+	case MonthlyKindDay:
+		if m.Weekday != nil {
+			return ErrInvalidMonthlyReview
+		}
+		if m.Day == nil || *m.Day < 1 || *m.Day > 28 {
+			return ErrInvalidMonthlyDay
+		}
+	case MonthlyKindLastWeekday:
+		if m.Day != nil {
+			return ErrInvalidMonthlyReview
+		}
+		if m.Weekday == nil || *m.Weekday < time.Sunday || *m.Weekday > time.Saturday {
+			return ErrInvalidMonthlyWeekday
+		}
+	case MonthlyKindLastDay:
+		if m.Day != nil || m.Weekday != nil {
+			return ErrInvalidMonthlyReview
+		}
+	default:
+		return ErrInvalidMonthlyKind
+	}
+	if !validReviewTime(m.Time) {
+		return ErrInvalidMonthlyTime
 	}
 	return nil
 }

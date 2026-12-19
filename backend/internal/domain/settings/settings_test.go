@@ -39,6 +39,58 @@ func TestWeeklyReviewValidate(t *testing.T) {
 	}
 }
 
+func intPtr(n int) *int { return &n }
+
+func weekdayPtr(d time.Weekday) *time.Weekday { return &d }
+
+// Cada tipo de la Revisión mensual lleva exactamente sus campos: el día del mes de 1 a 28 (existe en todos los meses), el día de la semana de 0 a 6 y la hora HH:MM.
+func TestMonthlyReviewValidate(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		in      MonthlyReview
+		wantErr error
+	}{
+		{name: "día 1", in: MonthlyReview{Kind: MonthlyKindDay, Day: intPtr(1), Time: "09:00"}},
+		{name: "día 28", in: MonthlyReview{Kind: MonthlyKindDay, Day: intPtr(28), Time: "23:59"}},
+		{name: "último domingo", in: MonthlyReview{Kind: MonthlyKindLastWeekday, Weekday: weekdayPtr(time.Sunday), Time: "00:00"}},
+		{name: "último sábado", in: MonthlyReview{Kind: MonthlyKindLastWeekday, Weekday: weekdayPtr(time.Saturday), Time: "10:00"}},
+		{name: "último día del mes", in: MonthlyReview{Kind: MonthlyKindLastDay, Time: "18:30"}},
+
+		{name: "tipo vacío", in: MonthlyReview{Time: "09:00"}, wantErr: ErrInvalidMonthlyKind},
+		{name: "tipo desconocido", in: MonthlyReview{Kind: "first_weekday", Weekday: weekdayPtr(time.Monday), Time: "09:00"}, wantErr: ErrInvalidMonthlyKind},
+		{name: "tipo con mayúsculas", in: MonthlyReview{Kind: "DAY", Day: intPtr(5), Time: "09:00"}, wantErr: ErrInvalidMonthlyKind},
+
+		{name: "día 0", in: MonthlyReview{Kind: MonthlyKindDay, Day: intPtr(0), Time: "09:00"}, wantErr: ErrInvalidMonthlyDay},
+		{name: "día 29", in: MonthlyReview{Kind: MonthlyKindDay, Day: intPtr(29), Time: "09:00"}, wantErr: ErrInvalidMonthlyDay},
+		{name: "día negativo", in: MonthlyReview{Kind: MonthlyKindDay, Day: intPtr(-1), Time: "09:00"}, wantErr: ErrInvalidMonthlyDay},
+		{name: "day sin día", in: MonthlyReview{Kind: MonthlyKindDay, Time: "09:00"}, wantErr: ErrInvalidMonthlyDay},
+		{name: "day con weekday de más", in: MonthlyReview{Kind: MonthlyKindDay, Day: intPtr(5), Weekday: weekdayPtr(time.Sunday), Time: "09:00"}, wantErr: ErrInvalidMonthlyReview},
+
+		{name: "weekday negativo", in: MonthlyReview{Kind: MonthlyKindLastWeekday, Weekday: weekdayPtr(-1), Time: "09:00"}, wantErr: ErrInvalidMonthlyWeekday},
+		{name: "weekday 7", in: MonthlyReview{Kind: MonthlyKindLastWeekday, Weekday: weekdayPtr(7), Time: "09:00"}, wantErr: ErrInvalidMonthlyWeekday},
+		{name: "last_weekday sin weekday", in: MonthlyReview{Kind: MonthlyKindLastWeekday, Time: "09:00"}, wantErr: ErrInvalidMonthlyWeekday},
+		{name: "last_weekday con day de más", in: MonthlyReview{Kind: MonthlyKindLastWeekday, Day: intPtr(5), Weekday: weekdayPtr(time.Monday), Time: "09:00"}, wantErr: ErrInvalidMonthlyReview},
+
+		{name: "last_day con day de más", in: MonthlyReview{Kind: MonthlyKindLastDay, Day: intPtr(5), Time: "09:00"}, wantErr: ErrInvalidMonthlyReview},
+		{name: "last_day con weekday de más", in: MonthlyReview{Kind: MonthlyKindLastDay, Weekday: weekdayPtr(time.Sunday), Time: "09:00"}, wantErr: ErrInvalidMonthlyReview},
+
+		{name: "hora 24:00", in: MonthlyReview{Kind: MonthlyKindLastDay, Time: "24:00"}, wantErr: ErrInvalidMonthlyTime},
+		{name: "minutos 60", in: MonthlyReview{Kind: MonthlyKindDay, Day: intPtr(1), Time: "09:60"}, wantErr: ErrInvalidMonthlyTime},
+		{name: "hora sin cero", in: MonthlyReview{Kind: MonthlyKindDay, Day: intPtr(1), Time: "9:05"}, wantErr: ErrInvalidMonthlyTime},
+		{name: "con segundos", in: MonthlyReview{Kind: MonthlyKindLastDay, Time: "09:05:00"}, wantErr: ErrInvalidMonthlyTime},
+		{name: "hora vacía", in: MonthlyReview{Kind: MonthlyKindLastWeekday, Weekday: weekdayPtr(time.Monday)}, wantErr: ErrInvalidMonthlyTime},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if err := tt.in.Validate(); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestNormalizeNotebookLMURL(t *testing.T) {
 	t.Parallel()
 	const good = "https://notebooklm.google.com/notebook/abc"

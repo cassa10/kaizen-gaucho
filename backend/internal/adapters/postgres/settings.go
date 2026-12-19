@@ -14,7 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// SettingsRepository implementa outbound.SettingsRepository sobre user_settings (migraciones 00003, 00004 y 00014).
+// SettingsRepository implementa outbound.SettingsRepository sobre user_settings (migraciones 00003, 00004, 00014 y 00031).
 type SettingsRepository struct {
 	db interface {
 		rowQuerier
@@ -47,11 +47,12 @@ func (r SettingsRepository) WithPlanLimitLock(ctx context.Context, userID string
 // Get lee las preferencias del usuario. Sin fila, los límites toman sus valores por defecto. La hora sale como HH:MM.
 func (r SettingsRepository) Get(ctx context.Context, userID string) (settings.Settings, error) {
 	var st settings.Settings
-	var weekday *int
-	var at *string
+	var weekday, monthlyDay, monthlyWeekday *int
+	var at, monthlyKind, monthlyAt *string
 	err := r.db.QueryRow(ctx,
-		`SELECT default_segment_id::text, weekly_review_weekday, to_char(weekly_review_time, 'HH24:MI'), notebooklm_url, max_secondaries, review_history_weeks FROM user_settings WHERE user_id = $1`, userID).
-		Scan(&st.DefaultSegmentID, &weekday, &at, &st.NotebookLMURL, &st.MaxSecondaries, &st.ReviewHistoryWeeks)
+		`SELECT default_segment_id::text, weekly_review_weekday, to_char(weekly_review_time, 'HH24:MI'), notebooklm_url, max_secondaries, review_history_weeks,
+ monthly_review_kind, monthly_review_day, monthly_review_weekday, to_char(monthly_review_time, 'HH24:MI') FROM user_settings WHERE user_id = $1`, userID).
+		Scan(&st.DefaultSegmentID, &weekday, &at, &st.NotebookLMURL, &st.MaxSecondaries, &st.ReviewHistoryWeeks, &monthlyKind, &monthlyDay, &monthlyWeekday, &monthlyAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return settings.Settings{MaxSecondaries: settings.DefaultMaxSecondaries, ReviewHistoryWeeks: settings.DefaultReviewHistoryWeeks}, nil
 	}
@@ -60,6 +61,15 @@ func (r SettingsRepository) Get(ctx context.Context, userID string) (settings.Se
 	}
 	if weekday != nil {
 		st.WeeklyReview = &settings.WeeklyReview{Weekday: time.Weekday(*weekday), Time: *at}
+	}
+	// Los CHECK de la migración 00031 garantizan que, con el tipo, vengan sus campos y la hora.
+	if monthlyKind != nil {
+		m := settings.MonthlyReview{Kind: settings.MonthlyKind(*monthlyKind), Day: monthlyDay, Time: *monthlyAt}
+		if monthlyWeekday != nil {
+			w := time.Weekday(*monthlyWeekday)
+			m.Weekday = &w
+		}
+		st.MonthlyReview = &m
 	}
 	return st, nil
 }
@@ -72,9 +82,19 @@ func (r SettingsRepository) Save(ctx context.Context, userID string, s settings.
 		d := int(s.WeeklyReview.Weekday)
 		weekday, at = &d, &s.WeeklyReview.Time
 	}
+	var monthlyKind, monthlyAt *string
+	var monthlyDay, monthlyWeekday *int
+	if m := s.MonthlyReview; m != nil {
+		k := string(m.Kind)
+		monthlyKind, monthlyDay, monthlyAt = &k, m.Day, &m.Time
+		if m.Weekday != nil {
+			w := int(*m.Weekday)
+			monthlyWeekday = &w
+		}
+	}
 	_, err := r.db.Exec(ctx,
-		`INSERT INTO user_settings (user_id, default_segment_id, weekly_review_weekday, weekly_review_time, notebooklm_url, max_secondaries, review_history_weeks)
- VALUES ($1, $2, $3, $4::time, $5, $6, COALESCE($8::smallint, $9))
+		`INSERT INTO user_settings (user_id, default_segment_id, weekly_review_weekday, weekly_review_time, notebooklm_url, max_secondaries, review_history_weeks, monthly_review_kind, monthly_review_day, monthly_review_weekday, monthly_review_time)
+ VALUES ($1, $2, $3, $4::time, $5, $6, COALESCE($8::smallint, $9), $10, $11, $12, $13::time)
  ON CONFLICT (user_id) DO UPDATE SET
     default_segment_id = EXCLUDED.default_segment_id,
     weekly_review_weekday = EXCLUDED.weekly_review_weekday,
@@ -82,8 +102,12 @@ func (r SettingsRepository) Save(ctx context.Context, userID string, s settings.
     notebooklm_url = EXCLUDED.notebooklm_url,
     max_secondaries = COALESCE($7, user_settings.max_secondaries),
     review_history_weeks = COALESCE($8, user_settings.review_history_weeks),
+    monthly_review_kind = EXCLUDED.monthly_review_kind,
+    monthly_review_day = EXCLUDED.monthly_review_day,
+    monthly_review_weekday = EXCLUDED.monthly_review_weekday,
+    monthly_review_time = EXCLUDED.monthly_review_time,
     updated_at = clock_timestamp()`,
-		userID, s.DefaultSegmentID, weekday, at, s.NotebookLMURL, s.MaxSecondaries, maxSecondaries, historyWeeks, settings.DefaultReviewHistoryWeeks)
+		userID, s.DefaultSegmentID, weekday, at, s.NotebookLMURL, s.MaxSecondaries, maxSecondaries, historyWeeks, settings.DefaultReviewHistoryWeeks, monthlyKind, monthlyDay, monthlyWeekday, monthlyAt)
 	var pgErr *pgconn.PgError
 	// Solo la FK de default_segment_id es un segmento ajeno (RN-19). Otra FK rota, como la de user_id, sigue siendo error.
 	if errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation && strings.Contains(pgErr.ConstraintName, "default_segment_id") {

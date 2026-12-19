@@ -124,6 +124,8 @@
 
 .settings-group {
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  /* Un error bajo Hora agranda su fila: sin esto estiraría también el select de Día. */
+  align-items: start;
   padding: 0.6rem 0 0;
 }
 .settings-group legend {
