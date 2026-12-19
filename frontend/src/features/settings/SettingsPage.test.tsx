@@ -34,6 +34,7 @@ const NOTEBOOK = "https://notebooklm.google.com/notebook/abc";
 const NONE: UserSettings = {
   default_segment_id: null,
   weekly_review: null,
+  monthly_review: null,
   notebooklm_url: null,
   max_secondaries: 5,
   review_history_weeks: 6,
@@ -121,6 +122,12 @@ const preferencesForm = () =>
 const saveIn = (form: HTMLElement) =>
   within(form).getByRole("button", { name: strings.inbox.save });
 
+/** "Día" y "Hora" están en la Revisión semanal y en la mensual: cada control se busca dentro de su grupo. */
+const weekly = () =>
+  within(screen.getByRole("group", { name: strings.settings.preferences.weeklyReview }));
+const monthly = () =>
+  within(screen.getByRole("group", { name: strings.settings.preferences.monthlyReview }));
+
 /** Cuántas veces se pidió una ruta GET. */
 const calls = (path: string) => get.mock.calls.filter(([p]) => p === path).length;
 
@@ -153,6 +160,7 @@ describe("SettingsPage", () => {
     mockApi({
       default_segment_id: SEGMENT.id,
       weekly_review: { weekday: 1, time: "08:30" },
+      monthly_review: null,
       notebooklm_url: NOTEBOOK,
       max_secondaries: 5,
       review_history_weeks: 6,
@@ -165,11 +173,11 @@ describe("SettingsPage", () => {
       "value",
       SEGMENT.id,
     );
-    expect(screen.getByLabelText(strings.settings.preferences.weekday)).toHaveProperty(
+    expect(weekly().getByLabelText(strings.settings.preferences.weekday)).toHaveProperty(
       "value",
       "1",
     );
-    expect(screen.getByLabelText(strings.settings.preferences.time)).toHaveProperty(
+    expect(weekly().getByLabelText(strings.settings.preferences.time)).toHaveProperty(
       "value",
       "08:30",
     );
@@ -308,6 +316,7 @@ describe("SettingsPage", () => {
         body: {
           default_segment_id: null,
           weekly_review: null,
+          monthly_review: null,
           notebooklm_url: null,
           max_secondaries: 4,
           review_history_weeks: 6,
@@ -379,10 +388,10 @@ describe("SettingsPage", () => {
     fireEvent.change(screen.getByLabelText(strings.settings.preferences.defaultSegment), {
       target: { value: SEGMENT.id },
     });
-    fireEvent.change(screen.getByLabelText(strings.settings.preferences.weekday), {
+    fireEvent.change(weekly().getByLabelText(strings.settings.preferences.weekday), {
       target: { value: "0" },
     });
-    fireEvent.change(screen.getByLabelText(strings.settings.preferences.time), {
+    fireEvent.change(weekly().getByLabelText(strings.settings.preferences.time), {
       target: { value: "19:00" },
     });
     fireEvent.change(screen.getByLabelText(strings.settings.preferences.notebooklmUrl), {
@@ -395,6 +404,7 @@ describe("SettingsPage", () => {
         body: {
           default_segment_id: SEGMENT.id,
           weekly_review: { weekday: 0, time: "19:00" },
+          monthly_review: null,
           notebooklm_url: NOTEBOOK,
           max_secondaries: 5,
           review_history_weeks: 6,
@@ -407,7 +417,7 @@ describe("SettingsPage", () => {
       );
     });
 
-    fireEvent.change(screen.getByLabelText(strings.settings.preferences.time), {
+    fireEvent.change(weekly().getByLabelText(strings.settings.preferences.time), {
       target: { value: "20:00" },
     });
     expect(within(preferencesForm()).getByRole("status").textContent).toBe("");
@@ -420,10 +430,10 @@ describe("SettingsPage", () => {
     await segmentsLoaded();
     queryClient.setQueryData(WEEKLY_REVIEWS_KEY, { reviews: [] });
 
-    fireEvent.change(screen.getByLabelText(strings.settings.preferences.weekday), {
+    fireEvent.change(weekly().getByLabelText(strings.settings.preferences.weekday), {
       target: { value: "3" },
     });
-    fireEvent.change(screen.getByLabelText(strings.settings.preferences.time), {
+    fireEvent.change(weekly().getByLabelText(strings.settings.preferences.time), {
       target: { value: "10:00" },
     });
     fireEvent.click(saveIn(preferencesForm()));
@@ -440,6 +450,7 @@ describe("SettingsPage", () => {
     mockApi({
       default_segment_id: SEGMENT.id,
       weekly_review: { weekday: 5, time: "07:00" },
+      monthly_review: null,
       notebooklm_url: NOTEBOOK,
       max_secondaries: 5,
       review_history_weeks: 6,
@@ -452,10 +463,10 @@ describe("SettingsPage", () => {
       target: { value: "" },
     });
     // Revisión sin definir: día y hora van juntos, así que se borran los dos.
-    fireEvent.change(screen.getByLabelText(strings.settings.preferences.weekday), {
+    fireEvent.change(weekly().getByLabelText(strings.settings.preferences.weekday), {
       target: { value: "" },
     });
-    fireEvent.change(screen.getByLabelText(strings.settings.preferences.time), {
+    fireEvent.change(weekly().getByLabelText(strings.settings.preferences.time), {
       target: { value: "" },
     });
     fireEvent.change(screen.getByLabelText(strings.settings.preferences.notebooklmUrl), {
@@ -468,6 +479,7 @@ describe("SettingsPage", () => {
         body: {
           default_segment_id: null,
           weekly_review: null,
+          monthly_review: null,
           notebooklm_url: null,
           max_secondaries: 5,
           review_history_weeks: 6,
@@ -480,11 +492,11 @@ describe("SettingsPage", () => {
     mockApi();
     renderPage();
     await segmentsLoaded();
-    const time = screen.getByLabelText(strings.settings.preferences.time);
+    const time = weekly().getByLabelText(strings.settings.preferences.time);
     const save = saveIn(preferencesForm());
 
     expect(time).toHaveProperty("required", false);
-    fireEvent.change(screen.getByLabelText(strings.settings.preferences.weekday), {
+    fireEvent.change(weekly().getByLabelText(strings.settings.preferences.weekday), {
       target: { value: "2" },
     });
     expect(time).toHaveProperty("required", true);
@@ -503,10 +515,10 @@ describe("SettingsPage", () => {
     mockApi();
     renderPage();
     await segmentsLoaded();
-    const weekday = screen.getByLabelText(strings.settings.preferences.weekday);
+    const weekday = weekly().getByLabelText(strings.settings.preferences.weekday);
     const save = saveIn(preferencesForm());
 
-    fireEvent.change(screen.getByLabelText(strings.settings.preferences.time), {
+    fireEvent.change(weekly().getByLabelText(strings.settings.preferences.time), {
       target: { value: "10:00" },
     });
 
@@ -523,6 +535,7 @@ describe("SettingsPage", () => {
     mockApi({
       default_segment_id: null,
       weekly_review: { weekday: 1, time: "08:30" },
+      monthly_review: null,
       notebooklm_url: null,
       max_secondaries: 5,
       review_history_weeks: 6,
@@ -540,7 +553,7 @@ describe("SettingsPage", () => {
     });
     fireEvent.click(saveIn(preferencesForm()));
 
-    const time = screen.getByLabelText(strings.settings.preferences.time);
+    const time = weekly().getByLabelText(strings.settings.preferences.time);
     const url = screen.getByLabelText(strings.settings.preferences.notebooklmUrl);
     await waitFor(() => {
       expect(errorOf(time)).toBe("La hora tiene que ser HH:MM.");
@@ -548,7 +561,7 @@ describe("SettingsPage", () => {
     expect(time.getAttribute("aria-invalid")).toBe("true");
     expect(errorOf(url)).toBe("El enlace tiene que ser una URL https.");
     expect(url.getAttribute("aria-invalid")).toBe("true");
-    const weekday = screen.getByLabelText(strings.settings.preferences.weekday);
+    const weekday = weekly().getByLabelText(strings.settings.preferences.weekday);
     expect(weekday.getAttribute("aria-invalid")).toBe("false");
     expect(errorOf(weekday)).toBe("");
     expect(document.activeElement).toBe(time);
@@ -563,6 +576,7 @@ describe("SettingsPage", () => {
     mockApi({
       default_segment_id: SEGMENT.id,
       weekly_review: null,
+      monthly_review: null,
       notebooklm_url: null,
       max_secondaries: 5,
       review_history_weeks: 6,
@@ -588,6 +602,7 @@ describe("SettingsPage", () => {
     mockApi({
       default_segment_id: SEGMENT.id,
       weekly_review: null,
+      monthly_review: null,
       notebooklm_url: null,
       max_secondaries: 5,
       review_history_weeks: 6,
@@ -619,6 +634,7 @@ describe("SettingsPage", () => {
         body: {
           default_segment_id: null,
           weekly_review: null,
+          monthly_review: null,
           notebooklm_url: null,
           max_secondaries: 5,
           review_history_weeks: 6,
@@ -643,6 +659,298 @@ describe("SettingsPage", () => {
     expect(document.activeElement).toBe(zone);
     expect(within(timezoneForm()).getByRole("alert").textContent).toBe(
       strings.settings.errors.invalid(strings.settings.timezone.label),
+    );
+  });
+
+  it("ofrece la revisión mensual entre la semanal y NotebookLM, con las opciones agrupadas", async () => {
+    mockApi();
+    renderPage();
+    await segmentsLoaded();
+
+    const weeklyGroup = screen.getByRole("group", {
+      name: strings.settings.preferences.weeklyReview,
+    });
+    const monthlyGroup = screen.getByRole("group", {
+      name: strings.settings.preferences.monthlyReview,
+    });
+    const notebook = screen.getByLabelText(strings.settings.preferences.notebooklmUrl);
+    expect(weeklyGroup.compareDocumentPosition(monthlyGroup)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(monthlyGroup.compareDocumentPosition(notebook)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(within(monthlyGroup).getByText(strings.settings.preferences.monthlyHelp)).toBeTruthy();
+
+    const day = monthly().getByLabelText(strings.settings.preferences.monthlyDayLabel);
+    expect(day).toHaveProperty("value", "");
+    expect(monthly().getByLabelText(strings.settings.preferences.time)).toHaveProperty("value", "");
+    const names = (element: Element) =>
+      [...element.querySelectorAll("option")].map((option) => option.textContent);
+    expect(day.querySelector(":scope > option")?.textContent).toBe(
+      strings.settings.preferences.noMonthlyReview,
+    );
+    const groups = [...day.querySelectorAll("optgroup")];
+    expect(groups.map((group) => group.label)).toEqual([
+      strings.settings.preferences.monthlyDayGroup,
+      strings.settings.preferences.monthEndGroup,
+    ]);
+    expect(groups.map(names)).toEqual([
+      Array.from({ length: 28 }, (_, i) => `Día ${String(i + 1)}`),
+      [
+        "Último día del mes",
+        "Último lunes",
+        "Último martes",
+        "Último miércoles",
+        "Último jueves",
+        "Último viernes",
+        "Último sábado",
+        "Último domingo",
+      ],
+    ]);
+  });
+
+  it.each([
+    ["day:1", "09:00", { kind: "day", day: 1, time: "09:00" }],
+    ["day:28", "23:59", { kind: "day", day: 28, time: "23:59" }],
+    ["last_weekday:6", "10:00", { kind: "last_weekday", weekday: 6, time: "10:00" }],
+    ["last_weekday:0", "10:00", { kind: "last_weekday", weekday: 0, time: "10:00" }],
+    ["last_day", "18:30", { kind: "last_day", time: "18:30" }],
+  ])("guarda la revisión mensual %s a las %s con su cuerpo", async (value, at, expected) => {
+    mockApi({ ...NONE, weekly_review: { weekday: 1, time: "08:30" } });
+    put.mockResolvedValueOnce(ok(NONE));
+    renderPage();
+    await segmentsLoaded();
+
+    fireEvent.change(monthly().getByLabelText(strings.settings.preferences.monthlyDayLabel), {
+      target: { value },
+    });
+    fireEvent.change(monthly().getByLabelText(strings.settings.preferences.time), {
+      target: { value: at },
+    });
+    fireEvent.click(saveIn(preferencesForm()));
+
+    // La semanal viaja intacta y la mensual con exactamente los campos de su tipo.
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith("/settings", {
+        body: {
+          default_segment_id: null,
+          weekly_review: { weekday: 1, time: "08:30" },
+          monthly_review: expected,
+          notebooklm_url: null,
+          max_secondaries: 5,
+          review_history_weeks: 6,
+        },
+      });
+    });
+  });
+
+  it.each([
+    [{ kind: "day", day: 15, time: "09:05" }, "day:15", "09:05"],
+    [{ kind: "last_weekday", weekday: 6, time: "10:00" }, "last_weekday:6", "10:00"],
+    [{ kind: "last_weekday", weekday: 0, time: "10:00" }, "last_weekday:0", "10:00"],
+    [{ kind: "last_day", time: "23:59" }, "last_day", "23:59"],
+  ] as const)(
+    "al recargar con la revisión mensual guardada %j la muestra",
+    async (saved, value, at) => {
+      mockApi({ ...NONE, monthly_review: saved });
+      renderPage();
+      await segmentsLoaded();
+
+      const day = monthly().getByLabelText(strings.settings.preferences.monthlyDayLabel);
+      expect(day).toHaveProperty("value", value);
+      expect(monthly().getByLabelText(strings.settings.preferences.time)).toHaveProperty(
+        "value",
+        at,
+      );
+      // La semanal sigue sin definir.
+      expect(weekly().getByLabelText(strings.settings.preferences.weekday)).toHaveProperty(
+        "value",
+        "",
+      );
+    },
+  );
+
+  it("con 'Sin definir' manda null en la revisión mensual y deja la semanal como estaba", async () => {
+    mockApi({
+      ...NONE,
+      weekly_review: { weekday: 2, time: "07:00" },
+      monthly_review: { kind: "last_day", time: "23:59" },
+    });
+    put.mockResolvedValueOnce(ok(NONE));
+    renderPage();
+    await segmentsLoaded();
+
+    fireEvent.change(monthly().getByLabelText(strings.settings.preferences.monthlyDayLabel), {
+      target: { value: "" },
+    });
+    fireEvent.change(monthly().getByLabelText(strings.settings.preferences.time), {
+      target: { value: "" },
+    });
+    fireEvent.click(saveIn(preferencesForm()));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith("/settings", {
+        body: {
+          default_segment_id: null,
+          weekly_review: { weekday: 2, time: "07:00" },
+          monthly_review: null,
+          notebooklm_url: null,
+          max_secondaries: 5,
+          review_history_weeks: 6,
+        },
+      });
+    });
+  });
+
+  it("con día mensual elegido, la hora es obligatoria: Guardar espera y el campo lo dice", async () => {
+    mockApi();
+    renderPage();
+    await segmentsLoaded();
+    const time = monthly().getByLabelText(strings.settings.preferences.time);
+    const save = saveIn(preferencesForm());
+
+    expect(time).toHaveProperty("required", false);
+    fireEvent.change(monthly().getByLabelText(strings.settings.preferences.monthlyDayLabel), {
+      target: { value: "last_weekday:6" },
+    });
+    expect(time).toHaveProperty("required", true);
+    expect(save).toHaveProperty("disabled", true);
+    expect(errorOf(time)).toBe(strings.settings.preferences.monthlyHourRequired);
+    expect(time.getAttribute("aria-invalid")).toBe("true");
+    expect(errorOf(save)).toBe(strings.settings.preferences.incomplete);
+    // La semanal no se marca: el error es solo de la mensual.
+    expect(
+      weekly().getByLabelText(strings.settings.preferences.time).getAttribute("aria-invalid"),
+    ).toBe("false");
+
+    fireEvent.change(time, { target: { value: "10:00" } });
+    expect(save).toHaveProperty("disabled", false);
+    expect(errorOf(time)).toBe("");
+    expect(errorOf(save)).toBe("");
+  });
+
+  it("con hora mensual y sin día, Guardar espera el día: no manda la revisión en silencio", async () => {
+    mockApi();
+    renderPage();
+    await segmentsLoaded();
+    const day = monthly().getByLabelText(strings.settings.preferences.monthlyDayLabel);
+    const save = saveIn(preferencesForm());
+
+    fireEvent.change(monthly().getByLabelText(strings.settings.preferences.time), {
+      target: { value: "10:00" },
+    });
+
+    expect(save).toHaveProperty("disabled", true);
+    expect(errorOf(day)).toBe(strings.settings.preferences.monthlyDayRequired);
+    expect(day.getAttribute("aria-invalid")).toBe("true");
+    expect(errorOf(save)).toBe(strings.settings.preferences.incomplete);
+    fireEvent.submit(preferencesForm());
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("con 422 en la revisión mensual marca el día y la hora, enfoca el primero y el aviso la nombra", async () => {
+    mockApi({ ...NONE, monthly_review: { kind: "day", day: 15, time: "09:00" } });
+    put.mockResolvedValueOnce(
+      fail(422, [
+        { field: "monthly_review.day", message: "El día del mes tiene que ser de 1 a 28." },
+        { field: "monthly_review.time", message: "La hora tiene que ser HH:MM." },
+        { field: "monthly_review", message: "Mandá solo los campos del tipo." },
+      ]),
+    );
+    renderPage();
+    await segmentsLoaded();
+    fireEvent.click(saveIn(preferencesForm()));
+
+    const day = monthly().getByLabelText(strings.settings.preferences.monthlyDayLabel);
+    const time = monthly().getByLabelText(strings.settings.preferences.time);
+    await waitFor(() => {
+      expect(errorOf(day)).toBe("El día del mes tiene que ser de 1 a 28.");
+    });
+    expect(day.getAttribute("aria-invalid")).toBe("true");
+    expect(errorOf(time)).toBe("La hora tiene que ser HH:MM.");
+    expect(time.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText("Mandá solo los campos del tipo.")).toBeTruthy();
+    expect(document.activeElement).toBe(day);
+    expect(within(preferencesForm()).getByRole("alert").textContent).toBe(
+      strings.settings.errors.invalid(strings.settings.preferences.monthlyReview),
+    );
+    // La semanal no se marca.
+    expect(
+      weekly().getByLabelText(strings.settings.preferences.weekday).getAttribute("aria-invalid"),
+    ).toBe("false");
+  });
+
+  it.each(["monthly_review.kind", "monthly_review.weekday"])(
+    "un 422 en %s cae en el select del día mensual",
+    async (field) => {
+      mockApi({ ...NONE, monthly_review: { kind: "last_day", time: "09:00" } });
+      put.mockResolvedValueOnce(fail(422, [{ field, message: "Revisá este campo." }]));
+      renderPage();
+      await segmentsLoaded();
+      fireEvent.click(saveIn(preferencesForm()));
+
+      const day = monthly().getByLabelText(strings.settings.preferences.monthlyDayLabel);
+      await waitFor(() => {
+        expect(errorOf(day)).toBe("Revisá este campo.");
+      });
+      expect(day.getAttribute("aria-invalid")).toBe("true");
+    },
+  );
+
+  it("al cambiar la zona y solo la revisión mensual, guarda la zona y después las preferencias", async () => {
+    mockApi();
+    patch.mockResolvedValueOnce(ok({ timezone: "Europe/Madrid" }));
+    put.mockResolvedValueOnce(ok(NONE));
+    renderPage();
+    await segmentsLoaded();
+
+    fireEvent.change(screen.getByLabelText(strings.settings.timezone.label), {
+      target: { value: "Europe/Madrid" },
+    });
+    fireEvent.change(monthly().getByLabelText(strings.settings.preferences.monthlyDayLabel), {
+      target: { value: "day:10" },
+    });
+    fireEvent.change(monthly().getByLabelText(strings.settings.preferences.time), {
+      target: { value: "09:00" },
+    });
+    fireEvent.click(saveIn(preferencesForm()));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith("/settings", {
+        body: expect.objectContaining({
+          monthly_review: { kind: "day", day: 10, time: "09:00" },
+        }) as unknown,
+      });
+    });
+    expect(patch).toHaveBeenCalledWith("/me", { body: { timezone: "Europe/Madrid" } });
+  });
+
+  it("al cambiar solo la zona con una revisión mensual guardada, guarda la zona y no manda las preferencias", async () => {
+    const saved = { kind: "last_weekday", weekday: 6, time: "10:00" } as const;
+    mockApi({ ...NONE, monthly_review: saved });
+    patch.mockResolvedValueOnce(ok({ timezone: "Europe/Madrid" }));
+    renderPage();
+    await segmentsLoaded();
+
+    fireEvent.change(screen.getByLabelText(strings.settings.timezone.label), {
+      target: { value: "Europe/Madrid" },
+    });
+    fireEvent.click(saveIn(preferencesForm()));
+
+    await waitFor(() => {
+      expect(within(preferencesForm()).getByRole("status").textContent).toBe(
+        strings.settings.timezone.saved,
+      );
+    });
+    expect(patch).toHaveBeenCalledWith("/me", { body: { timezone: "Europe/Madrid" } });
+    // Las preferencias no cambiaron: el PUT no sale y la mensual sigue como estaba.
+    expect(put).not.toHaveBeenCalled();
+    expect(monthly().getByLabelText(strings.settings.preferences.monthlyDayLabel)).toHaveProperty(
+      "value",
+      "last_weekday:6",
+    );
+    expect(monthly().getByLabelText(strings.settings.preferences.time)).toHaveProperty(
+      "value",
+      "10:00",
     );
   });
 

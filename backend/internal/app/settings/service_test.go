@@ -268,3 +268,49 @@ func TestSaveCheckPlansErrors(t *testing.T) {
 		})
 	}
 }
+
+// Sin el campo (SetMonthlyReview en false) se conserva la Revisión mensual guardada; con el campo se reemplaza y nil la borra. La semanal no se toca: viaja siempre en el PUT.
+func TestSaveMonthlyReview(t *testing.T) {
+	t.Parallel()
+	day, saturday := 15, time.Saturday
+	stored := &settings.MonthlyReview{Kind: settings.MonthlyKindDay, Day: &day, Time: "09:00"}
+	next := &settings.MonthlyReview{Kind: settings.MonthlyKindLastWeekday, Weekday: &saturday, Time: "10:00"}
+	weekly := &settings.WeeklyReview{Weekday: time.Monday, Time: "18:30"}
+	tests := []struct {
+		name string
+		in   inbound.SettingsInput
+		want *settings.MonthlyReview
+	}{
+		{name: "omitida conserva", in: inbound.SettingsInput{WeeklyReview: weekly}, want: stored},
+		{name: "con valor reemplaza", in: inbound.SettingsInput{WeeklyReview: weekly, MonthlyReview: next, SetMonthlyReview: true}, want: next},
+		{name: "null la borra", in: inbound.SettingsInput{WeeklyReview: weekly, SetMonthlyReview: true}, want: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			repo := newFakeRepo()
+			repo.rows[userA] = settings.Settings{MonthlyReview: stored, MaxSecondaries: 5, ReviewHistoryWeeks: 6}
+			got, err := newService(repo).Save(context.Background(), userA, tt.in)
+			if err != nil || !reflect.DeepEqual(got.MonthlyReview, tt.want) || !reflect.DeepEqual(repo.rows[userA].MonthlyReview, tt.want) {
+				t.Fatalf("Save = %+v, %v; guardado %+v; want mensual %+v", got, err, repo.rows[userA], tt.want)
+			}
+			if !reflect.DeepEqual(got.WeeklyReview, weekly) {
+				t.Fatalf("semanal = %+v, want %+v", got.WeeklyReview, weekly)
+			}
+		})
+	}
+}
+
+// Una Revisión mensual inválida responde el error de su campo y no toca la base, aunque el resto del pedido sea válido.
+func TestSaveRejectsInvalidMonthlyReviewWithoutWriting(t *testing.T) {
+	t.Parallel()
+	day := 29
+	repo := newFakeRepo()
+	in := inbound.SettingsInput{MonthlyReview: &settings.MonthlyReview{Kind: settings.MonthlyKindDay, Day: &day, Time: "09:00"}, SetMonthlyReview: true}
+	if _, err := newService(repo).Save(context.Background(), userA, in); !errors.Is(err, settings.ErrInvalidMonthlyDay) {
+		t.Fatalf("err = %v, want ErrInvalidMonthlyDay", err)
+	}
+	if repo.saves != 0 {
+		t.Fatalf("se guardó %d veces con una Revisión mensual inválida", repo.saves)
+	}
+}

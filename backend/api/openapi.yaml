@@ -951,7 +951,7 @@ paths:
   /settings:
     get:
       operationId: getSettings
-      summary: Preferencias del usuario (RN-39 y RN-40). Sin nada guardado, las tres en null y max_secondaries en 5 y review_history_weeks en 6.
+      summary: Preferencias del usuario (RN-39, RN-40 y RN-58). Sin nada guardado, las cuatro en null y max_secondaries en 5 y review_history_weeks en 6.
       security:
         - bearerAuth: []
       responses:
@@ -965,7 +965,7 @@ paths:
           $ref: "#/components/responses/Problem"
     put:
       operationId: updateSettings
-      summary: "Guarda las preferencias del usuario completas: reemplaza las anteriores (RN-39 y RN-40), salvo max_secondaries y review_history_weeks, que conservan su valor si se omiten. Exige Content-Type application/json."
+      summary: "Guarda las preferencias del usuario completas: reemplaza las anteriores (RN-39, RN-40 y RN-58), salvo max_secondaries, review_history_weeks y monthly_review, que conservan su valor si se omiten. Exige Content-Type application/json."
       security:
         - bearerAuth: []
       requestBody:
@@ -992,7 +992,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "422":
-          description: "code validation-error con errors[]: falta una de las tres preferencias; default_segment_id no es uuid; weekly_review no es un objeto con día y hora, o trae un día fuera de 0 a 6 o una hora que no es HH:MM; notebooklm_url no es una URL https absoluta de hasta 2048 caracteres; max_secondaries no es un entero de 0 a 25 o review_history_weeks no es un entero de 1 a 20. code plan-exceeds-max-secondaries: el plan de hoy o el de mañana tiene más secundarias que el máximo pedido; no se guarda nada."
+          description: "code validation-error con errors[]: falta una de las tres preferencias; default_segment_id no es uuid; weekly_review no es un objeto con día y hora, o trae un día fuera de 0 a 6 o una hora que no es HH:MM; monthly_review no es null ni un objeto con kind (day, last_weekday o last_day) y solo los campos de ese tipo (RN-58), o trae un day fuera de 1 a 28 o que no es entero, un weekday fuera de 0 a 6 o una hora que no es HH:MM, y el error va en monthly_review, monthly_review.kind, monthly_review.day, monthly_review.weekday o monthly_review.time; notebooklm_url no es una URL https absoluta de hasta 2048 caracteres; max_secondaries no es un entero de 0 a 25 o review_history_weeks no es un entero de 1 a 20. code plan-exceeds-max-secondaries: el plan de hoy o el de mañana tiene más secundarias que el máximo pedido; no se guarda nada."
           content:
             application/problem+json:
               schema:
@@ -1788,10 +1788,66 @@ components:
           type: string
           pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
           description: "Hora local de 24 horas, HH:MM, en la zona de users.timezone."
+    ReviewTime:
+      type: string
+      pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+      description: "Hora local de 24 horas, HH:MM, en la zona de users.timezone."
+    MonthlyReviewDay:
+      type: object
+      additionalProperties: false
+      required: [kind, day, time]
+      properties:
+        kind:
+          type: string
+          enum: [day]
+        day:
+          type: integer
+          minimum: 1
+          maximum: 28
+          description: "Día del mes, de 1 a 28 para que exista en todos los meses."
+        time:
+          $ref: "#/components/schemas/ReviewTime"
+    MonthlyReviewLastWeekday:
+      type: object
+      additionalProperties: false
+      required: [kind, weekday, time]
+      properties:
+        kind:
+          type: string
+          enum: [last_weekday]
+        weekday:
+          type: integer
+          minimum: 0
+          maximum: 6
+          description: "Día de la semana: 0 domingo a 6 sábado (como en la Revisión semanal). Cae en la última ocurrencia de ese día del mes."
+        time:
+          $ref: "#/components/schemas/ReviewTime"
+    MonthlyReviewLastDay:
+      type: object
+      additionalProperties: false
+      required: [kind, time]
+      properties:
+        kind:
+          type: string
+          enum: [last_day]
+        time:
+          $ref: "#/components/schemas/ReviewTime"
+    MonthlyReview:
+      description: "Revisión mensual (RN-58), de tres tipos según kind: un día fijo del mes (day), la última ocurrencia de un día de la semana (last_weekday) o el último día del mes (last_day). Cada tipo lleva exactamente sus campos."
+      oneOf:
+        - $ref: "#/components/schemas/MonthlyReviewDay"
+        - $ref: "#/components/schemas/MonthlyReviewLastWeekday"
+        - $ref: "#/components/schemas/MonthlyReviewLastDay"
+      discriminator:
+        propertyName: kind
+        mapping:
+          day: "#/components/schemas/MonthlyReviewDay"
+          last_weekday: "#/components/schemas/MonthlyReviewLastWeekday"
+          last_day: "#/components/schemas/MonthlyReviewLastDay"
     UserSettings:
       type: object
       additionalProperties: false
-      required: [default_segment_id, weekly_review, notebooklm_url, max_secondaries, review_history_weeks]
+      required: [default_segment_id, weekly_review, monthly_review, notebooklm_url, max_secondaries, review_history_weeks]
       properties:
         default_segment_id:
           type: [string, "null"]
@@ -1802,6 +1858,11 @@ components:
             - $ref: "#/components/schemas/WeeklyReview"
             - type: "null"
           description: "Revisión semanal (RN-39). Null: sin revisión."
+        monthly_review:
+          oneOf:
+            - $ref: "#/components/schemas/MonthlyReview"
+            - type: "null"
+          description: "Revisión mensual (RN-58), opcional e independiente de la semanal. Null: sin revisión."
         notebooklm_url:
           type: [string, "null"]
           maxLength: 2048
@@ -1830,6 +1891,11 @@ components:
             - $ref: "#/components/schemas/WeeklyReview"
             - type: "null"
           description: "Revisión semanal (RN-39). Null: sin revisión."
+        monthly_review:
+          oneOf:
+            - $ref: "#/components/schemas/MonthlyReview"
+            - type: "null"
+          description: "Revisión mensual (RN-58). Sin el campo, conserva la guardada. Null: sin revisión."
         notebooklm_url:
           type: [string, "null"]
           maxLength: 2048
