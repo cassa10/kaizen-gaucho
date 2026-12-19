@@ -12,6 +12,7 @@ import { CAPTURE_INPUT_ID } from "../features/inbox/CaptureForm";
 import { useInboxItems } from "../features/inbox/queries";
 import { useSettings } from "../features/settings/queries";
 import { strings } from "../shared/lib/i18n";
+import { OfflineNotice } from "./OfflineNotice";
 import "./AppShell.css";
 
 /** RN-40: el enlace propio solo vale si es una URL https absoluta; si no, queda undefined y rige la guía del build. */
@@ -204,6 +205,7 @@ export function AppShell() {
         )}
         {/* Conservamos el formulario y lo sacamos del recorrido del teclado mientras se ve Más. */}
         <div hidden={moreOpen}>
+          <OfflineNotice />
           <Outlet />
         </div>
       </main>

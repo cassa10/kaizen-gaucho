@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
@@ -119,6 +119,39 @@ describe("LoginPage", () => {
     );
   });
 
+  it("demasiados intentos es una advertencia amarilla y no marca los campos; los datos incorrectos son un error rojo y sí", async () => {
+    const emailField = () => screen.getByLabelText(strings.login.emailLabel);
+    post.mockResolvedValueOnce({
+      error: { ...problem, status: 429, code: "rate-limited" },
+      response: new Response(null, { status: 429 }),
+    });
+    fillAndSubmit("usuario@example.com", "mal");
+    await screen.findByText(strings.login.errors.rateLimited);
+    expect(screen.getByRole("alert").className).toBe("notice");
+    expect(emailField().getAttribute("aria-invalid")).toBe("false");
+
+    post.mockResolvedValueOnce({ error: problem, response: new Response(null, { status: 401 }) });
+    fillAndSubmit("usuario@example.com", "mal");
+    await screen.findByText(strings.login.errors.invalid);
+    expect(screen.getByRole("alert").className).toBe("login-error");
+    expect(emailField().getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("si la sesión venció avisa en el login; si no hubo sesión o se cerró a mano, no", () => {
+    expect(screen.queryByText(strings.session.expired)).toBeNull();
+
+    act(() => {
+      setSession({ status: "anonymous", expired: true });
+    });
+    expect(screen.getByRole("status").textContent).toBe(strings.session.expired);
+    expect(screen.getByRole("status").className).toBe("notice");
+
+    act(() => {
+      setSession({ status: "anonymous" });
+    });
+    expect(screen.queryByText(strings.session.expired)).toBeNull();
+  });
+
   it("sin conexión muestra el aviso de reintento", async () => {
     post.mockRejectedValueOnce(new TypeError("Failed to fetch"));
 
@@ -128,6 +161,11 @@ describe("LoginPage", () => {
     expect(screen.getByRole("alert")).toHaveProperty(
       "textContent",
       strings.login.errors.unavailable,
+    );
+    // Sin servicio es una advertencia amarilla: no dice que los datos estén mal.
+    expect(screen.getByRole("alert").className).toBe("notice");
+    expect(screen.getByLabelText(strings.login.emailLabel).getAttribute("aria-invalid")).toBe(
+      "false",
     );
   });
 

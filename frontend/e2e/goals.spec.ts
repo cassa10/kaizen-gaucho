@@ -58,7 +58,10 @@ test("Objetivos: crear, editar y ver cada objetivo en su horizonte", async ({ pa
   await dialog.getByRole("button", { name: "Eliminar objetivo", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("heading", { name: `${title} editado` })).toHaveCount(0);
-  await expect(page.getByRole("status")).toHaveText("Objetivo eliminado.");
+  // El aviso de sin conexión del marco también es un role=status (vacío): se busca el de este mensaje.
+  await expect(page.getByRole("status").filter({ hasText: "Objetivo eliminado." })).toHaveText(
+    "Objetivo eliminado.",
+  );
 
   await page.reload();
   await page.getByRole("tab", { name: "Largo plazo" }).click();

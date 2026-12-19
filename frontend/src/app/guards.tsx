@@ -1,6 +1,7 @@
 import { Navigate, Outlet, useLocation } from "react-router";
 import { refreshAccessToken } from "../api/client";
 import { strings } from "../shared/lib/i18n";
+import { Notice } from "../shared/ui/Notice";
 import { useSession } from "../state/session";
 
 /** Ruta privada: sin sesión manda a /login y recuerda a dónde se quería ir. */
@@ -39,7 +40,7 @@ function SessionLoading() {
 function SessionUnavailable() {
   return (
     <main>
-      <p role="alert">{strings.session.unavailable}</p>
+      <Notice role="alert">{strings.session.unavailable}</Notice>
       <button
         type="button"
         onClick={() => {

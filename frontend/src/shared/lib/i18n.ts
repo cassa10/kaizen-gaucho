@@ -15,9 +15,30 @@ const quarterRanges = ["Ene – Mar", "Abr – Jun", "Jul – Sep", "Oct – Dic
 
 export const strings = {
   appName: "Kaizen Gaucho",
+  // Textos comunes de error y espera. Cada pantalla puede tener el suyo más específico; estos son el piso (classifyError).
+  errors: {
+    retry: "Reintentar",
+    close: "Cerrar",
+    offline: "Sin conexión con el servidor. Lo que ves puede estar desactualizado.",
+    slow: "Está tardando más de lo normal. Seguimos intentando.",
+    validation: "Revisá los datos y probá de nuevo.",
+    forbidden: "No tenés permiso para hacer esto.",
+    notFound: "Ya no existe lo que querías cambiar. Actualizá la pantalla y probá de nuevo.",
+    conflict: "Algo cambió mientras trabajabas. Actualizá la pantalla y probá de nuevo.",
+    rateLimited: "Hubo demasiados intentos seguidos. Esperá unos minutos y probá de nuevo.",
+    server: "El servidor no respondió. Probá de nuevo en un momento.",
+    network: "No pudimos conectarnos con el servidor. Revisá tu conexión y probá de nuevo.",
+    unknown: "Ocurrió un error inesperado. Probá de nuevo.",
+    view: {
+      title: "Algo no salió bien",
+      body: "No pudimos mostrar esta pantalla. Probá de nuevo o volvé al inicio.",
+      home: "Volver al inicio",
+    },
+  },
   session: {
     loading: "Cargando tu sesión…",
     unavailable: "No pudimos cargar tu sesión por ahora. Volvé a intentarlo en un momento.",
+    expired: "Tu sesión venció. Entrá de nuevo para seguir donde estabas.",
     retry: "Reintentar",
     logout: "Cerrar sesión",
     logoutError: "No pudimos cerrar la sesión. Probá de nuevo en un momento.",
@@ -744,6 +765,7 @@ export const strings = {
     // Índice = día de time.Weekday: 0 domingo.
     weekdays: ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"],
     errors: {
+      saveTitle: "No pudimos guardar los cambios",
       timezone: "No pudimos guardar la zona horaria. Probá de nuevo.",
       preferences: "No pudimos guardar las preferencias. Probá de nuevo.",
       invalid: (names: string) => `No pudimos guardar. Revisá: ${names}.`,

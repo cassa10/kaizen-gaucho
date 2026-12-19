@@ -1,0 +1,83 @@
+/* Hoja inferior en móvil y tarjeta centrada desde 48rem, como los demás diálogos, con una franja roja arriba. */
+.error-dialog {
+  box-sizing: border-box;
+  position: fixed;
+  inset: auto 0 0 0;
+  width: auto;
+  max-width: none;
+  max-height: 85dvh;
+  margin: 0;
+  padding: 1.5rem 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-bottom: 0;
+  border-radius: 1.25rem 1.25rem 0 0;
+  box-shadow: inset 0 4px 0 var(--color-error);
+}
+
+.error-dialog::backdrop {
+  background: rgb(0 15 12 / 55%);
+}
+
+.error-dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  margin-bottom: 0.5rem;
+}
+
+.error-dialog-head svg {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  color: var(--color-error);
+}
+
+.error-dialog h2 {
+  margin: 0;
+  font: 600 1.25rem/1.3 var(--font-display);
+}
+
+.error-dialog p {
+  margin: 0 0 1.25rem;
+}
+
+.error-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.error-dialog-actions button {
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.error-dialog-primary {
+  color: #fff;
+  background: var(--color-primary);
+  border: 1px solid var(--color-primary);
+}
+
+.error-dialog-secondary {
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+}
+
+@media (min-width: 48rem) {
+  .error-dialog {
+    inset: 12vh auto auto 50%;
+    width: min(32rem, 92vw);
+    translate: -50% 0;
+    padding: 1.5rem;
+    border-bottom: 1px solid var(--color-line);
+    border-radius: 1.25rem;
+  }
+}

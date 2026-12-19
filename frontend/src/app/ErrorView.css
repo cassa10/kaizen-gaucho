@@ -1,0 +1,129 @@
+/* El lenguaje de la 404 (marca, reglas, serif, botón primario, camino) dentro del contenido; la regla es roja porque es un error. */
+.error-view {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: calc(100dvh - 8.5rem);
+  padding: clamp(1rem, 5svh, 3.5rem) 1rem 0;
+  text-align: center;
+}
+
+.error-view-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.25rem;
+  margin-bottom: 1.25rem;
+}
+
+.error-view-brand::before,
+.error-view-brand::after {
+  content: "";
+  width: clamp(2.5rem, 12vw, 5rem);
+  height: 2px;
+  background: var(--color-error);
+}
+
+.error-view-mark {
+  width: clamp(3.5rem, 7vw, 5rem);
+  aspect-ratio: 1;
+  mask-size: contain;
+  background: var(--color-green);
+}
+
+.error-view h1 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.625rem;
+  margin: 0 0 0.75rem;
+  font: 700 clamp(2rem, 8.5vw, 3.25rem) / 1.1 var(--font-display);
+  text-wrap: balance;
+}
+
+.error-view h1 svg {
+  flex: none;
+  width: 0.8em;
+  height: 0.8em;
+  color: var(--color-error);
+}
+
+.error-view p {
+  max-width: 30rem;
+  margin: 0 0 2rem;
+  font: italic clamp(1.1rem, 4.6vw, 1.5rem) / 1.35 var(--font-display);
+  text-wrap: balance;
+}
+
+.error-view-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem 1rem;
+}
+
+.error-view-actions > * {
+  box-sizing: border-box;
+  padding: 0.75rem 2.25rem;
+  border-radius: var(--radius);
+  font: 600 1.25rem/1.2 var(--font-display);
+  text-decoration: none;
+  text-align: center;
+}
+
+.error-view-primary {
+  color: #fff;
+  background: var(--color-primary);
+  border: 1px solid var(--color-primary);
+  cursor: pointer;
+}
+
+.error-view-secondary {
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+}
+
+.error-view-secondary:hover {
+  text-decoration: underline;
+}
+
+.error-view::after {
+  content: "";
+  flex: none;
+  width: min(100%, 38rem);
+  aspect-ratio: 2;
+  margin-top: auto;
+  background: url("./road-light.webp") center / cover;
+  mask-image:
+    linear-gradient(transparent, black 12% 92%, transparent),
+    linear-gradient(to right, transparent, black 6% 94%, transparent);
+  mask-composite: intersect;
+}
+
+:root[data-theme="dark"] .error-view::after {
+  background-image: url("./road-dark.webp");
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] .error-view::after {
+    background-image: url("./road-dark.webp");
+  }
+}
+
+@media (width < 48rem) {
+  .error-view {
+    min-height: calc(100dvh - 12rem);
+  }
+
+  .error-view-actions {
+    flex-direction: column;
+    width: min(100%, 20rem);
+  }
+
+  .error-view::after {
+    width: 100%;
+    aspect-ratio: 1.6;
+  }
+}

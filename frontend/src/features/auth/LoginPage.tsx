@@ -3,17 +3,24 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
 import logoUrl from "../../../../assets/brand/kaizen-gaucho-logo.webp";
-import { startSession } from "../../state/session";
+import { startSession, useSession } from "../../state/session";
 import { Icon } from "../../shared/ui/Icon";
+import { Notice } from "../../shared/ui/Notice";
 import { ThemePicker } from "../../shared/ui/ThemePicker";
 import "./LoginPage.css";
+
+/** Aviso de un login fallido. warning: advertencia amarilla (demasiados intentos, sin servicio); si no, las credenciales están mal (rojo). */
+interface LoginFailure {
+  message: string;
+  warning: boolean;
+}
 
 /** Devuelve el aviso de error, o null si el login salió bien. */
 async function signIn(
   queryClient: QueryClient,
   email: string,
   password: string,
-): Promise<string | null> {
+): Promise<LoginFailure | null> {
   try {
     const { data, response } = await api.POST("/auth/login", { body: { email, password } });
     if (data) {
@@ -22,11 +29,14 @@ async function signIn(
       startSession(data.access_token, data.expires_in);
       return null;
     }
-    if (response.status === 429) return strings.login.errors.rateLimited;
-    if (response.status === 401 || response.status === 422) return strings.login.errors.invalid;
-    return strings.login.errors.unavailable;
+    if (response.status === 429)
+      return { message: strings.login.errors.rateLimited, warning: true };
+    if (response.status === 401 || response.status === 422) {
+      return { message: strings.login.errors.invalid, warning: false };
+    }
+    return { message: strings.login.errors.unavailable, warning: true };
   } catch {
-    return strings.login.errors.unavailable;
+    return { message: strings.login.errors.unavailable, warning: true };
   }
 }
 
@@ -36,16 +46,18 @@ export function LoginPage() {
   const [password, setPassword] = useState("");
   const [visible, setVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<LoginFailure | null>(null);
+  const session = useSession();
+  const expired = session.status === "anonymous" && session.expired === true;
   const emailRef = useRef<HTMLInputElement>(null);
 
   async function submit() {
     setSubmitting(true);
     setError(null);
-    const message = await signIn(queryClient, email, password);
+    const failure = await signIn(queryClient, email, password);
     setSubmitting(false);
-    if (message) {
-      setError(message);
+    if (failure) {
+      setError(failure);
       emailRef.current?.focus();
     }
   }
@@ -67,6 +79,7 @@ export function LoginPage() {
           void submit();
         }}
       >
+        {expired && <Notice role="status">{strings.session.expired}</Notice>}
         <div className="login-field">
           <Icon name="mail" />
           <label htmlFor="login-email">{strings.login.emailLabel}</label>
@@ -82,7 +95,7 @@ export function LoginPage() {
             placeholder=" "
             required
             value={email}
-            aria-invalid={error !== null}
+            aria-invalid={error !== null && !error.warning}
             onChange={(event) => {
               setEmail(event.target.value);
             }}
@@ -99,7 +112,7 @@ export function LoginPage() {
             placeholder=" "
             required
             value={password}
-            aria-invalid={error !== null}
+            aria-invalid={error !== null && !error.warning}
             onChange={(event) => {
               setPassword(event.target.value);
             }}
@@ -115,9 +128,13 @@ export function LoginPage() {
             <span>{visible ? strings.login.hidePassword : strings.login.showPassword}</span>
           </button>
         </div>
-        <p role="alert" className="login-error">
-          {error}
-        </p>
+        {error?.warning ? (
+          <Notice role="alert">{error.message}</Notice>
+        ) : (
+          <p role="alert" className="login-error">
+            {error?.message}
+          </p>
+        )}
         <button type="submit" disabled={submitting}>
           {submitting ? strings.login.submitting : strings.login.submit}
         </button>
