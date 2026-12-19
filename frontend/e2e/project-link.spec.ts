@@ -62,6 +62,7 @@ test("Proyectos: vincular a un área y un objetivo, cambiar el área y quitar el
   await expect(section.getByText(`${goal} · Largo plazo`)).toBeVisible();
   await page.goto("/proyectos");
   await expect(row.getByText(areaA)).toBeVisible();
+  await expect(row.getByText(goal)).toBeVisible();
 
   await row.getByRole("link", { name: project }).click();
   await button("Editar vínculo").click();

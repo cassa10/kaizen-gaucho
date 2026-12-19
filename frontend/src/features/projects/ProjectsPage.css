@@ -132,6 +132,71 @@
   color: var(--color-muted);
 }
 
+.projects-row-meta {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  /* Solo el objetivo se recorta: segmento y área no se parten. Si no le queda lugar, baja a su renglón. */
+  flex-wrap: wrap;
+  column-gap: 0;
+  white-space: nowrap;
+}
+/* Objetivo: tras el área, con un punto medio. Si no entra, el texto se recorta con degradé y aparece el botón "…". */
+.projects-row-goal {
+  display: flex;
+  flex: 1 1 8rem;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.projects-row-goal::before {
+  content: "·" / "";
+  margin-inline: 0.5rem 0.25rem;
+}
+@media (max-width: 47.99rem) {
+  /* En móvil el objetivo suele quedar en su propio renglón: sin punto de separación. */
+  .projects-row-goal::before {
+    content: none;
+  }
+}
+.projects-row-goal-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.projects-row-goal-text.is-clipped {
+  mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
+}
+/* Por encima del ::after del título, que cubre la fila entera. */
+.projects-row-goal-more {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 1.5rem;
+  padding: 0;
+  color: var(--color-muted);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: 1rem;
+  cursor: pointer;
+}
+.projects-row-goal-more svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+.projects-row-goal-more[aria-expanded="true"] {
+  color: var(--color-green);
+  background: var(--color-green-soft);
+  border-color: var(--color-green);
+}
+.projects-row-goal-full {
+  font-size: 0.875rem;
+  color: var(--color-muted);
+}
+
 .projects-list {
   margin: 0;
   padding: 0;

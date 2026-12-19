@@ -301,3 +301,43 @@
 .project-link-dialog [role="alert"] {
   color: var(--color-danger);
 }
+
+/* Editor del vínculo: mismo aspecto que el editor de objetivos (.area-editor .goal-editor), centrado también en móvil. */
+.project-dialog.project-link-dialog {
+  inset: 0;
+  width: min(28.75rem, calc(100% - 2rem));
+  max-height: 90dvh;
+  margin: auto;
+  translate: none;
+  padding: 1.25rem;
+  border-bottom: 1px solid var(--color-line);
+  border-radius: var(--radius);
+}
+.project-link-dialog::backdrop {
+  background: rgb(0 15 12 / 55%);
+}
+.project-link-dialog form {
+  gap: 1rem;
+}
+.project-link-dialog .project-dialog-title {
+  margin-bottom: 0.125rem;
+  font-size: 1.75rem;
+  line-height: 1.6;
+}
+.project-link-dialog .project-field {
+  gap: 0.375rem;
+}
+.project-link-dialog .project-field select {
+  background: var(--color-bg);
+}
+@media (min-width: 48rem) {
+  .project-dialog.project-link-dialog {
+    padding: 1.5rem;
+  }
+}
+/* Móvil: "Quitar vínculo" ocupa su propia fila, centrada, sobre Cancelar y Guardar. */
+@media (max-width: 47.99rem) {
+  .project-link-dialog .project-link-remove {
+    width: 100%;
+  }
+}

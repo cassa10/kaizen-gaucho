@@ -342,6 +342,7 @@ export const strings = {
     },
     progress: (pct: number, total: number) =>
       `${String(pct)} % · ${total === 1 ? "1 acción" : `${String(total)} acciones`}`,
+    showGoal: "Ver objetivo completo",
     focusNote: (n: number) =>
       `Tenés ${String(n)} proyectos activos. Si buscás foco, podés pasar uno a Bolsa.`,
     noNextAction: "Sin próxima acción",
