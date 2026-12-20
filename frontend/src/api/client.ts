@@ -1,4 +1,5 @@
 import createClient from "openapi-fetch";
+import { policy } from "./requestPolicy";
 import type { paths } from "./generated/schema";
 import {
   getGeneration,
@@ -79,7 +80,33 @@ async function refreshOnce(generation: number): Promise<boolean> {
 
 /** Agrega el Bearer, renueva si está por vencer y reintenta una vez ante un 401. */
 export async function authFetch(request: Request): Promise<Response> {
-  if (new URL(request.url).pathname.startsWith(AUTH_PATH_PREFIX)) return fetch(request);
+  const path = new URL(request.url).pathname;
+  // La rotación tiene su propio plazo y puede servir a más de un pedido.
+  if (path === AUTH_PATH_PREFIX + "refresh") return fetch(request);
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(policy.timeoutMs)]);
+  signal.throwIfAborted();
+  const timed = new Request(request, { signal });
+  // Una renovación compartida puede seguir en curso. Este pedido deja de esperarla
+  // y no puede salir después del vencimiento, ni siquiera tras un 401.
+  return new Promise<Response>((resolve, reject) => {
+    const abort = () => {
+      reject(
+        signal.reason instanceof DOMException || signal.reason instanceof Error
+          ? signal.reason
+          : new DOMException("Cancelado", "AbortError"),
+      );
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    send(timed, path)
+      .then(resolve, reject)
+      .finally(() => {
+        signal.removeEventListener("abort", abort);
+      });
+  });
+}
+
+async function send(request: Request, path: string): Promise<Response> {
+  if (path.startsWith(AUTH_PATH_PREFIX)) return fetch(request);
 
   const sessionId = getSessionId();
   const session = getSession();
@@ -88,10 +115,13 @@ export async function authFetch(request: Request): Promise<Response> {
     if (sessionId !== getSessionId()) return new Response(null, { status: 401 });
   }
 
+  request.signal.throwIfAborted();
   const retry = request.clone();
   const response = await fetch(withBearer(request));
+  request.signal.throwIfAborted();
   if (response.status !== 401 || sessionId !== getSessionId()) return response;
   if (!(await refreshAccessToken()) || sessionId !== getSessionId()) return response;
+  retry.signal.throwIfAborted();
   return fetch(withBearer(retry));
 }
 

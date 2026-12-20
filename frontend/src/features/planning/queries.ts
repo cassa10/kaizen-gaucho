@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
+import { read } from "../../state/read";
 import type { OptionalQuery } from "../../state/optionalQuery";
 import { getGeneration } from "../../state/session";
 import { HttpError } from "../inbox/queries";
@@ -11,11 +12,11 @@ export function useAnnualVision(options: OptionalQuery = {}) {
   return useQuery({
     ...options,
     queryKey: key,
-    queryFn: async () => {
-      const { data, response } = await api.GET("/annual-vision");
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/annual-vision", { signal });
       if (!data) throw new HttpError(response.status);
       return data;
-    },
+    }),
   });
 }
 

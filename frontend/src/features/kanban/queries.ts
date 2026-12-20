@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import type { Creation } from "../../api/creation";
 import { api } from "../../api/client";
+import { read, refreshAfterWrite } from "../../state/read";
 import type { components } from "../../api/generated/schema";
 import type { ContextColor } from "../../shared/lib/contextColors";
 import { strings } from "../../shared/lib/i18n";
@@ -52,8 +53,9 @@ export function useKanban(filters: KanbanFilters | undefined, options: OptionalQ
       filters?.project_id ?? null,
       filters?.show_paused ?? false,
     ],
-    queryFn: async () => {
+    queryFn: read(async (signal) => {
       const { data, response } = await api.GET("/kanban", {
+        signal,
         params: {
           query: {
             segment_id: filters?.segment_id ?? undefined,
@@ -64,7 +66,7 @@ export function useKanban(filters: KanbanFilters | undefined, options: OptionalQ
       });
       if (!data) throw new HttpError(response.status);
       return data.groups;
-    },
+    }),
     enabled: filters !== undefined,
     // Al cambiar un filtro, el tablero anterior queda hasta que llega el nuevo: no parpadea.
     placeholderData: keepPreviousData,
@@ -76,11 +78,11 @@ export function useSomeday(options: OptionalQuery = {}) {
   return useQuery({
     ...options,
     queryKey: SOMEDAY_KEY,
-    queryFn: async () => {
-      const { data, response } = await api.GET("/someday");
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/someday", { signal });
       if (!data) throw new HttpError(response.status);
       return data.items;
-    },
+    }),
   });
 }
 
@@ -88,11 +90,11 @@ export function useKanbanFilters() {
   const projects = useProjects(OPTIONAL);
   const filters = useQuery({
     queryKey: FILTERS_KEY,
-    queryFn: async () => {
-      const { data, response } = await api.GET("/kanban/filters");
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/kanban/filters", { signal });
       if (!data) throw new HttpError(response.status);
       return data;
-    },
+    }),
   });
   // RN-46: el tablero y los controles descartan el proyecto pausado aunque falle el PUT.
   const saved = filters.data;
@@ -127,11 +129,11 @@ export function useSegments(options: OptionalQuery = {}) {
   return useQuery({
     ...options,
     queryKey: SEGMENTS_KEY,
-    queryFn: async () => {
-      const { data, response } = await api.GET("/segments");
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/segments", { signal });
       if (!data) throw new HttpError(response.status);
       return data.segments;
-    },
+    }),
   });
 }
 
@@ -139,11 +141,11 @@ export function useProjects(options: OptionalQuery = {}) {
   return useQuery({
     ...options,
     queryKey: PROJECTS_KEY,
-    queryFn: async () => {
-      const { data, response } = await api.GET("/projects");
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/projects", { signal });
       if (!data) throw new HttpError(response.status);
       return data.projects;
-    },
+    }),
   });
 }
 
@@ -175,11 +177,14 @@ export function useBatchDone() {
       return data;
     },
     // También tras un error: el tablero y Para hoy se vuelven a pedir para no ofrecer acciones ya hechas.
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: KANBAN_KEY }),
-        queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
-      ]),
+    onSettled: (_, error) =>
+      refreshAfterWrite(
+        error,
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: KANBAN_KEY }),
+          queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
+        ]),
+      ),
   });
 }
 
@@ -205,11 +210,14 @@ export function useMoveNextAction() {
       if (!response.ok) throw new HttpError(response.status, error?.type, error?.code);
     },
     // También tras un error: el tablero y Para hoy se vuelven a pedir para ver dónde quedó la acción.
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: KANBAN_KEY }),
-        queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
-      ]),
+    onSettled: (_, error) =>
+      refreshAfterWrite(
+        error,
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: KANBAN_KEY }),
+          queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
+        ]),
+      ),
   });
 }
 

@@ -29,7 +29,10 @@ export const strings = {
     rateLimited: "Hubo demasiados intentos seguidos. Esperá unos minutos y probá de nuevo.",
     server: "Algo falló al procesar el pedido. Probá de nuevo en un momento.",
     network: "No pudimos conectarnos. Revisá tu conexión e intentá de nuevo.",
-    timeout: "Está tardando más de lo esperado. No pudimos confirmar si se completó la acción.",
+    timeoutTitle: "No pudimos confirmar el resultado",
+    timeout:
+      "El servidor tardó demasiado en responder. Es posible que la acción se haya completado.",
+    loadTimeout: "El servidor tardó demasiado en responder. Volvé a intentar la carga.",
     unknown: "Ocurrió un error inesperado. Probá de nuevo.",
     view: {
       title: "Algo no salió bien",

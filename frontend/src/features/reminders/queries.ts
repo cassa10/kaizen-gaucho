@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
+import { read, refreshAfterWrite } from "../../state/read";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { HttpError } from "../inbox/queries";
@@ -14,11 +15,11 @@ export const REMINDERS_KEY = ["reminders"];
 export function useReminders() {
   return useQuery({
     queryKey: REMINDERS_KEY,
-    queryFn: async () => {
-      const { data, response } = await api.GET("/reminders");
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/reminders", { signal });
       if (!data) throw new HttpError(response.status);
       return data.items;
-    },
+    }),
   });
 }
 
@@ -34,11 +35,14 @@ export function useRescheduleReminder() {
       if (!response.ok) throw problemError(response.status, error);
     },
     // También tras un error: un 404 o un 409 significan que la lista que se ve está vieja. Para hoy muestra los recordatorios de En Espera.
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: REMINDERS_KEY }),
-        queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
-      ]),
+    onSettled: (_, error) =>
+      refreshAfterWrite(
+        error,
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: REMINDERS_KEY }),
+          queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
+        ]),
+      ),
   });
 }
 

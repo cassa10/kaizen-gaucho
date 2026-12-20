@@ -26,6 +26,9 @@
 		# index.html and SPA fallbacks revalidate, so a new deploy picks up new asset names.
 		header Cache-Control "no-cache"
 		try_files {path} /index.html
+		templates {
+			mime text/html
+		}
 		file_server
 	}
 }

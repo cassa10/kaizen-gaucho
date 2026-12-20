@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { CreationHeaders } from "../../api/creation";
 import { api } from "../../api/client";
+import { read } from "../../state/read";
 import type { components } from "../../api/generated/schema";
 import { getGeneration } from "../../state/session";
 import { HttpError } from "../inbox/queries";
@@ -12,8 +13,8 @@ export type GoalInput = components["schemas"]["GoalInput"];
 export type GoalHorizon = components["schemas"]["GoalHorizon"];
 export const GOALS_KEY = ["goals"];
 
-async function listGoals() {
-  const { data, response } = await api.GET("/goals");
+async function listGoals(signal: AbortSignal) {
+  const { data, response } = await api.GET("/goals", { signal });
   if (!data) throw new HttpError(response.status);
   return data;
 }
@@ -21,7 +22,7 @@ async function listGoals() {
 type GoalList = Awaited<ReturnType<typeof listGoals>>;
 
 export function useGoals(options: OptionalQuery = {}) {
-  return useQuery({ ...options, queryKey: GOALS_KEY, queryFn: listGoals });
+  return useQuery({ ...options, queryKey: GOALS_KEY, queryFn: read(listGoals) });
 }
 
 /** Crea el objetivo, o lo reemplaza si trae id. */

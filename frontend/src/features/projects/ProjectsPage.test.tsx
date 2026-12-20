@@ -225,7 +225,10 @@ describe("ProjectsPage: listado", () => {
     expect(within(huerto as HTMLElement).getByText("25 % · 4 acciones")).toBeTruthy();
     expect(within(mudanza as HTMLElement).getByText(PERSONAL.name)).toBeTruthy();
     expect(within(mudanza as HTMLElement).getByText("67 % · 3 acciones")).toBeTruthy();
-    expect(get).toHaveBeenCalledWith("/projects", { params: { query: { status: "active" } } });
+    expect(get).toHaveBeenCalledWith("/projects", {
+      signal: expect.any(AbortSignal) as unknown,
+      params: { query: { status: "active" } },
+    });
   });
 
   it("muestra el área tras el segmento, con ★ si es prioritaria, y nada si no hay vínculo", async () => {
@@ -477,7 +480,10 @@ describe("ProjectsPage: listado", () => {
     expect(await screen.findByText("Aprender carpintería")).toBeTruthy();
     expect(screen.queryByText("Armar el huerto")).toBeNull();
     expect(future.getAttribute("aria-pressed")).toBe("true");
-    expect(get).toHaveBeenCalledWith("/projects", { params: { query: { status: "future" } } });
+    expect(get).toHaveBeenCalledWith("/projects", {
+      signal: expect.any(AbortSignal) as unknown,
+      params: { query: { status: "future" } },
+    });
     expect(projectCalls()).toHaveLength(2);
 
     fireEvent.click(active);
@@ -563,7 +569,10 @@ describe("ProjectsPage: próxima acción", () => {
 
     expect(await screen.findByText(paused.title)).toBeTruthy();
     expect(screen.queryByText("Armar el huerto")).toBeNull();
-    expect(get).toHaveBeenCalledWith("/projects", { params: { query: { status: "paused" } } });
+    expect(get).toHaveBeenCalledWith("/projects", {
+      signal: expect.any(AbortSignal) as unknown,
+      params: { query: { status: "paused" } },
+    });
     expect(screen.queryByText(strings.projects.noNextAction)).toBeNull();
     expect(screen.queryByRole("button", { name: strings.projects.onlyNoNextAction })).toBeNull();
   });
@@ -723,7 +732,7 @@ describe("ProjectsPage: nuevo proyecto", () => {
     renderProjects();
     const dialog = await openDialog();
     await waitFor(() => {
-      expect(get).toHaveBeenCalledWith("/settings");
+      expect(get).toHaveBeenCalledWith("/settings", { signal: expect.any(AbortSignal) as unknown });
     });
 
     expect(
@@ -864,7 +873,10 @@ describe("ProjectsPage: nuevo proyecto", () => {
         .getByRole("button", { name: strings.projects.tabs.future })
         .getAttribute("aria-pressed"),
     ).toBe("true");
-    expect(get).toHaveBeenCalledWith("/projects", { params: { query: { status: "future" } } });
+    expect(get).toHaveBeenCalledWith("/projects", {
+      signal: expect.any(AbortSignal) as unknown,
+      params: { query: { status: "future" } },
+    });
     expect(await screen.findByText("Aprender carpintería")).toBeTruthy();
   });
 

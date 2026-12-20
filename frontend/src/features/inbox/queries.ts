@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Creation } from "../../api/creation";
 import { api } from "../../api/client";
+import { read, refreshAfterWrite } from "../../state/read";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { TODAY_KEY } from "../kanban/queries";
@@ -83,11 +84,11 @@ export function useInboxItems(options: OptionalQuery = {}) {
   return useQuery({
     ...options,
     queryKey: INBOX_KEY,
-    queryFn: async () => {
-      const { data, response } = await api.GET("/inbox-items");
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/inbox-items", { signal });
       if (!data) throw new HttpError(response.status);
       return data;
-    },
+    }),
   });
 }
 
@@ -95,11 +96,11 @@ export function useContexts(options: OptionalQuery = {}) {
   return useQuery({
     ...options,
     queryKey: CONTEXTS_KEY,
-    queryFn: async () => {
-      const { data, response } = await api.GET("/contexts");
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/contexts", { signal });
       if (!data) throw new HttpError(response.status);
       return data.items;
-    },
+    }),
   });
 }
 
@@ -128,12 +129,12 @@ export function useProcessInboxItem() {
       return data;
     },
     // También tras un error: un 409 significa que la lista que se ve está vieja.
-    onSettled: (_data, _error, { body }) => {
+    onSettled: (_data, error, { body }) => {
       // Delegar crea una espera: Hoy la muestra en En Espera sin recargar.
       if (body.delegated_to !== undefined) {
         void queryClient.invalidateQueries({ queryKey: TODAY_KEY });
       }
-      return queryClient.invalidateQueries({ queryKey: INBOX_KEY });
+      return refreshAfterWrite(error, queryClient.invalidateQueries({ queryKey: INBOX_KEY }));
     },
     onError: (error, { body }) => {
       // Un 404 con contexto significa que la lista de contextos que se ve está vieja.

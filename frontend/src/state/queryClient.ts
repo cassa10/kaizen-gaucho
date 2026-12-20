@@ -1,5 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { classifyError } from "../shared/lib/classifyError";
+import { policy } from "../api/requestPolicy";
+import { retryDelay } from "./read";
 import { getSession } from "./session";
 
 /** Solo mira el dato en caché: pedir eso y no un Query completo deja que cada consulta (con su tipo de dato) la use como throwOnError. */
@@ -23,16 +25,21 @@ export function throwUnlessNotFound(error: Error, query: QueryWithData): boolean
   return classifyError(error).kind !== "not-found" && throwOnLoadFailure(error, query);
 }
 
-/** Solo lo que puede salir distinto al repetir (5xx, red, desconocido), hasta dos reintentos: un 4xx falla igual y repetirlo solo demora el aviso. */
+/** Solo lo que puede salir distinto al repetir (5xx, red, desconocido), hasta el límite configurado: un 4xx falla igual y repetirlo solo demora el aviso. */
 export function retryLoad(failureCount: number, error: Error): boolean {
-  return failureCount < 2 && classifyError(error).retryable;
+  if (
+    error instanceof DOMException &&
+    (error.name === "AbortError" || error.name === "TimeoutError")
+  )
+    return false;
+  return failureCount < policy.readRetries && classifyError(error).retryable;
 }
 
 // Una caché por pestaña. El cliente HTTP la limpia al perder la sesión: sin eso, el usuario siguiente la vería un instante.
 // Las mutaciones corren aunque no haya red (por defecto TanStack las pausa): el pedido falla y el diálogo de error lo cuenta; pausada, la pantalla quedaba bloqueada en "Guardando…".
 export const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { throwOnError: throwOnLoadFailure, retry: retryLoad },
+    queries: { throwOnError: throwOnLoadFailure, retry: retryLoad, retryDelay },
     mutations: { networkMode: "always" },
   },
 });

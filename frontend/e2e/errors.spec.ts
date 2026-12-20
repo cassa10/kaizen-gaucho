@@ -137,11 +137,13 @@ test.describe("con sesión", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     expect(await animation()).toBe("none");
 
-    // El aviso sale a los 5 s y el servidor responde a los 8 s: la espera del expect cubre toda esa ventana.
+    // El aviso sale a los 3 s y el servidor responde a los 8 s: la espera del expect cubre toda esa ventana.
     await expect(
       form.getByText("Está tardando más de lo normal. Seguimos intentando."),
     ).toBeVisible({ timeout: 7000 });
-    await expect(form.getByText("Preferencias guardadas.", { exact: true })).toBeVisible();
+    await expect(form.getByText("Preferencias guardadas.", { exact: true })).toBeVisible({
+      timeout: 7000,
+    });
     await expect(form.getByText("Está tardando más de lo normal")).toBeHidden();
   });
 
@@ -228,6 +230,42 @@ test.describe("con sesión", () => {
     await expect(page.locator(".spinner")).toHaveCount(0);
     await expect(page.locator(".skeleton-list")).toBeHidden({ timeout: 10_000 });
     await expect(page.getByRole("button", { name: "Activos" })).toBeVisible();
+  });
+
+  test("una captura confirmada que no responde vence y se recupera sin duplicar", async ({
+    page,
+  }) => {
+    await signIn(page);
+    const title = `Demora ${String(Date.now())}`;
+    const ids: string[] = [];
+    const keys: (string | undefined)[] = [];
+    await page.route("**/api/v1/inbox-items", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      keys.push(route.request().headers()["idempotency-key"]);
+      const response = await route.fetch();
+      expect(response.status()).toBe(201);
+      ids.push(((await response.json()) as { id: string }).id);
+      // La base confirmó el alta, pero el navegador nunca recibe el primer 201.
+      if (ids.length === 1) return;
+      await route.fulfill({ response });
+    });
+    const form = page.getByRole("form", { name: "Capturar" });
+    const input = form.getByPlaceholder("¿Qué tenés en la cabeza?");
+    await input.fill(title);
+    await form.getByRole("button", { name: "Guardar" }).click();
+    await expect(input).toBeDisabled();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText("No pudimos confirmar", { timeout: 19_000 });
+    expect(keys).toHaveLength(1);
+    await expect(input).toHaveValue(title);
+    await dialog.getByRole("button", { name: "Reintentar" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(input).toBeEnabled();
+    await expect(input).toHaveValue("");
+    await expect(page.getByRole("button", { name: new RegExp(title) })).toHaveCount(1);
+    expect(keys[0]).toBeTruthy();
+    expect(keys).toEqual([keys[0], keys[0]]);
+    expect(ids).toEqual([ids[0], ids[0]]);
   });
 
   test("un 5xx al capturar abre el diálogo, Reintentar muestra Reintentando… y deja el ítem capturado", async ({

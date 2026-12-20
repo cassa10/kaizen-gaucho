@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Creation } from "../../api/creation";
 import { api } from "../../api/client";
+import { read, refreshAfterWrite } from "../../state/read";
 import type { components } from "../../api/generated/schema";
 import { HttpError } from "../inbox/queries";
 import { problemError, SEGMENTS_KEY } from "../kanban/queries";
@@ -19,11 +20,11 @@ export function useSettings(options: OptionalQuery = {}) {
   return useQuery({
     ...options,
     queryKey: SETTINGS_KEY,
-    queryFn: async () => {
-      const { data, response } = await api.GET("/settings");
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/settings", { signal });
       if (!data) throw new HttpError(response.status);
       return data;
-    },
+    }),
   });
 }
 
@@ -68,7 +69,7 @@ export function useRenameSegment() {
       return data;
     },
     // El nombre sale en el Kanban, los proyectos y Para hoy: se vuelve a pedir todo, también tras un 404 (lista vieja).
-    onSettled: () => queryClient.invalidateQueries(),
+    onSettled: (_, error) => refreshAfterWrite(error, queryClient.invalidateQueries()),
   });
 }
 
@@ -80,7 +81,7 @@ export function useDeleteSegment() {
       if (!response.ok) throw problemError(response.status, error);
     },
     // Borrarlo deja sin segmento la preferencia y el filtro del Kanban que lo usaban: se vuelve a pedir todo, también tras un 404.
-    onSettled: () => queryClient.invalidateQueries(),
+    onSettled: (_, error) => refreshAfterWrite(error, queryClient.invalidateQueries()),
   });
 }
 
@@ -99,7 +100,7 @@ export function useUpdateContext() {
       return data;
     },
     // El nombre y el color salen en el Kanban, Para hoy y las columnas: se vuelve a pedir todo, también tras un 404 (lista vieja).
-    onSettled: () => queryClient.invalidateQueries(),
+    onSettled: (_, error) => refreshAfterWrite(error, queryClient.invalidateQueries()),
   });
 }
 
@@ -111,7 +112,7 @@ export function useDeleteContext() {
       if (!response.ok) throw problemError(response.status, error);
     },
     // Borrarlo saca su columna del Kanban: se vuelve a pedir todo, también tras un 404 (lista vieja).
-    onSettled: () => queryClient.invalidateQueries(),
+    onSettled: (_, error) => refreshAfterWrite(error, queryClient.invalidateQueries()),
   });
 }
 

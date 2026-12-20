@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { Creation } from "../../api/creation";
 import { api } from "../../api/client";
+import { read, refreshAfterWrite } from "../../state/read";
 import type { components } from "../../api/generated/schema";
-import { classifyError } from "../../shared/lib/classifyError";
 import { strings } from "../../shared/lib/i18n";
 import { HttpError } from "../inbox/queries";
 import {
@@ -15,7 +15,7 @@ import {
 } from "../kanban/queries";
 import { REMINDERS_KEY } from "../reminders/queries";
 import type { OptionalQuery } from "../../state/optionalQuery";
-import { throwUnlessNotFound } from "../../state/queryClient";
+import { retryLoad, throwUnlessNotFound } from "../../state/queryClient";
 
 export type Project = components["schemas"]["Project"];
 export type ProjectStatus = components["schemas"]["ProjectStatus"];
@@ -34,11 +34,14 @@ export function useProjectsByStatus(status: ProjectStatus, options: OptionalQuer
   return useQuery({
     ...options,
     queryKey: [...PROJECTS_KEY, status],
-    queryFn: async () => {
-      const { data, response } = await api.GET("/projects", { params: { query: { status } } });
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/projects", {
+        signal,
+        params: { query: { status } },
+      });
       if (!data) throw new HttpError(response.status);
       return data.projects;
-    },
+    }),
   });
 }
 
@@ -143,14 +146,17 @@ export function isProjectGone(error: unknown): boolean {
 export function useProject(id: string) {
   return useQuery({
     queryKey: [...PROJECTS_KEY, "detail", id],
-    queryFn: async () => {
-      const { data, response } = await api.GET("/projects/{id}", { params: { path: { id } } });
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/projects/{id}", {
+        signal,
+        params: { path: { id } },
+      });
       if (!data) throw new HttpError(response.status);
       return data;
-    },
+    }),
     // Un 404 lo maneja la pantalla (el proyecto ya no existe): no sube a ErrorView ni se reintenta, el aviso tiene que llegar sin esperar.
     throwOnError: throwUnlessNotFound,
-    retry: (failureCount, error) => failureCount < 3 && classifyError(error).retryable,
+    retry: retryLoad,
   });
 }
 
@@ -178,7 +184,7 @@ export function useSetSomeday() {
       if (!response.ok) throw new HttpError(response.status, error?.type, error?.code);
     },
     // También tras un error: se vuelve a pedir todo para ver el estado real.
-    onSettled: () => invalidateActions(queryClient),
+    onSettled: (_, error) => refreshAfterWrite(error, invalidateActions(queryClient)),
   });
 }
 
@@ -198,7 +204,7 @@ export function useUpdateProjectStatus(id: string) {
       throw problemError(response.status, error);
     },
     // Tras cualquier resultado. Un cierre con acciones abiertas las pasa a hechas: cambia el tablero.
-    onSettled: () => invalidateActions(queryClient),
+    onSettled: (_, error) => refreshAfterWrite(error, invalidateActions(queryClient)),
   });
 }
 
@@ -215,7 +221,8 @@ export function usePostponeProject(id: string) {
       return data;
     },
     // También tras un error: un 409 o un 404 significan que el proyecto que se ve está viejo.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: PROJECTS_KEY }),
+    onSettled: (_, error) =>
+      refreshAfterWrite(error, queryClient.invalidateQueries({ queryKey: PROJECTS_KEY })),
   });
 }
 
@@ -239,7 +246,8 @@ export function useLinkProject(id: string) {
       return data;
     },
     // También tras un error: un 404 significa que el proyecto que se ve está viejo.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: PROJECTS_KEY }),
+    onSettled: (_, error) =>
+      refreshAfterWrite(error, queryClient.invalidateQueries({ queryKey: PROJECTS_KEY })),
   });
 }
 
@@ -251,7 +259,7 @@ export function useCreateNextAction() {
       if (!data) throw problemError(response.status, error);
       return data;
     },
-    onSettled: () => invalidateActions(queryClient),
+    onSettled: (_, error) => refreshAfterWrite(error, invalidateActions(queryClient)),
   });
 }
 
@@ -265,7 +273,7 @@ export function useCompleteNextAction() {
       if (!data) throw problemError(response.status, error);
       return data;
     },
-    onSettled: () => invalidateActions(queryClient),
+    onSettled: (_, error) => refreshAfterWrite(error, invalidateActions(queryClient)),
   });
 }
 

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
+import { read, refreshAfterWrite } from "../../state/read";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { HttpError } from "../inbox/queries";
@@ -20,13 +21,13 @@ export function useWeeklyReviews(scope?: "current", options: OptionalQuery = {})
   return useQuery({
     ...options,
     queryKey: scope ? [...WEEKLY_REVIEWS_KEY, scope] : WEEKLY_REVIEWS_KEY,
-    queryFn: async () => {
+    queryFn: read(async (signal) => {
       const { data, response } = scope
-        ? await api.GET("/weekly-reviews", { params: { query: { scope } } })
-        : await api.GET("/weekly-reviews");
+        ? await api.GET("/weekly-reviews", { signal, params: { query: { scope } } })
+        : await api.GET("/weekly-reviews", { signal });
       if (!data) throw new HttpError(response.status);
       return data;
-    },
+    }),
   });
 }
 
@@ -56,7 +57,8 @@ export function usePutWeeklyReview(weekStart: string) {
       );
     },
     // También tras un error: la lista se vuelve a pedir para ver lo que quedó guardado (y las semanas editables).
-    onSettled: () => queryClient.invalidateQueries({ queryKey: WEEKLY_REVIEWS_KEY }),
+    onSettled: (_, error) =>
+      refreshAfterWrite(error, queryClient.invalidateQueries({ queryKey: WEEKLY_REVIEWS_KEY })),
   });
 }
 

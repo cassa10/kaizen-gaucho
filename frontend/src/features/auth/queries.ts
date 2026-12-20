@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
+import { read } from "../../state/read";
 import { useSession } from "../../state/session";
 import { HttpError } from "../inbox/queries";
 import type { OptionalQuery } from "../../state/optionalQuery";
@@ -12,10 +13,10 @@ export function useMe(options: OptionalQuery = {}) {
     queryKey: ["me"],
     // Sin sesión no se pide nada: al salir, la caché se limpia y esta consulta no vuelve a correr.
     enabled: session.status === "authenticated",
-    queryFn: async () => {
-      const { data, response } = await api.GET("/me");
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/me", { signal });
       if (!data) throw new HttpError(response.status);
       return data;
-    },
+    }),
   });
 }

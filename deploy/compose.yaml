@@ -45,6 +45,9 @@ services:
 
   web:
     image: ${KAIZEN_WEB_IMAGE:?set by deploy.sh}
+    environment:
+      KAIZEN_REQUEST_TIMEOUT_MS: ${KAIZEN_REQUEST_TIMEOUT_MS:-15000}
+      KAIZEN_READ_RETRIES: ${KAIZEN_READ_RETRIES:-2}
     # Loopback only: the shared host Caddy proxies to it (deploy/Caddyfile.site, ADR-0005).
     ports:
       - "127.0.0.1:8090:8080"

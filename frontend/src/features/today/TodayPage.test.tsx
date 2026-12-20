@@ -328,6 +328,7 @@ describe("TodayPage", () => {
 
       const goals = await screen.findByRole("region", { name: strings.today.goals.title });
       expect(get).toHaveBeenCalledWith("/weekly-reviews", {
+        signal: expect.any(AbortSignal) as unknown,
         params: { query: { scope: "current" } },
       });
       const rows = within(goals).getAllByRole("listitem");
@@ -367,6 +368,7 @@ describe("TodayPage", () => {
     expect(await screen.findByRole("region", { name: strings.today.plan.title })).toBeTruthy();
     expect(await screen.findByRole("button", { name: strings.today.plan.chooseRock })).toBeTruthy();
     expect(get).toHaveBeenCalledWith("/daily-plans/{date}", {
+      signal: expect.any(AbortSignal) as unknown,
       params: { path: { date: TODAY_DATE } },
     });
   });
