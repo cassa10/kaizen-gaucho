@@ -4,6 +4,7 @@ import { Icon } from "../../shared/ui/Icon";
 import { SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { Skeleton } from "../../shared/ui/Skeleton";
 import { useEffect, useRef, useState, type RefObject, type ReactNode } from "react";
+import { creation } from "../../api/creation";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
 import { HttpError } from "../inbox/queries";
@@ -249,7 +250,7 @@ export function AreaScores({ area, returnFocusTo, onClose, children }: Props) {
   const dialog = useModalDialog({ returnFocusTo, onClose, pending: change.isPending });
   const scores = history.data;
   const last = scores?.at(-1);
-  const deleting = change.variables !== undefined && typeof change.variables !== "number";
+  const deleting = change.variables !== undefined && "remove" in change.variables;
   useEffect(() => {
     if (deleting && change.isSuccess && !removing) close.current?.focus();
   }, [deleting, change.isSuccess, removing]);
@@ -330,7 +331,7 @@ export function AreaScores({ area, returnFocusTo, onClose, children }: Props) {
               className="area-score-save"
               onClick={() => {
                 if (draft)
-                  send(draft, () => {
+                  send(creation({ score: draft }), () => {
                     setDraft(undefined);
                   });
               }}

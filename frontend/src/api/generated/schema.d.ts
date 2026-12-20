@@ -1382,6 +1382,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description UUID nuevo por alta. Durante 24 horas, repetir la clave con el mismo usuario, URI y cuerpo idéntico devuelve el 201 original. Otro pedido con esa clave devuelve 409. Los errores no reservan la clave. */
+        IdempotencyKey: string;
         /** @description Refresh token opaco. Lo setea el servidor; el SPA no lo lee. */
         RefreshCookie: string;
         /** @description Id del ítem del Inbox. Un id de otro usuario responde 404 (RN-19). */
@@ -1630,7 +1632,10 @@ export interface operations {
     captureInboxItem: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID nuevo por alta. Durante 24 horas, repetir la clave con el mismo usuario, URI y cuerpo idéntico devuelve el 201 original. Otro pedido con esa clave devuelve 409. Los errores no reservan la clave. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -1650,6 +1655,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             413: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
@@ -1736,7 +1742,10 @@ export interface operations {
     createContext: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID nuevo por alta. Durante 24 horas, repetir la clave con el mismo usuario, URI y cuerpo idéntico devuelve el 201 original. Otro pedido con esa clave devuelve 409. Los errores no reservan la clave. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -1756,6 +1765,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             413: components["responses"]["Problem"];
             /** @description El nombre queda vacío, supera 60 caracteres tras recortar o contiene NUL: code validation-error con field name. Un color fuera de la paleta: code validation-error con field color. */
             422: {
@@ -1890,7 +1900,10 @@ export interface operations {
     createSegment: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID nuevo por alta. Durante 24 horas, repetir la clave con el mismo usuario, URI y cuerpo idéntico devuelve el 201 original. Otro pedido con esa clave devuelve 409. Los errores no reservan la clave. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -1910,6 +1923,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             413: components["responses"]["Problem"];
             /** @description El nombre queda vacío, supera 60 caracteres tras recortar o contiene NUL, o ya hay un segmento con ese nombre: code validation-error con errors[] y field name. */
             422: {
@@ -2047,7 +2061,10 @@ export interface operations {
     createProject: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID nuevo por alta. Durante 24 horas, repetir la clave con el mismo usuario, URI y cuerpo idéntico devuelve el 201 original. Otro pedido con esa clave devuelve 409. Los errores no reservan la clave. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -2076,6 +2093,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            409: components["responses"]["Problem"];
             413: components["responses"]["Problem"];
             /** @description code validation-error con errors[]: un elemento por campo inválido. El título queda vacío, supera 200 caracteres tras recortar o contiene NUL. El estado no es active ni future, o viene vacío. La descripción supera 5000 caracteres tras recortar o tiene caracteres NUL. target_date no es una fecha AAAA-MM-DD, o viene vacía. Con algún campo inválido no se revisa el segmento. */
             422: {
@@ -2690,7 +2708,10 @@ export interface operations {
     createArea: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID nuevo por alta. Durante 24 horas, repetir la clave con el mismo usuario, URI y cuerpo idéntico devuelve el 201 original. Otro pedido con esa clave devuelve 409. Los errores no reservan la clave. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -2709,6 +2730,7 @@ export interface operations {
                     "application/json": components["schemas"]["Area"];
                 };
             };
+            409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
@@ -2763,7 +2785,10 @@ export interface operations {
     scoreArea: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID nuevo por alta. Durante 24 horas, repetir la clave con el mismo usuario, URI y cuerpo idéntico devuelve el 201 original. Otro pedido con esa clave devuelve 409. Los errores no reservan la clave. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path: {
                 id: string;
             };
@@ -2787,6 +2812,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
@@ -2893,7 +2919,10 @@ export interface operations {
     createGoal: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID nuevo por alta. Durante 24 horas, repetir la clave con el mismo usuario, URI y cuerpo idéntico devuelve el 201 original. Otro pedido con esa clave devuelve 409. Los errores no reservan la clave. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -2912,6 +2941,7 @@ export interface operations {
                     "application/json": components["schemas"]["Goal"];
                 };
             };
+            409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
@@ -3111,7 +3141,10 @@ export interface operations {
     createNextAction: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID nuevo por alta. Durante 24 horas, repetir la clave con el mismo usuario, URI y cuerpo idéntico devuelve el 201 original. Otro pedido con esa clave devuelve 409. Los errores no reservan la clave. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -3140,6 +3173,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            409: components["responses"]["Problem"];
             413: components["responses"]["Problem"];
             /** @description El título queda vacío tras recortar, supera 200 caracteres o contiene NUL. context_id o project_id no son uuid o faltan. Los campos de Delegar (RN-37) también responden 422 con code validation-error: sin persona en el contexto Delegar, en delegated_to; sin fecha de seguimiento, en follow_up_date; con otro contexto, en delegated_to. Una persona inválida va en delegated_to; una fecha de seguimiento mal formada, en follow_up_date. */
             422: {

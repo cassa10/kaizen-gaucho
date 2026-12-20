@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import type { Creation } from "../../api/creation";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { classifyError } from "../../shared/lib/classifyError";
@@ -54,13 +55,13 @@ export function isSegmentGone(error: unknown): boolean {
 export function useCreateProject(onCreated: (body: CreateProjectBody) => void) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body: CreateProjectBody) => {
-      const { data, error, response } = await api.POST("/projects", { body });
+    mutationFn: async (request: Creation<CreateProjectBody>) => {
+      const { data, error, response } = await api.POST("/projects", request);
       if (!data) throw problemError(response.status, error);
       return data;
     },
     // "all": la pestaña de destino ya no tiene observador, y se refresca antes de pasar a ella.
-    onSuccess: async (_project, body) => {
+    onSuccess: async (_project, { body }) => {
       await queryClient.invalidateQueries({ queryKey: PROJECTS_KEY, refetchType: "all" });
       onCreated(body);
     },
@@ -245,8 +246,8 @@ export function useLinkProject(id: string) {
 export function useCreateNextAction() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body: CreateNextActionBody) => {
-      const { data, error, response } = await api.POST("/next-actions", { body });
+    mutationFn: async (request: Creation<CreateNextActionBody>) => {
+      const { data, error, response } = await api.POST("/next-actions", request);
       if (!data) throw problemError(response.status, error);
       return data;
     },

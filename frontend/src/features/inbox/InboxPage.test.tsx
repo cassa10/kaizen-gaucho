@@ -118,7 +118,10 @@ describe("InboxPage: captura", () => {
     await waitFor(() => {
       expect(captureField()).toHaveProperty("value", "");
     });
-    expect(post).toHaveBeenCalledWith("/inbox-items", { body: { title: "Llamar al contador" } });
+    expect(post).toHaveBeenCalledWith("/inbox-items", {
+      headers: { "Idempotency-Key": expect.any(String) as unknown },
+      body: { title: "Llamar al contador" },
+    });
     expect(document.activeElement).toBe(captureField());
   });
 
@@ -146,7 +149,9 @@ describe("InboxPage: captura", () => {
     });
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
     expect(post).toHaveBeenLastCalledWith("/inbox-items", {
+      headers: { "Idempotency-Key": expect.any(String) as unknown },
       body: { title: "Llamar al contador" },
     });
   });

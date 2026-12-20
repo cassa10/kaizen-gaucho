@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { creation } from "../../api/creation";
 import { api } from "../../api/client";
 import { PROJECTS_KEY, TODAY_KEY } from "../kanban/queries";
 import { REMINDERS_KEY } from "../reminders/queries";
@@ -48,7 +49,7 @@ describe("useCreateProject", () => {
     const { result, invalidate } = setup(onCreated);
 
     act(() => {
-      result.current.mutate(BODY);
+      result.current.mutate(creation(BODY));
     });
 
     await waitFor(() => {
@@ -70,7 +71,7 @@ describe("useCreateProject", () => {
     const onCreated = vi.fn();
     const { result, unmount } = setup(onCreated);
     act(() => {
-      result.current.mutate(BODY);
+      result.current.mutate(creation(BODY));
     });
 
     unmount();
@@ -164,11 +165,14 @@ describe("useCreateNextAction", () => {
     };
 
     act(() => {
-      result.current.mutate(body);
+      result.current.mutate(creation(body));
     });
 
     await waitFor(() => {
-      expect(post).toHaveBeenCalledWith("/next-actions", { body });
+      expect(post).toHaveBeenCalledWith("/next-actions", {
+        headers: { "Idempotency-Key": expect.any(String) as unknown },
+        body,
+      });
     });
   });
 });

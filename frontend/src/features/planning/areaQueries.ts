@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import type { Creation, CreationHeaders } from "../../api/creation";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { getGeneration } from "../../state/session";
@@ -55,8 +56,8 @@ export function useChangeScore(id: string) {
   const generation = getGeneration();
   const history = scoreKey(id);
   return useMutation({
-    mutationFn: async (score: number | { remove: string }) => {
-      if (typeof score !== "number") {
+    mutationFn: async (score: Creation<{ score: number }> | { remove: string }) => {
+      if ("remove" in score) {
         const { response, error } = await api.DELETE("/areas/{id}/scores/{scoreID}", {
           params: { path: { id, scoreID: score.remove } },
         });
@@ -65,7 +66,7 @@ export function useChangeScore(id: string) {
       }
       const { data, response, error } = await api.POST("/areas/{id}/scores", {
         params: { path: { id } },
-        body: { score },
+        ...score,
       });
       if (!data) throw problemError(response.status, error);
       return data;
@@ -108,7 +109,8 @@ export function useChangeScore(id: string) {
 }
 
 type Change =
-  { id: string; body: components["schemas"]["AreaInput"] } | { id: string; remove: true };
+  | { id: string; body: components["schemas"]["AreaInput"]; headers?: CreationHeaders }
+  | { id: string; remove: true };
 
 export function useChangeArea() {
   const client = useQueryClient();
@@ -124,7 +126,7 @@ export function useChangeArea() {
       const { body } = change;
       const { data, error, response } = change.id
         ? await api.PUT("/areas/{id}", { params, body })
-        : await api.POST("/areas", { body });
+        : await api.POST("/areas", { body, headers: change.headers });
       if (!data) throw problemError(response.status, error);
       return data;
     },

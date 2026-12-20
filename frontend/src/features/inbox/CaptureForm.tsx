@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { creation } from "../../api/creation";
 import { strings } from "../../shared/lib/i18n";
 import { ActionError } from "../../shared/ui/ActionError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
@@ -23,8 +24,9 @@ export function CaptureForm() {
   // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya se haya ido de la pantalla.
   function submit() {
     if (trimmed === "" || capture.isPending) return;
+    const request = creation({ title: trimmed });
     const run = () =>
-      capture.mutateAsync(trimmed).then(() => {
+      capture.mutateAsync(request).then(() => {
         setTitle("");
       });
     run().catch((error: unknown) => {

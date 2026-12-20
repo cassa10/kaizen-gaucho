@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import { classifyError } from "../../shared/lib/classifyError";
+import { creation } from "../../api/creation";
 import { strings } from "../../shared/lib/i18n";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Notice } from "../../shared/ui/Notice";
@@ -69,20 +70,19 @@ export function NewProjectDialog({ returnFocusTo, onCreated, onClose }: NewProje
     if (blocked) return;
     const trimmedDescription = description.trim();
     // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
+    const request = creation({
+      title: trimmed,
+      segment_id: segmentId,
+      status,
+      description: trimmedDescription === "" ? undefined : trimmedDescription,
+      target_date: targetDate === "" ? undefined : targetDate,
+    });
     const run = () =>
-      create
-        .mutateAsync({
-          title: trimmed,
-          segment_id: segmentId,
-          status,
-          description: trimmedDescription === "" ? undefined : trimmedDescription,
-          target_date: targetDate === "" ? undefined : targetDate,
-        })
-        .then(onClose, (failure: unknown) => {
-          // El segmento ya no existe: se borra la elección para que Crear exija otro.
-          if (isSegmentGone(failure)) setChosenSegmentId("");
-          throw failure;
-        });
+      create.mutateAsync(request).then(onClose, (failure: unknown) => {
+        // El segmento ya no existe: se borra la elección para que Crear exija otro.
+        if (isSegmentGone(failure)) setChosenSegmentId("");
+        throw failure;
+      });
     run().catch((error: unknown) => {
       showError(error, { title: strings.projects.errors.saveTitle, retry: run });
     });

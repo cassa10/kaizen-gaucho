@@ -51,7 +51,7 @@ func (r InboxRepository) EnsureDefaults(ctx context.Context, userID string) erro
 		names = append(names, s.Name)
 		orders = append(orders, s.SortOrder)
 	}
-	if _, err := r.pool.Exec(ctx,
+	if _, err := creationDBFor(ctx, r.pool).Exec(ctx,
 		`INSERT INTO segments (id, user_id, name, sort_order)
 		 SELECT s.id, $1::uuid, s.name, s.sort_order FROM unnest($2::uuid[], $3::text[], $4::int[]) AS s(id, name, sort_order)
 		 WHERE NOT EXISTS (SELECT 1 FROM segments WHERE user_id = $1::uuid)
@@ -64,7 +64,7 @@ func (r InboxRepository) EnsureDefaults(ctx context.Context, userID string) erro
 		if err != nil {
 			return fmt.Errorf("generar id: %w", err)
 		}
-		if _, err := r.pool.Exec(ctx,
+		if _, err := creationDBFor(ctx, r.pool).Exec(ctx,
 			`INSERT INTO contexts (id, user_id, code, name, color, sort_order, is_system) VALUES ($1, $2, $3, $4, $5, $6, true) ON CONFLICT DO NOTHING`,
 			id, userID, c.Code, c.Name, c.Color, c.SortOrder); err != nil {
 			return fmt.Errorf("sembrar contexto: %w", err)
@@ -106,7 +106,7 @@ func (r InboxRepository) FindItem(ctx context.Context, userID, id string) (inbox
 }
 
 func (r InboxRepository) InsertItem(ctx context.Context, it inbox.Item) error {
-	if _, err := r.pool.Exec(ctx,
+	if _, err := creationDBFor(ctx, r.pool).Exec(ctx,
 		`INSERT INTO inbox_items (id, user_id, title, status, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $5)`,
 		it.ID, it.UserID, it.Title, string(it.Status), it.CreatedAt); err != nil {
 		return fmt.Errorf("insertar ítem: %w", err)
@@ -192,7 +192,7 @@ func (r InboxRepository) FindContext(ctx context.Context, userID, id string) (in
 	if !ok {
 		return inbox.Context{}, inbox.ErrNotFound
 	}
-	rows, err := r.pool.Query(ctx,
+	rows, err := creationDBFor(ctx, r.pool).Query(ctx,
 		`SELECT id::text, code, name, color, is_system FROM contexts WHERE id = $2 AND user_id = $1`, userID, cid)
 	if err != nil {
 		return inbox.Context{}, fmt.Errorf("buscar contexto: %w", err)
@@ -238,7 +238,7 @@ func (r InboxRepository) FindSegment(ctx context.Context, userID, id string) (in
 	if !ok {
 		return inbox.Segment{}, inbox.ErrNotFound
 	}
-	rows, err := r.pool.Query(ctx,
+	rows, err := creationDBFor(ctx, r.pool).Query(ctx,
 		`SELECT id::text, name, sort_order FROM segments WHERE id = $2 AND user_id = $1`, userID, sid)
 	if err != nil {
 		return inbox.Segment{}, fmt.Errorf("buscar segmento: %w", err)

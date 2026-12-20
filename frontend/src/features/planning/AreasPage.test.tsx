@@ -101,6 +101,7 @@ it("valida el nombre y conserva nombre, color y emoji compuesto al reintentar", 
   fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
   await screen.findByText("Familia");
   expect(api.POST).toHaveBeenLastCalledWith("/areas", {
+    headers: { "Idempotency-Key": expect.any(String) as unknown },
     body: { name: "Familia", emoji: palette[1], color: "red", priority: true },
   });
   expect(screen.getByText("Familia").parentElement?.textContent).toContain(palette[1]);
@@ -211,6 +212,7 @@ it("guarda una primera evaluación recién al confirmar y permite reintentar", a
   fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
   await screen.findByText(t.savedScore);
   expect(api.POST).toHaveBeenCalledWith("/areas/{id}/scores", {
+    headers: { "Idempotency-Key": expect.any(String) as unknown },
     params: { path: { id: saved.id } },
     body: { score: 1 },
   });

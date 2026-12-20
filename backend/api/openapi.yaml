@@ -197,6 +197,8 @@ paths:
       summary: Captura un ítem en el Inbox. Exige Content-Type application/json.
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -204,6 +206,8 @@ paths:
             schema:
               $ref: "#/components/schemas/CaptureInboxItemRequest"
       responses:
+        "409":
+          $ref: "#/components/responses/Problem"
         "201":
           description: Ítem capturado, pendiente de procesar.
           content:
@@ -283,6 +287,8 @@ paths:
       summary: Crea un contexto propio del usuario. Exige Content-Type application/json. Sin color, queda en stone (RN-51).
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -290,6 +296,8 @@ paths:
             schema:
               $ref: "#/components/schemas/ContextCreateRequest"
       responses:
+        "409":
+          $ref: "#/components/responses/Problem"
         "201":
           description: Contexto propio creado.
           content:
@@ -397,6 +405,8 @@ paths:
       summary: Crea un segmento propio del usuario, al final de su lista. Exige Content-Type application/json.
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -404,6 +414,8 @@ paths:
             schema:
               $ref: "#/components/schemas/SegmentNameRequest"
       responses:
+        "409":
+          $ref: "#/components/responses/Problem"
         "201":
           description: Segmento creado.
           content:
@@ -518,6 +530,8 @@ paths:
       summary: Crea un proyecto del usuario en un segmento propio. Exige Content-Type application/json.
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -525,6 +539,8 @@ paths:
             schema:
               $ref: "#/components/schemas/CreateProjectRequest"
       responses:
+        "409":
+          $ref: "#/components/responses/Problem"
         "201":
           description: Proyecto creado, sin acciones todavía.
           content:
@@ -1039,6 +1055,8 @@ paths:
       summary: Crea un área personal.
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1046,6 +1064,8 @@ paths:
             schema:
               $ref: "#/components/schemas/AreaInput"
       responses:
+        "409":
+          $ref: "#/components/responses/Problem"
         "201":
           description: Área guardada.
           content:
@@ -1106,6 +1126,8 @@ paths:
       summary: Registra una evaluación de un área propia con la fecha del servidor.
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1118,6 +1140,8 @@ paths:
                 score:
                   $ref: "#/components/schemas/ScoreValue"
       responses:
+        "409":
+          $ref: "#/components/responses/Problem"
         "201":
           description: Evaluación guardada.
           content:
@@ -1228,6 +1252,8 @@ paths:
       summary: Crea un objetivo en un área propia.
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1235,6 +1261,8 @@ paths:
             schema:
               $ref: "#/components/schemas/GoalInput"
       responses:
+        "409":
+          $ref: "#/components/responses/Problem"
         "201":
           description: Objetivo guardado.
           content:
@@ -1412,6 +1440,8 @@ paths:
       summary: Crea una Acción Siguiente abierta en un proyecto del usuario; hereda el segmento del proyecto. Se puede crear en un proyecto completed o archived. Crearla en un proyecto paused lo pasa a active en la misma operación (RN-46). Exige Content-Type application/json.
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1419,6 +1449,8 @@ paths:
             schema:
               $ref: "#/components/schemas/CreateNextActionRequest"
       responses:
+        "409":
+          $ref: "#/components/responses/Problem"
         "201":
           description: Acción creada, abierta.
           content:
@@ -1547,6 +1579,14 @@ components:
       scheme: bearer
       bearerFormat: JWT
   parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: UUID nuevo por alta. Durante 24 horas, repetir la clave con el mismo usuario, URI y cuerpo idéntico devuelve el 201 original. Otro pedido con esa clave devuelve 409. Los errores no reservan la clave.
+      schema:
+        type: string
+        format: uuid
     RefreshCookie:
       name: kaizen_refresh
       in: cookie

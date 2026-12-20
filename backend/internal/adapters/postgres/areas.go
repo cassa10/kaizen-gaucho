@@ -51,7 +51,7 @@ func (r AreaRepository) List(ctx context.Context, userID string) ([]area.Summary
 
 func (r AreaRepository) Rate(ctx context.Context, userID, id string, value int) (area.Score, error) {
 	var s area.Score
-	err := r.pool.QueryRow(ctx, `INSERT INTO area_scores(area_id,score)
+	err := creationDBFor(ctx, r.pool).QueryRow(ctx, `INSERT INTO area_scores(area_id,score)
  SELECT id,$3 FROM areas WHERE user_id=$1 AND id=$2
  RETURNING id,score,scored_at`, userID, id, value).Scan(&s.ID, &s.Value, &s.ScoredAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -96,7 +96,7 @@ func (r AreaRepository) History(ctx context.Context, userID, id string) ([]area.
 func (r AreaRepository) Save(ctx context.Context, userID string, a area.Area) (area.Area, error) {
 	var row pgx.Row
 	if a.ID == "" {
-		row = r.pool.QueryRow(ctx, `INSERT INTO areas (user_id,name,color,emoji,priority) VALUES ($1,$2,$3,$4,$5) RETURNING id`, userID, a.Name, a.Color, a.Emoji, a.Priority)
+		row = creationDBFor(ctx, r.pool).QueryRow(ctx, `INSERT INTO areas (user_id,name,color,emoji,priority) VALUES ($1,$2,$3,$4,$5) RETURNING id`, userID, a.Name, a.Color, a.Emoji, a.Priority)
 	} else {
 		row = r.pool.QueryRow(ctx, `UPDATE areas SET name=$2,color=$3,emoji=$4,priority=$6 WHERE user_id=$1 AND id=$5 RETURNING id`, userID, a.Name, a.Color, a.Emoji, a.ID, a.Priority)
 	}

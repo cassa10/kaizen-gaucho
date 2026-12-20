@@ -78,6 +78,42 @@ test.describe("inbox", () => {
   // Cada test loguea. En serie, el límite de login no ve intentos simultáneos (ratelimit.go).
   test.describe.configure({ mode: "serial" });
 
+  test("perder el 201 y reintentar recupera la captura sin duplicarla", async ({ page }) => {
+    await signIn(page);
+    const title = `Respuesta perdida ${String(Date.now())}`;
+    const keys: (string | undefined)[] = [];
+    const ids: string[] = [];
+    await page.route("**/api/v1/inbox-items", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      keys.push(route.request().headers()["idempotency-key"]);
+      // El servidor ya confirmó la escritura cuando se corta la respuesta al navegador.
+      const response = await route.fetch();
+      expect(response.status()).toBe(201);
+      const item = (await response.json()) as { id: string };
+      ids.push(item.id);
+      if (ids.length === 1) return route.abort("failed");
+      return route.fulfill({ response });
+    });
+    const form = page.getByRole("form", { name: "Capturar" });
+    const input = form.getByPlaceholder("¿Qué tenés en la cabeza?");
+    const save = form.getByRole("button", { name: "Guardar" });
+    await input.fill(title);
+    await save.click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Reintentar" }).click();
+    await expect(input).toHaveValue("");
+    await expect(row(page, title)).toHaveCount(1);
+    expect(ids).toEqual([ids[0], ids[0]]);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+
+    // Otro envío explícito del mismo texto sí es una creación nueva.
+    await input.fill(title);
+    await save.click();
+    await expect(row(page, title)).toHaveCount(2);
+    expect(keys[2]).not.toBe(keys[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
   test("capturar y procesar dos ítems: hecho ahora y próxima acción", async ({ page }) => {
     // Títulos únicos por corrida: la base de e2e se comparte entre tests.
     const stamp = String(Date.now());

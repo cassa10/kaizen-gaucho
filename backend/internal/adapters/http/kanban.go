@@ -22,17 +22,17 @@ type kanbanHandler struct {
 }
 
 // registerKanban monta las rutas del Kanban (E4): contextos, segmentos, proyectos, acciones, Hoy, recordatorios y Algún día.
-func registerKanban(mux chi.Router, logger *slog.Logger, svc inbound.Kanban) {
+func registerKanban(mux chi.Router, logger *slog.Logger, svc inbound.Kanban, creations Creations) {
 	h := &kanbanHandler{errorWriter: errorWriter{logger: logger}, kanban: svc}
-	mux.Post("/api/v1/contexts", h.createContext)
+	mux.With(idempotent(creations)).Post("/api/v1/contexts", h.createContext)
 	mux.Patch("/api/v1/contexts/{id}", h.updateContext)
 	mux.Delete("/api/v1/contexts/{id}", h.deleteContext)
 	mux.Get("/api/v1/segments", h.segments)
-	mux.Post("/api/v1/segments", h.createSegment)
+	mux.With(idempotent(creations)).Post("/api/v1/segments", h.createSegment)
 	mux.Patch("/api/v1/segments/{id}", h.renameSegment)
 	mux.Delete("/api/v1/segments/{id}", h.deleteSegment)
 	mux.Get("/api/v1/projects", h.projects)
-	mux.Post("/api/v1/projects", h.createProject)
+	mux.With(idempotent(creations)).Post("/api/v1/projects", h.createProject)
 	mux.Put("/api/v1/projects/future-order", h.reorderFutureProjects)
 	mux.Get("/api/v1/projects/{id}", h.getProject)
 	mux.Patch("/api/v1/projects/{id}", h.updateProject)
@@ -41,7 +41,7 @@ func registerKanban(mux chi.Router, logger *slog.Logger, svc inbound.Kanban) {
 	mux.Get("/api/v1/kanban", h.board)
 	mux.Get("/api/v1/kanban/filters", h.filters)
 	mux.Put("/api/v1/kanban/filters", h.saveFilters)
-	mux.Post("/api/v1/next-actions", h.createNextAction)
+	mux.With(idempotent(creations)).Post("/api/v1/next-actions", h.createNextAction)
 	mux.Post("/api/v1/next-actions/{id}/done", h.completeNextAction)
 	mux.Patch("/api/v1/next-actions/{id}", h.updateNextAction)
 	mux.Get("/api/v1/today", h.today)

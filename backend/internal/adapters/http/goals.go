@@ -39,7 +39,7 @@ func goalFieldError(err error) (fieldError, bool) {
 	return inboxFieldError(err)
 }
 
-func registerGoals(mux chi.Router, logger *slog.Logger, svc inbound.Goals) {
+func registerGoals(mux chi.Router, logger *slog.Logger, svc inbound.Goals, creations Creations) {
 	const path = "/api/v1/goals"
 	fail := func(w http.ResponseWriter, r *http.Request, err error) {
 		if errors.Is(err, goal.ErrNotFound) {
@@ -109,7 +109,7 @@ func registerGoals(mux chi.Router, logger *slog.Logger, svc inbound.Goals) {
 		}
 		writeJSON(w, status, toGoalBody(saved))
 	}
-	mux.Post(path, save)
+	mux.With(idempotent(creations)).Post(path, save)
 	mux.Put(path+"/{id}", save)
 	mux.Delete(path+"/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := canonicalUUID(chi.URLParam(r, "id"))

@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import type { components } from "../../api/generated/schema";
 import { classifyError } from "../../shared/lib/classifyError";
+import { creation } from "../../api/creation";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
 import { ActionWarning } from "../../shared/ui/ActionError";
@@ -305,8 +306,9 @@ function NewSegmentForm() {
         event.preventDefault();
         if (valid && !create.isPending) {
           // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
+          const request = creation({ name: trimmed });
           const run = () =>
-            create.mutateAsync(trimmed).then(() => {
+            create.mutateAsync(request).then(() => {
               setName("");
             });
           run().catch((error: unknown) => {

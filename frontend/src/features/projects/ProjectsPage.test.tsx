@@ -812,6 +812,7 @@ describe("ProjectsPage: nuevo proyecto", () => {
     expect(post).toHaveBeenCalledTimes(1);
     // toHaveBeenCalledWith trata undefined como ausente, pero "" no: descripción y fecha vacías no viajan.
     expect(post).toHaveBeenCalledWith("/projects", {
+      headers: { "Idempotency-Key": expect.any(String) as unknown },
       body: { title: "Armar el huerto", segment_id: LABORAL.id, status: "active" },
     });
     expect(announce).toHaveBeenCalledWith(strings.projects.created("Armar el huerto"));
@@ -848,6 +849,7 @@ describe("ProjectsPage: nuevo proyecto", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
     expect(post).toHaveBeenCalledWith("/projects", {
+      headers: { "Idempotency-Key": expect.any(String) as unknown },
       body: {
         title: "Aprender carpintería",
         segment_id: PERSONAL.id,

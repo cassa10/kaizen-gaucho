@@ -42,7 +42,7 @@ func (r GoalRepository) List(ctx context.Context, userID string) ([]goal.Goal, e
 
 // Save crea el objetivo si g.ID está vacío y si no lo reemplaza. Un área ajena o inexistente choca con la FK compuesta goals_area_id_user_id_fkey (23503): goal.ErrArea. Un objetivo ajeno o inexistente es goal.ErrNotFound (RN-19). Al reemplazar, los proyectos vinculados al objetivo que quedan en otra área pierden el objetivo y conservan su área, en la misma transacción (RN-57).
 func (r GoalRepository) Save(ctx context.Context, userID string, g goal.Goal) (goal.Goal, error) {
-	tx, err := r.pool.Begin(ctx)
+	tx, err := creationDBFor(ctx, r.pool).Begin(ctx)
 	if err != nil {
 		return goal.Goal{}, fmt.Errorf("abrir transacción: %w", err)
 	}

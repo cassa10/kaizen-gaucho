@@ -5,6 +5,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
+import type { Creation } from "../../api/creation";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import type { ContextColor } from "../../shared/lib/contextColors";
@@ -149,8 +150,8 @@ export function useProjects(options: OptionalQuery = {}) {
 export function useCreateContext() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ name, color }: { name: string; color: ContextColor }) => {
-      const { data, error, response } = await api.POST("/contexts", { body: { name, color } });
+    mutationFn: async (request: Creation<{ name: string; color: ContextColor }>) => {
+      const { data, error, response } = await api.POST("/contexts", request);
       if (!data) throw problemError(response.status, error);
       return data;
     },

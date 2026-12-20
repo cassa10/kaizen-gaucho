@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { classifyError } from "../../shared/lib/classifyError";
+import { creation } from "../../api/creation";
 import { strings } from "../../shared/lib/i18n";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Notice } from "../../shared/ui/Notice";
@@ -63,24 +64,23 @@ export function NewActionForm({ projectId, returnFocusTo, onClose }: NewActionFo
   function submit() {
     if (blocked) return;
     // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
+    const request = creation({
+      title: trimmed,
+      context_id: contextId,
+      project_id: projectId,
+      ...(delegate
+        ? {
+            delegated_to: delegation.delegatedTo.trim(),
+            follow_up_date: delegation.followUpDate,
+          }
+        : {}),
+    });
     const run = () =>
-      create
-        .mutateAsync({
-          title: trimmed,
-          context_id: contextId,
-          project_id: projectId,
-          ...(delegate
-            ? {
-                delegated_to: delegation.delegatedTo.trim(),
-                follow_up_date: delegation.followUpDate,
-              }
-            : {}),
-        })
-        .then(() => {
-          setTitle("");
-          setContextId("");
-          setDelegation(NO_DELEGATION);
-        });
+      create.mutateAsync(request).then(() => {
+        setTitle("");
+        setContextId("");
+        setDelegation(NO_DELEGATION);
+      });
     run().catch((error: unknown) => {
       showError(error, { title: strings.projectDetail.errors.createActionTitle, retry: run });
     });

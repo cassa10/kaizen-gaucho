@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject, type CSSProperties } from "react";
 import { Link } from "react-router";
+import { creationHeaders } from "../../api/creation";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
 import { classifyError } from "../../shared/lib/classifyError";
@@ -86,6 +87,7 @@ function AreaEditor({ area, emojis, returnFocusTo, onClose }: EditorProps) {
           event.preventDefault();
           if (blocked) return;
           // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
+          const headers = area.id ? undefined : creationHeaders();
           const run = () =>
             change
               .mutateAsync(
@@ -93,6 +95,7 @@ function AreaEditor({ area, emojis, returnFocusTo, onClose }: EditorProps) {
                   ? { id: area.id, remove: true }
                   : {
                       id: area.id,
+                      headers,
                       body: { name: name.trim(), color, emoji, priority: draft.priority },
                     },
               )
