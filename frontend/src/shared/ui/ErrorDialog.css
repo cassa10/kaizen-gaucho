@@ -72,7 +72,7 @@ body:has(.error-dialog[open]) main .spinner {
 }
 
 .error-dialog-primary {
-  min-width: min(11.5rem, 100%);
+  width: min(13.5rem, 100%);
   color: #fff;
   background: var(--color-primary);
   border: 1px solid var(--color-primary);
@@ -86,7 +86,8 @@ body:has(.error-dialog[open]) main .spinner {
 
 @media (width < 48rem) {
   .error-dialog-primary {
-    flex: 2 1 11rem;
+    flex: 2 1 12.5rem;
+    min-width: 0;
   }
 
   .error-dialog-secondary {
