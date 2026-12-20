@@ -559,6 +559,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/monthly-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lista las revisiones mensuales de la cuenta, en orden cronológico.
+         * @description Cada mes se habilita al llegar el día y la hora configurados en la zona de la cuenta. Incluye los meses pendientes desde la activación de la agenda y los avances ya guardados, aunque se quite la agenda.
+         */
+        get: operations["listMonthlyReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/monthly-reviews/{month_start}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Guarda el avance de los pasos en orden. El quinto paso completa la revisión. El avance nunca retrocede. */
+        put: operations["putMonthlyReview"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/weekly-reviews": {
         parameters: {
             query?: never;
@@ -756,6 +793,21 @@ export interface components {
             updated_on?: string;
             /** @description Desde el 1 de marzo inclusive en la zona horaria de la cuenta, indica que hay una visión del año anterior y falta la del año actual. */
             renewal_due: boolean;
+        };
+        MonthlyReviewList: {
+            configured: boolean;
+            /**
+             * Format: date
+             * @description Primer día del mes local de la cuenta.
+             */
+            current_month: string;
+            reviews: components["schemas"]["MonthlyReviewProgress"][];
+        };
+        MonthlyReviewProgress: {
+            /** Format: date */
+            month_start: string;
+            /** @description Cantidad de pasos completados en orden. Cero es una revisión sin empezar y cinco es una revisión completa. */
+            steps_completed: number;
         };
         WeeklyReview: {
             /** @description Día de la semana: 0 domingo a 6 sábado (como time.Weekday). */
@@ -3048,6 +3100,66 @@ export interface operations {
                 };
             };
             /** @description Año distinto del actual, texto vacío, solo espacios o con NUL. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listMonthlyReviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Agenda y revisiones de la cuenta. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonthlyReviewList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    putMonthlyReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Primer día del mes (AAAA-MM-01). */
+                month_start: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    steps_completed: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Avance guardado. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonthlyReviewProgress"];
+                };
+            };
+            /** @description Mes inválido, revisión aún no disponible o cantidad de pasos inválida. */
             422: {
                 headers: {
                     [name: string]: unknown;

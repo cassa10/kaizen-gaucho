@@ -1,0 +1,62 @@
+.monthly-review {
+  max-width: 54rem;
+}
+
+.monthly-review .areas-back {
+  justify-self: start;
+}
+
+.monthly-period,
+.monthly-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.monthly-period select {
+  min-height: var(--control-height);
+}
+
+.monthly-progress h2 {
+  flex: 1;
+  margin: 0;
+}
+
+.monthly-steps {
+  margin: 0;
+  padding-inline-start: 2.25rem;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+.monthly-steps li {
+  padding: 0.75rem 1rem 0.75rem 0.25rem;
+}
+
+.monthly-steps li + li {
+  border-top: 1px solid var(--color-divider);
+}
+
+.monthly-steps li[aria-current="step"]::marker {
+  color: var(--color-primary);
+  font-weight: bold;
+}
+
+.monthly-steps h3 {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0;
+  font-size: 1rem;
+}
+
+.monthly-guide {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.monthly-steps h3 + .monthly-guide {
+  margin-top: 0.5rem;
+}

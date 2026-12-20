@@ -1367,6 +1367,64 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /monthly-reviews:
+    get:
+      operationId: listMonthlyReviews
+      summary: "Lista las revisiones mensuales de la cuenta, en orden cronológico."
+      description: "Cada mes se habilita al llegar el día y la hora configurados en la zona de la cuenta. Incluye los meses pendientes desde la activación de la agenda y los avances ya guardados, aunque se quite la agenda."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Agenda y revisiones de la cuenta.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MonthlyReviewList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /monthly-reviews/{month_start}:
+    put:
+      operationId: putMonthlyReview
+      summary: "Guarda el avance de los pasos en orden. El quinto paso completa la revisión. El avance nunca retrocede."
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: month_start
+          required: true
+          description: Primer día del mes (AAAA-MM-01).
+          schema:
+            type: string
+            format: date
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [steps_completed]
+              properties:
+                steps_completed:
+                  type: integer
+                  minimum: 1
+                  maximum: 5
+      responses:
+        "200":
+          description: Avance guardado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MonthlyReviewProgress"
+        "422":
+          description: Mes inválido, revisión aún no disponible o cantidad de pasos inválida.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /weekly-reviews:
     get:
       operationId: listWeeklyReviews
@@ -1817,6 +1875,32 @@ components:
         renewal_due:
           type: boolean
           description: Desde el 1 de marzo inclusive en la zona horaria de la cuenta, indica que hay una visión del año anterior y falta la del año actual.
+    MonthlyReviewList:
+      type: object
+      required: [configured, current_month, reviews]
+      properties:
+        configured:
+          type: boolean
+        current_month:
+          description: Primer día del mes local de la cuenta.
+          type: string
+          format: date
+        reviews:
+          type: array
+          items:
+            $ref: "#/components/schemas/MonthlyReviewProgress"
+    MonthlyReviewProgress:
+      type: object
+      required: [month_start, steps_completed]
+      properties:
+        month_start:
+          type: string
+          format: date
+        steps_completed:
+          description: Cantidad de pasos completados en orden. Cero es una revisión sin empezar y cinco es una revisión completa.
+          type: integer
+          minimum: 0
+          maximum: 5
     WeeklyReview:
       type: object
       additionalProperties: false

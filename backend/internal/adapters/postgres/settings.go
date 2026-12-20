@@ -93,8 +93,11 @@ func (r SettingsRepository) Save(ctx context.Context, userID string, s settings.
 		}
 	}
 	_, err := r.db.Exec(ctx,
-		`INSERT INTO user_settings (user_id, default_segment_id, weekly_review_weekday, weekly_review_time, notebooklm_url, max_secondaries, review_history_weeks, monthly_review_kind, monthly_review_day, monthly_review_weekday, monthly_review_time)
- VALUES ($1, $2, $3, $4::time, $5, $6, COALESCE($8::smallint, $9), $10, $11, $12, $13::time)
+		`INSERT INTO user_settings (user_id, default_segment_id, weekly_review_weekday, weekly_review_time, notebooklm_url, max_secondaries, review_history_weeks, monthly_review_kind, monthly_review_day, monthly_review_weekday, monthly_review_time, monthly_review_since)
+ VALUES ($1, $2, $3, $4::time, $5, $6, COALESCE($8::smallint, $9), $10, $11, $12, $13::time,
+   CASE WHEN $10::text IS NOT NULL THEN
+     (SELECT date_trunc('month', clock_timestamp() AT TIME ZONE timezone)::date FROM users WHERE id = $1)
+   END)
  ON CONFLICT (user_id) DO UPDATE SET
     default_segment_id = EXCLUDED.default_segment_id,
     weekly_review_weekday = EXCLUDED.weekly_review_weekday,
@@ -106,6 +109,9 @@ func (r SettingsRepository) Save(ctx context.Context, userID string, s settings.
     monthly_review_day = EXCLUDED.monthly_review_day,
     monthly_review_weekday = EXCLUDED.monthly_review_weekday,
     monthly_review_time = EXCLUDED.monthly_review_time,
+    monthly_review_since = CASE WHEN EXCLUDED.monthly_review_kind IS NOT NULL THEN
+      COALESCE(user_settings.monthly_review_since, EXCLUDED.monthly_review_since)
+    END,
     updated_at = clock_timestamp()`,
 		userID, s.DefaultSegmentID, weekday, at, s.NotebookLMURL, s.MaxSecondaries, maxSecondaries, historyWeeks, settings.DefaultReviewHistoryWeeks, monthlyKind, monthlyDay, monthlyWeekday, monthlyAt)
 	var pgErr *pgconn.PgError

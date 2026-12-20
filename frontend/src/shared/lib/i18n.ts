@@ -128,6 +128,46 @@ export const strings = {
     monthly: "Revisión mensual",
     monthlyPrompt: "¿Qué proyectos te acercan a tus metas y cuáles querés replantear?",
   },
+  monthlyReview: {
+    loading: "Cargando la revisión mensual…",
+    pending: (count: number) =>
+      count === 1 ? "1 revisión pendiente" : `${String(count)} revisiones pendientes`,
+    notDue: "Todavía no hay una revisión pendiente para este mes.",
+    notConfigured: "Configurá el día y la hora para empezar a hacer revisiones mensuales.",
+    period: "Mes de la revisión",
+    complete: "Revisión completada",
+    progress: (steps: number) => `${String(steps)} de 5 pasos completados`,
+    next: "Marcar paso como revisado",
+    finish: "Completar revisión",
+    saving: "Guardando avance…",
+    saveErrorTitle: "No pudimos guardar tu avance",
+    saveError: "No pudimos guardar el paso. Volvé a intentarlo.",
+    visionUnavailable: "No pudimos consultar el estado de tu visión.",
+    visionCurrent: "Ya escribiste tu visión de este año.",
+    visionEmpty: "Todavía no escribiste tu visión de este año.",
+    steps: [
+      {
+        title: "Proyectos y metas trimestrales",
+        hint: "Compará tus proyectos activos con los objetivos del trimestre. Revisá cuáles conviene priorizar o replantear.",
+      },
+      {
+        title: "Puntajes de las áreas",
+        hint: "Revisá cómo te sentís en cada área de tu vida y actualizá los puntajes que hayan cambiado.",
+      },
+      {
+        title: "Algún día/Tal vez",
+        hint: "Revisá lo que dejaste para más adelante y reactivá lo que quieras retomar.",
+      },
+      {
+        title: "Acciones obsoletas",
+        hint: "Recorré tus acciones abiertas y decidí cuáles todavía tienen sentido.",
+      },
+      {
+        title: "Vigencia de la visión anual",
+        hint: "Volvé a leer tu visión y revisá si sigue orientando tus decisiones.",
+      },
+    ],
+  },
   areas: {
     priorityHelp: "Marcá con una estrella las áreas en las que querés poner el foco.",
     priorities: "Áreas prioritarias",
