@@ -13,7 +13,8 @@ var (
 
 // Annual conserva el año local incluso cuando todavía no hay texto.
 type Annual struct {
-	Year      int
-	Text      string
-	UpdatedAt time.Time
+	Year       int
+	Text       string
+	UpdatedAt  time.Time
+	RenewalDue bool
 }

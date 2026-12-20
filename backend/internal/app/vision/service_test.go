@@ -16,22 +16,76 @@ func (c clock) Now() time.Time { return c.now }
 type repo struct {
 	zone           string
 	tzErr, saveErr error
+	getErrors      map[int]error
 	saved          vision.Annual
 }
 
 func (r *repo) UserTimezone(context.Context, string) (string, error) { return r.zone, r.tzErr }
 func (r *repo) Get(_ context.Context, _ string, year int) (vision.Annual, error) {
+	if err := r.getErrors[year]; err != nil {
+		return vision.Annual{}, err
+	}
 	if year != r.saved.Year {
 		return vision.Annual{Year: year}, nil
 	}
 	return r.saved, nil
 }
+
 func (r *repo) Upsert(_ context.Context, _ string, v vision.Annual) error {
 	if r.saveErr != nil {
 		return r.saveErr
 	}
 	r.saved = v
 	return nil
+}
+
+func TestRenewalDue(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		now        string
+		storedYear int
+		want       bool
+	}{
+		{"28 de febrero de un año común", "2027-03-01T02:59:59Z", 2026, false},
+		{"1 de marzo de un año común", "2027-03-01T03:00:00Z", 2026, true},
+		{"28 de febrero de un bisiesto", "2028-02-29T02:59:59Z", 2027, false},
+		{"29 de febrero de un bisiesto", "2028-03-01T02:59:59Z", 2027, false},
+		{"1 de marzo de un bisiesto", "2028-03-01T03:00:00Z", 2027, true},
+		{"sin visión previa", "2028-03-01T03:00:00Z", 0, false},
+		{"solo hay una visión más antigua", "2028-03-01T03:00:00Z", 2026, false},
+		{"visión ya renovada", "2028-03-01T03:00:00Z", 2028, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			now, err := time.Parse(time.RFC3339, tc.now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := &repo{zone: "America/Argentina/Buenos_Aires"}
+			if tc.storedYear != 0 {
+				r.saved = vision.Annual{Year: tc.storedYear, Text: "Mi visión"}
+			}
+			s := NewService(r, clock{now})
+			got, err := s.Current(ctx, "one")
+			if err != nil || got.Year != now.Year() || got.RenewalDue != tc.want {
+				t.Fatalf("Current = %+v, %v; renewal_due esperado: %t", got, err, tc.want)
+			}
+			if tc.storedYear != got.Year && got.Text != "" {
+				t.Fatal("se devolvió el texto de otro año", got)
+			}
+		})
+	}
+}
+
+func TestCurrentReadErrors(t *testing.T) {
+	boom := errors.New("falló la lectura")
+	for _, year := range []int{2027, 2028} {
+		r := &repo{zone: "UTC", getErrors: map[int]error{year: boom}}
+		s := NewService(r, clock{time.Date(2028, time.March, 1, 0, 0, 0, 0, time.UTC)})
+		if _, err := s.Current(context.Background(), "one"); !errors.Is(err, boom) {
+			t.Fatal(year, err)
+		}
+	}
 }
 
 func TestAnnualVision(t *testing.T) {

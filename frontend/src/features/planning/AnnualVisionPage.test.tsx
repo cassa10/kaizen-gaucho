@@ -13,8 +13,8 @@ vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PUT: vi.fn() } }));
 const get = vi.mocked(api.GET);
 const put = vi.mocked(api.PUT);
 const t = strings.planning;
-const empty = { year: 2026, text: "" };
-const saved = { year: 2026, text: "Más tiempo en familia", updated_on: "2026-12-17" };
+const empty = { year: 2026, text: "", renewal_due: false };
+const saved = { ...empty, text: "Más tiempo en familia", updated_on: "2026-12-17" };
 beforeEach(() => {
   vi.resetAllMocks();
 });
@@ -41,6 +41,7 @@ it("guarda el año de la cuenta y conserva el borrador ante un error", async () 
     .mockResolvedValueOnce({ data: saved, response: new Response() });
   show();
   const input = await screen.findByRole("textbox");
+  expect(screen.queryByText(t.renewalDue)).toBeNull();
   fireEvent.change(input, { target: { value: "   " } });
   expect(screen.getByRole("button", { name: t.save })).toHaveProperty("disabled", true);
   fireEvent.change(input, { target: { value: saved.text } });
@@ -57,6 +58,24 @@ it("guarda el año de la cuenta y conserva el borrador ante un error", async () 
     body: { year: 2026, text: saved.text },
   });
   expect(screen.getByText("Actualizada el 17 de diciembre")).toBeTruthy();
+});
+
+it("avisa cuando corresponde renovar y oculta el aviso al guardar", async () => {
+  get.mockResolvedValueOnce({ data: { ...empty, renewal_due: true }, response: new Response() });
+  put.mockResolvedValueOnce({ data: saved, response: new Response() });
+  show();
+
+  const notice = await findStatusWith(`${t.renewalDue} ${t.renew}`);
+  const link = within(notice).getByRole("link", { name: t.renew });
+  const editor = screen.getByRole("textbox");
+  expect(link.getAttribute("href")).toBe(`#${editor.id}`);
+  fireEvent.change(editor, { target: { value: saved.text } });
+  expect(screen.getByText(t.renewalDue)).toBeTruthy();
+  click(t.save);
+
+  await screen.findByText(saved.text);
+  expect(screen.queryByText(t.renewalDue)).toBeNull();
+  expect(screen.queryByRole("link", { name: t.renew })).toBeNull();
 });
 
 it("permite cancelar y editar desde la visión guardada", async () => {
