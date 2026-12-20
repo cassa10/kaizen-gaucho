@@ -10,7 +10,7 @@ import type { components } from "../../api/generated/schema";
 import type { ContextColor } from "../../shared/lib/contextColors";
 import { strings } from "../../shared/lib/i18n";
 import { CONTEXTS_KEY, HttpError } from "../inbox/queries";
-import type { OptionalQuery } from "../../state/optionalQuery";
+import { OPTIONAL, type OptionalQuery } from "../../state/optionalQuery";
 
 export const KANBAN_KEY = ["kanban"];
 
@@ -84,7 +84,8 @@ export function useSomeday(options: OptionalQuery = {}) {
 }
 
 export function useKanbanFilters() {
-  return useQuery({
+  const projects = useProjects(OPTIONAL);
+  const filters = useQuery({
     queryKey: FILTERS_KEY,
     queryFn: async () => {
       const { data, response } = await api.GET("/kanban/filters");
@@ -92,6 +93,18 @@ export function useKanbanFilters() {
       return data;
     },
   });
+  // RN-46: el tablero y los controles descartan el proyecto pausado aunque falle el PUT.
+  const saved = filters.data;
+  const selected = projects.data?.find((project) => project.id === saved?.project_id);
+  const pausedId = selected?.status === "paused" ? selected.id : null;
+  const clearId = saved?.show_paused ? null : pausedId;
+  return {
+    data: saved && clearId ? { ...saved, project_id: null } : saved,
+    isError: filters.isError,
+    projects: projects.data,
+    pausedId,
+    clearId,
+  };
 }
 
 export function useSaveKanbanFilters() {

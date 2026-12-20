@@ -139,6 +139,11 @@
   gap: 0.5rem 1.5rem;
 }
 
+.kanban-filters .notice {
+  flex-basis: 100%;
+  grid-column: 1 / -1;
+}
+
 .kanban-filter {
   display: flex;
   align-items: center;

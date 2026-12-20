@@ -1,31 +1,22 @@
 import { useEffect, useEffectEvent, useId, type ReactNode } from "react";
 import { strings } from "../../shared/lib/i18n";
+import { Notice } from "../../shared/ui/Notice";
 import { ActionError } from "../../shared/ui/ActionError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
-import {
-  useKanbanFilters,
-  useProjects,
-  useSaveKanbanFilters,
-  useSegments,
-  type KanbanFilters,
-} from "./queries";
+import { useKanbanFilters, useSaveKanbanFilters, useSegments, type KanbanFilters } from "./queries";
 import { OPTIONAL } from "../../state/optionalQuery";
 
 /** Filtros del tablero: segmento, proyecto y Mostrar pausados (RN-46). Se guardan en el servidor: el tablero los usa al cargar. */
 export function KanbanFilterBar() {
   const filters = useKanbanFilters();
   const segments = useSegments(OPTIONAL);
-  const projects = useProjects(OPTIONAL);
+  const cleanup = useSaveKanbanFilters();
   const save = useSaveKanbanFilters();
   const showError = useErrorDialog();
   const current = filters.data;
   // Sin filtros leídos no hay valor que mostrar. Mientras se guarda, no se cambia otra vez.
-  const disabled = current === undefined || save.isPending;
+  const disabled = current === undefined || save.isPending || cleanup.isPending;
   const showPaused = current?.show_paused ?? false;
-  // Con Mostrar pausados apagado, el filtro guardado de un proyecto En Pausa se limpia (RN-46).
-  const savedProject = projects.data?.find((project) => project.id === current?.project_id);
-  const clearPausedProject = !showPaused && savedProject?.status === "paused";
-
   // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
   function saveFilters(body: KanbanFilters) {
     const run = () => save.mutateAsync(body);
@@ -33,18 +24,13 @@ export function KanbanFilterBar() {
       showError(error, { title: strings.kanban.filters.saveErrorTitle, retry: run });
     });
   }
-  // Evento del efecto: save cambia en cada render y, como dependencia, repetiría el PUT en bucle.
+  // La limpieza automática avisa en la barra. El próximo cambio incluye el filtro corregido.
   const clearProject = useEffectEvent(() => {
-    saveFilters({
-      segment_id: current?.segment_id ?? null,
-      project_id: null,
-      show_paused: false,
-    });
+    if (current) cleanup.mutate(current);
   });
-  // Tras guardar, project_id queda null: la condición ya no se cumple y el efecto no vuelve a disparar.
   useEffect(() => {
-    if (clearPausedProject) clearProject();
-  }, [clearPausedProject, current?.segment_id]);
+    if (filters.clearId) clearProject();
+  }, [filters.clearId, current?.segment_id]);
 
   return (
     <div className="kanban-filters">
@@ -80,7 +66,7 @@ export function KanbanFilterBar() {
         }}
       >
         <option value="">{strings.kanban.filters.allProjects}</option>
-        {projects.data
+        {filters.projects
           ?.filter((project) => showPaused || project.status !== "paused")
           .map((project) => (
             <option key={project.id} value={project.id}>
@@ -100,7 +86,7 @@ export function KanbanFilterBar() {
             onChange={(event) => {
               saveFilters({
                 segment_id: current?.segment_id ?? null,
-                project_id: current?.project_id ?? null,
+                project_id: filters.pausedId ? null : (current?.project_id ?? null),
                 show_paused: event.target.checked,
               });
             }}
@@ -108,6 +94,9 @@ export function KanbanFilterBar() {
           {strings.kanban.filters.showPaused}
         </label>
       </div>
+      {filters.clearId && cleanup.isError && (
+        <Notice role="status">{strings.kanban.filters.clearError}</Notice>
+      )}
       <ActionError
         error={save.error}
         text={() => strings.kanban.filters.saveError}
