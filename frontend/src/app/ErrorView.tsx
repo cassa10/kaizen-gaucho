@@ -78,7 +78,7 @@ export function ErrorView() {
           }}
         >
           {recovering === "retry" && <Spinner />}
-          {strings.errors.retry}
+          {recovering === "retry" ? strings.errors.retrying : strings.errors.retry}
         </button>
         <Link
           to="/"

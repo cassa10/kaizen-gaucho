@@ -9,6 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { useSessionId } from "../../state/session";
 import { classifyError } from "../lib/classifyError";
 import { strings } from "../lib/i18n";
 import { useModalDialog } from "../lib/modal";
@@ -84,16 +85,22 @@ export function ErrorDialog({
   );
 }
 
-/** Un Reintentar que no responde no deja el diálogo bloqueado para siempre: pasado este tiempo se da por caído (error de red) y se vuelve a ofrecer. */
+/** Vencido el plazo se desbloquea el diálogo y se avisa que el resultado es incierto. */
 const RETRY_TIMEOUT_MS = 20_000;
 
-/** Corta la espera, no el pedido: si el original termina tarde, su resultado ya no cuenta (el diálogo lo ignora por identidad). */
-function withTimeout(task: () => Promise<unknown>): Promise<unknown> {
+type Retry = (signal: AbortSignal) => Promise<unknown>;
+
+class RetryTimeout extends Error {}
+
+/** Las acciones que aceptan la señal también cancelan el pedido al vencer el plazo. */
+function withTimeout(task: Retry): Promise<unknown> {
+  const controller = new AbortController();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      reject(new TypeError("El reintento no respondió"));
+      reject(new RetryTimeout());
+      controller.abort();
     }, RETRY_TIMEOUT_MS);
-    task()
+    task(controller.signal)
       .then(resolve, reject)
       .finally(() => {
         clearTimeout(timer);
@@ -107,7 +114,7 @@ interface ShowErrorOptions {
    * Qué repetir si la persona elige Reintentar. El diálogo queda abierto hasta que la promesa termina:
    * si sale bien se cierra; si falla con un error de los que piden diálogo, muestra el nuevo; si no, lo muestra la pantalla.
    */
-  retry: () => Promise<unknown>;
+  retry: Retry;
 }
 
 /** Abre el diálogo si el error es de los que lo piden (classifyError). Devuelve si lo abrió: si no, lo muestra el llamador. */
@@ -118,7 +125,7 @@ interface OpenDialog {
   id: number;
   title: string;
   message: string;
-  retry: (() => Promise<unknown>) | undefined;
+  retry: Retry | undefined;
   retrying: boolean;
   returnFocusTo: RefObject<HTMLElement | null>;
 }
@@ -148,6 +155,11 @@ function returnFocus(target: RefObject<HTMLElement | null>) {
  * Si otra acción falla con uno abierto, su error espera en fila y se muestra al cerrarse el anterior: descartarlo dejaría una falla sin avisar.
  */
 export function ErrorDialogProvider({ children }: { children: ReactNode }) {
+  // Al cambiar de cuenta se descartan la cola, los borradores y los callbacks de la sesión anterior.
+  return <SessionDialogs key={useSessionId()}>{children}</SessionDialogs>;
+}
+
+function SessionDialogs({ children }: { children: ReactNode }) {
   const [queue, setQueue] = useState<OpenDialog[]>([]);
   const nextId = useRef(0);
   // El botón que envía se deshabilita y pierde el foco antes de que llegue el error: se vuelve al último elemento enfocado, no al activo al fallar.
@@ -203,7 +215,7 @@ export function ErrorDialogProvider({ children }: { children: ReactNode }) {
           info.display === "modal"
             ? {
                 ...sent,
-                message: info.message,
+                message: error instanceof RetryTimeout ? strings.errors.timeout : info.message,
                 retry: info.retryable ? again : undefined,
                 retrying: false,
               }

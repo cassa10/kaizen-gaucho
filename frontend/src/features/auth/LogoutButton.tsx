@@ -7,12 +7,12 @@ import { strings } from "../../shared/lib/i18n";
 import { ActionError } from "../../shared/ui/ActionError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Spinner } from "../../shared/ui/Pending";
-import { endSession } from "../../state/session";
+import { endSession, getSessionId } from "../../state/session";
 import { HttpError } from "../inbox/queries";
 
 /** Falla si el servidor no revocó la sesión (red caída, 5xx u otro): esta pestaña la conserva. */
-async function closeOnServer(): Promise<void> {
-  const { response } = await api.POST("/auth/logout", { body: {} });
+async function closeOnServer(signal?: AbortSignal): Promise<void> {
+  const { response } = await api.POST("/auth/logout", { body: {}, signal });
   if (!response.ok) throw new HttpError(response.status);
 }
 
@@ -25,17 +25,24 @@ export function LogoutButton() {
 
   function logout() {
     if (pending) return;
-    setPending(true);
-    setError(null);
-    const run = () =>
-      closeOnServer().then(() => {
+    const sessionId = getSessionId();
+    const run = async (signal?: AbortSignal) => {
+      setError(null);
+      try {
+        await closeOnServer(signal);
+        if (signal?.aborted || sessionId !== getSessionId()) return;
         endSession();
         queryClient.clear();
         void navigate("/login", { replace: true });
-      });
+      } catch (failure) {
+        if (signal?.aborted) return;
+        setError(failure);
+        throw failure;
+      }
+    };
+    setPending(true);
     run()
       .catch((failure: unknown) => {
-        setError(failure);
         showError(failure, { title: strings.session.logoutErrorTitle, retry: run });
       })
       .finally(() => {

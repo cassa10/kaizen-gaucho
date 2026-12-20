@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { endSession, startSession } from "../../state/session";
 import { HttpError } from "../../features/inbox/queries";
 import { strings } from "../lib/i18n";
 import { ErrorDialog, ErrorDialogProvider, useErrorDialog } from "./ErrorDialog";
@@ -156,6 +157,20 @@ describe("ErrorDialogProvider", () => {
     const dialog = screen.getByRole("alertdialog", { name: "No pudimos guardar" });
     expect(dialog.textContent).toContain(message);
     expect(screen.getByRole("button", { name: strings.errors.retry })).toBeTruthy();
+  });
+
+  it("mantiene el diálogo al renovar el token y lo descarta al salir", () => {
+    startSession("original", 900);
+    const { retry } = open(new HttpError(500));
+    act(() => {
+      startSession("renovado", 900, "refresh");
+    });
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    act(() => {
+      endSession();
+    });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(retry).not.toHaveBeenCalled();
   });
 
   it("un 403 abre el diálogo sin Reintentar: repetir no cambia nada", () => {
@@ -446,7 +461,7 @@ describe("ErrorDialogProvider", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("un Reintentar que no responde se corta a los 20 s: muestra el error de red y vuelve a ofrecer Reintentar", async () => {
+  it("un Reintentar que no responde se corta a los 20 s y avisa que el resultado es incierto", async () => {
     vi.useFakeTimers();
     try {
       const retry = vi.fn(() => new Promise<void>(() => undefined));
@@ -464,7 +479,7 @@ describe("ErrorDialogProvider", () => {
       });
 
       const dialog = screen.getByRole("alertdialog");
-      expect(dialog.textContent).toContain(strings.errors.network);
+      expect(dialog.textContent).toContain(strings.errors.timeout);
       expect(within(dialog).getByRole("button", { name: strings.errors.retry })).toHaveProperty(
         "disabled",
         false,

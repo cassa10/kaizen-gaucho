@@ -439,6 +439,12 @@ describe("AppShell", () => {
       if (path === "/kanban") {
         return Promise.resolve({ data: { groups: [] }, response: new Response() });
       }
+      if (path === "/segments") {
+        return Promise.resolve({ data: { segments: [] }, response: new Response() });
+      }
+      if (path === "/projects") {
+        return Promise.resolve({ data: { projects: [] }, response: new Response() });
+      }
       return Promise.resolve({ data: { items: [] }, response: new Response() });
     });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

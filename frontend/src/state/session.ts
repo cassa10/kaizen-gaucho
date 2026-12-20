@@ -11,6 +11,17 @@ export type Session =
 
 let current: Session = { status: "loading" };
 let generation = 0;
+// La generación cambia también al renovar el token. Las acciones solo caducan al entrar o salir.
+let sessionId = 0;
+
+export function getSessionId(): number {
+  return sessionId;
+}
+
+export function useSessionId(): number {
+  return useSyncExternalStore(subscribe, getSessionId);
+}
+
 const listeners = new Set<() => void>();
 
 export function getSession(): Session {
@@ -18,13 +29,19 @@ export function getSession(): Session {
 }
 
 export function setSession(next: Session): void {
+  if ((current.status === "authenticated") !== (next.status === "authenticated")) sessionId += 1;
   current = next;
   listeners.forEach((listener) => {
     listener();
   });
 }
 
-export function startSession(accessToken: string, expiresIn: number): void {
+export function startSession(
+  accessToken: string,
+  expiresIn: number,
+  source: "login" | "refresh" = "login",
+): void {
+  if (current.status === "authenticated" && source === "login") sessionId += 1;
   // Invalida los refresh en vuelo: su respuesta es de la sesión anterior.
   generation += 1;
   setSession({ status: "authenticated", accessToken, expiresAt: Date.now() + expiresIn * 1000 });

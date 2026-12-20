@@ -27,8 +27,9 @@ export const strings = {
     notFound: "Ya no existe lo que querías cambiar. Actualizá la pantalla y probá de nuevo.",
     conflict: "Algo cambió mientras trabajabas. Actualizá la pantalla y probá de nuevo.",
     rateLimited: "Hubo demasiados intentos seguidos. Esperá unos minutos y probá de nuevo.",
-    server: "El servidor no respondió. Probá de nuevo en un momento.",
-    network: "No pudimos conectarnos con el servidor. Revisá tu conexión y probá de nuevo.",
+    server: "Algo falló al procesar el pedido. Probá de nuevo en un momento.",
+    network: "No pudimos conectarnos. Revisá tu conexión e intentá de nuevo.",
+    timeout: "Está tardando más de lo esperado. No pudimos confirmar si se completó la acción.",
     unknown: "Ocurrió un error inesperado. Probá de nuevo.",
     view: {
       title: "Algo no salió bien",

@@ -77,6 +77,15 @@
   background: var(--color-surface);
   border-inline-start: 4px solid var(--color-danger);
 }
+.inbox-list .skeleton-list {
+  margin-top: 1.5rem;
+}
+.inbox:has(.inbox-list .skeleton-list) header {
+  padding-bottom: 1lh;
+}
+.inbox:has(.inbox-list .skeleton-list)::after {
+  visibility: hidden;
+}
 .inbox-items {
   margin: 1.5rem 0 0;
   padding: 0;

@@ -1,6 +1,12 @@
 import createClient from "openapi-fetch";
 import type { paths } from "./generated/schema";
-import { getGeneration, getSession, setSession, startSession } from "../state/session";
+import {
+  getGeneration,
+  getSession,
+  getSessionId,
+  setSession,
+  startSession,
+} from "../state/session";
 import { queryClient } from "../state/queryClient";
 
 const AUTH_PATH_PREFIX = "/api/v1/auth/";
@@ -52,7 +58,7 @@ async function refreshOnce(generation: number): Promise<boolean> {
   // Hubo logout o login mientras esperábamos el lock o la respuesta: este resultado no toca la sesión.
   if (generation !== getGeneration()) return false;
   if (result?.data) {
-    startSession(result.data.access_token, result.data.expires_in);
+    startSession(result.data.access_token, result.data.expires_in, "refresh");
     return true;
   }
   if (result?.response.status === 401) {
@@ -75,14 +81,17 @@ async function refreshOnce(generation: number): Promise<boolean> {
 export async function authFetch(request: Request): Promise<Response> {
   if (new URL(request.url).pathname.startsWith(AUTH_PATH_PREFIX)) return fetch(request);
 
+  const sessionId = getSessionId();
   const session = getSession();
   if (session.status === "authenticated" && session.expiresAt - Date.now() < REFRESH_MARGIN_MS) {
     await refreshAccessToken();
+    if (sessionId !== getSessionId()) return new Response(null, { status: 401 });
   }
 
   const retry = request.clone();
   const response = await fetch(withBearer(request));
-  if (response.status !== 401 || !(await refreshAccessToken())) return response;
+  if (response.status !== 401 || sessionId !== getSessionId()) return response;
+  if (!(await refreshAccessToken()) || sessionId !== getSessionId()) return response;
   return fetch(withBearer(retry));
 }
 

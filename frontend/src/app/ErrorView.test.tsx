@@ -178,6 +178,7 @@ describe("ErrorView", () => {
 
     expect(retry).toHaveProperty("disabled", true);
     expect(retry.getAttribute("aria-busy")).toBe("true");
+    expect(retry.textContent).toContain(strings.errors.retrying);
     const home = screen.getByRole("link", { name: strings.errors.view.home });
     expect(home.getAttribute("aria-disabled")).toBe("true");
     await waitFor(() => {

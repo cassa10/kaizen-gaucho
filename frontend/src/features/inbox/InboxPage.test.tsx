@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { endSession, startSession } from "../../state/session";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
 import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
@@ -71,6 +72,32 @@ describe("InboxPage: captura", () => {
 
     fireEvent.change(captureField(), { target: { value: "Llamar" } });
     expect(save).toHaveProperty("disabled", false);
+  });
+
+  it("descarta la captura fallida si ya entró otra cuenta", async () => {
+    startSession("cuenta-a", 900);
+    let fail!: (error: Error) => void;
+    const pending = new Promise<never>((_, reject) => {
+      fail = reject;
+    });
+    post.mockReturnValueOnce(pending);
+    renderInbox();
+    fireEvent.change(captureField(), { target: { value: "Texto de A" } });
+    fireEvent.click(screen.getByRole("button", { name: strings.inbox.save }));
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledTimes(1);
+    });
+    await act(async () => {
+      endSession();
+      startSession("cuenta-b", 900);
+      fail(new TypeError("Sin red"));
+      await pending.catch(() => undefined);
+    });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(captureField()).toHaveProperty("value", "");
+    act(() => {
+      endSession();
+    });
   });
 
   it("el título admite hasta 200 caracteres", () => {

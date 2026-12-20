@@ -20,8 +20,14 @@ interface LoginFailure {
 }
 
 /** Entra. Si falla, lanza: HttpError con el estado, o el TypeError de la red caída. */
-async function signIn(queryClient: QueryClient, email: string, password: string) {
-  const { data, response } = await api.POST("/auth/login", { body: { email, password } });
+async function signIn(
+  queryClient: QueryClient,
+  email: string,
+  password: string,
+  signal?: AbortSignal,
+) {
+  const { data, response } = await api.POST("/auth/login", { body: { email, password }, signal });
+  if (signal?.aborted) return;
   if (!data) throw new HttpError(response.status);
   // Puede entrar otra persona en esta pestaña: lo que quedó de la sesión anterior no pasa a la nueva.
   queryClient.clear();
@@ -59,10 +65,11 @@ export function LoginPage() {
     setSubmitting(true);
     setError(null);
     // Reintentar del diálogo repite este mismo envío: si ahora falla con un aviso de la pantalla, se muestra acá y el diálogo se va.
-    const run = async () => {
+    const run = async (signal?: AbortSignal) => {
       try {
-        await signIn(queryClient, email, password);
+        await signIn(queryClient, email, password, signal);
       } catch (failure) {
+        if (signal?.aborted) return;
         const inline = inlineFailure(failure);
         if (!inline) throw failure;
         setError(inline);

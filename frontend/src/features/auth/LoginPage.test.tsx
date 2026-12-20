@@ -191,7 +191,10 @@ describe("LoginPage", () => {
         expect(getSession()).toMatchObject({ status: "authenticated", accessToken: "token-3" });
       });
       expect(post).toHaveBeenCalledTimes(2);
-      expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+      expect(post).toHaveBeenNthCalledWith(2, "/auth/login", {
+        body: { email: "usuario@example.com", password: "contraseña-de-prueba-1" },
+        signal: expect.any(AbortSignal) as AbortSignal,
+      });
       await waitFor(() => {
         expect(screen.queryByRole("alertdialog")).toBeNull();
       });
@@ -231,6 +234,39 @@ describe("LoginPage", () => {
       expect(screen.queryByRole("alertdialog")).toBeNull();
     });
     expect(screen.getByRole("alert").className).toBe("notice");
+  });
+
+  it("un login tardío después del timeout no abre sesión ni limpia la caché", async () => {
+    let resolve!: () => void;
+    const late = new Promise<void>((done) => {
+      resolve = done;
+    });
+    post.mockRejectedValueOnce(new TypeError("Sin red")).mockImplementationOnce(async () => {
+      await late;
+      return {
+        data: { access_token: "tardío", token_type: "Bearer", expires_in: 900 },
+        response: new Response(),
+      };
+    });
+    const clear = vi.spyOn(queryClient, "clear");
+    fillAndSubmit("usuario@example.com", "prueba");
+    const dialog = await screen.findByRole("alertdialog");
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(within(dialog).getByText(strings.errors.retry));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      fireEvent.click(within(dialog).getByText(strings.errors.close));
+      await act(async () => {
+        resolve();
+        await late;
+      });
+      expect(getSession().status).toBe("anonymous");
+      expect(clear).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("un error desconocido también abre el diálogo", async () => {

@@ -61,7 +61,7 @@ test("un 5xx al entrar abre el diálogo de error y Reintentar repite el envío",
 
   const dialog = page.getByRole("alertdialog", { name: "No pudimos entrar" });
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText("El servidor no respondió");
+  await expect(dialog).toContainText("Algo falló al procesar el pedido");
   await dialog.getByRole("button", { name: "Reintentar" }).click();
 
   await expect(dialog).toBeHidden();
@@ -89,7 +89,7 @@ test.describe("con sesión", () => {
 
     await save.click();
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText("El servidor no respondió");
+    await expect(dialog).toContainText("Algo falló al procesar el pedido");
     await expect(dialog.getByRole("button", { name: "Reintentar" })).toBeFocused();
     // Es modal: lo de atrás queda inerte hasta cerrarlo.
     await expect(page.locator("dialog:modal")).toHaveCount(1);
@@ -258,15 +258,20 @@ test.describe("con sesión", () => {
 
     const dialog = page.getByRole("alertdialog", { name: "No pudimos agregar al Inbox" });
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText("El servidor no respondió");
+    await expect(dialog).toContainText("Algo falló al procesar el pedido");
     await expect(input).toHaveValue("Captura de prueba");
+    const close = dialog.getByRole("button", { name: "Cerrar" });
+    const position = await close.boundingBox();
 
     await dialog.getByRole("button", { name: "Reintentar" }).click();
     // Mientras reintenta, el diálogo sigue abierto y bloqueado: no hay un segundo toque ni un cierre accidental.
     const retrying = dialog.getByRole("button", { name: "Reintentando…" });
     await expect(retrying).toBeVisible();
     await expect(retrying).toBeDisabled();
-    await expect(dialog.getByRole("button", { name: "Cerrar" })).toBeDisabled();
+    await expect(close).toBeDisabled();
+    await expect(retrying.locator(".spinner")).toBeVisible();
+    await expect(page.locator(".spinner:visible")).toHaveCount(1);
+    expect(await close.boundingBox()).toEqual(position);
     await page.keyboard.press("Escape");
     await expect(dialog).toBeVisible();
 
@@ -307,7 +312,7 @@ test.describe("con sesión", () => {
 
     // TanStack pausa por defecto las mutaciones sin red: acá el pedido corre, falla y el diálogo lo cuenta.
     const dialog = page.getByRole("alertdialog", { name: "No pudimos guardar los cambios" });
-    await expect(dialog).toContainText("No pudimos conectarnos con el servidor");
+    await expect(dialog).toContainText("No pudimos conectarnos.");
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(save).toBeEnabled();

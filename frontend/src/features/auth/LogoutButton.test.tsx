@@ -16,14 +16,14 @@ const post = vi.mocked(api.POST);
 function renderLogout(queryClient: QueryClient) {
   return render(
     <QueryClientProvider client={queryClient}>
-      <ErrorDialogProvider>
-        <MemoryRouter initialEntries={["/"]}>
+      <MemoryRouter initialEntries={["/"]}>
+        <ErrorDialogProvider>
           <Routes>
             <Route path="/login" element={<p>pantalla de acceso</p>} />
             <Route path="/" element={<LogoutButton />} />
           </Routes>
-        </MemoryRouter>
-      </ErrorDialogProvider>
+        </ErrorDialogProvider>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -92,6 +92,25 @@ describe("LogoutButton", () => {
     expect(getSession()).toEqual({ status: "anonymous" });
     expect(queryClient.getQueryData(["me"])).toBeUndefined();
   });
+
+  it.each([
+    [400, strings.session.logoutError],
+    [429, strings.errors.rateLimited],
+  ] as const)(
+    "si tras un 500 el reintento devuelve %i, muestra el nuevo error",
+    async (status, message) => {
+      post
+        .mockResolvedValueOnce({ error: undefined, response: new Response(null, { status: 500 }) })
+        .mockResolvedValueOnce({ error: undefined, response: new Response(null, { status }) });
+      renderLogout(new QueryClient());
+      fireEvent.click(screen.getByRole("button", { name: strings.session.logout }));
+      const dialog = await screen.findByRole("alertdialog");
+      fireEvent.click(within(dialog).getByText(strings.errors.retry));
+      expect(await screen.findByText(message)).toBeTruthy();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(getSession().status).toBe("authenticated");
+    },
+  );
 
   it("si el servidor responde 5xx, abre el diálogo de error y no cierra la sesión", async () => {
     post.mockResolvedValueOnce({

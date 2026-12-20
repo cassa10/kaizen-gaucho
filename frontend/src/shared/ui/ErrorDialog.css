@@ -59,7 +59,20 @@
   cursor: pointer;
 }
 
+.error-dialog-actions button:disabled {
+  cursor: wait;
+}
+
+.error-dialog-secondary:disabled {
+  opacity: 0.55;
+}
+
+body:has(.error-dialog[open]) main .spinner {
+  display: none;
+}
+
 .error-dialog-primary {
+  min-width: min(11.5rem, 100%);
   color: #fff;
   background: var(--color-primary);
   border: 1px solid var(--color-primary);
@@ -69,6 +82,16 @@
   color: var(--color-text);
   background: var(--color-surface);
   border: 1px solid var(--color-line);
+}
+
+@media (width < 48rem) {
+  .error-dialog-primary {
+    flex: 2 1 11rem;
+  }
+
+  .error-dialog-secondary {
+    flex: 1 1 5rem;
+  }
 }
 
 @media (min-width: 48rem) {
