@@ -55,6 +55,22 @@ describe("ErrorDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("anuncia el reintento en una región estable y la vacía al volver a pedir una decisión", () => {
+    const props = { onClose: vi.fn(), onRetry: vi.fn() };
+    const { rerender } = render(<Harness {...props} />);
+    const status = within(screen.getByRole("alertdialog")).getByRole("status");
+    expect(status.textContent).toBe("");
+
+    rerender(<Harness {...props} retrying />);
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status.closest("[aria-busy='true']")).toBeNull();
+    expect(status.textContent).toBe(strings.errors.retrying);
+
+    rerender(<Harness {...props} />);
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status.textContent).toBe("");
+  });
+
   it("reintentando bloquea los dos botones y lo dice, para que un segundo toque no caiga atrás", () => {
     const onClose = vi.fn();
     const onRetry = vi.fn();

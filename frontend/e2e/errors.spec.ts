@@ -268,6 +268,7 @@ test.describe("con sesión", () => {
     const retrying = dialog.getByRole("button", { name: "Reintentando…" });
     await expect(retrying).toBeVisible();
     await expect(retrying).toBeDisabled();
+    await expect(dialog.getByRole("status")).toHaveText("Reintentando…");
     await expect(close).toBeDisabled();
     await expect(retrying.locator(".spinner")).toBeVisible();
     await expect(page.locator(".spinner:visible")).toHaveCount(1);

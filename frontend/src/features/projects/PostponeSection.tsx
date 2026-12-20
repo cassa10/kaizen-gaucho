@@ -79,7 +79,7 @@ export function PostponeSection({ detail }: { detail: ProjectDetail }) {
                   submit();
                 }}
               >
-                <PendingFieldset pending={postpone.isPending}>
+                <PendingFieldset pending={postpone.isPending} hasLiveRegions>
                   <div className="project-field">
                     <label htmlFor={`${id}-date`}>{copy.newDateLabel}</label>
                     <input
@@ -124,7 +124,12 @@ export function PostponeSection({ detail }: { detail: ProjectDetail }) {
                 {info?.display === "warning" && <Notice role="alert">{info.message}</Notice>}
                 <p role="status">{postpone.isSuccess ? copy.saved : ""}</p>
                 <div className="project-dialog-actions">
-                  <button type="submit" className="project-save" disabled={blocked}>
+                  <button
+                    type="submit"
+                    className="project-save"
+                    disabled={blocked}
+                    aria-busy={postpone.isPending}
+                  >
                     {postpone.isPending && <Spinner />}
                     {copy.submit}
                   </button>

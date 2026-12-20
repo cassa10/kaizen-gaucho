@@ -94,7 +94,7 @@ export function NewActionForm({ projectId, returnFocusTo, onClose }: NewActionFo
         submit();
       }}
     >
-      <PendingFieldset pending={create.isPending}>
+      <PendingFieldset pending={create.isPending} hasLiveRegions>
         <div className="project-field">
           <label htmlFor={`${id}-title`}>{strings.projectDetail.actionTitleLabel}</label>
           <input
@@ -153,7 +153,12 @@ export function NewActionForm({ projectId, returnFocusTo, onClose }: NewActionFo
         )}
       </PendingFieldset>
       <div className="project-dialog-actions">
-        <button type="submit" className="project-save" disabled={blocked}>
+        <button
+          type="submit"
+          className="project-save"
+          disabled={blocked}
+          aria-busy={create.isPending}
+        >
           {create.isPending && <Spinner />}
           {strings.projectDetail.actionSave}
         </button>

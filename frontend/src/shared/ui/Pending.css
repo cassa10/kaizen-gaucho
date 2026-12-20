@@ -31,6 +31,6 @@
   display: contents;
 }
 
-.pending-fieldset[aria-busy="true"] > * {
+.pending-fieldset[disabled] > * {
   opacity: 0.6;
 }

@@ -32,10 +32,22 @@ export function SlowNotice({ pending }: { pending: boolean }) {
   return <div role="status">{slow && <Notice>{strings.errors.slow}</Notice>}</div>;
 }
 
-/** Bloquea el formulario o diálogo con una acción en curso (sin doble envío) y no toca el resto de la app. No genera caja, así que no cambia la maquetación. aria-busy va acá y no en el form: SlowNotice y las regiones en vivo no pueden quedar bajo un aria-busy. */
-export function PendingFieldset({ pending, children }: { pending: boolean; children: ReactNode }) {
+/** Si hay alertas o estados adentro, aria-busy va en la acción para no demorar los anuncios. */
+export function PendingFieldset({
+  pending,
+  hasLiveRegions = false,
+  children,
+}: {
+  pending: boolean;
+  hasLiveRegions?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <fieldset className="pending-fieldset" disabled={pending} aria-busy={pending}>
+    <fieldset
+      className="pending-fieldset"
+      disabled={pending}
+      aria-busy={hasLiveRegions ? undefined : pending}
+    >
       {children}
     </fieldset>
   );

@@ -120,7 +120,7 @@ function GoalEditor({ editing, areas, thisYear, returnFocusTo, onSaved, onClose 
           });
         }}
       >
-        <PendingFieldset pending={pending}>
+        <PendingFieldset pending={pending} hasLiveRegions>
           <label className="area-name">
             {t.goal}
             <input
@@ -226,7 +226,7 @@ function GoalEditor({ editing, areas, thisYear, returnFocusTo, onSaved, onClose 
           <button type="button" className="area-cancel" disabled={pending} onClick={onClose}>
             {strings.planning.cancel}
           </button>
-          <button type="submit" disabled={blocked}>
+          <button type="submit" disabled={blocked} aria-busy={pending}>
             {pending && <Spinner />}
             {editing.id ? strings.planning.update : t.create}
           </button>

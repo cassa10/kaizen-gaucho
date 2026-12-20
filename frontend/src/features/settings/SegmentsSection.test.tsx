@@ -138,6 +138,7 @@ describe("SegmentsSection", () => {
 
     const alert = await within(createForm()).findByText("Ya tenés un segmento con ese nombre.");
     expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.closest("[aria-busy]")).toBeNull();
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(document.activeElement).toBe(input);
   });
@@ -232,6 +233,7 @@ describe("SegmentsSection", () => {
     fireEvent.click(within(rowOf("Trabajo")).getByRole("button", { name: strings.inbox.save }));
 
     await within(rowOf("Trabajo")).findByText("Ya tenés un segmento con ese nombre.");
+    expect(within(rowOf("Trabajo")).getByRole("alert").closest("[aria-busy]")).toBeNull();
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(document.activeElement).toBe(input);
   });

@@ -706,6 +706,7 @@ describe("ProjectDetailPage: detalle y acciones", () => {
       expect(within(form).getByRole("alert").textContent).toBe(
         strings.projectDetail.errors.unprocessable("El título es demasiado largo."),
       );
+      expect(within(form).getByRole("alert").closest("[aria-busy]")).toBeNull();
     });
   });
 
@@ -1058,6 +1059,7 @@ describe("ProjectDetailPage: postergar la fecha objetivo (RN-47)", () => {
       await within(dateField).findByText("La nueva fecha tiene que ser posterior a la actual."),
     ).toBeTruthy();
     expect(within(reasonField).getByText("El motivo supera los 500 caracteres.")).toBeTruthy();
+    expect(within(reasonField).getByRole("alert").closest("[aria-busy]")).toBeNull();
     expect(within(dateField).queryByText(/500 caracteres/)).toBeNull();
     expect(newDateInput().getAttribute("aria-invalid")).toBe("true");
     expect(reasonInput().getAttribute("aria-invalid")).toBe("true");
