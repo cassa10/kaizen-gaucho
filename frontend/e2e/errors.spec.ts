@@ -19,6 +19,9 @@ async function signIn(page: Page) {
   await expect(page).toHaveURL("/");
 }
 
+// El Reintentar de la vista rota: el aviso de conexión de AppShell tiene el suyo y no se tiene que confundir con este.
+const errorView = (page: Page) => page.getByRole("alert").filter({ hasText: "Algo no salió bien" });
+
 // Los PUT nunca llegan al servidor (fallan los primeros `failures` y el resto "guarda"): estos tests no tocan la cuenta compartida.
 async function failSaves(page: Page, failures: number) {
   let saves = 0;
@@ -157,7 +160,7 @@ test.describe("con sesión", () => {
     await signIn(page);
 
     await expect(page.getByRole("heading", { name: "Algo no salió bien" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Reintentar" })).toBeVisible();
+    await expect(errorView(page).getByRole("button", { name: "Reintentar" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Volver al inicio" })).toBeVisible();
     const nav = page.getByRole("navigation", { name: "Principal" });
     await expect(nav).toBeVisible();
@@ -180,7 +183,7 @@ test.describe("con sesión", () => {
 
     // El servidor vuelve a responder bien: sin descartar la caché, Reintentar re-renderizaría con la lista rota y fallaría igual.
     await page.unroute(poisoned);
-    await page.getByRole("button", { name: "Reintentar" }).click();
+    await errorView(page).getByRole("button", { name: "Reintentar" }).click();
 
     await expect(page.getByRole("heading", { name: "Algo no salió bien" })).toBeHidden();
     await expect(page.getByRole("heading", { name: "Inbox", level: 1 })).toBeVisible();
@@ -207,7 +210,7 @@ test.describe("con sesión", () => {
     await expect(page.getByRole("navigation", { name: "Principal" })).toBeVisible();
 
     await page.unroute(projects);
-    await page.getByRole("button", { name: "Reintentar" }).click();
+    await errorView(page).getByRole("button", { name: "Reintentar" }).click();
 
     await expect(page.getByRole("heading", { name: "Algo no salió bien" })).toBeHidden();
     await expect(page.getByRole("button", { name: "Activos" })).toBeVisible();
@@ -324,7 +327,7 @@ test.describe("con sesión", () => {
     page,
   }) => {
     await signIn(page);
-    const notice = page.getByText("Sin conexión con el servidor.");
+    const notice = page.getByText("Sin conexión a internet.");
 
     await context.setOffline(true);
     await expect(notice).toBeVisible();
