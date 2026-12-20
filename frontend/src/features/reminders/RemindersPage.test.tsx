@@ -147,10 +147,8 @@ describe("RemindersPage", () => {
     get.mockImplementation(() => new Promise<never>(() => undefined));
     renderPage();
 
-    expect(await screen.findByRole("status")).toHaveProperty(
-      "textContent",
-      strings.reminders.loading,
-    );
+    // La región se monta vacía y recibe el anuncio en el turno siguiente.
+    expect(await screen.findByText(strings.reminders.loading)).toBe(screen.getByRole("status"));
   });
 
   it("sin recordatorios abiertos muestra el estado vacío", async () => {
