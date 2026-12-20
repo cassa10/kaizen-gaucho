@@ -1367,6 +1367,24 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /annual-vision/history:
+    get:
+      operationId: listAnnualVisionHistory
+      summary: Lista las visiones de años anteriores de la cuenta, de la más reciente a la más antigua.
+      description: El año vigente se determina en la zona horaria de la cuenta. Solo se incluyen años con una visión guardada.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Visiones anteriores. Devuelve una lista vacía si no hay registros.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AnnualVisionHistoryEntry"
+        default:
+          $ref: "#/components/responses/Problem"
   /monthly-reviews:
     get:
       operationId: listMonthlyReviews
@@ -1875,6 +1893,15 @@ components:
         renewal_due:
           type: boolean
           description: Desde el 1 de marzo inclusive en la zona horaria de la cuenta, indica que hay una visión del año anterior y falta la del año actual.
+    AnnualVisionHistoryEntry:
+      type: object
+      additionalProperties: false
+      required: [year, text]
+      properties:
+        year:
+          type: integer
+        text:
+          type: string
     MonthlyReviewList:
       type: object
       required: [configured, current_month, reviews]

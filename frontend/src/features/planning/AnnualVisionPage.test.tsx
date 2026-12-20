@@ -11,12 +11,18 @@ import { findStatusWith } from "../../test/status";
 
 vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PUT: vi.fn() } }));
 const get = vi.mocked(api.GET);
+const getCurrent = vi.fn<typeof api.GET>();
+const getHistory = vi.fn<typeof api.GET>();
 const put = vi.mocked(api.PUT);
 const t = strings.planning;
 const empty = { year: 2026, text: "", renewal_due: false };
 const saved = { ...empty, text: "Más tiempo en familia", updated_on: "2026-12-17" };
 beforeEach(() => {
   vi.resetAllMocks();
+  getHistory.mockResolvedValue({ data: [], response: new Response() });
+  get.mockImplementation((...args) =>
+    args[0] === "/annual-vision/history" ? getHistory(...args) : getCurrent(...args),
+  );
 });
 function show() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -35,7 +41,7 @@ function click(name: string) {
 }
 
 it("guarda el año de la cuenta y conserva el borrador ante un error", async () => {
-  get.mockResolvedValueOnce({ data: empty, response: new Response() });
+  getCurrent.mockResolvedValueOnce({ data: empty, response: new Response() });
   put
     .mockRejectedValueOnce(new Error("red"))
     .mockResolvedValueOnce({ data: saved, response: new Response() });
@@ -61,7 +67,10 @@ it("guarda el año de la cuenta y conserva el borrador ante un error", async () 
 });
 
 it("avisa cuando corresponde renovar y oculta el aviso al guardar", async () => {
-  get.mockResolvedValueOnce({ data: { ...empty, renewal_due: true }, response: new Response() });
+  getCurrent.mockResolvedValueOnce({
+    data: { ...empty, renewal_due: true },
+    response: new Response(),
+  });
   put.mockResolvedValueOnce({ data: saved, response: new Response() });
   show();
 
@@ -79,7 +88,7 @@ it("avisa cuando corresponde renovar y oculta el aviso al guardar", async () => 
 });
 
 it("permite cancelar y editar desde la visión guardada", async () => {
-  get.mockResolvedValueOnce({ data: saved, response: new Response() });
+  getCurrent.mockResolvedValueOnce({ data: saved, response: new Response() });
   const text = "Volver a correr";
   put.mockResolvedValueOnce({ data: { ...saved, text }, response: new Response() });
   show();
@@ -97,7 +106,7 @@ it("permite cancelar y editar desde la visión guardada", async () => {
 
 it("no confunde una carga fallida con una visión vacía: cae en ErrorView y Reintentar la recupera", async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
-  get
+  getCurrent
     .mockRejectedValueOnce(new Error("red"))
     .mockResolvedValueOnce({ data: saved, response: new Response() });
   renderLoadFailure(<AnnualVisionPage />);
@@ -107,8 +116,72 @@ it("no confunde una carga fallida con una visión vacía: cae en ErrorView y Rei
   await screen.findByText(saved.text);
 });
 
+it("lista los años guardados y permite leerlos durante la edición de la visión vigente", async () => {
+  getCurrent.mockResolvedValueOnce({ data: saved, response: new Response() });
+  getHistory.mockResolvedValueOnce({
+    data: [
+      { year: 2025, text: "Visión reciente\nSegunda línea" },
+      { year: 2022, text: "Visión anterior" },
+    ],
+    response: new Response(),
+  });
+  show();
+
+  await screen.findByText(saved.text);
+  const history = screen.getByRole("region", { name: t.history.title });
+  const recent = await within(history).findByText("2025");
+  const older = within(history).getByText("2022");
+  expect(
+    within(history)
+      .getAllByRole("listitem")
+      .map((item) => item.querySelector("summary")),
+  ).toEqual([recent, older]);
+  expect(recent.closest("details")).toHaveProperty("open", false);
+  click(t.edit);
+  const draft = screen.getByRole("textbox");
+  fireEvent.change(draft, { target: { value: "Mi borrador" } });
+
+  fireEvent.click(recent);
+  expect(recent.closest("details")).toHaveProperty("open", true);
+  expect(recent.closest("details")?.querySelector("p")?.textContent).toBe(
+    "Visión reciente\nSegunda línea",
+  );
+  fireEvent.click(older);
+  expect(older.closest("details")).toHaveProperty("open", true);
+  expect(within(history).getByText("Visión anterior")).toBeTruthy();
+  expect(within(history).queryByRole("textbox")).toBeNull();
+  expect(within(history).queryByRole("button", { name: t.edit })).toBeNull();
+  expect(screen.getByDisplayValue("Mi borrador")).toBe(draft);
+  expect(put).not.toHaveBeenCalled();
+});
+
+it("muestra el historial vacío aunque ya haya una visión vigente", async () => {
+  getCurrent.mockResolvedValueOnce({ data: saved, response: new Response() });
+  show();
+  await screen.findByText(saved.text);
+  const history = screen.getByRole("region", { name: t.history.title });
+  expect(await within(history).findByText(t.history.empty)).toBeTruthy();
+  expect(within(history).queryByRole("list")).toBeNull();
+});
+
+it("reintenta un historial fallido sin salir del editor vigente", async () => {
+  getCurrent.mockResolvedValueOnce({ data: empty, response: new Response() });
+  getHistory.mockRejectedValueOnce(new Error("red"));
+  renderLoadFailure(<AnnualVisionPage />);
+
+  const history = screen.getByRole("region", { name: t.history.title });
+  await within(history).findByRole("alert");
+  const draft = await screen.findByRole("textbox");
+  fireEvent.change(draft, { target: { value: "Una visión nueva" } });
+  fireEvent.click(within(history).getByRole("button", { name: t.retry }));
+  await within(history).findByText(t.history.empty);
+  expect(screen.getByDisplayValue("Una visión nueva")).toBe(draft);
+  expect(getCurrent).toHaveBeenCalledTimes(1);
+  expect(getHistory).toHaveBeenCalledTimes(2);
+});
+
 it("mientras llega la visión muestra el esqueleto", async () => {
-  get.mockReturnValueOnce(new Promise<never>(() => undefined));
+  getCurrent.mockReturnValueOnce(new Promise<never>(() => undefined));
   show();
   expect(await findStatusWith(t.loading)).toBeTruthy();
   expect(screen.queryByRole("textbox")).toBeNull();

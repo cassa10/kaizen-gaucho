@@ -18,6 +18,11 @@ type visionBody struct {
 	RenewalDue bool   `json:"renewal_due"`
 }
 
+type visionHistoryEntry struct {
+	Year int    `json:"year"`
+	Text string `json:"text"`
+}
+
 func registerVisions(mux chi.Router, logger *slog.Logger, svc inbound.AnnualVisions) {
 	const path = "/api/v1/annual-vision"
 	respond := func(w http.ResponseWriter, r *http.Request, v vision.Annual, err error) {
@@ -39,6 +44,18 @@ func registerVisions(mux chi.Router, logger *slog.Logger, svc inbound.AnnualVisi
 	mux.Get(path, func(w http.ResponseWriter, r *http.Request) {
 		v, err := svc.Current(r.Context(), userIDFrom(r.Context()))
 		respond(w, r, v, err)
+	})
+	mux.Get(path+"/history", func(w http.ResponseWriter, r *http.Request) {
+		history, err := svc.History(r.Context(), userIDFrom(r.Context()))
+		if err != nil {
+			errorWriter{logger: logger}.fail(w, r, err)
+			return
+		}
+		body := make([]visionHistoryEntry, 0, len(history))
+		for _, v := range history {
+			body = append(body, visionHistoryEntry{Year: v.Year, Text: v.Text})
+		}
+		writeJSON(w, http.StatusOK, body)
 	})
 	mux.Put(path, func(w http.ResponseWriter, r *http.Request) {
 		var in struct {

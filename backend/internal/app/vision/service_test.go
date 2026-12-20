@@ -18,6 +18,10 @@ type repo struct {
 	tzErr, saveErr error
 	getErrors      map[int]error
 	saved          vision.Annual
+	history        []vision.Annual
+	historyErr     error
+	historyUser    string
+	beforeYear     int
 }
 
 func (r *repo) UserTimezone(context.Context, string) (string, error) { return r.zone, r.tzErr }
@@ -29,6 +33,11 @@ func (r *repo) Get(_ context.Context, _ string, year int) (vision.Annual, error)
 		return vision.Annual{Year: year}, nil
 	}
 	return r.saved, nil
+}
+
+func (r *repo) ListBefore(_ context.Context, userID string, year int) ([]vision.Annual, error) {
+	r.historyUser, r.beforeYear = userID, year
+	return r.history, r.historyErr
 }
 
 func (r *repo) Upsert(_ context.Context, _ string, v vision.Annual) error {
@@ -121,10 +130,33 @@ func TestAnnualVision(t *testing.T) {
 	}
 }
 
+func TestHistoryUsesAccountYear(t *testing.T) {
+	ctx := context.Background()
+	r := &repo{
+		zone:    "America/Argentina/Buenos_Aires",
+		history: []vision.Annual{{Year: 2025, Text: "Visión anterior"}},
+	}
+	now := time.Date(2027, time.January, 1, 2, 59, 59, 0, time.UTC)
+	s := NewService(r, clock{now})
+	got, err := s.History(ctx, "one")
+	if err != nil || len(got) != 1 || got[0] != r.history[0] || r.historyUser != "one" || r.beforeYear != 2026 {
+		t.Fatal(got, err, r.historyUser, r.beforeYear)
+	}
+
+	r.history = nil
+	r.historyErr = errors.New("falló la lectura del historial")
+	if _, err := s.History(ctx, "one"); !errors.Is(err, r.historyErr) {
+		t.Fatal(err)
+	}
+}
+
 func TestZoneErrors(t *testing.T) {
 	for _, r := range []*repo{{tzErr: errors.New("sin cuenta")}, {zone: "Local"}, {zone: ""}, {zone: "Invalid/Zone"}} {
 		s := NewService(r, clock{})
 		if _, err := s.Current(context.Background(), "one"); err == nil {
+			t.Fatal("se esperaba error de zona")
+		}
+		if _, err := s.History(context.Background(), "one"); err == nil {
 			t.Fatal("se esperaba error de zona")
 		}
 		if _, err := s.Put(context.Background(), "one", 2026, "texto"); err == nil {

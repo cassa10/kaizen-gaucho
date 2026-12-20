@@ -1,4 +1,4 @@
-// Package vision permite leer y editar el año actual de la cuenta.
+// Package vision permite consultar las visiones de la cuenta y editar la vigente.
 package vision
 
 import (
@@ -55,6 +55,14 @@ func (s *Service) Current(ctx context.Context, userID string) (vision.Annual, er
 		v.RenewalDue = previous.Text != ""
 	}
 	return v, nil
+}
+
+func (s *Service) History(ctx context.Context, userID string) ([]vision.Annual, error) {
+	now, err := s.localNow(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ListBefore(ctx, userID, now.Year())
 }
 
 func (s *Service) Put(ctx context.Context, userID string, year int, text string) (vision.Annual, error) {

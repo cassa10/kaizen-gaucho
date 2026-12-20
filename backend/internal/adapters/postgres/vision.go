@@ -27,6 +27,23 @@ func (r VisionRepository) Get(ctx context.Context, userID string, year int) (vis
 	return v, nil
 }
 
+func (r VisionRepository) ListBefore(ctx context.Context, userID string, year int) ([]vision.Annual, error) {
+	rows, err := r.pool.Query(ctx, `SELECT year, body FROM annual_visions
+ WHERE user_id=$1 AND year<$2 ORDER BY year DESC`, userID, year)
+	if err != nil {
+		return nil, fmt.Errorf("listar visiones anteriores: %w", err)
+	}
+	history, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (vision.Annual, error) {
+		var v vision.Annual
+		err := row.Scan(&v.Year, &v.Text)
+		return v, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("leer visiones anteriores: %w", err)
+	}
+	return history, nil
+}
+
 func (r VisionRepository) Upsert(ctx context.Context, userID string, v vision.Annual) error {
 	_, err := r.pool.Exec(ctx, `INSERT INTO annual_visions (user_id, year, body, updated_at) VALUES ($1,$2,$3,$4)
  ON CONFLICT (user_id, year) DO UPDATE SET body=EXCLUDED.body, updated_at=EXCLUDED.updated_at`, userID, v.Year, v.Text, v.UpdatedAt)
