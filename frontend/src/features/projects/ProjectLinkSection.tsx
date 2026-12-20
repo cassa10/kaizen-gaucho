@@ -198,35 +198,12 @@ export function ProjectLinkSection({ project }: { project: Project }) {
   // Con las listas cargadas, un área que no está (ya no existe) se trata como sin vínculo.
   const linked = project.area_id !== null && (!loaded || area !== undefined);
 
-  function close() {
-    const button = opener.current;
-    setEditing(false);
-    // Al guardar, el botón que abrió el diálogo cambia (Vincular por el lápiz): el foco va al nuevo.
-    requestAnimationFrame(() => {
-      if (!button?.isConnected) opener.current?.focus();
-    });
-  }
-
   return (
     <section className="project-section project-link">
       <h2 className="project-section-title">{t.title}</h2>
       <div className="project-link-card">
         {!linked ? (
-          <>
-            <p className="project-hint">{t.empty}</p>
-            <button
-              ref={opener}
-              type="button"
-              className="projects-new"
-              aria-haspopup="dialog"
-              disabled={!loaded}
-              onClick={() => {
-                setEditing(true);
-              }}
-            >
-              {t.link}
-            </button>
-          </>
+          <p className="project-hint">{t.empty}</p>
         ) : (
           <>
             {area && <AreaMark area={area} />}
@@ -237,21 +214,22 @@ export function ProjectLinkSection({ project }: { project: Project }) {
                 {goalLabel(goal)}
               </p>
             )}
-            <button
-              ref={opener}
-              type="button"
-              className="project-link-edit"
-              aria-label={t.edit}
-              aria-haspopup="dialog"
-              disabled={!loaded}
-              onClick={() => {
-                setEditing(true);
-              }}
-            >
-              <Icon name="pencil" />
-            </button>
           </>
         )}
+        {/* Un solo botón para Vincular y el lápiz: al guardar el padre recibe el proyecto después del cierre, y si el botón se reemplazara el foco quedaría en el body. */}
+        <button
+          ref={opener}
+          type="button"
+          className={linked ? "project-link-edit" : "projects-new"}
+          aria-label={linked ? t.edit : undefined}
+          aria-haspopup="dialog"
+          disabled={!loaded}
+          onClick={() => {
+            setEditing(true);
+          }}
+        >
+          {linked ? <Icon name="pencil" /> : t.link}
+        </button>
       </div>
       {editing && areas.data && goals.data && (
         <LinkEditor
@@ -259,7 +237,9 @@ export function ProjectLinkSection({ project }: { project: Project }) {
           areas={areas.data.areas}
           goals={goals.data.goals}
           returnFocusTo={opener}
-          onClose={close}
+          onClose={() => {
+            setEditing(false);
+          }}
         />
       )}
     </section>

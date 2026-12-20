@@ -250,24 +250,40 @@ export function AreasPage() {
   const { data, isPending } = useAreas();
   const [scoring, setScoring] = useState<Area | null>(null);
   const [editing, setEditing] = useState<Area | null>(null);
+  const priority = useChangeArea();
+  // Estrella a la que vuelve el foco cuando termina un cambio de prioridad hecho con el teclado.
+  const starToRestore = useRef<string | null>(null);
   useEffect(() => {
     heading.current?.focus();
   }, []);
+  // Eliminar un área, crear la primera o cambiarla de grupo saca de la vista el botón que abrió el diálogo en el mismo render en que este se cierra. Ese render ya trae la lista nueva porque onSuccess espera a setQueryData antes de que mutateAsync resuelva. El foco va al título en este efecto: chequear el botón dentro de onClose, antes del render, lo encuentra todavía en el DOM, y esperar a requestAnimationFrame deja el foco en el body hasta el próximo cuadro.
+  useEffect(() => {
+    if (!editing && !scoring && opener.current?.isConnected === false) heading.current?.focus();
+  }, [editing, scoring]);
+  // Con el pedido en vuelo la estrella se deshabilita y, al pasar el área de grupo, se reemplaza: el foco vuelve a la nueva en el render en que llega la lista, sin esperar a un cuadro. Con data como dependencia, el efecto corre aunque ese render no haya mostrado el pedido en vuelo.
+  useEffect(() => {
+    const id = starToRestore.current;
+    if (priority.isPending || !id) return;
+    starToRestore.current = null;
+    if (document.activeElement === document.body)
+      document.getElementById(`priority-${id}`)?.focus();
+  }, [priority.isPending, data]);
   function open(area: Area, button: HTMLButtonElement) {
     opener.current = button;
     setEditing(area);
   }
-  const priority = useChangeArea();
   const showError = useErrorDialog();
   function togglePriority({ id, name, color, emoji, priority: active }: Area, keyboard: boolean) {
-    const run = () =>
-      priority.mutateAsync({ id, body: { name, color, emoji, priority: !active } }).finally(() => {
-        if (keyboard)
-          requestAnimationFrame(() => {
-            if (document.activeElement === document.body)
-              document.getElementById(`priority-${id}`)?.focus();
-          });
-      });
+    const run = () => {
+      starToRestore.current = keyboard ? id : null;
+      return priority
+        .mutateAsync({ id, body: { name, color, emoji, priority: !active } })
+        .catch((error: unknown) => {
+          // Un pedido fallido no restaura el foco después: del error se ocupa el diálogo de error.
+          starToRestore.current = null;
+          throw error;
+        });
+    };
     run().catch((error: unknown) => {
       showError(error, { title: t.errorTitle, retry: run });
     });
@@ -405,7 +421,6 @@ export function AreasPage() {
           returnFocusTo={opener}
           onClose={() => {
             setScoring(null);
-            if (!opener.current?.isConnected) heading.current?.focus();
           }}
         >
           <Marker {...scoring} />
@@ -418,7 +433,6 @@ export function AreasPage() {
           returnFocusTo={opener}
           onClose={() => {
             setEditing(null);
-            if (!opener.current?.isConnected) heading.current?.focus();
           }}
         />
       )}

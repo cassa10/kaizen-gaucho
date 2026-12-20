@@ -320,10 +320,10 @@ export function GoalsPage() {
   useEffect(() => {
     heading.current?.focus();
   }, []);
-  // El aviso solo sale tras eliminar, y eso saca de la vista el botón que abrió el diálogo. Con el diálogo ya cerrado, el foco va al título sin esperar a que la lista saque la tarjeta.
+  // Eliminar, o crear el primero desde el estado vacío, saca de la vista el botón que abrió el diálogo en el mismo render en que este se cierra. Ese render ya trae la lista nueva porque onSuccess espera a setQueryData antes de que mutateAsync resuelva. El foco va al título ahí mismo: esperar a requestAnimationFrame lo deja en el body hasta el próximo cuadro.
   useEffect(() => {
-    if (notice && !removing) heading.current?.focus();
-  }, [notice, removing]);
+    if (!editing && !removing && opener.current?.isConnected === false) heading.current?.focus();
+  }, [editing, removing]);
 
   // Sin la zona de la cuenta no se sabe qué trimestre es el actual: no se usa la del navegador.
   const timeZone = me.data?.timezone;
@@ -352,12 +352,6 @@ export function GoalsPage() {
     opener.current = button;
     setNotice("");
     setEditing(next);
-  }
-  // Tras guardar o eliminar, el botón que abrió el diálogo puede haber salido de la vista.
-  function refocus() {
-    requestAnimationFrame(() => {
-      if (!opener.current?.isConnected) heading.current?.focus();
-    });
   }
   function onTabKey(event: KeyboardEvent) {
     const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
@@ -581,7 +575,6 @@ export function GoalsPage() {
           onSaved={follow}
           onClose={() => {
             setEditing(null);
-            refocus();
           }}
         />
       )}
@@ -594,7 +587,6 @@ export function GoalsPage() {
           }}
           onClose={() => {
             setRemoving(null);
-            refocus();
           }}
         />
       )}

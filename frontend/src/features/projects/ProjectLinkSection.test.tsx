@@ -1,5 +1,6 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, notifyManager } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { api } from "../../api/client";
@@ -9,7 +10,7 @@ import type { Area } from "../planning/areaQueries";
 import type { Goal } from "../planning/goalQueries";
 import { PROJECTS_KEY } from "../kanban/queries";
 import { ProjectLinkSection } from "./ProjectLinkSection";
-import type { Project } from "./queries";
+import { useProject, type Project } from "./queries";
 import { queryStatusWith, statusWith } from "../../test/status";
 import { throwOnLoadFailure } from "../../state/queryClient";
 
@@ -111,7 +112,7 @@ function serve(
   });
 }
 
-function renderSection(project: Project) {
+function renderUi(ui: ReactElement) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, throwOnError: throwOnLoadFailure } },
   });
@@ -119,13 +120,21 @@ function renderSection(project: Project) {
   render(
     <QueryClientProvider client={client}>
       <ErrorDialogProvider>
-        <MemoryRouter>
-          <ProjectLinkSection project={project} />
-        </MemoryRouter>
+        <MemoryRouter>{ui}</MemoryRouter>
       </ErrorDialogProvider>
     </QueryClientProvider>,
   );
   return { invalidate };
+}
+
+function renderSection(project: Project) {
+  return renderUi(<ProjectLinkSection project={project} />);
+}
+
+/** Como en el detalle del proyecto: el proyecto sale de una consulta del padre, no de un valor fijo. */
+function LinkedProject() {
+  const project = useProject(PROJECT.id);
+  return project.data ? <ProjectLinkSection project={project.data} /> : null;
 }
 
 async function openEditor(name: string) {
@@ -333,6 +342,37 @@ describe("ProjectLinkSection: editor", () => {
       body: { area_id: SALUD.id, goal_id: COMER.id },
     });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: PROJECTS_KEY });
+  });
+
+  it("al vincular, el foco queda en el botón de editar aunque el padre tarde en recibir el proyecto", async () => {
+    // Query avisa a React con un setTimeout: se demora para que el botón cambie después del próximo cuadro.
+    notifyManager.setScheduler((callback) => setTimeout(callback, 100));
+    try {
+      let server = PROJECT;
+      get.mockImplementation((path) => {
+        if (path === "/areas") return Promise.resolve(ok({ areas: [SALUD], emojis: [] }));
+        if (path === "/goals") return Promise.resolve(ok({ goals: [COMER] }));
+        if (path === "/projects/{id}") return Promise.resolve(ok(server));
+        throw new Error(`GET inesperado: ${path}`);
+      });
+      put.mockImplementation(() => {
+        server = LINKED;
+        return Promise.resolve(ok(LINKED));
+      });
+      renderUi(<LinkedProject />);
+      await openEditor(t.link);
+      const select = areaSelect();
+      select.focus();
+      fireEvent.change(select, { target: { value: SALUD.id } });
+      fireEvent.click(screen.getByRole("button", { name: t.save }));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      const edit = await screen.findByRole("button", { name: t.edit });
+      expect(document.activeElement).toBe(edit);
+    } finally {
+      notifyManager.setScheduler((callback) => setTimeout(callback, 0));
+    }
   });
 
   it("guardar con solo el área manda goal_id null", async () => {
