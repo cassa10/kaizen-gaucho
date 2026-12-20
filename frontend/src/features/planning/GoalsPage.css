@@ -215,6 +215,6 @@
   }
 }
 
-.goal-editor .area-actions + [role="status"] > .notice {
+.goal-editor > .area-actions + [role="status"] > .notice {
   margin-block-start: 0.75rem;
 }
