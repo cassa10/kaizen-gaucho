@@ -313,6 +313,8 @@ export const strings = {
       allSegments: "Todos",
       allProjects: "Todos",
       showPaused: "Mostrar pausados",
+      clearError:
+        "Quitamos el proyecto en pausa, pero no se guardó el cambio. Al cambiar los filtros se volverá a intentar.",
       saveErrorTitle: "No pudimos guardar el filtro",
       saveError: "No pudimos guardar el filtro. Probá de nuevo.",
     },

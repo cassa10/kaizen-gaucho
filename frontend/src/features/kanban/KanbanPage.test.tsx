@@ -611,6 +611,32 @@ describe("KanbanPage: filtros guardados", () => {
     put.mockReset();
   });
 
+  it("si falla la limpieza, el tablero usa Todos y conserva el segmento", async () => {
+    const project = { id: "viaje", title: "Viaje", status: "paused" };
+    mockGets({
+      board: [[group(BATCH, [CALL])]],
+      projects: [project],
+      filters: [ok({ ...NO_FILTERS, segment_id: SEGMENT_ID, project_id: project.id })],
+    });
+    put.mockResolvedValueOnce(fail(500));
+    renderKanban();
+
+    await screen.findByText(strings.kanban.filters.clearError);
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(1);
+      expect(boardRequests().at(-1)).toEqual([
+        "/kanban",
+        {
+          params: { query: { segment_id: SEGMENT_ID, show_paused: false } },
+        },
+      ]);
+    });
+    expect(screen.getByRole("combobox", { name: strings.kanban.filters.project })).toHaveProperty(
+      "value",
+      "",
+    );
+  });
+
   it("el tablero se pide con los filtros guardados", async () => {
     mockGets({
       board: [[group(BATCH, [CALL])]],

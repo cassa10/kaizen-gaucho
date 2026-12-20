@@ -25,7 +25,6 @@ import {
   useKanban,
   useKanbanFilters,
   useMoveNextAction,
-  useProjects,
 } from "./queries";
 import { useDropColumn } from "./useCardDnd";
 import "./KanbanPage.css";
@@ -51,8 +50,7 @@ export function KanbanPage() {
   // El tablero se pide con los filtros guardados: hasta leerlos, no se pide.
   const filters = useKanbanFilters();
   const today = useToday(OPTIONAL);
-  const projects = useProjects(OPTIONAL);
-  const projectTitles = new Map(projects.data?.map(({ id, title }) => [id, title]));
+  const projectTitles = new Map(filters.projects?.map(({ id, title }) => [id, title]));
   const board = useKanban(filters.data);
   const batch = useBatchDone();
   const move = useMoveNextAction();

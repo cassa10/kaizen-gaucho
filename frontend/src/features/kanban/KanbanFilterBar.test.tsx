@@ -317,12 +317,8 @@ describe("KanbanFilterBar", () => {
     expect(put).toHaveBeenCalledTimes(1);
   });
 
-  it("apagar 'Mostrar pausados' con un proyecto En Pausa elegido guarda y luego lo limpia", async () => {
+  it("apagar 'Mostrar pausados' con un proyecto En Pausa elegido lo limpia en un solo envío", async () => {
     mockLists({ ...NONE, project_id: PAUSADO.id, show_paused: true }, [CONTRATO, PAUSADO]);
-    put.mockResolvedValueOnce({
-      data: { ...NONE, project_id: PAUSADO.id },
-      response: new Response(),
-    });
     put.mockResolvedValueOnce({ data: NONE, response: new Response() });
     renderBar();
     await waitFor(() => {
@@ -332,12 +328,10 @@ describe("KanbanFilterBar", () => {
     fireEvent.click(showPausedToggle());
 
     await waitFor(() => {
-      expect(put).toHaveBeenCalledTimes(2);
+      expect(showPausedToggle()).toHaveProperty("checked", false);
     });
-    expect(put).toHaveBeenNthCalledWith(1, "/kanban/filters", {
-      body: { ...NONE, project_id: PAUSADO.id },
-    });
-    expect(put).toHaveBeenNthCalledWith(2, "/kanban/filters", { body: NONE });
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(put).toHaveBeenCalledWith("/kanban/filters", { body: NONE });
   });
 
   it("con 'Mostrar pausados' encendido, un proyecto En Pausa guardado no se limpia", async () => {
@@ -350,18 +344,33 @@ describe("KanbanFilterBar", () => {
     expect(put).not.toHaveBeenCalled();
   });
 
-  it("si la limpieza falla, no la vuelve a intentar en bucle", async () => {
-    mockLists({ ...NONE, project_id: PAUSADO.id }, [CONTRATO, PAUSADO]);
-    put.mockResolvedValue({
-      error: problem("internal-error", 500),
-      response: new Response(null, { status: 500 }),
-    });
-    renderBar();
+  it.each(["500", "red"])(
+    "si falla la limpieza (%s), avisa en la barra y el próximo cambio guarda sin el proyecto",
+    async (failure) => {
+      mockLists({ ...NONE, project_id: PAUSADO.id }, [CONTRATO, PAUSADO]);
+      if (failure === "red") put.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      else
+        put.mockResolvedValueOnce({
+          error: problem("internal-error", 500),
+          response: new Response(null, { status: 500 }),
+        });
+      const updated = { ...NONE, segment_id: LABORAL.id };
+      put.mockResolvedValueOnce({ data: updated, response: new Response() });
+      renderBar();
 
-    const dialog = await screen.findByRole("alertdialog", {
-      name: strings.kanban.filters.saveErrorTitle,
-    });
-    expect(within(dialog).getByText(strings.errors.server)).toBeTruthy();
-    expect(put).toHaveBeenCalledTimes(1);
-  });
+      const notice = await screen.findByRole("status");
+      expect(notice.textContent).toContain(strings.kanban.filters.clearError);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(projectSelect()).toHaveProperty("value", "");
+      expect(segmentSelect()).toHaveProperty("disabled", false);
+      expect(put).toHaveBeenCalledTimes(1);
+      fireEvent.change(segmentSelect(), { target: { value: LABORAL.id } });
+      await waitFor(() => {
+        expect(segmentSelect()).toHaveProperty("value", LABORAL.id);
+      });
+      expect(put).toHaveBeenCalledTimes(2);
+      expect(put).toHaveBeenLastCalledWith("/kanban/filters", { body: updated });
+      expect(screen.queryByText(strings.kanban.filters.clearError)).toBeNull();
+    },
+  );
 });
