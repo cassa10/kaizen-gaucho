@@ -19,7 +19,6 @@ async function signIn(page: Page) {
   await expect(page).toHaveURL("/");
 }
 
-// El Reintentar de la vista rota: el aviso de conexión de AppShell tiene el suyo y no se tiene que confundir con este.
 const errorView = (page: Page) => page.getByRole("alert").filter({ hasText: "Algo no salió bien" });
 
 // Los PUT nunca llegan al servidor (fallan los primeros `failures` y el resto "guarda"): estos tests no tocan la cuenta compartida.
@@ -214,6 +213,46 @@ test.describe("con sesión", () => {
 
     await expect(page.getByRole("heading", { name: "Algo no salió bien" })).toBeHidden();
     await expect(page.getByRole("button", { name: "Activos" })).toBeVisible();
+  });
+
+  test("si coinciden el aviso de conexión y el error de carga, solo se puede reintentar la pantalla", async ({
+    page,
+  }) => {
+    await signIn(page);
+    const nav = page.getByRole("navigation", { name: "Principal" });
+    const inboxLink = nav.getByRole("link", { name: /^Inbox \d+$/ });
+    await expect(inboxLink).toBeVisible();
+    await nav.getByRole("link", { name: "Hoy" }).click();
+
+    // Volver al Inbox lo vuelve a pedir sin perder el conteo en caché del marco.
+    const inbox = "**/api/v1/inbox-items";
+    const projects = /\/api\/v1\/projects(\?.*)?$/;
+    await page.route(inbox, (route) => route.fulfill(problem(500, "internal-error")));
+    await inboxLink.click();
+
+    const notice = page.getByRole("status").filter({ hasText: "No pudimos actualizar los datos" });
+    const retry = page.getByRole("button", { name: "Reintentar", exact: true });
+    await expect(notice.getByRole("button", { name: "Reintentar" })).toBeVisible({
+      timeout: 10_000,
+    });
+
+    await page.route(projects, (route) => route.fulfill(problem(500, "internal-error")));
+    await nav.getByRole("link", { name: "Proyectos" }).click();
+    await expect(errorView(page)).toBeVisible({ timeout: 10_000 });
+    await expect(notice).toBeVisible();
+    await expect(retry).toHaveCount(1);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(notice).toBeVisible();
+    await expect(retry).toHaveCount(1);
+    await expect(errorView(page).getByRole("button", { name: "Reintentar" })).toBeVisible();
+
+    await page.unroute(inbox);
+    await page.unroute(projects);
+    await retry.click();
+    await expect(page).toHaveURL("/proyectos");
+    await expect(page.getByRole("button", { name: "Activos" })).toBeVisible();
+    await expect(notice).toBeHidden();
   });
 
   test("al cargar una lista se ve el esqueleto, sin anillo, y después el contenido", async ({
