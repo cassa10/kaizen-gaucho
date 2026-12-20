@@ -109,6 +109,33 @@
 .annual-vision [role="alert"] {
   color: var(--color-danger);
 }
+.vision-history {
+  margin-top: 2rem;
+}
+.vision-history h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.375rem;
+}
+.vision-history ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--color-divider);
+}
+.vision-history li {
+  border-bottom: 1px solid var(--color-divider);
+}
+.vision-history summary {
+  min-height: var(--control-height);
+  box-sizing: border-box;
+  padding: 0.625rem 0.5rem;
+  cursor: pointer;
+  font-weight: 600;
+}
+.vision-history .vision-entry {
+  margin: 0.25rem 0.5rem 0;
+  border-bottom: 0;
+}
 @media (max-width: 47.99rem) {
   .vision-actions {
     flex-direction: column;

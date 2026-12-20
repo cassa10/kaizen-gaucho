@@ -107,6 +107,12 @@ export const strings = {
     vision: "Visión anual",
     renewalDue: "Es momento de renovar tu visión anual.",
     renew: "Renovar visión",
+    history: {
+      title: "Historial de visiones anuales",
+      empty: "Todavía no tenés visiones de años anteriores.",
+      loading: "Cargando el historial de visiones…",
+      error: "No pudimos cargar el historial de visiones.",
+    },
     placeholder: "Este año quiero…",
     save: "Guardar visión",
     edit: "Editar visión",

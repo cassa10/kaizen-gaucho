@@ -559,6 +559,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/annual-vision/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lista las visiones de años anteriores de la cuenta, de la más reciente a la más antigua.
+         * @description El año vigente se determina en la zona horaria de la cuenta. Solo se incluyen años con una visión guardada.
+         */
+        get: operations["listAnnualVisionHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/monthly-reviews": {
         parameters: {
             query?: never;
@@ -793,6 +813,10 @@ export interface components {
             updated_on?: string;
             /** @description Desde el 1 de marzo inclusive en la zona horaria de la cuenta, indica que hay una visión del año anterior y falta la del año actual. */
             renewal_due: boolean;
+        };
+        AnnualVisionHistoryEntry: {
+            year: number;
+            text: string;
         };
         MonthlyReviewList: {
             configured: boolean;
@@ -3106,6 +3130,27 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAnnualVisionHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Visiones anteriores. Devuelve una lista vacía si no hay registros. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnualVisionHistoryEntry"][];
                 };
             };
             default: components["responses"]["Problem"];

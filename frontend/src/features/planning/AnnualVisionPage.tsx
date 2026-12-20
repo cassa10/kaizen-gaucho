@@ -8,7 +8,7 @@ import { Notice } from "../../shared/ui/Notice";
 import { PendingFieldset, SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { Skeleton } from "../../shared/ui/Skeleton";
 import { HttpError } from "../inbox/queries";
-import { useAnnualVision, useSaveVision } from "./queries";
+import { useAnnualVision, useSaveVision, useVisionHistory } from "./queries";
 import "./AnnualVisionPage.css";
 
 const t = strings.planning;
@@ -25,6 +25,39 @@ function failure(error: unknown) {
     if (error.reason) return error.reason;
   }
   return t.saveError;
+}
+
+function VisionHistory() {
+  const { data, isPending, isFetching, refetch } = useVisionHistory();
+
+  return (
+    <section className="vision-history" aria-labelledby="vision-history-title">
+      <h2 id="vision-history-title">{t.history.title}</h2>
+      {isPending ? (
+        <Skeleton label={t.history.loading} rows={2} />
+      ) : !data ? (
+        <>
+          <p role="alert">{t.history.error}</p>
+          <button type="button" disabled={isFetching} onClick={() => void refetch()}>
+            {t.retry}
+          </button>
+        </>
+      ) : data.length === 0 ? (
+        <p>{t.history.empty}</p>
+      ) : (
+        <ul>
+          {data.map(({ year, text }) => (
+            <li key={year}>
+              <details>
+                <summary>{year}</summary>
+                <p className="vision-entry">{text}</p>
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
 }
 
 export function AnnualVisionPage() {
@@ -134,6 +167,7 @@ export function AnnualVisionPage() {
           </div>
         </>
       )}
+      <VisionHistory />
     </div>
   );
 }

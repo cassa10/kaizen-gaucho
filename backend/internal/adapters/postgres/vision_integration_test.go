@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -45,6 +46,51 @@ func TestVisionRenewalIsolation(t *testing.T) {
 	check(a.ID, false, "Visión renovada")
 	check(b.ID, false, "Visión de B")
 	if v, err := repo.Get(ctx, a.ID, 2027); err != nil || v.Text != previous {
+		t.Fatal(v, err)
+	}
+}
+
+func TestVisionHistoryIsolation(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	a, b := e.newUser(identidad.RoleMember), e.newUser(identidad.RoleMember)
+	repo := NewVisionRepository(e.pool)
+	svc := visionapp.NewService(repo, visionClock{time.Date(2028, time.June, 1, 12, 0, 0, 0, time.UTC)})
+	older := vision.Annual{Year: 2024, Text: "Visión de A de 2024"}
+	recent := vision.Annual{Year: 2027, Text: "Visión de A de 2027"}
+	other := vision.Annual{Year: 2027, Text: "Visión de B de 2027"}
+	current := vision.Annual{Year: 2028, Text: "Visión vigente de A"}
+	future := vision.Annual{Year: 2029, Text: "Visión futura de A"}
+
+	save := func(id string, v vision.Annual) {
+		t.Helper()
+		v.UpdatedAt = testAt
+		if err := repo.Upsert(ctx, id, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(id string, want ...vision.Annual) {
+		t.Helper()
+		history, err := svc.History(ctx, id)
+		if err != nil || !slices.Equal(history, want) {
+			t.Fatalf("historial = %+v, %v; se esperaba %+v", history, err, want)
+		}
+	}
+	check(a.ID)
+	save(a.ID, older)
+	save(a.ID, current)
+	save(a.ID, future)
+	save(a.ID, recent)
+	check(b.ID)
+	save(b.ID, other)
+	check(a.ID, recent, older)
+	check(b.ID, other)
+
+	if _, err := svc.Put(ctx, a.ID, recent.Year, "Intento de editar el pasado"); err != vision.ErrWrongYear {
+		t.Fatal(err)
+	}
+	check(a.ID, recent, older)
+	if v, err := svc.Current(ctx, a.ID); err != nil || v.Text != current.Text {
 		t.Fatal(v, err)
 	}
 }

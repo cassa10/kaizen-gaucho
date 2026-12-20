@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { read } from "../../state/read";
-import type { OptionalQuery } from "../../state/optionalQuery";
+import { OPTIONAL, type OptionalQuery } from "../../state/optionalQuery";
 import { getGeneration } from "../../state/session";
 import { HttpError } from "../inbox/queries";
 import { problemError } from "../kanban/queries";
@@ -14,6 +14,18 @@ export function useAnnualVision(options: OptionalQuery = {}) {
     queryKey: key,
     queryFn: read(async (signal) => {
       const { data, response } = await api.GET("/annual-vision", { signal });
+      if (!data) throw new HttpError(response.status);
+      return data;
+    }),
+  });
+}
+
+export function useVisionHistory() {
+  return useQuery({
+    ...OPTIONAL,
+    queryKey: ["annual-vision-history"],
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/annual-vision/history", { signal });
       if (!data) throw new HttpError(response.status);
       return data;
     }),
