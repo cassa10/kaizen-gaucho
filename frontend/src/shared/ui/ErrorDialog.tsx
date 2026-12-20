@@ -58,6 +58,9 @@ export function ErrorDialog({
         <h2 id={`${id}-title`}>{title}</h2>
       </div>
       <p id={`${id}-body`}>{message}</p>
+      <span role="status" className="visually-hidden">
+        {retrying ? strings.errors.retrying : ""}
+      </span>
       <div className="error-dialog-actions">
         {onRetry && (
           <button

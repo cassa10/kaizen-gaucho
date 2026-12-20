@@ -472,6 +472,7 @@ describe("GoalsPage", () => {
     const form = dialog();
     fireEvent.change(form.getByLabelText(t.goal), { target: { value: "á".repeat(201) } });
     expect(screen.getByRole("alert").textContent).toBe(t.titleError);
+    expect(screen.getByRole("alert").closest("[aria-busy]")).toBeNull();
     expect(form.getByRole("button", { name: t.create })).toHaveProperty("disabled", true);
     fireEvent.change(form.getByLabelText(t.goal), { target: { value: "á".repeat(200) } });
     expect(screen.queryByRole("alert")).toBeNull();

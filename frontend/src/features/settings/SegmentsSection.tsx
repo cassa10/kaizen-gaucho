@@ -128,7 +128,7 @@ function SegmentRow({ segment, onDeleted }: SegmentRowProps) {
             if (!rename.isPending) rename.reset();
           }}
         >
-          <PendingFieldset pending={rename.isPending}>
+          <PendingFieldset pending={rename.isPending} hasLiveRegions>
             <div className="settings-field">
               <label htmlFor={`${id}-name`}>
                 {strings.settings.segments.rowLabel(segment.name)}
@@ -155,6 +155,7 @@ function SegmentRow({ segment, onDeleted }: SegmentRowProps) {
               type="submit"
               className="settings-primary"
               disabled={!valid || rename.isPending}
+              aria-busy={rename.isPending}
             >
               {rename.isPending && <Spinner />}
               {rename.isPending ? strings.inbox.saving : strings.inbox.save}
@@ -317,7 +318,7 @@ function NewSegmentForm() {
         if (create.isError) create.reset();
       }}
     >
-      <PendingFieldset pending={create.isPending}>
+      <PendingFieldset pending={create.isPending} hasLiveRegions>
         <div className="settings-field">
           <label htmlFor={`${id}-name`}>{strings.settings.segments.newLabel}</label>
           <input
@@ -339,7 +340,12 @@ function NewSegmentForm() {
       </PendingFieldset>
       <ActionWarning error={create.error} />
       <p role="status">{create.isSuccess ? strings.settings.segments.created : ""}</p>
-      <button type="submit" className="settings-primary" disabled={!valid || create.isPending}>
+      <button
+        type="submit"
+        className="settings-primary"
+        disabled={!valid || create.isPending}
+        aria-busy={create.isPending}
+      >
         {create.isPending && <Spinner />}
         {create.isPending ? strings.inbox.saving : strings.settings.segments.create}
       </button>

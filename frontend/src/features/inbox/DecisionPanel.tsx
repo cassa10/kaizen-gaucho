@@ -272,7 +272,7 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
       {item ? (
         <>
           <p className="decision-item">{item.title}</p>
-          <PendingFieldset pending={pending}>
+          <PendingFieldset pending={pending} hasLiveRegions>
             <div className="outcomes">
               {OUTCOMES.map((value) => (
                 <button
@@ -451,6 +451,7 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
                   <button
                     type="button"
                     className="discard-confirm"
+                    aria-busy={pending}
                     disabled={pending}
                     onClick={send}
                   >
@@ -475,6 +476,7 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
                 ref={saveRef}
                 type="button"
                 className="decision-save"
+                aria-busy={pending}
                 disabled={!isComplete(outcome, resolved, delegate) || blocked || pending}
                 onClick={save}
               >

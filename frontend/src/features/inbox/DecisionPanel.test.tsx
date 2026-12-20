@@ -644,6 +644,7 @@ describe("DecisionPanel", () => {
       "textContent",
       strings.inbox.errors.contexts,
     );
+    expect(screen.getByRole("alert").closest("[aria-busy]")).toBeNull();
     expect(screen.getByRole("button", { name: strings.inbox.saveDecision })).toHaveProperty(
       "disabled",
       true,

@@ -85,7 +85,7 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
             {t.noAreas} <Link to="/planificacion/areas">{strings.goals.createArea}</Link>
           </p>
         ) : (
-          <PendingFieldset pending={pending}>
+          <PendingFieldset pending={pending} hasLiveRegions>
             <div className="project-field">
               <label htmlFor={`${id}-area`}>{t.area}</label>
               <select
@@ -159,7 +159,7 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
           <p role="alert">{gone ? strings.projectDetail.notFound : t.error}</p>
         )}
         {info?.display === "warning" && <Notice role="alert">{info.message}</Notice>}
-        <div className="project-dialog-actions project-link-actions">
+        <div className="project-dialog-actions project-link-actions" aria-busy={pending}>
           {project.area_id !== null && (
             <button
               type="button"

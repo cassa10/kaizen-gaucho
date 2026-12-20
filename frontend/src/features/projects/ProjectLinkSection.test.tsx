@@ -392,6 +392,7 @@ describe("ProjectLinkSection: editor", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe("El objetivo es de otra área.");
+    expect(alert.closest("[aria-busy]")).toBeNull();
     expect(goalSelect().getAttribute("aria-invalid")).toBe("true");
     expect(goalSelect().getAttribute("aria-describedby")).toBe(alert.id);
     expect(areaSelect().getAttribute("aria-describedby")).toBeNull();
