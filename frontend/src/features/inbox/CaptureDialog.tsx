@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { classifyError } from "../../shared/lib/classifyError";
+import { creation } from "../../api/creation";
 import { strings } from "../../shared/lib/i18n";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Notice } from "../../shared/ui/Notice";
@@ -44,8 +45,9 @@ export function CaptureDialog({ returnFocusTo, onClose }: CaptureDialogProps) {
     if (trimmed === "" || capture.isPending) return;
     setAdded(false);
     // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya cerrado la captura.
+    const request = creation({ title: trimmed });
     const run = () =>
-      capture.mutateAsync(trimmed).then(() => {
+      capture.mutateAsync(request).then(() => {
         setTitle("");
         setAdded(true);
       });

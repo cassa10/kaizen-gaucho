@@ -37,7 +37,7 @@ func scoreBodies(scores []area.Score) []scoreBody {
 	return result
 }
 
-func registerAreas(mux chi.Router, logger *slog.Logger, svc inbound.Areas) {
+func registerAreas(mux chi.Router, logger *slog.Logger, svc inbound.Areas, creations Creations) {
 	const path = "/api/v1/areas"
 	fail := func(w http.ResponseWriter, r *http.Request, err error) {
 		if field, ok := kanbanFieldError(err); ok {
@@ -117,7 +117,7 @@ func registerAreas(mux chi.Router, logger *slog.Logger, svc inbound.Areas) {
 		}
 		writeJSON(w, http.StatusOK, scoreBodies(history))
 	})
-	mux.Post(scores, func(w http.ResponseWriter, r *http.Request) {
+	mux.With(idempotent(creations)).Post(scores, func(w http.ResponseWriter, r *http.Request) {
 		id, ok := canonicalUUID(chi.URLParam(r, "id"))
 		if !ok {
 			fail(w, r, area.ErrNotFound)
@@ -149,7 +149,7 @@ func registerAreas(mux chi.Router, logger *slog.Logger, svc inbound.Areas) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.Post(path, save)
+	mux.With(idempotent(creations)).Post(path, save)
 	mux.Put(path+"/{id}", save)
 	mux.Delete(path+"/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := canonicalUUID(chi.URLParam(r, "id"))

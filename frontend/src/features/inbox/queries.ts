@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Creation } from "../../api/creation";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
@@ -105,8 +106,8 @@ export function useContexts(options: OptionalQuery = {}) {
 export function useCaptureInboxItem() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (title: string) => {
-      const { data, response } = await api.POST("/inbox-items", { body: { title } });
+    mutationFn: async (request: Creation<{ title: string }>) => {
+      const { data, response } = await api.POST("/inbox-items", request);
       if (!data) throw new HttpError(response.status);
       return data;
     },

@@ -85,6 +85,7 @@ func run() error {
 		Handler: adapterhttp.NewRouter(adapterhttp.RouterDeps{
 			Logger:        logger,
 			Ready:         postgres.NewReadiness(pool),
+			Creations:     postgres.Creations{Pool: pool},
 			Version:       config.Version,
 			Auth:          adapterhttp.AuthDeps{Identity: identity, Tokens: tokens, Clock: clk},
 			Inbox:         inboxSvc,

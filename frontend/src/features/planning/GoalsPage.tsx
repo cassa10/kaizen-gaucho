@@ -8,6 +8,7 @@ import {
 } from "react";
 import { Link } from "react-router";
 import { classifyError } from "../../shared/lib/classifyError";
+import { creationHeaders } from "../../api/creation";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
 import { ActionError } from "../../shared/ui/ActionError";
@@ -99,10 +100,12 @@ function GoalEditor({ editing, areas, thisYear, returnFocusTo, onSaved, onClose 
           event.preventDefault();
           if (blocked) return;
           // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
+          const headers = editing.id ? undefined : creationHeaders();
           const run = () =>
             save
               .mutateAsync({
                 id: editing.id,
+                headers,
                 body: {
                   title: title.trim(),
                   area_id,

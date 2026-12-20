@@ -114,7 +114,10 @@ describe("SegmentsSection", () => {
     );
 
     await screen.findByText(strings.settings.segments.created);
-    expect(post).toHaveBeenCalledWith("/segments", { body: { name: "Laboral" } });
+    expect(post).toHaveBeenCalledWith("/segments", {
+      headers: { "Idempotency-Key": expect.any(String) as unknown },
+      body: { name: "Laboral" },
+    });
     await screen.findByLabelText(strings.settings.segments.rowLabel("Laboral"));
     expect(get.mock.calls.filter(([p]) => p === "/segments")).toHaveLength(2);
     // Tras crear, el foco vuelve al campo para seguir cargando.

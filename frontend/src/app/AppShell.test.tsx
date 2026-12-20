@@ -616,7 +616,10 @@ describe("AppShell", () => {
           statusWith(strings.shell.captureDialogAdded, screen.getByRole("dialog")),
         ).toBeTruthy();
       });
-      expect(post).toHaveBeenCalledWith("/inbox-items", { body: { title: "Comprar yerba" } });
+      expect(post).toHaveBeenCalledWith("/inbox-items", {
+        headers: { "Idempotency-Key": expect.any(String) as unknown },
+        body: { title: "Comprar yerba" },
+      });
       expect(input).toHaveProperty("value", "");
       expect(document.activeElement).toBe(input);
     });
@@ -642,7 +645,11 @@ describe("AppShell", () => {
         expect(screen.queryByRole("alertdialog")).toBeNull();
       });
       expect(post).toHaveBeenCalledTimes(2);
-      expect(post).toHaveBeenLastCalledWith("/inbox-items", { body: { title: "Comprar yerba" } });
+      expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+      expect(post).toHaveBeenLastCalledWith("/inbox-items", {
+        headers: { "Idempotency-Key": expect.any(String) as unknown },
+        body: { title: "Comprar yerba" },
+      });
       expect(statusWith(strings.shell.captureDialogAdded, screen.getByRole("dialog"))).toBeTruthy();
     });
 

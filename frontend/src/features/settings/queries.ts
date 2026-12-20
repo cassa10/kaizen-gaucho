@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Creation } from "../../api/creation";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { HttpError } from "../inbox/queries";
@@ -46,8 +47,8 @@ export function useUpdateSettings() {
 export function useCreateSegment() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (name: string) => {
-      const { data, error, response } = await api.POST("/segments", { body: { name } });
+    mutationFn: async (request: Creation<{ name: string }>) => {
+      const { data, error, response } = await api.POST("/segments", request);
       if (!data) throw problemError(response.status, error);
       return data;
     },

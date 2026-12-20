@@ -529,7 +529,10 @@ describe("KanbanPage: nuevo contexto", () => {
     await waitFor(() => {
       expect(screen.queryByRole("form", { name: strings.kanban.newContextForm })).toBeNull();
     });
-    expect(post).toHaveBeenCalledWith("/contexts", { body: { name: "Trabajo", color: "stone" } });
+    expect(post).toHaveBeenCalledWith("/contexts", {
+      headers: { "Idempotency-Key": expect.any(String) as unknown },
+      body: { name: "Trabajo", color: "stone" },
+    });
     expect(announce).toHaveBeenCalledWith("Contexto creado: Trabajo");
     await waitFor(() => {
       expect(document.activeElement).toBe(
@@ -551,6 +554,7 @@ describe("KanbanPage: nuevo contexto", () => {
 
     await waitFor(() => {
       expect(post).toHaveBeenCalledWith("/contexts", {
+        headers: { "Idempotency-Key": expect.any(String) as unknown },
         body: { name: "Trabajo", color: "celeste" },
       });
     });

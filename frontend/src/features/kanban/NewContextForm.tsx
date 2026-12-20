@@ -2,6 +2,7 @@ import { useState } from "react";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import { ContextColorPicker } from "../../shared/ui/ContextColorPicker";
 import type { ContextColor } from "../../shared/lib/contextColors";
+import { creation } from "../../api/creation";
 import { strings } from "../../shared/lib/i18n";
 import { ActionError } from "../../shared/ui/ActionError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
@@ -33,8 +34,9 @@ export function NewContextForm({ onClose }: NewContextFormProps) {
   function submit() {
     if (invalid || create.isPending) return;
     // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
+    const request = creation({ name: trimmed, color });
     const run = () =>
-      create.mutateAsync({ name: trimmed, color }).then((context) => {
+      create.mutateAsync(request).then((context) => {
         announce(strings.kanban.contextCreated(context.name));
         onClose();
       });

@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import type { CreationHeaders } from "../../api/creation";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { getGeneration } from "../../state/session";
@@ -28,10 +29,18 @@ export function useSaveGoal() {
   const client = useQueryClient();
   const generation = getGeneration();
   return useMutation({
-    mutationFn: async ({ id, body }: { id?: string; body: GoalInput }) => {
+    mutationFn: async ({
+      id,
+      body,
+      headers,
+    }: {
+      id?: string;
+      body: GoalInput;
+      headers?: CreationHeaders;
+    }) => {
       const { data, error, response } = id
         ? await api.PUT("/goals/{id}", { params: { path: { id } }, body })
-        : await api.POST("/goals", { body });
+        : await api.POST("/goals", { body, headers });
       if (!data) throw problemError(response.status, error);
       return data;
     },

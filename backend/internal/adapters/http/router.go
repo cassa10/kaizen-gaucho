@@ -34,6 +34,7 @@ type healthBody struct {
 type RouterDeps struct {
 	Logger        *slog.Logger
 	Ready         ReadyChecker
+	Creations     Creations
 	Version       string
 	Auth          AuthDeps
 	Inbox         inbound.Inbox
@@ -86,13 +87,13 @@ func newRouter(d RouterDeps) chi.Router {
 		r.Get("/api/v1/me", h.me)
 		r.Patch("/api/v1/me", h.updateMe)
 		// Datos del Usuario: exigen JWT y no se guardan en caché.
-		registerInbox(r, logger, d.Inbox)
-		registerKanban(r, logger, d.Kanban)
+		registerInbox(r, logger, d.Inbox, d.Creations)
+		registerKanban(r, logger, d.Kanban, d.Creations)
 		registerDailyPlans(r, logger, d.DailyPlans)
 		registerSettings(r, logger, d.Settings)
 		registerVisions(r, logger, d.Visions)
-		registerAreas(r, logger, d.Areas)
-		registerGoals(r, logger, d.Goals)
+		registerAreas(r, logger, d.Areas, d.Creations)
+		registerGoals(r, logger, d.Goals, d.Creations)
 		registerWeeklyReviews(r, logger, d.WeeklyReviews)
 	})
 	mux.NotFound(unmatchedRoute)

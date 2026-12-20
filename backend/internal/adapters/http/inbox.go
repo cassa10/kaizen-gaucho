@@ -19,10 +19,10 @@ type inboxHandler struct {
 }
 
 // registerInbox monta las rutas del Inbox: captura, procesamiento y la lista de contextos.
-func registerInbox(mux chi.Router, logger *slog.Logger, svc inbound.Inbox) {
+func registerInbox(mux chi.Router, logger *slog.Logger, svc inbound.Inbox, creations Creations) {
 	h := &inboxHandler{errorWriter: errorWriter{logger: logger}, svc: svc}
 	mux.Get("/api/v1/inbox-items", h.list)
-	mux.Post("/api/v1/inbox-items", h.capture)
+	mux.With(idempotent(creations)).Post("/api/v1/inbox-items", h.capture)
 	mux.Post("/api/v1/inbox-items/{id}/process", h.process)
 	mux.Get("/api/v1/contexts", h.contexts)
 }

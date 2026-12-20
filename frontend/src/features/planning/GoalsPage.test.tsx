@@ -258,6 +258,7 @@ describe("GoalsPage", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
     expect(post).toHaveBeenCalledWith("/goals", {
+      headers: { "Idempotency-Key": expect.any(String) as unknown },
       body: {
         title: "Aprender a nadar",
         area_id: PAREJA.id,
@@ -339,6 +340,7 @@ describe("GoalsPage", () => {
     fireEvent.click(form.getByRole("button", { name: t.create }));
     await screen.findByText("Vivir en el campo");
     expect(post).toHaveBeenCalledWith("/goals", {
+      headers: { "Idempotency-Key": expect.any(String) as unknown },
       body: {
         title: "Vivir en el campo",
         area_id: PAREJA.id,

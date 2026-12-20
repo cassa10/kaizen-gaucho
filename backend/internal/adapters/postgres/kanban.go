@@ -82,12 +82,16 @@ func (r KanbanRepository) FindProjectDetail(ctx context.Context, userID, project
 	if !ok {
 		return inbox.ProjectDetail{}, kanban.ErrNotFound
 	}
-	// Las tres consultas van en una transacción REPEATABLE READ de solo lectura: el detalle sale de una misma foto de la base.
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return inbox.ProjectDetail{}, fmt.Errorf("abrir transacción: %w", err)
+	// El alta de una acción solo verifica la existencia del proyecto y ya tiene transacción.
+	tx, inCreation := ctx.Value(creationTxKey{}).(pgx.Tx)
+	if !inCreation {
+		var err error
+		tx, err = r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			return inbox.ProjectDetail{}, fmt.Errorf("abrir transacción: %w", err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }() // cierra la lectura: no hay nada que confirmar
 	}
-	defer func() { _ = tx.Rollback(ctx) }() // cierra la lectura: no hay nada que confirmar
 
 	rows, err := tx.Query(ctx, projectsSelect+` WHERE p.user_id = $1 AND p.id = $2`, userID, cid)
 	if err != nil {
@@ -244,7 +248,7 @@ const newProjectPosition = `CASE WHEN $5::text = 'future' THEN (SELECT COALESCE(
 
 // InsertProject guarda el proyecto con su user_id. Un segmento de otro usuario choca con la FK compuesta (23503): kanban.ErrNotFound (RN-19).
 func (r KanbanRepository) InsertProject(ctx context.Context, p inbox.Project) error {
-	_, err := r.pool.Exec(ctx,
+	_, err := creationDBFor(ctx, r.pool).Exec(ctx,
 		`INSERT INTO projects (id, user_id, segment_id, title, status, description, target_date, position) VALUES ($1, $2, $3, $4, $5, $6, $7, `+newProjectPosition+`)`,
 		p.ID, p.UserID, p.SegmentID, p.Title, string(p.Status), p.Description, p.TargetDate)
 	if isForeignKeyViolation(err) {
@@ -291,7 +295,7 @@ const nextActionSelect = `SELECT na.id::text, na.user_id::text, na.title, na.con
 
 // InsertNextAction guarda la acción en una transacción. El FOR UPDATE bloquea el proyecto y su segmento es el que hereda la acción. El chequeo explícito del contexto y la violación de su FK (un DeleteContext entre los dos) dan inbox.ErrContextNotFound: sin eso, un 500. La fila que se devuelve se lee dentro de la transacción. Guarda también la delegación (RN-37): sin ella, los dos campos quedan NULL. Si el proyecto estaba En Pausa, kanban.StatusAfterNewAction lo pasa a active en la misma transacción (RN-46). El sello (created_at y updated_at de la acción, y updated_at del proyecto si reactiva) es el mismo clock_timestamp() leído después del bloqueo, como PostponeTargetDate: now() es el inicio de la transacción, anterior a la espera del FOR UPDATE. Orden de locks: el proyecto y después el contexto y el segmento, que el INSERT toma por FK (KEY SHARE).
 func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextAction) (inbox.NextAction, error) {
-	tx, err := r.pool.Begin(ctx)
+	tx, err := creationDBFor(ctx, r.pool).Begin(ctx)
 	if err != nil {
 		return inbox.NextAction{}, fmt.Errorf("abrir transacción: %w", err)
 	}
@@ -707,7 +711,7 @@ func (r KanbanRepository) RescheduleReminder(ctx context.Context, userID, action
 // UserTimezone lee users.timezone de la fila del propio usuario. Sin fila, kanban.ErrNotFound.
 func (r KanbanRepository) UserTimezone(ctx context.Context, userID string) (string, error) {
 	var tz string
-	err := r.pool.QueryRow(ctx, `SELECT timezone FROM users WHERE id = $1`, userID).Scan(&tz)
+	err := creationDBFor(ctx, r.pool).QueryRow(ctx, `SELECT timezone FROM users WHERE id = $1`, userID).Scan(&tz)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", kanban.ErrNotFound
 	}
@@ -771,7 +775,7 @@ func (r KanbanRepository) BatchDone(ctx context.Context, userID string, ids []st
 // InsertContext guarda un contexto propio al final de la lista. inbox.Context no trae orden: sort_order = máximo del usuario + 1, calculado en el mismo INSERT.
 // shortcut: dos altas concurrentes del mismo usuario pueden repetir sort_order (el orden sigue siendo determinístico por id), subir a bloquear al usuario si el orden exacto importa.
 func (r KanbanRepository) InsertContext(ctx context.Context, userID string, c inbox.Context) error {
-	if _, err := r.pool.Exec(ctx,
+	if _, err := creationDBFor(ctx, r.pool).Exec(ctx,
 		`INSERT INTO contexts (id, user_id, code, name, color, sort_order, is_system) VALUES ($1, $2, $3, $4, $5, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM contexts WHERE user_id = $2), false)`,
 		c.ID, userID, c.Code, c.Name, c.Color); err != nil {
 		return fmt.Errorf("insertar contexto: %w", err)
@@ -853,7 +857,7 @@ func (r KanbanRepository) missingContext(ctx context.Context, q interface {
 // InsertSegment guarda un segmento propio al final de la lista: sort_order = máximo del usuario + 1, en el mismo INSERT, como InsertContext.
 // shortcut: dos altas concurrentes del mismo usuario pueden repetir sort_order (el orden sigue siendo determinístico por id), subir a bloquear al usuario si el orden exacto importa.
 func (r KanbanRepository) InsertSegment(ctx context.Context, userID string, s inbox.Segment) error {
-	_, err := r.pool.Exec(ctx,
+	_, err := creationDBFor(ctx, r.pool).Exec(ctx,
 		`INSERT INTO segments (id, user_id, name, sort_order) VALUES ($1, $2, $3, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM segments WHERE user_id = $2))`,
 		s.ID, userID, s.Name)
 	if violates(err, pgUniqueViolation, segmentNameIndex) {

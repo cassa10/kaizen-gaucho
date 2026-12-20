@@ -672,6 +672,7 @@ describe("ProjectDetailPage: detalle y acciones", () => {
 
     await waitFor(() => {
       expect(post).toHaveBeenCalledWith("/next-actions", {
+        headers: { "Idempotency-Key": expect.any(String) as unknown },
         body: { title: "Llamar al banco", context_id: CONTEXT.id, project_id: PROJECT_ID },
       });
     });
@@ -784,6 +785,7 @@ describe("ProjectDetailPage: detalle y acciones", () => {
 
       await waitFor(() => {
         expect(post).toHaveBeenCalledWith("/next-actions", {
+          headers: { "Idempotency-Key": expect.any(String) as unknown },
           body: {
             title: "Pedir presupuesto",
             context_id: DELEGAR.id,
@@ -807,6 +809,7 @@ describe("ProjectDetailPage: detalle y acciones", () => {
 
       await waitFor(() => {
         expect(post).toHaveBeenCalledWith("/next-actions", {
+          headers: { "Idempotency-Key": expect.any(String) as unknown },
           body: { title: "Pedir presupuesto", context_id: CONTEXT.id, project_id: PROJECT_ID },
         });
       });
