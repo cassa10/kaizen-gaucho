@@ -9,6 +9,7 @@ export type ErrorKind =
   | "conflict"
   | "rate-limited"
   | "server"
+  | "timeout"
   | "network"
   | "unknown";
 
@@ -82,6 +83,9 @@ const UNKNOWN: ErrorInfo = {
 
 /** Único punto que decide qué se muestra ante un error de un pedido. Reusa HttpError (ver problemError). */
 export function classifyError(error: unknown): ErrorInfo {
+  if (error instanceof DOMException && error.name === "TimeoutError") {
+    return { kind: "timeout", display: "modal", message: strings.errors.timeout, retryable: true };
+  }
   if (error instanceof HttpError) return classifyStatus(error.status);
   // shortcut: fetch rechaza con TypeError cuando no hay respuesta; un TypeError de código propio se leería como red. Revisar si aparece un caso real.
   return error instanceof TypeError || !navigator.onLine ? NETWORK : UNKNOWN;

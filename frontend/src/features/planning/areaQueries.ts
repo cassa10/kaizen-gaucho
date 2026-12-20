@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Creation, CreationHeaders } from "../../api/creation";
 import { api } from "../../api/client";
+import { read } from "../../state/read";
 import type { components } from "../../api/generated/schema";
 import { getGeneration } from "../../state/session";
 import { HttpError } from "../inbox/queries";
@@ -12,8 +13,8 @@ export type Area = components["schemas"]["Area"];
 export type Score = components["schemas"]["AreaScore"];
 const key = ["areas"];
 
-async function listAreas() {
-  const { data, response } = await api.GET("/areas");
+async function listAreas(signal: AbortSignal) {
+  const { data, response } = await api.GET("/areas", { signal });
   if (!data) throw new HttpError(response.status);
   return data;
 }
@@ -23,16 +24,16 @@ export function useAreaEmojis(options: OptionalQuery = {}) {
     ...options,
     queryKey: ["area-emojis"],
     staleTime: Infinity,
-    queryFn: async () => {
-      const { data, response } = await api.GET("/areas/emojis");
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/areas/emojis", { signal });
       if (!data) throw new HttpError(response.status);
       return data;
-    },
+    }),
   });
 }
 
 export function useAreas(options: OptionalQuery = {}) {
-  return useQuery({ ...options, queryKey: key, queryFn: listAreas });
+  return useQuery({ ...options, queryKey: key, queryFn: read(listAreas) });
 }
 
 const scoreKey = (id: string) => ["area-scores", id];
@@ -41,13 +42,14 @@ export function useScores(id: string, options: OptionalQuery = {}) {
   return useQuery({
     ...options,
     queryKey: scoreKey(id),
-    queryFn: async () => {
+    queryFn: read(async (signal) => {
       const { data, response, error } = await api.GET("/areas/{id}/scores", {
+        signal,
         params: { path: { id } },
       });
       if (!data) throw problemError(response.status, error);
       return data;
-    },
+    }),
   });
 }
 

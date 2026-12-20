@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
+import { read, refreshAfterWrite } from "../../state/read";
 import type { components } from "../../api/generated/schema";
-import { classifyError } from "../../shared/lib/classifyError";
+import { retryLoad } from "../../state/queryClient";
 import { HttpError } from "../inbox/queries";
 import { KANBAN_KEY, TODAY_KEY } from "../kanban/queries";
 import { DAILY_PLANS_KEY } from "./dailyPlanQueries";
@@ -46,13 +47,12 @@ export function useToday(options: OptionalQuery = {}) {
   return useQuery({
     ...options,
     queryKey: TODAY_KEY,
-    queryFn: async () => {
-      const { data, response } = await api.GET("/today");
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/today", { signal });
       if (!data) throw new HttpError(response.status);
       return data;
-    },
-    // Hasta tres reintentos de lo que puede salir distinto (5xx, red); un 404 no: el aviso tiene que llegar sin esperar (como en useProject).
-    retry: (failureCount, error) => failureCount < 3 && classifyError(error).retryable,
+    }),
+    retry: retryLoad,
   });
 }
 
@@ -78,7 +78,8 @@ export function useRescheduleDelegation() {
       });
       if (!response.ok) throw new HttpError(response.status, error?.type, error?.code);
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
+    onSettled: (_, error) =>
+      refreshAfterWrite(error, queryClient.invalidateQueries({ queryKey: TODAY_KEY })),
   });
 }
 
@@ -99,11 +100,14 @@ export function useSetToday() {
     },
     // También tras un error: el tablero y Para hoy se vuelven a pedir para ver el estado real.
     // El servidor sincroniza el plan de hoy y el de mañana: sus consultas también se vuelven a pedir.
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: KANBAN_KEY }),
-        queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
-        queryClient.invalidateQueries({ queryKey: DAILY_PLANS_KEY }),
-      ]),
+    onSettled: (_, error) =>
+      refreshAfterWrite(
+        error,
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: KANBAN_KEY }),
+          queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
+          queryClient.invalidateQueries({ queryKey: DAILY_PLANS_KEY }),
+        ]),
+      ),
   });
 }

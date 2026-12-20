@@ -251,7 +251,10 @@ describe("PlanSection", () => {
     for (const box of screen.getAllByRole<HTMLInputElement>("checkbox")) {
       expect(box.checked).toBe(false);
     }
-    expect(get).toHaveBeenCalledWith(PLAN_PATH, { params: { path: { date: TODAY } } });
+    expect(get).toHaveBeenCalledWith(PLAN_PATH, {
+      signal: expect.any(AbortSignal) as unknown,
+      params: { path: { date: TODAY } },
+    });
   });
 
   it("con Roca y secundarias las muestra y marca el ritual guardado", async () => {
@@ -298,7 +301,10 @@ describe("PlanSection", () => {
 
     expect(await screen.findByText(CALL.title)).toBeTruthy();
     expect(screen.getByText(plan.forDate(formatDay(TODAY)))).toBeTruthy();
-    expect(get).toHaveBeenCalledWith(PLAN_PATH, { params: { path: { date: TODAY } } });
+    expect(get).toHaveBeenCalledWith(PLAN_PATH, {
+      signal: expect.any(AbortSignal) as unknown,
+      params: { path: { date: TODAY } },
+    });
   });
 
   it("una Roca ya hecha se sigue mostrando, marcada como hecha", async () => {
@@ -354,7 +360,10 @@ describe("PlanSection", () => {
     await screen.findByRole("group", { name: plan.pickRock });
 
     await waitFor(() => {
-      expect(get).toHaveBeenCalledWith("/kanban", { params: { query: { show_paused: true } } });
+      expect(get).toHaveBeenCalledWith("/kanban", {
+        signal: expect.any(AbortSignal) as unknown,
+        params: { query: { show_paused: true } },
+      });
     });
   });
 
@@ -814,7 +823,10 @@ describe("PlanSection", () => {
         fireEvent.click(await screen.findByRole("button", { name: plan.tomorrow }));
 
         expect(await screen.findByText(plan.forDate(formatDay(tomorrow)))).toBeTruthy();
-        expect(get).toHaveBeenCalledWith(PLAN_PATH, { params: { path: { date: tomorrow } } });
+        expect(get).toHaveBeenCalledWith(PLAN_PATH, {
+          signal: expect.any(AbortSignal) as unknown,
+          params: { path: { date: tomorrow } },
+        });
         expect(button(plan.tomorrow).getAttribute("aria-pressed")).toBe("true");
         expect(button(plan.today).getAttribute("aria-pressed")).toBe("false");
 
@@ -841,7 +853,10 @@ describe("PlanSection", () => {
 
       expect(await screen.findByRole("button", { name: plan.chooseRock })).toBeTruthy();
       expect(screen.queryByText(BILLS.title)).toBeNull();
-      expect(get).toHaveBeenCalledWith(PLAN_PATH, { params: { path: { date: TODAY } } });
+      expect(get).toHaveBeenCalledWith(PLAN_PATH, {
+        signal: expect.any(AbortSignal) as unknown,
+        params: { path: { date: TODAY } },
+      });
     });
   });
 

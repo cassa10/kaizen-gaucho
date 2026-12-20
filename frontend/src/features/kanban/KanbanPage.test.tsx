@@ -631,6 +631,7 @@ describe("KanbanPage: filtros guardados", () => {
       expect(boardRequests().at(-1)).toEqual([
         "/kanban",
         {
+          signal: expect.any(AbortSignal) as unknown,
           params: { query: { segment_id: SEGMENT_ID, show_paused: false } },
         },
       ]);
@@ -650,6 +651,7 @@ describe("KanbanPage: filtros guardados", () => {
 
     await screen.findByRole("region", { name: BATCH.name });
     expect(get).toHaveBeenCalledWith("/kanban", {
+      signal: expect.any(AbortSignal) as unknown,
       params: { query: { segment_id: SEGMENT_ID, show_paused: false } },
     });
   });
@@ -659,7 +661,10 @@ describe("KanbanPage: filtros guardados", () => {
     renderKanban();
 
     await screen.findByRole("region", { name: BATCH.name });
-    expect(get).toHaveBeenCalledWith("/kanban", { params: { query: { show_paused: false } } });
+    expect(get).toHaveBeenCalledWith("/kanban", {
+      signal: expect.any(AbortSignal) as unknown,
+      params: { query: { show_paused: false } },
+    });
     expect(screen.getByRole("switch", { name: strings.kanban.filters.showPaused })).toHaveProperty(
       "checked",
       false,
@@ -682,7 +687,10 @@ describe("KanbanPage: filtros guardados", () => {
     fireEvent.click(toggle);
 
     await waitFor(() => {
-      expect(get).toHaveBeenCalledWith("/kanban", { params: { query: { show_paused: true } } });
+      expect(get).toHaveBeenCalledWith("/kanban", {
+        signal: expect.any(AbortSignal) as unknown,
+        params: { query: { show_paused: true } },
+      });
     });
     expect(put).toHaveBeenCalledWith("/kanban/filters", {
       body: { segment_id: null, project_id: null, show_paused: true },
@@ -744,6 +752,7 @@ describe("KanbanPage: filtros guardados", () => {
 
     await waitFor(() => {
       expect(get).toHaveBeenCalledWith("/kanban", {
+        signal: expect.any(AbortSignal) as unknown,
         params: { query: { segment_id: SEGMENT_ID, show_paused: false } },
       });
     });
@@ -1331,7 +1340,7 @@ describe("KanbanPage: Para mañana", () => {
 
     const button = await toggle(CALL.title);
     await waitFor(() => {
-      expect(get).toHaveBeenCalledWith("/me");
+      expect(get).toHaveBeenCalledWith("/me", { signal: expect.any(AbortSignal) as unknown });
     });
     expect(button.getAttribute("aria-pressed")).toBe("false");
   });

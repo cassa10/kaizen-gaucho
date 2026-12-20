@@ -9,6 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { policy } from "../../api/requestPolicy";
 import { useSessionId } from "../../state/session";
 import { classifyError } from "../lib/classifyError";
 import { strings } from "../lib/i18n";
@@ -88,21 +89,16 @@ export function ErrorDialog({
   );
 }
 
-/** Vencido el plazo se desbloquea el diálogo y se avisa que el resultado es incierto. */
-const RETRY_TIMEOUT_MS = 20_000;
-
 type Retry = (signal: AbortSignal) => Promise<unknown>;
-
-class RetryTimeout extends Error {}
 
 /** Las acciones que aceptan la señal también cancelan el pedido al vencer el plazo. */
 function withTimeout(task: Retry): Promise<unknown> {
   const controller = new AbortController();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      reject(new RetryTimeout());
+      reject(new DOMException("Tiempo de espera agotado", "TimeoutError"));
       controller.abort();
-    }, RETRY_TIMEOUT_MS);
+    }, policy.timeoutMs);
     task(controller.signal)
       .then(resolve, reject)
       .finally(() => {
@@ -127,6 +123,7 @@ interface OpenDialog {
   /** Identifica al diálogo aunque su estado cambie (reintentando, mensaje nuevo): es la clave y lo que cada respuesta usa para encontrarlo. */
   id: number;
   title: string;
+  timedOut: boolean;
   message: string;
   retry: Retry | undefined;
   retrying: boolean;
@@ -139,6 +136,8 @@ const ErrorDialogContext = createContext<ShowError | null>(null);
 function returnFocus(target: RefObject<HTMLElement | null>) {
   // Un turno después: React ya quitó el diálogo y las consultas ya habilitaron de nuevo los controles de la pantalla.
   setTimeout(() => {
+    // Si ya se abrió el siguiente diálogo, su botón tiene prioridad sobre el foco anterior.
+    if (document.querySelector("dialog.error-dialog[open]")) return;
     const opener = target.current;
     if (opener?.isConnected && !opener.matches(":disabled")) {
       opener.focus();
@@ -191,6 +190,7 @@ function SessionDialogs({ children }: { children: ReactNode }) {
     const added: OpenDialog = {
       id: nextId.current,
       title,
+      timedOut: info.kind === "timeout",
       message: info.message,
       retry: info.retryable ? retry : undefined,
       retrying: false,
@@ -218,7 +218,8 @@ function SessionDialogs({ children }: { children: ReactNode }) {
           info.display === "modal"
             ? {
                 ...sent,
-                message: error instanceof RetryTimeout ? strings.errors.timeout : info.message,
+                timedOut: info.kind === "timeout",
+                message: info.message,
                 retry: info.retryable ? again : undefined,
                 retrying: false,
               }
@@ -235,7 +236,7 @@ function SessionDialogs({ children }: { children: ReactNode }) {
       {open && (
         <ErrorDialog
           key={open.id}
-          title={open.title}
+          title={open.timedOut ? strings.errors.timeoutTitle : open.title}
           message={open.message}
           onRetry={
             open.retry &&

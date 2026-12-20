@@ -7,7 +7,7 @@ import "./Pending.css";
 /** Debajo de este umbral una respuesta rápida no tiene que hacer parpadear el anillo. */
 export const SPINNER_DELAY_MS = 300;
 /** Pasado este tiempo el pedido "está tardando" y se avisa. */
-export const SLOW_DELAY_MS = 5000;
+export const SLOW_DELAY_MS = 3000;
 
 /** Anillo de espera. Sin `label` decora un texto que ya dice "Guardando…"; con `label` suma un estado que los lectores de pantalla anuncian. */
 export function Spinner({ label }: { label?: string }) {

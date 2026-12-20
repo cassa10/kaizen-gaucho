@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
+import { read, refreshAfterWrite } from "../../state/read";
 import type { components } from "../../api/generated/schema";
-import { classifyError } from "../../shared/lib/classifyError";
 import { strings } from "../../shared/lib/i18n";
-import { throwUnlessNotFound } from "../../state/queryClient";
+import { retryLoad, throwUnlessNotFound } from "../../state/queryClient";
 import { HttpError } from "../inbox/queries";
 import { KANBAN_KEY, problemError, TODAY_KEY } from "../kanban/queries";
 
@@ -20,17 +20,17 @@ const NOT_PLANNABLE_CODE = "action-not-plannable";
 export function useDailyPlan(date: string) {
   return useQuery({
     queryKey: DAILY_PLAN_KEY(date),
-    queryFn: async () => {
+    queryFn: read(async (signal) => {
       const { data, response } = await api.GET("/daily-plans/{date}", {
+        signal,
         params: { path: { date } },
       });
       if (!data) throw new HttpError(response.status);
       return data;
-    },
+    }),
     // Un 404 es un usuario sin plan guardado: no sube a ErrorView, la pantalla lo muestra como un plan vacío.
     throwOnError: throwUnlessNotFound,
-    // Hasta tres reintentos de lo que puede salir distinto (5xx, red); un 404 no: el estado vacío tiene que llegar sin esperar (como en useToday).
-    retry: (failureCount, error) => failureCount < 3 && classifyError(error).retryable,
+    retry: retryLoad,
   });
 }
 
@@ -54,7 +54,8 @@ export function usePutDailyPlan(date: string) {
       void queryClient.invalidateQueries({ queryKey: TODAY_KEY });
     },
     // También tras un error: el plan se vuelve a pedir para ver lo que quedó guardado.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: DAILY_PLAN_KEY(date) }),
+    onSettled: (_, error) =>
+      refreshAfterWrite(error, queryClient.invalidateQueries({ queryKey: DAILY_PLAN_KEY(date) })),
   });
 }
 

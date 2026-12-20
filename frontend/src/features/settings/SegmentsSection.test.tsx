@@ -222,6 +222,29 @@ describe("SegmentsSection", () => {
     );
   });
 
+  it("un timeout libera el borrador aunque otra consulta tarde en actualizarse", async () => {
+    patch.mockRejectedValueOnce(new DOMException("", "TimeoutError"));
+    renderSection(<OtraConsulta />);
+    await screen.findByLabelText(strings.settings.segments.rowLabel("Trabajo"));
+    otraConsulta = new Promise<null>(() => undefined);
+    try {
+      const input = inputOf("Trabajo");
+      fireEvent.change(input, { target: { value: "Oficina" } });
+      fireEvent.click(within(rowOf("Trabajo")).getByRole("button", { name: strings.inbox.save }));
+      const dialog = await screen.findByRole("alertdialog");
+      expect(
+        within(dialog).getByRole("heading", { name: strings.errors.timeoutTitle }),
+      ).toBeTruthy();
+      expect(dialog.textContent).toContain(strings.errors.timeout);
+      fireEvent.click(within(dialog).getByRole("button", { name: strings.errors.close }));
+      expect(input.value).toBe("Oficina");
+      expect(input.matches(":disabled")).toBe(false);
+      expect(patch).toHaveBeenCalledTimes(1);
+    } finally {
+      otraConsulta = undefined;
+    }
+  });
+
   it("con 422 de nombre al renombrar, el motivo va a su campo y el foco vuelve ahí", async () => {
     patch.mockResolvedValueOnce(
       problem(422, "validation-error", [

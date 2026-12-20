@@ -62,7 +62,7 @@ export function ErrorView() {
       {info.kind === "rate-limited" ? (
         <Notice>{info.message}</Notice>
       ) : (
-        <p>{strings.errors.view.body}</p>
+        <p>{info.kind === "timeout" ? strings.errors.loadTimeout : strings.errors.view.body}</p>
       )}
       <div className="error-view-actions">
         {/* Se recuperan las consultas y se navega a la misma URL con replace: el router queda sin el error y la vista se vuelve a montar con datos nuevos. */}

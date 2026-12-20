@@ -233,6 +233,7 @@ it("filtra por fecha y descarta el borrador sin alterar el puntaje vigente", asy
   fireEvent.click(card);
   await screen.findByText(t.history);
   expect(api.GET).toHaveBeenCalledWith("/areas/{id}/scores", {
+    signal: expect.any(AbortSignal) as unknown,
     params: { path: { id: saved.id } },
   });
   for (const [i, period] of t.periods.entries()) {

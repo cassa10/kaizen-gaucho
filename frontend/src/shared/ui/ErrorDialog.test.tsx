@@ -443,6 +443,11 @@ describe("ErrorDialogProvider", () => {
     });
 
     const second = await screen.findByRole("alertdialog", { name: "Segundo" });
+    // El foco diferido del primer reintento no debe pasar al título del segundo diálogo.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.activeElement).toBe(
+      within(second).getByRole("button", { name: strings.errors.retry }),
+    );
     expect(within(second).getByRole("button", { name: strings.errors.retry })).toHaveProperty(
       "disabled",
       false,
@@ -477,7 +482,7 @@ describe("ErrorDialogProvider", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("un Reintentar que no responde se corta a los 20 s y avisa que el resultado es incierto", async () => {
+  it("un Reintentar que no responde se corta a los 8 s y avisa que el resultado es incierto", async () => {
     vi.useFakeTimers();
     try {
       const retry = vi.fn(() => new Promise<void>(() => undefined));
@@ -486,7 +491,7 @@ describe("ErrorDialogProvider", () => {
       fireEvent.click(screen.getByRole("button", { name: strings.errors.retry }));
       expect(screen.getByRole("button", { name: strings.errors.retrying })).toBeTruthy();
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(19_999);
+        await vi.advanceTimersByTimeAsync(7_999);
       });
       expect(screen.getByRole("button", { name: strings.errors.retrying })).toBeTruthy();
 
@@ -495,6 +500,9 @@ describe("ErrorDialogProvider", () => {
       });
 
       const dialog = screen.getByRole("alertdialog");
+      expect(
+        within(dialog).getByRole("heading", { name: strings.errors.timeoutTitle }),
+      ).toBeTruthy();
       expect(dialog.textContent).toContain(strings.errors.timeout);
       expect(within(dialog).getByRole("button", { name: strings.errors.retry })).toHaveProperty(
         "disabled",

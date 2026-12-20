@@ -1,5 +1,9 @@
 <!doctype html>
-<html lang="es-AR">
+<html
+  lang="es-AR"
+  data-timeout="{{env `KAIZEN_REQUEST_TIMEOUT_MS` | html}}"
+  data-retries="{{env `KAIZEN_READ_RETRIES` | html}}"
+>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />

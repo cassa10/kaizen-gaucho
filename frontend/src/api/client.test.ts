@@ -45,6 +45,58 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("plazo de un envío", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("corta la escritura inicial sin repetirla y descarta un 401 tardío", async () => {
+    signedIn("actual");
+    const timer = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(timer.signal);
+    let finish!: (response: Response) => void;
+    fetchMock.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const pending = api.POST("/inbox-items", { body: { title: "Borrador" } });
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+    timer.abort(new DOMException("", "TimeoutError"));
+    await expect(pending).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(fetchMock.mock.calls[0][0].signal.aborted).toBe(true);
+    finish(jsonResponse(401, problem));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("deja de esperar el refresh compartido sin cancelarlo ni enviar el POST al volver", async () => {
+    signedIn("anterior", Date.now() + 3000);
+    const timer = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(timer.signal);
+    let finish!: (response: Response) => void;
+    fetchMock.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const pending = api.POST("/inbox-items", { body: { title: "Borrador" } });
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+    const refresh = refreshAccessToken();
+    expect(fetchMock.mock.calls[0][0].url).toBe(REFRESH_URL);
+    timer.abort(new DOMException("", "TimeoutError"));
+    await expect(pending).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(fetchMock.mock.calls[0][0].signal.aborted).toBe(false);
+    finish(jsonResponse(200, tokens));
+    expect(await refresh).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("refreshAccessToken", () => {
   it("hace un solo POST aunque lo pidan varias llamadas a la vez", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, tokens));
