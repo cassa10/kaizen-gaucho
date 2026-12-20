@@ -14,7 +14,7 @@ type fakeVisions struct{ user string }
 
 func (f *fakeVisions) Current(_ context.Context, user string) (vision.Annual, error) {
 	f.user = user
-	return vision.Annual{Year: 2026}, nil
+	return vision.Annual{Year: 2026, RenewalDue: true}, nil
 }
 func (f *fakeVisions) Put(_ context.Context, user string, year int, text string) (vision.Annual, error) {
 	f.user = user
@@ -33,8 +33,8 @@ func TestVisionRoutes(t *testing.T) {
 		status       int
 		want         string
 	}{
-		{http.MethodGet, "", 200, `{"year":2026,"text":""}`},
-		{http.MethodPut, `{"year":2026,"text":"Mi visión"}`, 200, `{"year":2026,"text":"Mi visión","updated_on":"2026-12-17"}`},
+		{http.MethodGet, "", 200, `{"year":2026,"text":"","renewal_due":true}`},
+		{http.MethodPut, `{"year":2026,"text":"Mi visión"}`, 200, `{"year":2026,"text":"Mi visión","updated_on":"2026-12-17","renewal_due":false}`},
 		{http.MethodPut, `{"year":2025,"text":"Otra"}`, 422, `"field":"year"`},
 		{http.MethodPut, `{"year":2026}`, 422, `"field":"text"`},
 		{http.MethodPut, `{"user_id":"otro"}`, 400, ""},

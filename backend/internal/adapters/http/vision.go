@@ -12,9 +12,10 @@ import (
 )
 
 type visionBody struct {
-	Year      int    `json:"year"`
-	Text      string `json:"text"`
-	UpdatedOn string `json:"updated_on,omitempty"`
+	Year       int    `json:"year"`
+	Text       string `json:"text"`
+	UpdatedOn  string `json:"updated_on,omitempty"`
+	RenewalDue bool   `json:"renewal_due"`
 }
 
 func registerVisions(mux chi.Router, logger *slog.Logger, svc inbound.AnnualVisions) {
@@ -28,7 +29,7 @@ func registerVisions(mux chi.Router, logger *slog.Logger, svc inbound.AnnualVisi
 		case err != nil:
 			errorWriter{logger: logger}.fail(w, r, err)
 		default:
-			body := visionBody{Year: v.Year, Text: v.Text}
+			body := visionBody{Year: v.Year, Text: v.Text, RenewalDue: v.RenewalDue}
 			if !v.UpdatedAt.IsZero() {
 				body.UpdatedOn = v.UpdatedAt.Format(time.DateOnly)
 			}

@@ -1804,7 +1804,7 @@ components:
     AnnualVision:
       type: object
       additionalProperties: false
-      required: [year, text]
+      required: [year, text, renewal_due]
       properties:
         year:
           type: integer
@@ -1814,6 +1814,9 @@ components:
           type: string
           format: date
           description: Fecha de la última edición en la zona horaria de la cuenta.
+        renewal_due:
+          type: boolean
+          description: Desde el 1 de marzo inclusive en la zona horaria de la cuenta, indica que hay una visión del año anterior y falta la del año actual.
     WeeklyReview:
       type: object
       additionalProperties: false

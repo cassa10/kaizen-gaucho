@@ -754,6 +754,8 @@ export interface components {
              * @description Fecha de la última edición en la zona horaria de la cuenta.
              */
             updated_on?: string;
+            /** @description Desde el 1 de marzo inclusive en la zona horaria de la cuenta, indica que hay una visión del año anterior y falta la del año actual. */
+            renewal_due: boolean;
         };
         WeeklyReview: {
             /** @description Día de la semana: 0 domingo a 6 sábado (como time.Weekday). */

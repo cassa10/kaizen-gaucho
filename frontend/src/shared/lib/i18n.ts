@@ -105,6 +105,8 @@ export const strings = {
   },
   planning: {
     vision: "Visión anual",
+    renewalDue: "Es momento de renovar tu visión anual.",
+    renew: "Renovar visión",
     placeholder: "Este año quiero…",
     save: "Guardar visión",
     edit: "Editar visión",

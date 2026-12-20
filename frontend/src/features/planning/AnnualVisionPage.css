@@ -36,6 +36,9 @@
   color: var(--color-ocre);
   font: 600 clamp(1.25rem, 5vw, 1.625rem) var(--font-display);
 }
+.annual-vision > .notice {
+  margin-bottom: 0.75rem;
+}
 .vision-road {
   height: clamp(9rem, 35vw, 13.25rem);
   border: 1px solid var(--color-divider);

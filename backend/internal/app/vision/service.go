@@ -41,10 +41,20 @@ func (s *Service) Current(ctx context.Context, userID string) (vision.Annual, er
 		return vision.Annual{}, err
 	}
 	v, err := s.repo.Get(ctx, userID, now.Year())
+	if err != nil {
+		return vision.Annual{}, err
+	}
 	if !v.UpdatedAt.IsZero() {
 		v.UpdatedAt = v.UpdatedAt.In(now.Location())
 	}
-	return v, err
+	if v.Text == "" && now.Month() >= time.March {
+		previous, err := s.repo.Get(ctx, userID, now.Year()-1)
+		if err != nil {
+			return vision.Annual{}, err
+		}
+		v.RenewalDue = previous.Text != ""
+	}
+	return v, nil
 }
 
 func (s *Service) Put(ctx context.Context, userID string, year int, text string) (vision.Annual, error) {

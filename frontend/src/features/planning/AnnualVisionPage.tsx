@@ -4,6 +4,7 @@ import { strings } from "../../shared/lib/i18n";
 import { ActionError } from "../../shared/ui/ActionError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
+import { Notice } from "../../shared/ui/Notice";
 import { PendingFieldset, SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { Skeleton } from "../../shared/ui/Skeleton";
 import { HttpError } from "../inbox/queries";
@@ -64,6 +65,13 @@ export function AnnualVisionPage() {
         </h1>
         <span>{year}</span>
       </div>
+      {data?.renewal_due && (
+        <Notice role="status">
+          <span>
+            {t.renewalDue} <a href="#vision-text">{t.renew}</a>
+          </span>
+        </Notice>
+      )}
       <div className="vision-road" aria-hidden="true" />
       {isPending ? (
         <Skeleton label={t.loading} rows={2} />
