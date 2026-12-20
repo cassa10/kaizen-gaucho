@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode, type CSSProperties } from "react";
 import type { components } from "../../api/generated/schema";
 import { Icon } from "../../shared/ui/Icon";
+import { SlowNotice, Spinner } from "../../shared/ui/Pending";
 import type { MoveRequest } from "./dnd";
 import { useDropColumn } from "./useCardDnd";
 import { strings } from "../../shared/lib/i18n";
@@ -13,8 +14,7 @@ interface SomedayListProps {
   open: boolean;
   onToggle: () => void;
   onMove: (request: MoveRequest) => void;
-  // Id de la acción cuyo cambio va en vuelo: su botón queda deshabilitado.
-  pendingId: string | null;
+  pendingCards: ReadonlySet<string>;
   onReactivate: (id: string) => void;
 }
 
@@ -25,7 +25,7 @@ export function SomedayList({
   open,
   onToggle,
   onMove,
-  pendingId,
+  pendingCards,
   onReactivate,
 }: SomedayListProps) {
   const ref = useRef<HTMLElement>(null);
@@ -77,26 +77,34 @@ export function SomedayList({
         )}
         {items.length > 0 && (
           <ul className="kanban-cards">
-            {items.map((item) => (
-              <li key={item.id} className="kanban-card">
-                <div className="kanban-card-body">
-                  <p className="kanban-card-title">{item.title}</p>
-                  <div className="kanban-card-controls">
-                    <button
-                      type="button"
-                      className="kanban-move"
-                      disabled={pendingId === item.id}
-                      aria-label={strings.kanban.someday.reactivateFor(item.title)}
-                      onClick={() => {
-                        onReactivate(item.id);
-                      }}
-                    >
-                      {strings.kanban.someday.reactivate}
-                    </button>
+            {items.map((item) => {
+              const pending = pendingCards.has(item.id);
+              return (
+                <li key={item.id} className="kanban-card">
+                  <div className="kanban-card-body">
+                    <p className="kanban-card-title">{item.title}</p>
+                    <div className="kanban-card-controls">
+                      <button
+                        type="button"
+                        className="kanban-move"
+                        disabled={pending}
+                        aria-busy={pending}
+                        aria-label={strings.kanban.someday.reactivateFor(item.title)}
+                        onClick={() => {
+                          onReactivate(item.id);
+                        }}
+                      >
+                        {pending && <Spinner />}
+                        {strings.kanban.someday.reactivate}
+                      </button>
+                    </div>
+                    <div className="kanban-card-feedback">
+                      <SlowNotice pending={pending} />
+                    </div>
                   </div>
-                </div>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

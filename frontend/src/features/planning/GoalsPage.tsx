@@ -283,6 +283,7 @@ function GoalRemover({ goal, returnFocusTo, onDeleted, onClose }: RemoverProps) 
           type="button"
           className="area-danger"
           disabled={pending || missing}
+          aria-busy={pending}
           onClick={() => {
             // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
             const run = () =>
@@ -299,6 +300,7 @@ function GoalRemover({ goal, returnFocusTo, onDeleted, onClose }: RemoverProps) 
           {t.remove}
         </button>
       </div>
+      <SlowNotice pending={pending} />
     </dialog>
   );
 }

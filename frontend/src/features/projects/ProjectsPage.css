@@ -441,6 +441,10 @@
   gap: 0.5rem;
 }
 
+.project-dialog-actions + [role="status"] > .notice {
+  margin-block-start: 0.75rem;
+}
+
 @media (min-width: 48rem) {
   .project-dialog {
     inset: 12vh auto auto 50%;

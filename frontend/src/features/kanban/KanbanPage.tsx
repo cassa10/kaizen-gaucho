@@ -6,6 +6,7 @@ import { strings } from "../../shared/lib/i18n";
 import { useIsDesktop } from "../../shared/lib/useIsDesktop";
 import { ActionError } from "../../shared/ui/ActionError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
+import { SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { Skeleton } from "../../shared/ui/Skeleton";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { useSetSomeday } from "../projects/queries";
@@ -56,6 +57,7 @@ export function KanbanPage() {
   const move = useMoveNextAction();
   const setSomeday = useSetSomeday();
   const showError = useErrorDialog();
+  const [pendingCards, setPendingCards] = useState<ReadonlySet<string>>(() => new Set());
   const [creating, setCreating] = useState(false);
   // Movimiento a Delegar en espera: el diálogo pide persona y fecha antes de mandarlo.
   const [delegating, setDelegating] = useState<MoveRequest | null>(null);
@@ -73,7 +75,6 @@ export function KanbanPage() {
     newContextRef.current?.focus();
   }, [creating]);
 
-  const pendingSomedayId = setSomeday.isPending ? setSomeday.variables.id : null;
   const groups = board.data;
   const regular = groups?.filter((g) => g.context.code !== SOMEDAY_CODE);
   const boardRef = useRef<HTMLDivElement>(null);
@@ -115,6 +116,7 @@ export function KanbanPage() {
   // Lo que ya no está en el lote sale también de la selección: si vuelve, no queda marcado.
   if (selectedIds.length !== selected.size) setSelected(new Set(selectedIds));
   const inRange = selectedIds.length >= BATCH_MIN && selectedIds.length <= BATCH_MAX;
+  const batchCount = batch.isPending ? batch.variables.length : selectedIds.length;
 
   function toggle(id: string) {
     // El aviso de un lote fallido se limpia al cambiar la selección; un lote en vuelo no se toca.
@@ -167,6 +169,20 @@ export function KanbanPage() {
     landFocus(request.actionId, request.toContextId);
   }
 
+  // Puede haber pedidos en vuelo para distintas tarjetas. Cada una conserva su propia espera.
+  async function saveCard(id: string, save: () => Promise<void>) {
+    setPendingCards((prev) => new Set(prev).add(id));
+    try {
+      await save();
+    } finally {
+      setPendingCards((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
+  }
+
   function moveAction(request: MoveRequest) {
     // Menú y arrastre pasan por acá: Delegar (RN-37) pide persona y fecha antes de mover.
     const target = contexts.find((context) => context.id === request.toContextId);
@@ -175,16 +191,16 @@ export function KanbanPage() {
       return;
     }
     const run = () =>
-      move.mutateAsync({ id: request.actionId, contextId: request.toContextId }).then(
-        () => {
+      saveCard(request.actionId, async () => {
+        try {
+          await move.mutateAsync({ id: request.actionId, contextId: request.toContextId });
           landMoved(request);
-        },
-        (error: unknown) => {
+        } catch (error) {
           // Si la acción sigue en su columna de origen, el foco vuelve a su tarjeta.
           landFocus(request.actionId, request.fromContextId);
           throw error;
-        },
-      );
+        }
+      });
     run().catch((error: unknown) => {
       showError(error, { title: strings.kanban.errors.moveTitle, retry: run });
     });
@@ -193,7 +209,8 @@ export function KanbanPage() {
   // La tarjeta o el ítem sale de su lista al pasar de un lado al otro: el foco va al encabezado.
   function changeSomeday(id: string, someday: boolean) {
     const run = () =>
-      setSomeday.mutateAsync({ id, someday }).then(() => {
+      saveCard(id, async () => {
+        await setSomeday.mutateAsync({ id, someday });
         announce(someday ? strings.kanban.someday.sent : strings.kanban.someday.reactivated);
         headingRef.current?.focus();
       });
@@ -213,9 +230,7 @@ export function KanbanPage() {
             action={action}
             projectTitle={action.project_id ? projectTitles.get(action.project_id) : undefined}
             columns={contexts}
-            moving={
-              (move.isPending && move.variables.id === action.id) || pendingSomedayId === action.id
-            }
+            moving={pendingCards.has(action.id)}
             selection={
               context.code === BATCH_CODE
                 ? {
@@ -351,7 +366,7 @@ export function KanbanPage() {
         }}
         onMove={moveAction}
         activeCards={somedayGroup && cards(somedayGroup)}
-        pendingId={pendingSomedayId}
+        pendingCards={pendingCards}
         onReactivate={(id) => {
           changeSomeday(id, false);
         }}
@@ -370,18 +385,23 @@ export function KanbanPage() {
           }}
         />
       )}
-      {selectedIds.length > 0 && (
+      {batchCount > 0 && (
         <div className="kanban-batch">
-          <p className="kanban-batch-count">{strings.kanban.batch.selected(selectedIds.length)}</p>
-          <p className="kanban-batch-range">{strings.kanban.batch.range}</p>
-          <button
-            type="button"
-            className="kanban-primary"
-            disabled={!inRange || batch.isPending}
-            onClick={markDone}
-          >
-            {strings.kanban.batch.submit}
-          </button>
+          <div className="kanban-batch-actions">
+            <p className="kanban-batch-count">{strings.kanban.batch.selected(batchCount)}</p>
+            <p className="kanban-batch-range">{strings.kanban.batch.range}</p>
+            <button
+              type="button"
+              className="kanban-primary"
+              disabled={!inRange || batch.isPending}
+              aria-busy={batch.isPending}
+              onClick={markDone}
+            >
+              {batch.isPending && <Spinner />}
+              {strings.kanban.batch.submit}
+            </button>
+          </div>
+          <SlowNotice pending={batch.isPending} />
         </div>
       )}
     </div>
