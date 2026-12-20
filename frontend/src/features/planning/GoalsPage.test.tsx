@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, notifyManager } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -575,6 +575,24 @@ describe("GoalsPage", () => {
     // El aviso se va al abrir otro diálogo.
     fireEvent.click(button(t.editFor(PORTFOLIO.title)));
     expect(queryStatusWith(t.removed)).toBeNull();
+  });
+
+  it("al eliminar, el foco queda en el título aunque la lista tarde en sacar la tarjeta", async () => {
+    mockApi([SALUD, TRABAJO], [RUN, PORTFOLIO]);
+    // Query avisa a React con un setTimeout: se demora para que la tarjeta salga después del próximo cuadro.
+    notifyManager.setScheduler((callback) => setTimeout(callback, 100));
+    try {
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: t.removeFor(RUN.title) }));
+      del.mockResolvedValueOnce(deleted());
+      fireEvent.click(dialog().getByRole("button", { name: t.remove }));
+      await waitFor(() => {
+        expect(titles()).toEqual([PORTFOLIO.title]);
+      });
+      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    } finally {
+      notifyManager.setScheduler((callback) => setTimeout(callback, 0));
+    }
   });
 
   it("guardar un objetivo y eliminarlo vuelven a pedir los proyectos (RN-57)", async () => {
