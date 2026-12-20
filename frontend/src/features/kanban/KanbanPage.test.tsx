@@ -852,6 +852,49 @@ describe("KanbanPage: mover a columna", () => {
     });
   });
 
+  it("dos movimientos conservan su propia espera y liberan cada tarjeta al terminar", async () => {
+    mockBoard([group(BATCH, [CALL, BUY]), group(CASA)]);
+    const response = { data: undefined, response: new Response(null, { status: 204 }) };
+    let finishFirst!: (value: typeof response) => void;
+    let finishSecond!: (value: typeof response) => void;
+    patch
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishFirst = resolve;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishSecond = resolve;
+        }),
+      );
+    renderKanban();
+    const first = await screen.findByRole("button", {
+      name: strings.kanban.actionsFor(CALL.title),
+    });
+    const second = screen.getByRole("button", { name: strings.kanban.actionsFor(BUY.title) });
+    const moveToCasa = (title: string) => {
+      fireEvent.click(within(openMoveMenu(title)).getByRole("button", { name: "Casa" }));
+    };
+
+    moveToCasa(CALL.title);
+    expect(first).toHaveProperty("disabled", true);
+    expect(second).toHaveProperty("disabled", false);
+    moveToCasa(BUY.title);
+    expect(first).toHaveProperty("disabled", true);
+    expect(second).toHaveProperty("disabled", true);
+
+    finishSecond(response);
+    await waitFor(() => {
+      expect(second).toHaveProperty("disabled", false);
+    });
+    expect(first).toHaveProperty("disabled", true);
+    finishFirst(response);
+    await waitFor(() => {
+      expect(first).toHaveProperty("disabled", false);
+    });
+  });
+
   it("la tarjeta movida queda en la columna nueva, cuyo color es el que hereda", async () => {
     mockRefetch([group(BATCH, [CALL]), group(CASA)], [group(BATCH), group(CASA, [CALL])]);
     patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });

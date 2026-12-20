@@ -5,6 +5,7 @@ import { ActionError } from "../../shared/ui/ActionError";
 import { ContextBadge } from "../../shared/ui/ContextBadge";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
+import { SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { keepTabInside } from "../../shared/lib/modal";
 import { useMe } from "../auth/queries";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
@@ -137,10 +138,12 @@ export function KanbanCard({
           type="button"
           className="kanban-more"
           disabled={moving}
+          aria-busy={moving}
           ref={menuButton}
           popoverTarget={menuId}
           aria-label={strings.kanban.actionsFor(action.title)}
         >
+          {moving && <Spinner />}
           <Icon name="more" />
         </button>
         <div
@@ -219,6 +222,9 @@ export function KanbanCard({
           />
         )}
         <ActionError error={setToday.error} text={todayFailure} className="kanban-error" />
+        <div className="kanban-card-feedback">
+          <SlowNotice pending={moving} />
+        </div>
       </div>
     </li>
   );

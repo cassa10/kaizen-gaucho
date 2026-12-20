@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, type RefObject } from "react";
 import { strings } from "../../shared/lib/i18n";
-import { Spinner } from "../../shared/ui/Pending";
+import { SlowNotice, Spinner } from "../../shared/ui/Pending";
 
 interface CloseProjectDialogProps {
   openActions: number;
@@ -47,7 +47,13 @@ export function CloseProjectDialog({
       </h2>
       <p>{strings.projectDetail.closeDialog.question(openActions)}</p>
       <div className="project-dialog-actions">
-        <button type="button" className="project-save" disabled={pending} onClick={onConfirm}>
+        <button
+          type="button"
+          className="project-save"
+          disabled={pending}
+          aria-busy={pending}
+          onClick={onConfirm}
+        >
           {pending && <Spinner />}
           {strings.projectDetail.closeDialog.confirm}
         </button>
@@ -55,6 +61,7 @@ export function CloseProjectDialog({
           {strings.projects.cancel}
         </button>
       </div>
+      <SlowNotice pending={pending} />
     </dialog>
   );
 }
