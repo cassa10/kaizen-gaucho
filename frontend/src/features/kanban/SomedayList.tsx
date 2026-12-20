@@ -5,6 +5,7 @@ import type { MoveRequest } from "./dnd";
 import { useDropColumn } from "./useCardDnd";
 import { strings } from "../../shared/lib/i18n";
 import { useSomeday } from "./queries";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 interface SomedayListProps {
   group: components["schemas"]["KanbanBoard"]["groups"][number] | undefined;
@@ -30,7 +31,7 @@ export function SomedayList({
   const ref = useRef<HTMLElement>(null);
   const [over, setOver] = useState(false);
   useDropColumn(ref, group?.context.id ?? "", setOver, onMove);
-  const someday = useSomeday();
+  const someday = useSomeday(OPTIONAL);
   const items = someday.data ?? [];
   const headingId = "kanban-someday";
   return (

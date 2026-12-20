@@ -14,6 +14,7 @@ import { useSettings } from "../features/settings/queries";
 import { strings } from "../shared/lib/i18n";
 import { OfflineNotice } from "./OfflineNotice";
 import "./AppShell.css";
+import { OPTIONAL } from "../state/optionalQuery";
 
 /** RN-40: el enlace propio solo vale si es una URL https absoluta; si no, queda undefined y rige la guía del build. */
 function ownGuideUrl(url: string | null | undefined): string | undefined {
@@ -44,8 +45,9 @@ function Brand() {
 
 /** Marco de la app privada: barra lateral en escritorio, barra inferior y botón "+" en móvil. */
 export function AppShell() {
-  const inbox = useInboxItems();
-  const settings = useSettings();
+  // El marco no se cae por sus propias consultas: sin conteo o sin enlace a la guía, el menú queda igual.
+  const inbox = useInboxItems(OPTIONAL);
+  const settings = useSettings(OPTIONAL);
   const { pathname, key } = useLocation();
   const desktop = useIsDesktop();
   const [moreFrom, setMoreFrom] = useState<string | null>(null);

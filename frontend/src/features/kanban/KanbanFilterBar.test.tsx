@@ -4,7 +4,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
 import { KanbanFilterBar } from "./KanbanFilterBar";
+import { throwOnLoadFailure } from "../../state/queryClient";
 
 // Se mockea el cliente y no fetch: igual que en KanbanPage.test.tsx.
 vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PUT: vi.fn() } }));
@@ -84,10 +86,14 @@ function problem(code: string, status: number) {
 }
 
 function renderBar() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, throwOnError: throwOnLoadFailure } },
+  });
   render(
     <QueryClientProvider client={queryClient}>
-      <KanbanFilterBar />
+      <ErrorDialogProvider>
+        <KanbanFilterBar />
+      </ErrorDialogProvider>
     </QueryClientProvider>,
   );
 }
@@ -229,23 +235,36 @@ describe("KanbanFilterBar", () => {
     });
   });
 
-  it("si guardar falla avisa, y el filtro sigue como estaba", async () => {
+  it("si guardar falla abre el diálogo, el filtro sigue como estaba y Reintentar manda el mismo filtro", async () => {
     mockLists(NONE);
-    put.mockResolvedValueOnce({
-      error: problem("internal-error", 500),
-      response: new Response(null, { status: 500 }),
-    });
+    put
+      .mockResolvedValueOnce({
+        error: problem("internal-error", 500),
+        response: new Response(null, { status: 500 }),
+      })
+      .mockResolvedValueOnce({
+        data: { segment_id: LABORAL.id, project_id: null, show_paused: false },
+        response: new Response(),
+      });
     renderBar();
     await screen.findByRole("option", { name: LABORAL.name });
     await waitForFilters();
 
     fireEvent.change(segmentSelect(), { target: { value: LABORAL.id } });
 
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      strings.kanban.filters.saveError,
-    );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(strings.kanban.filters.saveErrorTitle)).toBeTruthy();
     expect(segmentSelect()).toHaveProperty("value", "");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.errors.retry }));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(2);
+    });
+    expect(put.mock.calls[1]).toEqual(put.mock.calls[0]);
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
   });
 
   it("con 'Mostrar pausados' apagado no lista los proyectos En Pausa", async () => {
@@ -339,10 +358,10 @@ describe("KanbanFilterBar", () => {
     });
     renderBar();
 
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      strings.kanban.filters.saveError,
-    );
+    const dialog = await screen.findByRole("alertdialog", {
+      name: strings.kanban.filters.saveErrorTitle,
+    });
+    expect(within(dialog).getByText(strings.errors.server)).toBeTruthy();
     expect(put).toHaveBeenCalledTimes(1);
   });
 });

@@ -5,7 +5,10 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
+import { renderLoadFailure } from "../../test/renderLoadFailure";
 import { ContextsSection } from "./ContextsSection";
+import { findStatusWith } from "../../test/status";
 
 // Se mockea el cliente y no fetch, como en SegmentsSection.test.tsx.
 vi.mock("../../api/client", () => ({
@@ -58,8 +61,10 @@ function renderSection(extra?: ReactNode) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <ContextsSection />
-      {extra}
+      <ErrorDialogProvider>
+        <ContextsSection />
+        {extra}
+      </ErrorDialogProvider>
     </QueryClientProvider>,
   );
   return queryClient;
@@ -403,11 +408,79 @@ describe("ContextsSection", () => {
     );
   });
 
-  it("si no puede cargar la lista, lo dice", async () => {
+  it("mientras llega la lista muestra el esqueleto", async () => {
     get.mockReset();
-    get.mockRejectedValue(new Error("red caída"));
+    get.mockImplementation(() => new Promise<never>(() => undefined));
     renderSection();
 
-    expect(await screen.findByText(strings.settings.contexts.loadError)).toBeTruthy();
+    expect(await findStatusWith(strings.settings.contexts.loading)).toBeTruthy();
+  });
+
+  it("si no puede cargar la lista cae en ErrorView, y Reintentar la vuelve a pedir", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    get.mockReset();
+    get
+      .mockRejectedValueOnce(new Error("red caída"))
+      .mockResolvedValue(ok({ items: [ROCK, TALLER] }));
+    renderLoadFailure(<ContextsSection />);
+
+    expect(await screen.findByRole("heading", { name: strings.errors.view.title })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: strings.errors.retry }));
+
+    expect(await screen.findByLabelText(strings.settings.contexts.rowLabel("Taller"))).toBeTruthy();
+  });
+
+  it("si falla guardar con un 5xx abre el diálogo de error y Reintentar manda el mismo PATCH", async () => {
+    patch
+      .mockResolvedValueOnce(problem(500, "internal-error"))
+      .mockResolvedValueOnce(ok({ ...TALLER, name: "Otro" }));
+    renderSection();
+    await screen.findByLabelText(strings.settings.contexts.rowLabel("Taller"));
+
+    fireEvent.change(inputOf("Taller"), { target: { value: "Otro" } });
+    fireEvent.click(within(rowOf("Taller")).getByRole("button", { name: strings.inbox.save }));
+
+    const failed = await screen.findByRole("alertdialog");
+    expect(within(failed).getByText(strings.settings.contexts.errors.saveTitle)).toBeTruthy();
+    expect(inputOf("Taller").value).toBe("Otro");
+
+    fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
+
+    await waitFor(() => {
+      expect(patch).toHaveBeenCalledTimes(2);
+    });
+    expect(patch.mock.calls[1]).toEqual(patch.mock.calls[0]);
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+  });
+
+  it("si falla borrar con un 5xx abre el diálogo de error, deja abierta la confirmación y Reintentar borra", async () => {
+    del.mockResolvedValueOnce(problem(500, "internal-error")).mockImplementationOnce(() => {
+      contexts = [ROCK];
+      return Promise.resolve({
+        data: undefined,
+        response: new Response(null, { status: 204 }),
+      });
+    });
+    renderSection();
+    await screen.findByLabelText(strings.settings.contexts.rowLabel("Taller"));
+
+    fireEvent.click(deleteButtonOf("Taller"));
+    const dialog = dialogOf("Taller");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: strings.settings.contexts.confirmDelete }),
+    );
+
+    const failed = await screen.findByRole("alertdialog");
+    expect(within(failed).getByText(strings.settings.contexts.errors.deleteTitle)).toBeTruthy();
+    expect(dialog.isConnected).toBe(true);
+
+    fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
+
+    await waitFor(() => {
+      expect(screen.queryByLabelText(strings.settings.contexts.rowLabel("Taller"))).toBeNull();
+    });
+    expect(del).toHaveBeenCalledTimes(2);
   });
 });

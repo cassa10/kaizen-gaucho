@@ -2,6 +2,9 @@ import { useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode
 import { Link } from "react-router";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { ActionError } from "../../shared/ui/ActionError";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
+import { Skeleton } from "../../shared/ui/Skeleton";
 import { useMe } from "../auth/queries";
 import { formatDay, formatInstantDay, formatWhen } from "../inbox/time";
 import { useCompleteNextAction } from "../projects/queries";
@@ -20,6 +23,7 @@ import {
   type WaitingReminder,
 } from "./queries";
 import "./TodayPage.css";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 type TodayAction = components["schemas"]["TodayAction"];
 type WaitingItem = components["schemas"]["WaitingItem"];
@@ -47,21 +51,25 @@ export function TodayPage() {
   );
   const [ritualSlot, setRitualSlot] = useState<HTMLDivElement | null>(null);
   const setToday = useSetToday();
+  const showError = useErrorDialog();
   const actions = today.data?.actions ?? [];
   const waiting = today.data?.waiting ?? [];
   const overdue = actions.filter((action) => action.due_status === "overdue");
   const dueToday = actions.filter((action) => action.due_status !== "overdue");
   const removingId = setToday.isPending ? setToday.variables.id : null;
 
+  // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
+  function remove(id: string) {
+    const run = () => setToday.mutateAsync({ id, today: false });
+    run().catch((error: unknown) => {
+      showError(error, { title: strings.today.errors.setTitle, retry: run });
+    });
+  }
+
   return (
     <div className="today">
       <h1 className="today-title">{strings.today.title}</h1>
-      {today.isPending && <p role="status">{strings.today.loading}</p>}
-      {today.isError && (
-        <p role="alert" className="today-error">
-          {strings.today.loadError}
-        </p>
-      )}
+      {today.isPending && <Skeleton label={strings.today.loading} rows={4} />}
       {today.data && (
         <p className="today-date">
           <time dateTime={today.data.date}>{formatDay(today.data.date)}</time>
@@ -81,9 +89,7 @@ export function TodayPage() {
               title={strings.today.earlier}
               actions={overdue}
               removingId={removingId}
-              onRemove={(id) => {
-                setToday.mutate({ id, today: false });
-              }}
+              onRemove={remove}
             />
           )}
           {dueToday.length > 0 && (
@@ -92,16 +98,14 @@ export function TodayPage() {
               title={strings.today.label}
               actions={dueToday}
               removingId={removingId}
-              onRemove={(id) => {
-                setToday.mutate({ id, today: false });
-              }}
+              onRemove={remove}
             />
           )}
-          {setToday.isError && (
-            <p role="alert" className="today-error">
-              {strings.today.errors.set}
-            </p>
-          )}
+          <ActionError
+            error={setToday.error}
+            text={() => strings.today.errors.set}
+            className="today-error"
+          />
         </div>
         <div className="today-tracking">
           {wide && <div ref={setRitualSlot} className="today-ritual-slot" />}
@@ -115,7 +119,7 @@ export function TodayPage() {
 
 /** Metas de la semana en curso (RN-50), solo lectura: se editan en la Revisión semanal. La semana la manda el servidor. */
 function GoalsSection() {
-  const reviews = useWeeklyReviews("current");
+  const reviews = useWeeklyReviews("current", OPTIONAL);
   if (!reviews.data) return null;
   const { current_week_start: current, reviews: saved } = reviews.data;
   const goals = saved.find((review) => review.week_start === current)?.goals ?? [];
@@ -194,14 +198,22 @@ interface WaitingSectionProps {
 
 /** En Espera: delegadas con seguimiento, recordatorios próximos o vencidos y acciones de la semana o estancadas, en el orden que manda el servidor (RN-36, RN-37, RN-38). */
 function WaitingSection({ items }: WaitingSectionProps) {
-  const me = useMe();
+  const me = useMe(OPTIONAL);
   const complete = useCompleteNextAction();
+  const showError = useErrorDialog();
   const [rescheduling, setRescheduling] = useState<WaitingReminder | null>(null);
   const [delegating, setDelegating] = useState<WaitingDelegation | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   // Sin la zona de la cuenta no se muestra ni se reprograma la fecha ni la hora: no se usa la del navegador.
   const timeZone = me.data?.timezone;
   const completingId = complete.isPending ? complete.variables : null;
+
+  function completeItem(id: string) {
+    const run = () => complete.mutateAsync(id);
+    run().catch((error: unknown) => {
+      showError(error, { title: strings.today.waiting.errors.completeTitle, retry: run });
+    });
+  }
 
   return (
     <>
@@ -231,7 +243,7 @@ function WaitingSection({ items }: WaitingSectionProps) {
                     setDelegating(item);
                   }}
                   onComplete={() => {
-                    complete.mutate(item.id);
+                    completeItem(item.id);
                   }}
                 />
               );
@@ -255,7 +267,7 @@ function WaitingSection({ items }: WaitingSectionProps) {
                     setRescheduling(item);
                   }}
                   onComplete={() => {
-                    complete.mutate(item.id);
+                    completeItem(item.id);
                   }}
                 />
               );
@@ -275,7 +287,7 @@ function WaitingSection({ items }: WaitingSectionProps) {
                   }
                   completing={completingId === item.id}
                   onComplete={() => {
-                    complete.mutate(item.id);
+                    completeItem(item.id);
                   }}
                 />
               );
@@ -288,7 +300,7 @@ function WaitingSection({ items }: WaitingSectionProps) {
                   meta={strings.today.waiting.pendingSince(item.days_pending)}
                   completing={completingId === item.id}
                   onComplete={() => {
-                    complete.mutate(item.id);
+                    completeItem(item.id);
                   }}
                 />
               );
@@ -296,11 +308,11 @@ function WaitingSection({ items }: WaitingSectionProps) {
             return null;
           })}
         </ul>
-        {complete.isError && (
-          <p role="alert" className="today-error">
-            {strings.today.waiting.errors.complete}
-          </p>
-        )}
+        <ActionError
+          error={complete.error}
+          text={() => strings.today.waiting.errors.complete}
+          className="today-error"
+        />
       </section>
       {delegating && timeZone !== undefined && (
         <RescheduleDelegationDialog

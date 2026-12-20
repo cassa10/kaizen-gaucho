@@ -1,9 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { endSession, startSession } from "../../state/session";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
+import { renderLoadFailure } from "../../test/renderLoadFailure";
 import { InboxPage } from "./InboxPage";
+import { findStatusWith } from "../../test/status";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
 vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
@@ -40,7 +44,9 @@ function renderInbox() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <InboxPage />
+      <ErrorDialogProvider>
+        <InboxPage />
+      </ErrorDialogProvider>
     </QueryClientProvider>,
   );
 }
@@ -68,6 +74,32 @@ describe("InboxPage: captura", () => {
     expect(save).toHaveProperty("disabled", false);
   });
 
+  it("descarta la captura fallida si ya entró otra cuenta", async () => {
+    startSession("cuenta-a", 900);
+    let fail!: (error: Error) => void;
+    const pending = new Promise<never>((_, reject) => {
+      fail = reject;
+    });
+    post.mockReturnValueOnce(pending);
+    renderInbox();
+    fireEvent.change(captureField(), { target: { value: "Texto de A" } });
+    fireEvent.click(screen.getByRole("button", { name: strings.inbox.save }));
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledTimes(1);
+    });
+    await act(async () => {
+      endSession();
+      startSession("cuenta-b", 900);
+      fail(new TypeError("Sin red"));
+      await pending.catch(() => undefined);
+    });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(captureField()).toHaveProperty("value", "");
+    act(() => {
+      endSession();
+    });
+  });
+
   it("el título admite hasta 200 caracteres", () => {
     renderInbox();
     expect(captureField()).toHaveProperty("maxLength", 200);
@@ -90,21 +122,67 @@ describe("InboxPage: captura", () => {
     expect(document.activeElement).toBe(captureField());
   });
 
-  it("si falla la red muestra el aviso y conserva el texto para reintentar", async () => {
-    post.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  it("si falla la red abre el diálogo, conserva el texto y Reintentar lo vuelve a mandar", async () => {
+    post.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({
+      data: { ...callAccountant },
+      response: new Response(null, { status: 201 }),
+    });
     renderInbox();
 
     fireEvent.change(captureField(), { target: { value: "Llamar al contador" } });
     fireEvent.click(screen.getByRole("button", { name: strings.inbox.save }));
 
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      strings.inbox.errors.save,
-    );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(strings.inbox.errors.captureTitle)).toBeTruthy();
+    expect(within(dialog).getByText(strings.errors.network)).toBeTruthy();
     expect(captureField()).toHaveProperty("value", "Llamar al contador");
+    // La captura no muestra además un aviso en línea: el diálogo ya lo cuenta.
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.errors.retry }));
+
+    await waitFor(() => {
+      expect(captureField()).toHaveProperty("value", "");
+    });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenLastCalledWith("/inbox-items", {
+      body: { title: "Llamar al contador" },
+    });
   });
 
-  it("con un 5xx muestra el mismo aviso y no limpia el campo", async () => {
+  it("mientras guarda, el formulario queda bloqueado y el botón lo dice", async () => {
+    let finish: (value: never) => void = () => undefined;
+    post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    renderInbox();
+
+    fireEvent.change(captureField(), { target: { value: "Llamar al contador" } });
+    fireEvent.click(screen.getByRole("button", { name: strings.inbox.save }));
+
+    await waitFor(() => {
+      expect(captureField().matches(":disabled")).toBe(true);
+    });
+    expect(screen.getByRole("button", { name: strings.inbox.save })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(captureField().closest("fieldset")?.getAttribute("aria-busy")).toBe("true");
+
+    finish({
+      data: { ...callAccountant },
+      response: new Response(null, { status: 201 }),
+    } as never);
+    await waitFor(() => {
+      expect(captureField()).toHaveProperty("value", "");
+    });
+    expect(captureField().matches(":disabled")).toBe(false);
+  });
+
+  it("con un 5xx abre el diálogo del servidor y no limpia el campo", async () => {
     post.mockResolvedValueOnce({
       error: {
         type: "https://kaicho.jocasforge.com.ar/problems/internal",
@@ -119,10 +197,30 @@ describe("InboxPage: captura", () => {
     fireEvent.change(captureField(), { target: { value: "Llamar al contador" } });
     fireEvent.click(screen.getByRole("button", { name: strings.inbox.save }));
 
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      strings.inbox.errors.save,
-    );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(strings.errors.server)).toBeTruthy();
+    expect(captureField()).toHaveProperty("value", "Llamar al contador");
+  });
+
+  it("con un 422 el motivo queda en rojo junto al campo, sin diálogo", async () => {
+    post.mockResolvedValueOnce({
+      error: {
+        type: "https://kaicho.jocasforge.com.ar/problems/validation-error",
+        title: "Unprocessable Entity",
+        status: 422,
+        code: "validation-error",
+      },
+      response: new Response(null, { status: 422 }),
+    });
+    renderInbox();
+
+    fireEvent.change(captureField(), { target: { value: "Llamar al contador" } });
+    fireEvent.click(screen.getByRole("button", { name: strings.inbox.save }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toBe(strings.inbox.errors.invalid);
+    });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(captureField()).toHaveProperty("value", "Llamar al contador");
   });
 });
@@ -170,28 +268,40 @@ describe("InboxPage: lista", () => {
     );
     renderInbox();
 
-    expect(await screen.findByRole("status")).toHaveProperty("textContent", strings.inbox.loading);
+    expect(await findStatusWith(strings.inbox.loading)).toBeTruthy();
     expect(screen.queryByRole("list")).toBeNull();
   });
 
-  it("si la lista falla muestra el aviso y ninguna fila", async () => {
+  it("si la lista falla sin datos en caché, la vista cae en ErrorView y Reintentar la vuelve a pedir", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let failing = true;
     get.mockImplementation((path) =>
       path === "/inbox-items"
-        ? Promise.resolve({
-            error: {
-              type: "https://kaicho.jocasforge.com.ar/problems/internal",
-              title: "Internal Server Error",
-              status: 500,
-              code: "internal",
-            },
-            response: new Response(null, { status: 500 }),
-          })
+        ? Promise.resolve(
+            failing
+              ? {
+                  error: {
+                    type: "https://kaicho.jocasforge.com.ar/problems/internal",
+                    title: "Internal Server Error",
+                    status: 500,
+                    code: "internal",
+                  },
+                  response: new Response(null, { status: 500 }),
+                }
+              : { data: { items: [callAccountant], count: 1 }, response: new Response() },
+          )
         : Promise.resolve({ data: { items: [], segments: [] }, response: new Response() }),
     );
-    renderInbox();
+    renderLoadFailure(<InboxPage />);
 
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent", strings.inbox.loadError);
+    expect(await screen.findByRole("heading", { name: strings.errors.view.title })).toBeTruthy();
     expect(screen.queryByRole("list")).toBeNull();
+
+    failing = false;
+    fireEvent.click(screen.getByRole("button", { name: strings.errors.retry }));
+
+    expect(await screen.findByRole("button", { name: /Llamar al contador/ })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
   });
 
   it("elegir un ítem lo marca como seleccionado y abre su panel", async () => {

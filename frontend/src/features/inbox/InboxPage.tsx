@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { strings } from "../../shared/lib/i18n";
+import { Skeleton } from "../../shared/ui/Skeleton";
 import { CaptureForm } from "./CaptureForm";
 import { DecisionPanel } from "./DecisionPanel";
 import { InboxList, LIST_TITLE_ID, type InboxItem } from "./InboxList";
@@ -18,16 +19,11 @@ export function InboxPage() {
         <h1 id={LIST_TITLE_ID} tabIndex={-1}>
           {strings.inbox.title}
         </h1>
-        {inbox.isPending && <p role="status">{strings.inbox.loading}</p>}
-        {inbox.isError && (
-          <p role="alert" className="inbox-error">
-            {strings.inbox.loadError}
-          </p>
-        )}
         {inbox.data && <p className="inbox-subtitle">{strings.inbox.count(inbox.data.count)}</p>}
       </header>
       <section className="inbox-list" aria-labelledby={LIST_TITLE_ID}>
         <CaptureForm />
+        {inbox.isPending && <Skeleton label={strings.inbox.loading} rows={4} />}
         {inbox.data && (
           <InboxList items={inbox.data.items} selectedId={selected?.id} onSelect={setSelected} />
         )}

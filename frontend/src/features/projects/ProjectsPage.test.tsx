@@ -9,10 +9,14 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vite
 import { MemoryRouter } from "react-router";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
+import { renderLoadFailure } from "../../test/renderLoadFailure";
 import { ProjectsPage } from "./ProjectsPage";
 import type { Area } from "../planning/areaQueries";
 import type { Goal } from "../planning/goalQueries";
 import type { Project } from "./queries";
+import { findStatusWith } from "../../test/status";
+import { throwOnLoadFailure } from "../../state/queryClient";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
 vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn(), PUT: vi.fn() } }));
@@ -128,12 +132,16 @@ function mockGets(
 }
 
 function renderProjects(staleTime = 0) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime, throwOnError: throwOnLoadFailure } },
+  });
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <ProjectsPage />
-      </MemoryRouter>
+      <ErrorDialogProvider>
+        <MemoryRouter>
+          <ProjectsPage />
+        </MemoryRouter>
+      </ErrorDialogProvider>
     </QueryClientProvider>,
   );
 }
@@ -368,41 +376,49 @@ describe("ProjectsPage: listado", () => {
     get.mockImplementation(() => new Promise<never>(() => undefined));
     renderProjects();
 
-    expect(await screen.findByRole("status")).toHaveProperty(
-      "textContent",
-      strings.projects.loading,
-    );
+    expect(await findStatusWith(strings.projects.loading)).toBeTruthy();
   });
 
-  it("si falla la lista muestra el aviso", async () => {
+  it("si falla la lista sin datos en caché, cae en ErrorView en vez de quedar en blanco", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
     get.mockResolvedValue(fail(500, "internal-error"));
-    renderProjects();
+    renderLoadFailure(<ProjectsPage />);
 
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      strings.projects.loadError,
-    );
+    expect(await screen.findByRole("heading", { name: strings.errors.view.title })).toBeTruthy();
+    expect(screen.queryByRole("list")).toBeNull();
   });
 
-  it("si falla la lista, Reintentar la vuelve a pedir", async () => {
-    let failing = true;
-    get.mockImplementation((path: string) => {
-      if (path === "/segments") return segmentsOk();
-      return Promise.resolve(
-        failing
-          ? fail(500, "internal-error")
-          : ok({ projects: [project(1, { title: "Mudanza" })] }),
-      );
-    });
-    renderProjects();
-    await screen.findByText(strings.projects.loadError);
-    failing = false;
+  it("si falla la lista, Reintentar de ErrorView la vuelve a pedir", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    get.mockResolvedValue(fail(500, "internal-error"));
+    renderLoadFailure(<ProjectsPage />);
+    await screen.findByRole("heading", { name: strings.errors.view.title });
+    mockGets({ active: [project(1, { title: "Mudanza" })] });
 
-    fireEvent.click(screen.getByRole("button", { name: strings.projects.retry }));
+    fireEvent.click(screen.getByRole("button", { name: strings.errors.retry }));
 
     expect(await screen.findByText("Mudanza")).toBeTruthy();
-    expect(screen.queryByText(strings.projects.loadError)).toBeNull();
-    expect(screen.queryByRole("button", { name: strings.projects.retry })).toBeNull();
+    expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
+  });
+
+  it("si fallan los segmentos, las áreas y los objetivos (etiquetas), la lista sigue y el diálogo avisa en línea", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const down = () =>
+      Promise.resolve({ error: undefined, response: new Response(null, { status: 500 }) });
+    mockGets({ active: [project(1, { title: "Mudanza" })] }, down);
+    const withLists = get.getMockImplementation();
+    get.mockImplementation(((path: string, init?: unknown) =>
+      path === "/areas" || path === "/goals"
+        ? down()
+        : (withLists as (path: string, init?: unknown) => unknown)(path, init)) as never);
+    renderLoadFailure(<ProjectsPage />);
+
+    expect(await screen.findByText("Mudanza")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.newProject }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(strings.inbox.errors.segments)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
   });
 
   it("con 5 proyectos activos no avisa el foco", async () => {
@@ -729,13 +745,13 @@ describe("ProjectsPage: nuevo proyecto", () => {
     expect(createButton()).toHaveProperty("disabled", false);
   });
 
-  it("mientras llegan los segmentos lo avisa y Crear sigue deshabilitado", () => {
+  it("mientras llegan los segmentos lo avisa y Crear sigue deshabilitado", async () => {
     mockGets({}, () => new Promise<never>(() => undefined));
     renderProjects();
     fireEvent.click(screen.getByRole("button", { name: strings.projects.newProject }));
     const dialog = screen.getByRole("dialog");
 
-    const hint = within(dialog).getByText(strings.projects.segmentsLoading);
+    const hint = await within(dialog).findByText(strings.projects.segmentsLoading);
     expect(hint.getAttribute("role")).toBe("status");
     typeTitle("Armar el huerto");
     expect(createButton()).toHaveProperty("disabled", true);
@@ -1025,12 +1041,14 @@ describe("ProjectsPage: nuevo proyecto", () => {
     expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toBe("");
   });
 
-  it("si falla por otra razón, muestra el aviso genérico", async () => {
+  it("si falla por otra razón, abre el diálogo de error y Reintentar vuelve a mandar el proyecto", async () => {
     mockGets({});
-    post.mockResolvedValueOnce({
-      error: undefined,
-      response: new Response(null, { status: 500 }),
-    });
+    post
+      .mockResolvedValueOnce({
+        error: undefined,
+        response: new Response(null, { status: 500 }),
+      })
+      .mockResolvedValueOnce(ok(project(9, { title: "Armar el huerto" })));
     renderProjects();
     await openDialog();
 
@@ -1038,10 +1056,18 @@ describe("ProjectsPage: nuevo proyecto", () => {
     chooseSegment(LABORAL);
     fireEvent.click(createButton());
 
+    const failed = await screen.findByRole("alertdialog");
+    expect(within(failed).getByText(strings.projects.errors.saveTitle)).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+
+    fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
+
     await waitFor(() => {
-      expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toBe(
-        strings.projects.errors.save,
-      );
+      expect(post).toHaveBeenCalledTimes(2);
+    });
+    expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
     });
   });
 
@@ -1271,14 +1297,17 @@ describe("ProjectsPage: orden de la Bolsa", () => {
     });
     expect(titles()).toEqual([CARPINTERIA.title, COCINA.title, HUERTO.title]);
     // El aviso sale con la lectura nueva todavía en espera: no depende de que termine.
-    expect((await screen.findByRole("alert")).textContent).toBe(strings.projects.errors.reorder);
+    const failed = await screen.findByRole("alertdialog");
+    expect(within(failed).getByText(strings.projects.errors.reorderTitle)).toBeTruthy();
     expect(announce).not.toHaveBeenCalled();
     releaseRefetch();
   });
 
   it("al volver a la Bolsa, el aviso de un orden fallido ya no está", async () => {
     await openBolsa({ future: [CARPINTERIA, COCINA, HUERTO] });
-    put.mockResolvedValueOnce(fail(500, "internal-error"));
+    put.mockResolvedValueOnce(
+      fail(422, "validation-error", [{ field: "ids", message: "La Bolsa cambió." }]),
+    );
     fireEvent.click(moveDown(CARPINTERIA.title));
     await screen.findByRole("alert");
 

@@ -1,7 +1,9 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type RefObject } from "react";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { ActionError } from "../../shared/ui/ActionError";
 import { ContextBadge } from "../../shared/ui/ContextBadge";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
 import { keepTabInside } from "../../shared/lib/modal";
 import { useMe } from "../auth/queries";
@@ -11,6 +13,7 @@ import { useSetToday, useToday } from "../today/queries";
 import type { MoveRequest } from "./dnd";
 import { todayFailure } from "./queries";
 import { useDraggableCard } from "./useCardDnd";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 type Action = components["schemas"]["NextAction"];
 type Context = components["schemas"]["Context"];
@@ -50,11 +53,12 @@ export function KanbanCard({
   const finishFocus = useEffectEvent(onFocused);
   useDraggableCard(cardRef, handleRef, action.id, action.context_id, setDragging, moving, onMove);
   const setToday = useSetToday();
-  const today = useToday();
+  const showError = useErrorDialog();
+  const today = useToday(OPTIONAL);
   // Una fecha futura tampoco cuenta como hoy mientras carga el día de la cuenta.
   const inToday = today.data?.actions.some((item) => item.id === action.id) ?? false;
   // Para mañana: el día local de la acción es el siguiente al de /today. Mientras /today o /me no llegan, no se marca.
-  const timeZone = useMe().data?.timezone;
+  const timeZone = useMe(OPTIONAL).data?.timezone;
   const inTomorrow =
     today.data != null &&
     timeZone != null &&
@@ -71,6 +75,14 @@ export function KanbanCard({
   }, [focused]);
 
   const options = columns.filter((context) => context.id !== action.context_id);
+
+  // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la tarjeta ya no esté en pantalla.
+  function setDay(day: { today: boolean } | { tomorrow: boolean }) {
+    const run = () => setToday.mutateAsync({ id: action.id, ...day });
+    run().catch((error: unknown) => {
+      showError(error, { title: strings.today.errors.setTitle, retry: run });
+    });
+  }
 
   return (
     <li
@@ -161,7 +173,7 @@ export function KanbanCard({
               aria-label={strings.today.toggleFor(action.title)}
               disabled={moving || !today.data || setToday.isPending}
               onClick={() => {
-                setToday.mutate({ id: action.id, today: !inToday });
+                setDay({ today: !inToday });
               }}
             >
               {inToday ? strings.today.marked : strings.today.label}
@@ -175,7 +187,7 @@ export function KanbanCard({
               aria-label={strings.today.tomorrow.toggleFor(action.title)}
               disabled={moving || !today.data || !timeZone || setToday.isPending}
               onClick={() => {
-                setToday.mutate({ id: action.id, tomorrow: !inTomorrow });
+                setDay({ tomorrow: !inTomorrow });
               }}
             >
               {inTomorrow ? strings.today.tomorrow.marked : strings.today.tomorrow.label}
@@ -206,11 +218,7 @@ export function KanbanCard({
             }}
           />
         )}
-        {setToday.isError && (
-          <p role="alert" className="kanban-error">
-            {todayFailure(setToday.error)}
-          </p>
-        )}
+        <ActionError error={setToday.error} text={todayFailure} className="kanban-error" />
       </div>
     </li>
   );

@@ -1,11 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
+import { renderLoadFailure } from "../../test/renderLoadFailure";
 import type { Area } from "./areaQueries";
 import { AreasPage } from "./AreasPage";
+import { throwOnLoadFailure } from "../../state/queryClient";
 
 vi.mock("../../api/client", () => ({
   api: { GET: vi.fn(), POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() },
@@ -21,12 +24,16 @@ function show(empty = false, areas: Area[] = [saved]) {
     data: { areas: empty ? [] : areas.map((area) => ({ ...area, recent: [] })), emojis: palette },
     response: new Response(),
   });
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, throwOnError: throwOnLoadFailure } },
+  });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <AreasPage />
-      </MemoryRouter>
+      <ErrorDialogProvider>
+        <MemoryRouter>
+          <AreasPage />
+        </MemoryRouter>
+      </ErrorDialogProvider>
     </QueryClientProvider>,
   );
   return client;
@@ -54,10 +61,12 @@ it("recomienda dos sin impedir una tercera y retira el consejo al desmarcar", as
     .mockResolvedValueOnce({ data: { ...saved, priority: true }, response: new Response() })
     .mockResolvedValueOnce({ data: saved, response: new Response() });
   fireEvent.click(button(label));
-  await screen.findByRole("alert");
+  const failed = await screen.findByRole("alertdialog");
+  expect(within(failed).getByText(t.errorTitle)).toBeTruthy();
   expect(button(label).getAttribute("aria-pressed")).toBe("false");
-  fireEvent.click(button(label));
+  fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
   await screen.findByText(t.less);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(button(label).getAttribute("aria-pressed")).toBe("true");
   expect(api.PUT).toHaveBeenLastCalledWith("/areas/{id}", {
     params: { path: { id: "1" } },
@@ -87,8 +96,9 @@ it("valida el nombre y conserva nombre, color y emoji compuesto al reintentar", 
     .mockRejectedValueOnce(new Error("red"))
     .mockResolvedValueOnce({ data: family, response: new Response() });
   fireEvent.click(button(t.create));
-  expect((await screen.findByRole("alert")).textContent).toBe(t.error);
-  fireEvent.click(button(t.create));
+  const failed = await screen.findByRole("alertdialog");
+  expect(within(failed).getByText(t.errorTitle)).toBeTruthy();
+  fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
   await screen.findByText("Familia");
   expect(api.POST).toHaveBeenLastCalledWith("/areas", {
     body: { name: "Familia", emoji: palette[1], color: "red", priority: true },
@@ -189,7 +199,8 @@ it("guarda una primera evaluación recién al confirmar y permite reintentar", a
     .mockRejectedValueOnce(new Error("red"))
     .mockResolvedValueOnce({ data: score, response: new Response() });
   fireEvent.click(button(t.saveScore + " · 1/10"));
-  await screen.findByText(t.error);
+  const failed = await screen.findByRole("alertdialog");
+  expect(within(failed).getByText(t.errorTitle)).toBeTruthy();
   expect(button("1").getAttribute("aria-pressed")).toBe("true");
   vi.mocked(api.GET)
     .mockResolvedValueOnce({ data: [score], response: new Response() })
@@ -197,7 +208,7 @@ it("guarda una primera evaluación recién al confirmar y permite reintentar", a
       data: { areas: [{ ...saved, recent: [score] }], emojis: palette },
       response: new Response(),
     });
-  fireEvent.click(button(t.saveScore + " · 1/10"));
+  fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
   await screen.findByText(t.savedScore);
   expect(api.POST).toHaveBeenCalledWith("/areas/{id}/scores", {
     params: { path: { id: saved.id } },
@@ -255,8 +266,10 @@ it("confirma la eliminación, recalcula la variación y vuelve a Sin evaluar", a
   fireEvent.click(trash(9));
   vi.mocked(api.DELETE).mockRejectedValueOnce(new Error("red"));
   fireEvent.click(button(t.removeScore));
-  await screen.findByText(t.error);
+  const failed = await screen.findByRole("alertdialog");
+  expect(within(failed).getByText(t.errorTitle)).toBeTruthy();
   expect(screen.getAllByRole("row")).toHaveLength(3);
+  fireEvent.click(within(failed).getByRole("button", { name: strings.errors.close }));
   const remove = async (id: string, remaining: typeof scores) => {
     vi.mocked(api.DELETE).mockResolvedValueOnce({
       data: undefined,
@@ -285,9 +298,52 @@ it("confirma la eliminación, recalcula la variación y vuelve a Sin evaluar", a
   expect(screen.getByText(t.firstScore)).toBeTruthy();
 });
 
-it("permite volver a cargar las áreas", async () => {
-  vi.mocked(api.GET).mockRejectedValueOnce(new Error("red"));
-  show();
-  fireEvent.click(await screen.findByText(strings.planning.retry));
+it("si no cargan las áreas cae en ErrorView, y Reintentar las vuelve a pedir", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  vi.mocked(api.GET)
+    .mockRejectedValueOnce(new Error("red"))
+    .mockResolvedValueOnce({
+      data: { areas: [{ ...saved, recent: [] }], emojis: palette },
+      response: new Response(),
+    });
+  renderLoadFailure(<AreasPage />);
+  await screen.findByRole("heading", { name: strings.errors.view.title });
+  fireEvent.click(button(strings.errors.retry));
   await screen.findByText(saved.name);
+});
+
+it("si no carga el catálogo de emojis, el selector lo avisa en línea y Reintentar lo vuelve a pedir", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: t.options(saved.name) }));
+  vi.mocked(api.GET)
+    .mockRejectedValueOnce(new Error("red"))
+    .mockResolvedValueOnce({
+      data: { "Smileys & Emotion": ["❤️"], Flags: ["🇦🇷"] },
+      response: new Response(),
+    });
+
+  fireEvent.click(button(t.more));
+
+  const picker = await screen.findByRole("dialog", { name: t.picker });
+  expect((await within(picker).findByText(t.emojiError)).getAttribute("role")).toBe("alert");
+  expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
+  fireEvent.click(within(picker).getByRole("button", { name: strings.planning.retry }));
+  expect(await within(picker).findByRole("combobox")).toBeTruthy();
+  expect(within(picker).queryByText(t.emojiError)).toBeNull();
+});
+
+it("si no cargan las evaluaciones, el detalle lo avisa en línea y Reintentar las vuelve a pedir", async () => {
+  show();
+  const card = await screen.findByRole("button", { name: /Pareja.*Sin evaluar/ });
+  vi.mocked(api.GET)
+    .mockRejectedValueOnce(new Error("red"))
+    .mockResolvedValueOnce({ data: [], response: new Response() });
+
+  fireEvent.click(card);
+
+  const detail = await screen.findByRole("dialog", { name: /Pareja/ });
+  expect((await within(detail).findByText(t.loadScoresError)).getAttribute("role")).toBe("alert");
+  expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
+  fireEvent.click(within(detail).getByRole("button", { name: strings.planning.retry }));
+  expect(await within(detail).findByText(t.firstScore)).toBeTruthy();
 });

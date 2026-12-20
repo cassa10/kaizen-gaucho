@@ -10,6 +10,7 @@ import type { components } from "../../api/generated/schema";
 import type { ContextColor } from "../../shared/lib/contextColors";
 import { strings } from "../../shared/lib/i18n";
 import { CONTEXTS_KEY, HttpError } from "../inbox/queries";
+import type { OptionalQuery } from "../../state/optionalQuery";
 
 export const KANBAN_KEY = ["kanban"];
 
@@ -22,7 +23,7 @@ export const PROJECTS_KEY = ["projects"];
 export const TODAY_KEY = ["today"];
 export const SOMEDAY_KEY = ["someday"];
 type KanbanGroups = components["schemas"]["KanbanBoard"]["groups"];
-type KanbanFilters = components["schemas"]["KanbanFilters"];
+export type KanbanFilters = components["schemas"]["KanbanFilters"];
 type Problem = components["schemas"]["Problem"];
 // Los 422 de validación llevan validation-error y el campo inválido va en errors[]. Otros 422 traen su propio code.
 const VALIDATION_CODE = "validation-error";
@@ -41,8 +42,9 @@ export function problemError(status: number, error: Problem | undefined): HttpEr
 }
 
 /** Tablero con esos filtros. Sin filtros leídos todavía no se pide: no se sabe qué mostrar. */
-export function useKanban(filters: KanbanFilters | undefined) {
+export function useKanban(filters: KanbanFilters | undefined, options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: [
       ...KANBAN_KEY,
       filters?.segment_id ?? null,
@@ -69,8 +71,9 @@ export function useKanban(filters: KanbanFilters | undefined) {
 }
 
 /** Acciones abiertas en Algún día/Tal vez (RN-45), en el orden del servidor. */
-export function useSomeday() {
+export function useSomeday(options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: SOMEDAY_KEY,
     queryFn: async () => {
       const { data, response } = await api.GET("/someday");
@@ -106,8 +109,9 @@ export function useSaveKanbanFilters() {
   });
 }
 
-export function useSegments() {
+export function useSegments(options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: SEGMENTS_KEY,
     queryFn: async () => {
       const { data, response } = await api.GET("/segments");
@@ -117,8 +121,9 @@ export function useSegments() {
   });
 }
 
-export function useProjects() {
+export function useProjects(options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: PROJECTS_KEY,
     queryFn: async () => {
       const { data, response } = await api.GET("/projects");

@@ -1,7 +1,9 @@
 import { useMemo, useState, type RefObject } from "react";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
+import { Skeleton } from "../../shared/ui/Skeleton";
 import { useAreaEmojis } from "./areaQueries";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 const t = strings.areas;
 
@@ -16,7 +18,7 @@ function emojiKey(value: string) {
 }
 
 export function EmojiPicker({ returnFocusTo, onClose, onChoose }: Props) {
-  const { data, isPending, refetch } = useAreaEmojis();
+  const { data, isPending, refetch } = useAreaEmojis(OPTIONAL);
   const [group, setGroup] = useState("Smileys & Emotion");
   const [input, setInput] = useState("");
   const dialog = useModalDialog({ returnFocusTo, onClose, pending: false });
@@ -69,7 +71,7 @@ export function EmojiPicker({ returnFocusTo, onClose, onChoose }: Props) {
         </label>
         {invalid && <p role="alert">{t.invalidEmoji}</p>}
         {isPending ? (
-          <p role="status">{t.loadingEmojis}</p>
+          <Skeleton label={t.loadingEmojis} rows={3} />
         ) : !data ? (
           <>
             <p role="alert">{t.emojiError}</p>

@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vite
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
 import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
+import { renderLoadFailure } from "../../test/renderLoadFailure";
 import { endSession, startSession } from "../../state/session";
 import { WEEKLY_REVIEWS_KEY } from "../review/queries";
 import type { UserSettings } from "./queries";
 import { SettingsPage } from "./SettingsPage";
+import { findStatusWith } from "../../test/status";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
 vi.mock("../../api/client", () => ({
@@ -1145,13 +1147,37 @@ describe("SettingsPage", () => {
     );
   });
 
-  it("si falla la carga muestra el aviso", async () => {
+  it("si falla la carga cae en ErrorView, y Reintentar vuelve a pedir la configuración", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
     get.mockResolvedValue({ error: undefined, response: new Response(null, { status: 500 }) });
+    renderLoadFailure(<SettingsPage />);
+
+    expect(await screen.findByRole("heading", { name: strings.errors.view.title })).toBeTruthy();
+
+    mockApi();
+    fireEvent.click(screen.getByRole("button", { name: strings.errors.retry }));
+
+    expect(await screen.findByRole("heading", { name: strings.settings.title })).toBeTruthy();
+  });
+
+  it("si falla la lista de segmentos, la sección de Segmentos la lanza y la pantalla cae en ErrorView", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mockApi();
+    const withSegments = get.getMockImplementation();
+    get.mockImplementation((path, ...rest) =>
+      path === "/segments"
+        ? Promise.resolve({ error: undefined, response: new Response(null, { status: 500 }) })
+        : (withSegments?.(path, ...rest) ?? Promise.reject(new Error("sin mock"))),
+    );
+    renderLoadFailure(<SettingsPage />);
+
+    expect(await screen.findByRole("heading", { name: strings.errors.view.title })).toBeTruthy();
+  });
+
+  it("mientras llega la configuración muestra el esqueleto", async () => {
+    get.mockImplementation(() => new Promise<never>(() => undefined));
     renderPage();
 
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      strings.settings.loadError,
-    );
+    expect(await findStatusWith(strings.settings.loading)).toBeTruthy();
   });
 });

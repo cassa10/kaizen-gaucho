@@ -45,6 +45,32 @@ test("el 429 del login se muestra como aviso amarillo", async ({ page }) => {
   await expect(warning).toHaveClass(/notice/);
 });
 
+test("un 5xx al entrar abre el diálogo de error y Reintentar repite el envío", async ({ page }) => {
+  // Nunca llega al servidor: el primero falla con 5xx y el segundo con 429, para ver el pase del diálogo al aviso amarillo.
+  let attempts = 0;
+  await page.route("**/api/v1/auth/login", (route) => {
+    attempts += 1;
+    return route.fulfill(
+      attempts === 1 ? problem(500, "internal-error") : problem(429, "rate-limited"),
+    );
+  });
+  await page.goto("/login");
+  await page.getByLabel("Email").fill("alguien@example.test");
+  await page.getByLabel("Contraseña", { exact: true }).fill("no-importa");
+  await page.getByRole("button", { name: "Entrar" }).click();
+
+  const dialog = page.getByRole("alertdialog", { name: "No pudimos entrar" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Algo falló al procesar el pedido");
+  await dialog.getByRole("button", { name: "Reintentar" }).click();
+
+  await expect(dialog).toBeHidden();
+  expect(attempts).toBe(2);
+  const warning = page.getByRole("alert").filter({ hasText: "varios intentos" });
+  await expect(warning).toBeVisible();
+  await expect(warning).toHaveClass(/notice/);
+});
+
 test.describe("con sesión", () => {
   test.skip(!process.env.CI && (!email || !password), "Faltan credenciales de E2E.");
 
@@ -63,7 +89,7 @@ test.describe("con sesión", () => {
 
     await save.click();
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText("El servidor no respondió");
+    await expect(dialog).toContainText("Algo falló al procesar el pedido");
     await expect(dialog.getByRole("button", { name: "Reintentar" })).toBeFocused();
     // Es modal: lo de atrás queda inerte hasta cerrarlo.
     await expect(page.locator("dialog:modal")).toHaveCount(1);
@@ -140,6 +166,120 @@ test.describe("con sesión", () => {
     await expect(page.getByRole("heading", { name: "Algo no salió bien" })).toBeHidden();
   });
 
+  test("Reintentar de la vista rota descarta la caché envenenada y vuelve a pedir los datos", async ({
+    page,
+  }) => {
+    const poisoned = "**/api/v1/inbox-items";
+    await page.route(poisoned, (route) =>
+      route.request().method() === "GET" ? route.fulfill({ json: { count: 1 } }) : route.fallback(),
+    );
+    await signIn(page);
+    await expect(page.getByRole("heading", { name: "Algo no salió bien" })).toBeVisible();
+
+    // El servidor vuelve a responder bien: sin descartar la caché, Reintentar re-renderizaría con la lista rota y fallaría igual.
+    await page.unroute(poisoned);
+    await page.getByRole("button", { name: "Reintentar" }).click();
+
+    await expect(page.getByRole("heading", { name: "Algo no salió bien" })).toBeHidden();
+    await expect(page.getByRole("heading", { name: "Inbox", level: 1 })).toBeVisible();
+    await expect(page.getByRole("form", { name: "Capturar" })).toBeVisible();
+  });
+
+  test("una carga que falla con 5xx abre Algo no salió bien y Reintentar la recupera", async ({
+    page,
+  }) => {
+    await signIn(page);
+    const projects = /\/api\/v1\/projects(\?.*)?$/;
+    await page.route(projects, (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill(problem(500, "internal-error"))
+        : route.fallback(),
+    );
+
+    await page.getByRole("link", { name: "Proyectos" }).click();
+
+    // Un 5xx se reintenta dos veces, con 1 s y 2 s de espera (unos 3 s), antes de rendirse: nunca queda una pantalla en blanco.
+    await expect(page.getByRole("heading", { name: "Algo no salió bien" })).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByRole("navigation", { name: "Principal" })).toBeVisible();
+
+    await page.unroute(projects);
+    await page.getByRole("button", { name: "Reintentar" }).click();
+
+    await expect(page.getByRole("heading", { name: "Algo no salió bien" })).toBeHidden();
+    await expect(page.getByRole("button", { name: "Activos" })).toBeVisible();
+  });
+
+  test("al cargar una lista se ve el esqueleto, sin anillo, y después el contenido", async ({
+    page,
+  }) => {
+    await signIn(page);
+    await page.route(/\/api\/v1\/projects(\?.*)?$/, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      return route.fallback();
+    });
+
+    await page.getByRole("link", { name: "Proyectos" }).click();
+
+    await expect(page.getByText("Cargando tus proyectos…")).toBeAttached();
+    await expect(page.locator(".skeleton-list")).toBeVisible();
+    await expect(page.locator(".spinner")).toHaveCount(0);
+    await expect(page.locator(".skeleton-list")).toBeHidden({ timeout: 10_000 });
+    await expect(page.getByRole("button", { name: "Activos" })).toBeVisible();
+  });
+
+  test("un 5xx al capturar abre el diálogo, Reintentar muestra Reintentando… y deja el ítem capturado", async ({
+    page,
+  }) => {
+    await signIn(page);
+    let posts = 0;
+    // Los POST nunca llegan al servidor: el primero falla, el segundo tarda y "guarda"; la cuenta compartida no cambia.
+    await page.route("**/api/v1/inbox-items", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      posts += 1;
+      if (posts === 1) return route.fulfill(problem(500, "internal-error"));
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      return route.fulfill({
+        status: 201,
+        json: {
+          id: "11111111-1111-4111-8111-111111111111",
+          title: "Captura de prueba",
+          created_at: new Date().toISOString(),
+        },
+      });
+    });
+    const form = page.getByRole("form", { name: "Capturar" });
+    const input = form.getByPlaceholder("¿Qué tenés en la cabeza?");
+    await input.fill("Captura de prueba");
+
+    await form.getByRole("button", { name: "Guardar" }).click();
+
+    const dialog = page.getByRole("alertdialog", { name: "No pudimos agregar al Inbox" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("Algo falló al procesar el pedido");
+    await expect(input).toHaveValue("Captura de prueba");
+    const close = dialog.getByRole("button", { name: "Cerrar" });
+    const position = await close.boundingBox();
+
+    await dialog.getByRole("button", { name: "Reintentar" }).click();
+    // Mientras reintenta, el diálogo sigue abierto y bloqueado: no hay un segundo toque ni un cierre accidental.
+    const retrying = dialog.getByRole("button", { name: "Reintentando…" });
+    await expect(retrying).toBeVisible();
+    await expect(retrying).toBeDisabled();
+    await expect(close).toBeDisabled();
+    await expect(retrying.locator(".spinner")).toBeVisible();
+    await expect(page.locator(".spinner:visible")).toHaveCount(1);
+    expect(await close.boundingBox()).toEqual(position);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+
+    await expect(dialog).toBeHidden({ timeout: 10_000 });
+    await expect(input).toHaveValue("");
+    expect(posts).toBe(2);
+  });
+
   test("sin conexión avisa en amarillo y el aviso se va al volver la red", async ({
     context,
     page,
@@ -172,7 +312,7 @@ test.describe("con sesión", () => {
 
     // TanStack pausa por defecto las mutaciones sin red: acá el pedido corre, falla y el diálogo lo cuenta.
     const dialog = page.getByRole("alertdialog", { name: "No pudimos guardar los cambios" });
-    await expect(dialog).toContainText("No pudimos conectarnos con el servidor");
+    await expect(dialog).toContainText("No pudimos conectarnos.");
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(save).toBeEnabled();

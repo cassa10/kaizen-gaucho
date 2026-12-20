@@ -3,6 +3,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
+import { renderLoadFailure } from "../../test/renderLoadFailure";
 import { endSession, startSession } from "../../state/session";
 import type { Reminder } from "./queries";
 import { RemindersPage } from "./RemindersPage";
@@ -102,7 +104,9 @@ function renderPage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <RemindersPage />
+      <ErrorDialogProvider>
+        <RemindersPage />
+      </ErrorDialogProvider>
     </QueryClientProvider>,
   );
 }
@@ -157,14 +161,15 @@ describe("RemindersPage", () => {
     expect(screen.queryByRole("list")).toBeNull();
   });
 
-  it("si falla la carga muestra el aviso", async () => {
-    mockApi(failure(500));
-    renderPage();
+  it("si falla la carga cae en ErrorView, y Reintentar la vuelve a pedir", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mockApi(failure(500), remindersReply([BILL]));
+    renderLoadFailure(<RemindersPage />);
 
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      strings.reminders.loadError,
-    );
+    expect(await screen.findByRole("heading", { name: strings.errors.view.title })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: strings.errors.retry }));
+
+    expect(await screen.findByText(BILL.title)).toBeTruthy();
   });
 
   it("lista los recordatorios en el orden del servidor, con fecha y hora en la zona de la cuenta", async () => {
@@ -232,20 +237,30 @@ describe("RemindersPage", () => {
       expect(screen.getByText(LATER.title)).toBeTruthy();
     });
 
-    it("si falla muestra el aviso y el recordatorio sigue en la lista", async () => {
+    it("si falla abre el diálogo de error, el recordatorio sigue en la lista y Reintentar lo completa", async () => {
       mockApi(remindersReply([BILL]));
-      post.mockResolvedValueOnce(failure(500));
+      post
+        .mockResolvedValueOnce(failure(500))
+        .mockResolvedValueOnce({ data: {} as never, response: new Response() });
       renderPage();
 
       fireEvent.click(
         await screen.findByRole("button", { name: strings.reminders.completeFor(BILL.title) }),
       );
 
-      expect(await screen.findByRole("alert")).toHaveProperty(
-        "textContent",
-        strings.reminders.errors.complete,
-      );
+      const failed = await screen.findByRole("alertdialog");
+      expect(within(failed).getByText(strings.reminders.errors.completeTitle)).toBeTruthy();
       expect(screen.getByText(BILL.title)).toBeTruthy();
+
+      fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
+
+      await waitFor(() => {
+        expect(post).toHaveBeenCalledTimes(2);
+      });
+      expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+      await waitFor(() => {
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+      });
     });
 
     it("con 409 avisa que ya no está pendiente y vuelve a pedir la lista", async () => {
@@ -489,7 +504,7 @@ describe("RemindersPage", () => {
       expect(await screen.findByText(strings.reminders.empty)).toBeTruthy();
     });
 
-    it("con otro error muestra el aviso genérico", async () => {
+    it("con otro error abre el diálogo de error y deja abierto el de reprogramar", async () => {
       mockApi(remindersReply([LATER]));
       patch.mockResolvedValueOnce(failure(500));
       renderPage();
@@ -497,7 +512,9 @@ describe("RemindersPage", () => {
       const dialog = await openReschedule();
       fireEvent.click(saveIn(dialog));
 
-      expect(await within(dialog).findByText(strings.reminders.errors.reschedule)).toBeTruthy();
+      const failed = await screen.findByRole("alertdialog");
+      expect(within(failed).getByText(strings.reminders.errors.rescheduleTitle)).toBeTruthy();
+      expect(dialog.isConnected).toBe(true);
     });
   });
 });

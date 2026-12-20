@@ -4,11 +4,14 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
+import { renderLoadFailure } from "../../test/renderLoadFailure";
 import { endSession, startSession } from "../../state/session";
 import type { Area } from "./areaQueries";
 import type { Goal } from "./goalQueries";
 import { PROJECTS_KEY } from "../kanban/queries";
 import { GoalsPage } from "./GoalsPage";
+import { queryStatusWith, statusWith } from "../../test/status";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa en tests.
 vi.mock("../../api/client", () => ({
@@ -112,9 +115,11 @@ function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <GoalsPage />
-      </MemoryRouter>
+      <ErrorDialogProvider>
+        <MemoryRouter>
+          <GoalsPage />
+        </MemoryRouter>
+      </ErrorDialogProvider>
     </QueryClientProvider>,
   );
   return client;
@@ -436,7 +441,8 @@ describe("GoalsPage", () => {
 
     post.mockRejectedValueOnce(new Error("red"));
     fireEvent.click(form.getByRole("button", { name: t.create }));
-    expect((await screen.findByText(t.error)).getAttribute("role")).toBe("alert");
+    const failed = await screen.findByRole("alertdialog");
+    expect(within(failed).getByText(t.errorTitle)).toBeTruthy();
     expect(screen.queryByText("El área ya no existe.")).toBeNull();
   });
 
@@ -559,13 +565,13 @@ describe("GoalsPage", () => {
     });
     expect(del).toHaveBeenCalledWith("/goals/{id}", { params: { path: { id: RUN.id } } });
     expect(titles()).toEqual([PORTFOLIO.title]);
-    expect(screen.getByRole("status").textContent).toBe(t.removed);
+    expect(statusWith(t.removed).textContent).toBe(t.removed);
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
     });
     // El aviso se va al abrir otro diálogo.
     fireEvent.click(button(t.editFor(PORTFOLIO.title)));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(queryStatusWith(t.removed)).toBeNull();
   });
 
   it("guardar un objetivo y eliminarlo vuelven a pedir los proyectos (RN-57)", async () => {
@@ -606,41 +612,44 @@ describe("GoalsPage", () => {
       expect(screen.queryByRole("heading", { name: RUN.title })).toBeNull();
     });
     expect(form.getByRole("button", { name: t.remove })).toHaveProperty("disabled", true);
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(queryStatusWith(t.removed)).toBeNull();
     fireEvent.click(form.getByRole("button", { name: strings.planning.cancel }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("heading", { name: t.empty.quarter })).toBeTruthy();
   });
 
-  it("ante otro error deja el diálogo abierto con el mensaje y permite reintentar", async () => {
+  it("ante otro error abre el diálogo de error, deja el de confirmación abierto y Reintentar elimina", async () => {
     mockApi([SALUD], [RUN]);
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: t.removeFor(RUN.title) }));
     const form = dialog();
     del.mockRejectedValueOnce(new Error("red"));
     fireEvent.click(form.getByRole("button", { name: t.remove }));
-    expect((await form.findByRole("alert")).textContent).toBe(t.removeError);
+    const failed = await screen.findByRole("alertdialog");
+    expect(within(failed).getByText(t.removeErrorTitle)).toBeTruthy();
     expect(screen.getByRole("heading", { name: RUN.title })).toBeTruthy();
     expect(form.getByRole("button", { name: t.remove })).toHaveProperty("disabled", false);
     del.mockResolvedValueOnce(deleted());
-    fireEvent.click(form.getByRole("button", { name: t.remove }));
+    fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.queryByRole("heading", { name: RUN.title })).toBeNull();
   });
 
-  it("ofrece reintentar si no se pudo cargar", async () => {
+  it("si no se pudo cargar cae en ErrorView, y Reintentar vuelve a pedir los objetivos", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
     get.mockImplementation((path) => {
       if (path === "/goals")
         return Promise.resolve({ data: undefined, response: new Response(null, { status: 500 }) });
       return Promise.resolve(ok(path === "/me" ? { timezone: ZONE } : { areas: [], emojis: [] }));
     });
-    renderPage();
-    await screen.findByText(t.loadError);
+    renderLoadFailure(<GoalsPage />);
+    await screen.findByRole("heading", { name: strings.errors.view.title });
     expect(screen.queryByRole("button", { name: t.add })).toBeNull();
     mockApi([SALUD], []);
-    fireEvent.click(button(strings.planning.retry));
+    fireEvent.click(button(strings.errors.retry));
     await screen.findByRole("heading", { name: t.empty.quarter });
   });
 });

@@ -9,9 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vite
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
+import { renderLoadFailure } from "../../test/renderLoadFailure";
 import { endSession, startSession } from "../../state/session";
 import { DAILY_PLANS_KEY } from "../today/dailyPlanQueries";
 import { KanbanPage } from "./KanbanPage";
+import { findStatusWith, queryStatusWith } from "../../test/status";
+import { throwOnLoadFailure } from "../../state/queryClient";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
 vi.mock("../../api/client", () => ({
@@ -172,10 +176,14 @@ function problem(code: string, status: number) {
 }
 
 function renderKanban() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, throwOnError: throwOnLoadFailure } },
+  });
   const view = render(
     <QueryClientProvider client={queryClient}>
-      <KanbanPage />
+      <ErrorDialogProvider>
+        <KanbanPage />
+      </ErrorDialogProvider>
     </QueryClientProvider>,
   );
   return { ...view, queryClient };
@@ -256,21 +264,32 @@ describe("KanbanPage: tablero", () => {
     get.mockImplementation(() => new Promise<never>(() => undefined));
     renderKanban();
 
-    expect(await screen.findByRole("status")).toHaveProperty("textContent", strings.kanban.loading);
+    expect(await findStatusWith(strings.kanban.loading)).toBeTruthy();
   });
 
-  it("si falla el tablero muestra el aviso, y Reintentar lo vuelve a pedir", async () => {
+  it("si falla el tablero sin datos en caché, cae en ErrorView y Reintentar lo vuelve a pedir", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
     mockGets({ board: [fail(500), [group(CASA)]] });
-    renderKanban();
+    renderLoadFailure(<KanbanPage />);
 
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      strings.kanban.loadError,
-    );
-    fireEvent.click(screen.getByRole("button", { name: strings.kanban.retry }));
+    expect(await screen.findByRole("heading", { name: strings.errors.view.title })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: strings.errors.retry }));
 
     expect(await screen.findByRole("region", { name: "Casa" })).toBeTruthy();
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
+  });
+
+  it("si el tablero ya estaba cargado y un refresco falla, sigue mostrándolo sin aviso", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mockGets({ board: [[group(CASA)], fail(500)] });
+    const queryClient = renderLoadFailure(<KanbanPage />);
+    await screen.findByRole("region", { name: "Casa" });
+
+    await refetchBoard(queryClient);
+
+    expect(screen.getByRole("region", { name: "Casa" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });
 
@@ -397,10 +416,40 @@ describe("KanbanPage: lote under_10_min", () => {
     expect(screen.queryByRole("button", { name: strings.kanban.batch.submit })).toBeNull();
   });
 
+  it("con 500 abre el diálogo de error, vuelve a pedir el tablero y Reintentar manda el mismo lote", async () => {
+    mockBoard([group(BATCH, [CALL, BUY])]);
+    post
+      .mockResolvedValueOnce({
+        error: problem("internal-error", 500),
+        response: new Response(null, { status: 500 }),
+      })
+      .mockResolvedValueOnce({ data: { updated: 2 }, response: new Response() });
+    renderKanban();
+    const [call, buy] = await screen.findAllByRole("checkbox");
+    fireEvent.click(call);
+    fireEvent.click(buy);
+    fireEvent.click(submitButton());
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(strings.kanban.errors.batchTitle)).toBeTruthy();
+    await waitFor(() => {
+      expect(boardRequests()).toHaveLength(2);
+    });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.errors.retry }));
+
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledTimes(2);
+    });
+    expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+  });
+
   it.each([
     [422, "validation-error", strings.kanban.errors.batchInvalid],
     [404, "not-found", strings.kanban.errors.batchNotFound],
-    [500, "internal-error", strings.kanban.errors.batch],
   ])("con %i (%s) muestra su aviso y vuelve a pedir el tablero", async (status, code, message) => {
     mockBoard([group(BATCH, [CALL, BUY])]);
     post.mockResolvedValueOnce({
@@ -610,19 +659,41 @@ describe("KanbanPage: filtros guardados", () => {
     });
   });
 
-  it("si fallan los filtros guardados avisa, y Reintentar los lee antes de pedir el tablero", async () => {
+  it("si fallan los filtros guardados cae en ErrorView, y Reintentar los lee antes de pedir el tablero", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
     mockGets({ board: [[group(CASA)]], filters: [fail(500), ok(NO_FILTERS)] });
-    renderKanban();
+    renderLoadFailure(<KanbanPage />);
 
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      strings.kanban.loadError,
-    );
+    expect(await screen.findByRole("heading", { name: strings.errors.view.title })).toBeTruthy();
     expect(boardRequests()).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: strings.kanban.retry }));
+    fireEvent.click(screen.getByRole("button", { name: strings.errors.retry }));
 
     expect(await screen.findByRole("region", { name: "Casa" })).toBeTruthy();
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
+  });
+
+  it("si los filtros guardados fallan con un 429, tampoco queda un esqueleto eterno: cae en ErrorView con el aviso de esperar", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mockGets({ board: [[group(CASA)]], filters: [fail(429)] });
+    renderLoadFailure(<KanbanPage />);
+
+    expect(await screen.findByText(strings.errors.rateLimited)).toBeTruthy();
+    expect(queryStatusWith(strings.kanban.loading)).toBeNull();
+    expect(boardRequests()).toHaveLength(0);
+  });
+
+  it("si los filtros guardados fallan con un 401 (lo resuelve la sesión), no deja un esqueleto eterno", async () => {
+    mockGets({ board: [[group(CASA)]], filters: [fail(401)] });
+    const queryClient = renderLoadFailure(<KanbanPage />);
+
+    await waitFor(() => {
+      expect(queryClient.getQueryState(["kanban-filters"])?.status).toBe("error");
+    });
+    // El esqueleto aparece un turno después de montar: se espera ese turno antes de afirmar que no está.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(queryStatusWith(strings.kanban.loading)).toBeNull();
+    expect(boardRequests()).toHaveLength(0);
+    expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
   });
 
   it("cambiar el segmento guarda el filtro y el tablero se vuelve a pedir con él", async () => {
@@ -1376,17 +1447,15 @@ describe("KanbanPage: Algún día/Tal vez", () => {
     ).toBeTruthy();
   });
 
-  it("si falla Pasar a Algún día, muestra el aviso y la tarjeta sigue en el tablero", async () => {
+  it("si falla Pasar a Algún día, abre el diálogo y la tarjeta sigue en el tablero", async () => {
     mockBoard([group(BATCH, [CALL])]);
     patch.mockResolvedValueOnce(fail(500));
     renderKanban();
 
     fireEvent.click(await cardAction(CALL.title, strings.kanban.someday.sendFor(CALL.title)));
 
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      strings.kanban.someday.error,
-    );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(strings.kanban.someday.errorTitle)).toBeTruthy();
     expect(screen.getByText(CALL.title)).toBeTruthy();
   });
 
@@ -1425,15 +1494,16 @@ describe("KanbanPage: Algún día/Tal vez", () => {
     expect(await screen.findByText(strings.kanban.someday.empty)).toBeTruthy();
   });
 
-  it("si falla la lista muestra el aviso y el tablero sigue", async () => {
+  it("si falla la lista muestra el aviso y el tablero sigue (no es la pantalla)", async () => {
     mockGets({ board: [[group(BATCH, [CALL])]], someday: [fail(500)] });
-    renderKanban();
+    renderLoadFailure(<KanbanPage />);
 
     expect(await screen.findByText(CALL.title)).toBeTruthy();
     expect(await screen.findByRole("alert")).toHaveProperty(
       "textContent",
       strings.kanban.someday.loadError,
     );
+    expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
   });
 
   it("Reactivar llama PATCH con someday false y la acción sale de la lista", async () => {

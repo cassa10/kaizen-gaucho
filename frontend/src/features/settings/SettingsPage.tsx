@@ -19,6 +19,7 @@ import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
 import { Notice } from "../../shared/ui/Notice";
 import { SlowNotice, Spinner } from "../../shared/ui/Pending";
+import { Skeleton } from "../../shared/ui/Skeleton";
 import { ThemePicker } from "../../shared/ui/ThemePicker";
 import "./SettingsPage.css";
 
@@ -68,7 +69,6 @@ export function SettingsPage() {
   const me = useMe();
   const settings = useSettings();
   const loading = me.isPending || settings.isPending;
-  const loadFailed = me.isError || settings.isError;
 
   return (
     <div className="settings">
@@ -77,12 +77,7 @@ export function SettingsPage() {
         {me.data && <p>{accountDate(me.data.timezone)}</p>}
       </header>
       <div className="settings-banner" aria-hidden="true" />
-      {loading && !loadFailed && <p role="status">{strings.settings.loading}</p>}
-      {loadFailed && (
-        <p role="alert" className="settings-error">
-          {strings.settings.loadError}
-        </p>
-      )}
+      {loading && <Skeleton label={strings.settings.loading} rows={3} />}
       <div className="settings-columns">
         <div className="settings-left">
           <SettingsGroup title={strings.settings.preferences.title} initiallyOpen={false}>
@@ -221,17 +216,16 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
           zoneFormFailed ? strings.settings.errors.timezone : strings.settings.errors.preferences,
         );
 
-  function failed(error: unknown, retry: () => void) {
+  function failed(error: unknown, retry: () => Promise<unknown>) {
     showError(error, { title: strings.settings.errors.saveTitle, retry });
   }
 
   // mutateAsync y no mutate con onError: los callbacks de mutate no corren si la persona ya se fue de la pantalla, y el diálogo tiene que abrirse igual.
   // Reintentar repite solo este PUT: una zona ya guardada no se vuelve a mandar.
   function putSettings(body: UserSettingsInput) {
-    save.mutateAsync(body).catch((error: unknown) => {
-      failed(error, () => {
-        putSettings(body);
-      });
+    const run = () => save.mutateAsync(body);
+    run().catch((error: unknown) => {
+      failed(error, run);
     });
   }
 
@@ -259,14 +253,14 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
       body.notebooklm_url !== settings.notebooklm_url ||
       max !== settings.max_secondaries ||
       weeks !== settings.review_history_weeks;
-    zoneSave.mutateAsync(zone).then(
-      () => {
+    // Reintentar una zona fallida repite el flujo entero; con la zona guardada, un fallo del resto se reintenta aparte (putSettings).
+    const run = () =>
+      zoneSave.mutateAsync(zone).then(() => {
         if (changed) putSettings(body);
-      },
-      (error: unknown) => {
-        failed(error, submit);
-      },
-    );
+      });
+    run().catch((error: unknown) => {
+      failed(error, run);
+    });
   }
 
   return (
@@ -326,11 +320,6 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
                 </option>
               ))}
             </select>
-            {segments.isError && (
-              <p role="alert" className="settings-error">
-                {strings.inbox.errors.segments}
-              </p>
-            )}
             <p id={`${id}-segment-error`} className="settings-error">
               {segmentError}
             </p>

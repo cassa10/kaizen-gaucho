@@ -282,6 +282,30 @@ describe("refreshAccessToken", () => {
 });
 
 describe("authFetch", () => {
+  it("no reenvía un pedido que recibe 401 después de cambiar de cuenta", async () => {
+    signedIn("anterior");
+    fetchMock.mockImplementationOnce(() => {
+      endSession();
+      startSession("otra", 900);
+      return Promise.resolve(jsonResponse(401, problem));
+    });
+    const response = await authFetch(new Request(ME_URL));
+    expect(response.status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("no envía el pedido si cambia la sesión durante la renovación preventiva", async () => {
+    signedIn("anterior", Date.now() + 5000);
+    fetchMock.mockImplementationOnce(() => {
+      endSession();
+      startSession("otra", 900);
+      return Promise.resolve(jsonResponse(200, tokens));
+    });
+    const response = await authFetch(new Request(ME_URL));
+    expect(response.status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("manda el Bearer y, ante un 401, renueva una vez y reintenta con el token nuevo", async () => {
     signedIn("token-viejo");
     fetchMock

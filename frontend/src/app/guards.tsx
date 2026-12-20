@@ -2,6 +2,7 @@ import { Navigate, Outlet, useLocation } from "react-router";
 import { refreshAccessToken } from "../api/client";
 import { strings } from "../shared/lib/i18n";
 import { Notice } from "../shared/ui/Notice";
+import { Skeleton } from "../shared/ui/Skeleton";
 import { useSession } from "../state/session";
 
 /** Ruta privada: sin sesión manda a /login y recuerda a dónde se quería ir. */
@@ -32,7 +33,7 @@ export function PublicOnly() {
 function SessionLoading() {
   return (
     <main>
-      <p role="status">{strings.session.loading}</p>
+      <Skeleton label={strings.session.loading} rows={3} />
     </main>
   );
 }

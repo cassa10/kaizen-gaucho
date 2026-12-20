@@ -5,10 +5,14 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
+import { renderLoadFailure } from "../../test/renderLoadFailure";
 import { endSession, startSession } from "../../state/session";
 import { KANBAN_KEY, PROJECTS_KEY, SEGMENTS_KEY } from "../kanban/queries";
 import { ProjectDetailPage } from "./ProjectDetailPage";
 import type { ProjectStatus } from "./queries";
+import { findStatusWith } from "../../test/status";
+import { throwOnLoadFailure } from "../../state/queryClient";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
 vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn() } }));
@@ -136,21 +140,27 @@ function serve(project: ProjectDetail) {
  * reintenta con su propia regla (ver useProject), y esa espera no es lo que se prueba aquí.
  */
 function renderDetail({ retries = false }: { retries?: boolean } = {}) {
-  const queries = retries ? { retryDelay: 0 } : { retryDelay: 0, retry: false };
+  const queries = retries
+    ? { retryDelay: 0, throwOnError: throwOnLoadFailure }
+    : { retryDelay: 0, retry: false, throwOnError: throwOnLoadFailure };
   const queryClient = new QueryClient({ defaultOptions: { queries } });
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[`/proyectos/${PROJECT_ID}`]}>
-        <Routes>
-          <Route path="/proyectos" element={<p>listado de proyectos</p>} />
-          <Route path="/proyectos/:id" element={<ProjectDetailPage />} />
-        </Routes>
-      </MemoryRouter>
+      <ErrorDialogProvider>
+        <MemoryRouter initialEntries={[`/proyectos/${PROJECT_ID}`]}>
+          <Routes>
+            <Route path="/proyectos" element={<p>listado de proyectos</p>} />
+            <Route path="/proyectos/:id" element={<ProjectDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </ErrorDialogProvider>
     </QueryClientProvider>,
   );
   return { queryClient, invalidate };
 }
+
+const DETAIL_ROUTE = { path: "/proyectos/:id", url: "/proyectos/" + PROJECT_ID };
 
 /** Renderiza y espera a que el proyecto esté cargado (el select de estado ya está en pantalla). */
 async function loadDetail() {
@@ -374,7 +384,8 @@ describe("ProjectDetailPage: detalle y acciones", () => {
 
     fireEvent.click(screen.getByRole("checkbox", { name: PENDING.title }));
 
-    expect(await screen.findByText(strings.projectDetail.completeError)).toBeTruthy();
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(strings.projectDetail.completeErrorTitle)).toBeTruthy();
   });
 
   it("una acción hecha tiene el checkbox marcado y deshabilitado", async () => {
@@ -521,7 +532,8 @@ describe("ProjectDetailPage: detalle y acciones", () => {
       within(dialog).getByRole("button", { name: strings.projectDetail.closeDialog.confirm }),
     );
 
-    expect(await screen.findByText(strings.projectDetail.statusError)).toBeTruthy();
+    const failed = await screen.findByRole("alertdialog");
+    expect(within(failed).getByText(strings.projectDetail.statusErrorTitle)).toBeTruthy();
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
@@ -615,7 +627,7 @@ describe("ProjectDetailPage: detalle y acciones", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: PROJECTS_KEY });
   });
 
-  it("si falla el cambio de estado avisa, sin diálogo y sin cambiar el estado", async () => {
+  it("si falla el cambio de estado abre el diálogo de error, sin el de cierre y sin cambiar el estado", async () => {
     serve(detail());
     patch.mockResolvedValueOnce({
       error: problem(500, "internal-error"),
@@ -625,7 +637,8 @@ describe("ProjectDetailPage: detalle y acciones", () => {
 
     chooseStatus("future");
 
-    expect(await screen.findByText(strings.projectDetail.statusError)).toBeTruthy();
+    const failed = await screen.findByRole("alertdialog");
+    expect(within(failed).getByText(strings.projectDetail.statusErrorTitle)).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(statusSelect()).toHaveProperty("value", "active");
   });
@@ -822,17 +835,33 @@ describe("ProjectDetailPage: detalle y acciones", () => {
     expect(detailReads()).toBe(1);
   });
 
-  it("si falla la carga por otra razón, muestra el aviso genérico", async () => {
-    serveReads(() => Promise.resolve(failure(500)));
+  it("si falla la carga por otra razón cae en ErrorView, y Reintentar vuelve a pedir el proyecto", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let failing = true;
+    serveReads(() => Promise.resolve(failing ? failure(500) : ok(detail())));
+    renderLoadFailure(<ProjectDetailPage />, DETAIL_ROUTE);
+
+    expect(await screen.findByRole("heading", { name: strings.errors.view.title })).toBeTruthy();
+    expect(screen.queryByText(strings.projectDetail.notFound)).toBeNull();
+
+    failing = false;
+    fireEvent.click(screen.getByRole("button", { name: strings.errors.retry }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Armar el huerto" })).toBeTruthy();
+  });
+
+  it("mientras llega el proyecto muestra el esqueleto", async () => {
+    serveReads(() => new Promise<never>(() => undefined));
     renderDetail();
 
-    expect(await screen.findByText(strings.projectDetail.loadError)).toBeTruthy();
-    expect(screen.queryByText(strings.projectDetail.notFound)).toBeNull();
+    expect(await findStatusWith(strings.projectDetail.loading)).toBeTruthy();
   });
 
   it("si una recarga falla con el proyecto ya cargado, lo sigue mostrando sin aviso de carga", async () => {
-    serve(detail());
-    const { queryClient } = await loadDetail();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    serveReads(() => Promise.resolve(ok(detail())));
+    const queryClient = renderLoadFailure(<ProjectDetailPage />, DETAIL_ROUTE);
+    await screen.findByRole("combobox", { name: strings.projects.statusLabel });
 
     serveReads(() => Promise.resolve(failure(500)));
     // Las observadoras de TanStack avisan en un turno posterior: se espera uno para ver el render.
@@ -845,7 +874,8 @@ describe("ProjectDetailPage: detalle y acciones", () => {
       "error",
     );
     expect(screen.getByRole("heading", { level: 1, name: "Armar el huerto" })).toBeTruthy();
-    expect(screen.queryByText(strings.projectDetail.loadError)).toBeNull();
+    expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("una lista cacheada bajo la clave de un estado no se toma por el detalle de ese id", async () => {
@@ -860,11 +890,13 @@ describe("ProjectDetailPage: detalle y acciones", () => {
     serveReads(() => Promise.resolve(ok(detail())));
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/proyectos/active"]}>
-          <Routes>
-            <Route path="/proyectos/:id" element={<ProjectDetailPage />} />
-          </Routes>
-        </MemoryRouter>
+        <ErrorDialogProvider>
+          <MemoryRouter initialEntries={["/proyectos/active"]}>
+            <Routes>
+              <Route path="/proyectos/:id" element={<ProjectDetailPage />} />
+            </Routes>
+          </MemoryRouter>
+        </ErrorDialogProvider>
       </QueryClientProvider>,
     );
 
@@ -1078,7 +1110,8 @@ describe("ProjectDetailPage: postergar la fecha objetivo (RN-47)", () => {
     fillPostpone("2027-04-30", "Un motivo");
     fireEvent.click(postponeSubmit());
 
-    expect(await screen.findByText(copy.error)).toBeTruthy();
+    const failed = await screen.findByRole("alertdialog");
+    expect(within(failed).getByText(copy.errorTitle)).toBeTruthy();
   });
 
   it("el historial va de la postergación más vieja a la más nueva", async () => {

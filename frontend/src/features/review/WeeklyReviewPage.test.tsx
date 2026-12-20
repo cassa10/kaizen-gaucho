@@ -4,10 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vite
 import { Link, MemoryRouter, Route, Routes } from "react-router";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
+import { renderLoadFailure } from "../../test/renderLoadFailure";
 import { endSession, startSession } from "../../state/session";
 import { formatDay } from "../inbox/time";
 import { WEEKLY_REVIEWS_KEY, type WeekReview, type WeekReviewInput } from "./queries";
 import { ReviewDrafts, WeeklyReviewPage } from "./WeeklyReviewPage";
+import { findStatusWith } from "../../test/status";
+import { statusWith } from "../../test/status";
+import { throwOnLoadFailure } from "../../state/queryClient";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
 vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PUT: vi.fn() } }));
@@ -89,17 +94,21 @@ function mockApi({ reviews = [], current = CURRENT, next = NEXT }: Server = {}) 
 }
 
 function renderPage() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, throwOnError: throwOnLoadFailure } },
+  });
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/revision"]}>
-        <ReviewDrafts>
-          <Routes>
-            <Route path="/revision" element={<WeeklyReviewPage />} />
-            <Route path="/" element={<Link to="/revision">Volver</Link>} />
-          </Routes>
-        </ReviewDrafts>
-      </MemoryRouter>
+      <ErrorDialogProvider>
+        <MemoryRouter initialEntries={["/revision"]}>
+          <ReviewDrafts>
+            <Routes>
+              <Route path="/revision" element={<WeeklyReviewPage />} />
+              <Route path="/" element={<Link to="/revision">Volver</Link>} />
+            </Routes>
+          </ReviewDrafts>
+        </MemoryRouter>
+      </ErrorDialogProvider>
     </QueryClientProvider>,
   );
   return queryClient;
@@ -133,11 +142,28 @@ describe("WeeklyReviewPage", () => {
     endSession();
   });
 
-  it("si falla la carga muestra el aviso", async () => {
-    get.mockResolvedValue({ error: undefined, response: new Response(null, { status: 500 }) });
+  it("mientras llega la revisión muestra el esqueleto", async () => {
+    get.mockImplementation(() => new Promise<never>(() => undefined));
     renderPage();
 
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent", copy.loadError);
+    expect(await findStatusWith(copy.loading)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: copy.save })).toBeNull();
+  });
+
+  it("si falla la carga cae en ErrorView, y Reintentar la vuelve a pedir", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    get.mockResolvedValue({ error: undefined, response: new Response(null, { status: 500 }) });
+    renderLoadFailure(
+      <ReviewDrafts>
+        <WeeklyReviewPage />
+      </ReviewDrafts>,
+    );
+
+    expect(await screen.findByRole("heading", { name: strings.errors.view.title })).toBeTruthy();
+    mockApi();
+    fireEvent.click(screen.getByRole("button", { name: strings.errors.retry }));
+
+    expect(await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty })).toBeTruthy();
   });
 
   it("ofrece la semana actual y la próxima que manda el servidor, y arranca en la actual", async () => {
@@ -215,7 +241,9 @@ describe("WeeklyReviewPage", () => {
     await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
     addGoal("  Informe  ", "30", 1);
     fireEvent.click(saveButton());
-    await screen.findByText(copy.errors.save);
+    const failed = await screen.findByRole("alertdialog");
+    expect(within(failed).getByText(copy.errors.saveTitle)).toBeTruthy();
+    fireEvent.click(within(failed).getByRole("button", { name: strings.errors.close }));
     fireEvent.click(weekButton(copy.nextWeek));
     fireEvent.click(weekButton(copy.thisWeek));
     expect(screen.getByLabelText(copy.goals.titleFor(1))).toHaveProperty("value", "  Informe  ");
@@ -313,6 +341,40 @@ describe("WeeklyReviewPage", () => {
     expect(within(goals as HTMLElement).queryByRole("link")).toBeNull();
   });
 
+  it("si fallan los datos de los pasos (son pistas), la revisión sigue y cada paso queda con su enlace", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mockApi();
+    const withHints = get.getMockImplementation();
+    get.mockImplementation((path, ...rest) => {
+      if (path === "/inbox-items" || path === "/projects" || path === "/today") {
+        return Promise.resolve({ error: undefined, response: new Response(null, { status: 500 }) });
+      }
+      return withHints?.(path, ...rest) ?? Promise.reject(new Error("sin mock"));
+    });
+    renderLoadFailure(
+      <ReviewDrafts>
+        <WeeklyReviewPage />
+      </ReviewDrafts>,
+    );
+
+    await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
+    for (const [name, link] of [
+      ["inbox_empty", copy.links.inbox],
+      ["projects_next_action", copy.links.projects],
+      ["waiting_reviewed", copy.links.waiting],
+      ["paused_reviewed", copy.links.paused],
+    ] as const) {
+      const row = step(copy.checklist[name]).closest("div");
+      if (!row) throw new Error(`sin fila para ${name}`);
+      expect(within(row).getByRole("link", { name: link })).toBeTruthy();
+    }
+    await waitFor(() => {
+      expect(get.mock.calls.filter(([path]) => path === "/today")).toHaveLength(1);
+    });
+    expect(screen.queryByText(copy.counts.inbox(3))).toBeNull();
+    expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
+  });
+
   /** Cuántas veces se pidió cada recurso de los pasos (proyectos separados por estado). */
   function hintRequests() {
     const counts: Record<string, number> = {};
@@ -402,7 +464,7 @@ describe("WeeklyReviewPage", () => {
       });
     });
     await waitFor(() => {
-      expect(screen.getByRole("status").textContent).toBe(copy.saved);
+      expect(statusWith(copy.saved).textContent).toBe(copy.saved);
     });
   });
 
@@ -438,7 +500,7 @@ describe("WeeklyReviewPage", () => {
     fireEvent.click(step(copy.checklist.inbox_empty));
     fireEvent.click(saveButton());
     await waitFor(() => {
-      expect(screen.getByRole("status").textContent).toBe(copy.saved);
+      expect(statusWith(copy.saved).textContent).toBe(copy.saved);
     });
     fireEvent.click(weekButton(copy.nextWeek));
     fireEvent.click(weekButton(copy.thisWeek));
@@ -525,15 +587,28 @@ describe("WeeklyReviewPage", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(copy.errors.notEditable);
   });
 
-  it("si falla el guardado sin motivo muestra el aviso genérico", async () => {
+  it("si falla el guardado con un 5xx abre el diálogo de error y Reintentar manda la misma revisión", async () => {
     mockApi();
-    put.mockResolvedValueOnce(fail(500, "internal-error"));
+    put
+      .mockResolvedValueOnce(fail(500, "internal-error"))
+      .mockResolvedValueOnce(ok(review(CURRENT)));
     renderPage();
     await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
 
     fireEvent.click(saveButton());
 
-    expect((await screen.findByRole("alert")).textContent).toBe(copy.errors.save);
+    const failed = await screen.findByRole("alertdialog");
+    expect(within(failed).getByText(copy.errors.saveTitle)).toBeTruthy();
+    fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(2);
+    });
+    expect(put.mock.calls[1]).toEqual(put.mock.calls[0]);
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(statusWith(copy.saved).textContent).toBe(copy.saved);
   });
 
   it("las semanas pasadas son un historial de solo lectura", async () => {

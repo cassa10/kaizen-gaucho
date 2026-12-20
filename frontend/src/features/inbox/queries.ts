@@ -3,6 +3,7 @@ import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { TODAY_KEY } from "../kanban/queries";
+import type { OptionalQuery } from "../../state/optionalQuery";
 
 export type InboxBody = components["schemas"]["ProcessInboxItemRequest"];
 
@@ -76,8 +77,10 @@ export function processFailure(error: unknown, body?: InboxBody): string {
   return saveFailure(error);
 }
 
-export function useInboxItems() {
+/** El marco de la app lo pide con OPTIONAL (vive del conteo sin ser la pantalla); la pantalla del Inbox tiene su propio observador y sube a ErrorView. */
+export function useInboxItems(options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: INBOX_KEY,
     queryFn: async () => {
       const { data, response } = await api.GET("/inbox-items");
@@ -87,8 +90,9 @@ export function useInboxItems() {
   });
 }
 
-export function useContexts() {
+export function useContexts(options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: CONTEXTS_KEY,
     queryFn: async () => {
       const { data, response } = await api.GET("/contexts");

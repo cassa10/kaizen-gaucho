@@ -18,6 +18,7 @@ export const strings = {
   // Textos comunes de error y espera. Cada pantalla puede tener el suyo más específico; estos son el piso (classifyError).
   errors: {
     retry: "Reintentar",
+    retrying: "Reintentando…",
     close: "Cerrar",
     offline: "Sin conexión con el servidor. Lo que ves puede estar desactualizado.",
     slow: "Está tardando más de lo normal. Seguimos intentando.",
@@ -26,8 +27,9 @@ export const strings = {
     notFound: "Ya no existe lo que querías cambiar. Actualizá la pantalla y probá de nuevo.",
     conflict: "Algo cambió mientras trabajabas. Actualizá la pantalla y probá de nuevo.",
     rateLimited: "Hubo demasiados intentos seguidos. Esperá unos minutos y probá de nuevo.",
-    server: "El servidor no respondió. Probá de nuevo en un momento.",
-    network: "No pudimos conectarnos con el servidor. Revisá tu conexión y probá de nuevo.",
+    server: "Algo falló al procesar el pedido. Probá de nuevo en un momento.",
+    network: "No pudimos conectarnos. Revisá tu conexión e intentá de nuevo.",
+    timeout: "Está tardando más de lo esperado. No pudimos confirmar si se completó la acción.",
     unknown: "Ocurrió un error inesperado. Probá de nuevo.",
     view: {
       title: "Algo no salió bien",
@@ -41,6 +43,7 @@ export const strings = {
     expired: "Tu sesión venció. Entrá de nuevo para seguir donde estabas.",
     retry: "Reintentar",
     logout: "Cerrar sesión",
+    logoutErrorTitle: "No pudimos cerrar la sesión",
     logoutError: "No pudimos cerrar la sesión. Probá de nuevo en un momento.",
   },
   login: {
@@ -55,7 +58,7 @@ export const strings = {
       invalid:
         "No pudimos entrar con esos datos. Revisá el email y la contraseña, y probá de nuevo.",
       rateLimited: "Hubo varios intentos seguidos. Esperá unos minutos y volvé a probar.",
-      unavailable: "No pudimos conectarnos en este momento. Volvé a intentarlo en un rato.",
+      unavailableTitle: "No pudimos entrar",
     },
   },
   home: {
@@ -104,10 +107,10 @@ export const strings = {
     update: "Guardar cambios",
     saving: "Guardando…",
     cancel: "Cancelar",
+    retry: "Reintentar",
     updated: (date: string) => `Actualizada el ${date}`,
     loading: "Cargando tu visión…",
-    loadError: "No pudimos cargar tu visión.",
-    retry: "Reintentar",
+    saveErrorTitle: "No pudimos guardar tu visión",
     saveError: "No pudimos guardar tu visión. Volvé a intentarlo.",
     tooLong: "El texto es demasiado largo. Acortalo y volvé a intentarlo.",
     yearChanged: "Cambió el año de tu cuenta. Copiá tu texto antes de recargar la página.",
@@ -185,8 +188,8 @@ export const strings = {
     confirm: (name: string) =>
       `¿Querés eliminar «${name}»? También se eliminan sus objetivos y sus proyectos quedan sin vínculo. Esta acción es permanente.`,
     loading: "Cargando tus áreas…",
-    loadError: "No pudimos cargar tus áreas.",
     missing: "Esta área ya no existe.",
+    errorTitle: "No pudimos aplicar el cambio",
     error: "No pudimos aplicar el cambio. Volvé a intentarlo.",
   },
   goals: {
@@ -200,6 +203,7 @@ export const strings = {
     confirm: (title: string) =>
       `¿Querés eliminar «${title}»? Sus proyectos conservan el área y quedan sin objetivo. Esta acción es permanente.`,
     removed: "Objetivo eliminado.",
+    removeErrorTitle: "No pudimos eliminar el objetivo",
     removeError: "No pudimos eliminar el objetivo. Volvé a intentarlo.",
     horizon: "Horizonte",
     horizons: {
@@ -232,8 +236,8 @@ export const strings = {
     emptyDetail: "Elegí un área y escribí un resultado concreto.",
     first: "Crear mi primer objetivo",
     loading: "Cargando tus objetivos…",
-    loadError: "No pudimos cargar tus objetivos.",
     missing: "Este objetivo ya no existe.",
+    errorTitle: "No pudimos guardar el objetivo",
     error: "No pudimos guardar el objetivo. Volvé a intentarlo.",
   },
   inbox: {
@@ -243,7 +247,6 @@ export const strings = {
       return n === 1 ? "1 pendiente" : `${String(n)} pendientes`;
     },
     loading: "Cargando tu Inbox…",
-    loadError: "No pudimos cargar el Inbox por ahora. Volvé a intentarlo en un momento.",
     capturePlaceholder: "¿Qué tenés en la cabeza?",
     captureForm: "Capturar",
     save: "Guardar",
@@ -274,6 +277,8 @@ export const strings = {
     discard: "Descartar",
     cancel: "Cancelar",
     errors: {
+      captureTitle: "No pudimos agregar al Inbox",
+      processTitle: "No pudimos guardar la decisión",
       save: "No pudimos guardar. Probá de nuevo.",
       processed: "Este ítem ya se procesó.",
       invalid: "Revisá los datos y probá de nuevo.",
@@ -288,8 +293,6 @@ export const strings = {
   kanban: {
     title: "Kanban",
     loading: "Cargando tu tablero…",
-    loadError: "No pudimos cargar el tablero por ahora. Volvé a intentarlo en un momento.",
-    retry: "Reintentar",
     emptyColumn: "Sin acciones por ahora.",
     newContext: "Nuevo contexto",
     newContextForm: "Nuevo contexto",
@@ -310,6 +313,7 @@ export const strings = {
       allSegments: "Todos",
       allProjects: "Todos",
       showPaused: "Mostrar pausados",
+      saveErrorTitle: "No pudimos guardar el filtro",
       saveError: "No pudimos guardar el filtro. Probá de nuevo.",
     },
     actionsFor: (title: string) => `Acciones de "${title}"`,
@@ -327,6 +331,7 @@ export const strings = {
     delegateDialogTitle: "Delegar acción",
     delegateConfirm: "Delegar",
     someday: {
+      loadError: "No pudimos cargar Algún día/Tal vez por ahora. Volvé a intentarlo en un momento.",
       title: "Algún día/Tal vez",
       send: "Pasar a Algún día/Tal vez",
       sendFor: (title: string) => `Pasar a Algún día/Tal vez "${title}"`,
@@ -335,16 +340,19 @@ export const strings = {
       reactivateFor: (title: string) => `Reactivar "${title}"`,
       reactivated: "Acción reactivada",
       empty: "No tenés acciones en Algún día/Tal vez.",
-      loadError: "No pudimos cargar Algún día/Tal vez por ahora. Volvé a intentarlo en un momento.",
+      errorTitle: "No pudimos cambiar la acción",
       error: "No pudimos cambiar la acción. Probá de nuevo.",
     },
     errors: {
+      batchTitle: "No pudimos marcar las acciones",
       batch: "No pudimos marcar las acciones. Probá de nuevo.",
       batchInvalid:
         "Alguna acción de la selección ya no se puede marcar. Revisá la selección y probá de nuevo.",
       batchNotFound: "Alguna acción ya no existe. Actualizamos el tablero.",
+      createContextTitle: "No pudimos crear el contexto",
       createContext: "No pudimos crear el contexto. Probá de nuevo.",
       contextName: "Revisá el nombre: tiene que tener entre 1 y 60 caracteres.",
+      moveTitle: "No pudimos mover la acción",
       move: "No pudimos mover la acción. Probá de nuevo.",
       moveDone: "Esa acción ya está hecha. Actualizamos el tablero.",
       moveNotFound: "Esa acción o esa columna ya no existen. Actualizamos el tablero.",
@@ -354,8 +362,6 @@ export const strings = {
     views: "Ver proyectos",
     tabs: { active: "Activos", future: "Bolsa", paused: "En Pausa" },
     loading: "Cargando tus proyectos…",
-    loadError: "No pudimos cargar los proyectos por ahora. Volvé a intentarlo en un momento.",
-    retry: "Reintentar",
     empty: {
       active: "No tenés proyectos activos.",
       future: "Tu Bolsa está vacía.",
@@ -397,10 +403,12 @@ export const strings = {
     reordered: (title: string, position: number, total: number) =>
       `"${title}" quedó en el lugar ${String(position)} de ${String(total)}`,
     errors: {
+      saveTitle: "No pudimos crear el proyecto",
       save: "No pudimos crear el proyecto. Probá de nuevo.",
       invalid: "Revisá los datos y probá de nuevo.",
       unprocessable: (reason: string) => `No se pudo crear el proyecto: ${reason}`,
       segmentGone: "Ese segmento ya no existe. Elegí otro.",
+      reorderTitle: "No pudimos guardar el nuevo orden",
       reorder: "No pudimos guardar el nuevo orden. Probá de nuevo.",
       reorderStale: "La Bolsa cambió mientras la ordenabas. Ya la actualizamos: probá de nuevo.",
     },
@@ -421,6 +429,7 @@ export const strings = {
     noAreas: "Todavía no tenés áreas.",
     unlink: "Quitar vínculo",
     save: "Guardar",
+    errorTitle: "No pudimos guardar el vínculo",
     error: "No pudimos guardar el vínculo. Volvé a intentarlo.",
     quarter: (quarter: number, year: number) => `T${String(quarter)} ${String(year)}`,
     goalLabel: (title: string, horizon: string) => `${title} · ${horizon}`,
@@ -430,7 +439,6 @@ export const strings = {
     back: "← Volver a proyectos",
     loading: "Cargando el proyecto…",
     notFound: "No encontramos este proyecto.",
-    loadError: "No pudimos cargar el proyecto por ahora. Volvé a intentarlo en un momento.",
     segment: (name: string) => `Segmento: ${name}`,
     progress: (done: number, total: number) =>
       total === 1
@@ -447,7 +455,9 @@ export const strings = {
     done: "Hechas",
     noPending: "No hay acciones pendientes.",
     noDone: "Todavía no hay acciones hechas.",
+    completeErrorTitle: "No pudimos marcar la acción",
     completeError: "No pudimos marcar la acción. Probá de nuevo.",
+    statusErrorTitle: "No pudimos cambiar el estado",
     statusError: "No pudimos cambiar el estado. Probá de nuevo.",
     addAction: "+ Agregar acción",
     actionTitleLabel: "Título de la acción",
@@ -460,6 +470,7 @@ export const strings = {
       reasonLabel: "Motivo",
       submit: "Postergar",
       saved: "Fecha objetivo postergada.",
+      errorTitle: "No pudimos postergar la fecha",
       error: "No pudimos postergar la fecha. Probá de nuevo.",
       historyTitle: "Postergaciones",
       entry: (from: string, to: string) => `Del ${from} al ${to}`,
@@ -476,6 +487,7 @@ export const strings = {
       confirm: "Cerrar proyecto",
     },
     errors: {
+      createActionTitle: "No pudimos agregar la acción",
       createAction: "No pudimos agregar la acción. Probá de nuevo.",
       invalidAction: "Revisá los datos y probá de nuevo.",
       unprocessable: (reason: string) => `No se pudo agregar la acción: ${reason}`,
@@ -488,7 +500,6 @@ export const strings = {
   reminders: {
     title: "Recordatorios",
     loading: "Cargando tus recordatorios…",
-    loadError: "No pudimos cargar los recordatorios por ahora. Volvé a intentarlo en un momento.",
     empty: "No tenés recordatorios pendientes.",
     overdue: "Vencido",
     upcoming: "Próximo a vencer",
@@ -505,10 +516,12 @@ export const strings = {
     completeHelp: "Marcá el recordatorio como hecho para que salga de la agenda.",
     dialogTitle: "Reprogramar recordatorio",
     errors: {
+      rescheduleTitle: "No pudimos reprogramar el recordatorio",
       reschedule: "No pudimos reprogramar el recordatorio. Probá de nuevo.",
       invalid: "Revisá los datos y probá de nuevo.",
       unprocessable: (reason: string) => `No se pudo reprogramar el recordatorio: ${reason}`,
       gone: "Ese recordatorio ya no está pendiente. Actualizamos la lista.",
+      completeTitle: "No pudimos completar el recordatorio",
       complete: "No pudimos completar el recordatorio. Probá de nuevo.",
     },
   },
@@ -517,7 +530,6 @@ export const strings = {
     label: "Para hoy",
     earlier: "De días anteriores",
     loading: "Cargando tu Para hoy…",
-    loadError: "No pudimos cargar Para hoy por ahora. Volvé a intentarlo en un momento.",
     empty: "Nada para hoy por ahora.",
     remove: "Quitar de hoy",
     removeFor: (title: string) => `Quitar de hoy "${title}"`,
@@ -529,6 +541,7 @@ export const strings = {
       marked: "✓ Para mañana",
     },
     errors: {
+      setTitle: "No pudimos cambiar la fecha de la acción",
       set: "No pudimos cambiar la fecha de la acción. Probá de nuevo.",
       reminderNotTodayable: "Un recordatorio no se puede marcar para hoy ni para mañana.",
       planFull: "El plan de ese día ya tiene el máximo de secundarias.",
@@ -547,7 +560,9 @@ export const strings = {
       completeFor: (title: string) => `Completar "${title}"`,
       dialogTitle: "Reprogramar delegada",
       errors: {
+        rescheduleTitle: "No pudimos reprogramar la delegada",
         reschedule: "No pudimos reprogramar la delegada. Probá de nuevo.",
+        completeTitle: "No pudimos completar la acción",
         complete: "No pudimos completar la acción. Probá de nuevo.",
       },
     },
@@ -566,7 +581,6 @@ export const strings = {
       readOnly: "Solo se pueden editar el plan de hoy y el de mañana.",
       loading: "Cargando el plan…",
       saving: "Guardando…",
-      loadError: "No pudimos cargar el plan por ahora. Volvé a intentarlo en un momento.",
       rock: (count: number) => `Roca (${String(count)}/1)`,
       noRock: "Todavía no elegiste la Roca.",
       chooseRock: "Elegir Roca",
@@ -606,6 +620,7 @@ export const strings = {
         cancel: "Cancelar",
       },
       errors: {
+        saveTitle: "No pudimos guardar el plan",
         save: "No pudimos guardar el plan. Probá de nuevo.",
         notEditable: "Ese plan ya no se puede editar: solo se editan hoy y mañana.",
         // El servidor no dice cuál: una acción nueva está hecha, es un recordatorio, delegada o está en Algún día.
@@ -619,7 +634,6 @@ export const strings = {
   review: {
     title: "Revisión semanal",
     loading: "Cargando tu revisión semanal…",
-    loadError: "No pudimos cargar la revisión semanal por ahora. Volvé a intentarlo en un momento.",
     week: "Semana de la revisión",
     thisWeek: "Esta semana",
     nextWeek: "Próxima semana",
@@ -666,6 +680,7 @@ export const strings = {
       goal: (title: string, progress: number) => `${title}: ${String(progress)} %`,
     },
     errors: {
+      saveTitle: "No pudimos guardar la revisión",
       save: "No pudimos guardar la revisión. Probá de nuevo.",
       notEditable: "Esa semana ya no se puede editar: solo se editan la actual y la próxima.",
       invalid: (reason: string) => `No pudimos guardar. ${reason}`,
@@ -674,7 +689,6 @@ export const strings = {
   settings: {
     title: "Configuración",
     loading: "Cargando tu configuración…",
-    loadError: "No pudimos cargar tu configuración por ahora. Volvé a intentarlo en un momento.",
     timezone: {
       title: "Zona horaria",
       label: "Zona horaria",
@@ -683,7 +697,6 @@ export const strings = {
     segments: {
       title: "Segmentos",
       loading: "Cargando tus segmentos…",
-      loadError: "No pudimos cargar los segmentos por ahora. Volvé a intentarlo en un momento.",
       rowLabel: (name: string) => `Nombre de ${name}`,
       edit: (name: string) => `Renombrar ${name}`,
       renamed: "Segmento renombrado.",
@@ -698,7 +711,10 @@ export const strings = {
       created: "Segmento creado.",
       nameLength: "Escribí entre 1 y 60 caracteres.",
       errors: {
+        saveTitle: "No pudimos guardar el segmento",
         save: "No pudimos guardar el segmento. Probá de nuevo.",
+        createTitle: "No pudimos crear el segmento",
+        deleteTitle: "No pudimos borrar el segmento",
         delete: "No pudimos borrar el segmento. Probá de nuevo.",
         inUse: "No se puede borrar: lo usan proyectos o acciones.",
         last: "No se puede borrar: tiene que quedar al menos un segmento.",
@@ -708,7 +724,6 @@ export const strings = {
     contexts: {
       title: "Contextos",
       loading: "Cargando tus contextos…",
-      loadError: "No pudimos cargar los contextos por ahora. Volvé a intentarlo en un momento.",
       systemNote: "Los predefinidos no se renombran ni se borran, pero sí se les cambia el color.",
       rowLabel: (name: string) => `Nombre de ${name}`,
       saved: "Contexto guardado.",
@@ -720,7 +735,9 @@ export const strings = {
       deleted: (name: string) => `Contexto ${name} borrado.`,
       nameLength: "Escribí entre 1 y 60 caracteres.",
       errors: {
+        saveTitle: "No pudimos guardar el contexto",
         save: "No pudimos guardar el contexto. Probá de nuevo.",
+        deleteTitle: "No pudimos borrar el contexto",
         delete: "No pudimos borrar el contexto. Probá de nuevo.",
         inUse: "Lo usan acciones: no se puede borrar.",
         system: "Los predefinidos no se renombran ni se borran.",

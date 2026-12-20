@@ -4,6 +4,9 @@ import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { useIsDesktop } from "../../shared/lib/useIsDesktop";
+import { ActionError } from "../../shared/ui/ActionError";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
+import { Skeleton } from "../../shared/ui/Skeleton";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { useSetSomeday } from "../projects/queries";
 import { useToday } from "../today/queries";
@@ -26,6 +29,7 @@ import {
 } from "./queries";
 import { useDropColumn } from "./useCardDnd";
 import "./KanbanPage.css";
+import { OPTIONAL } from "../../state/optionalQuery";
 
 type Context = components["schemas"]["Context"];
 
@@ -46,13 +50,14 @@ export function KanbanPage() {
   const queryClient = useQueryClient();
   // El tablero se pide con los filtros guardados: hasta leerlos, no se pide.
   const filters = useKanbanFilters();
-  const today = useToday();
-  const projects = useProjects();
+  const today = useToday(OPTIONAL);
+  const projects = useProjects(OPTIONAL);
   const projectTitles = new Map(projects.data?.map(({ id, title }) => [id, title]));
   const board = useKanban(filters.data);
   const batch = useBatchDone();
   const move = useMoveNextAction();
   const setSomeday = useSetSomeday();
+  const showError = useErrorDialog();
   const [creating, setCreating] = useState(false);
   // Movimiento a Delegar en espera: el diálogo pide persona y fecha antes de mandarlo.
   const [delegating, setDelegating] = useState<MoveRequest | null>(null);
@@ -124,9 +129,10 @@ export function KanbanPage() {
     });
   }
 
+  // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
   function markDone() {
-    batch.mutate(selectedIds, {
-      onSuccess: () => {
+    const run = () =>
+      batch.mutateAsync(selectedIds).then(() => {
         // Salen solo las enviadas: lo marcado mientras el lote iba en vuelo sigue marcado.
         setSelected((prev) => {
           const next = new Set(prev);
@@ -136,7 +142,9 @@ export function KanbanPage() {
         announce(strings.kanban.batch.done(selectedIds.length));
         // El botón "Marcar como hechas" se desmonta: el foco va al encabezado.
         headingRef.current?.focus();
-      },
+      });
+    run().catch((error: unknown) => {
+      showError(error, { title: strings.kanban.errors.batchTitle, retry: run });
     });
   }
 
@@ -168,31 +176,32 @@ export function KanbanPage() {
       setDelegating(request);
       return;
     }
-    move.mutate(
-      { id: request.actionId, contextId: request.toContextId },
-      {
-        onSuccess: () => {
+    const run = () =>
+      move.mutateAsync({ id: request.actionId, contextId: request.toContextId }).then(
+        () => {
           landMoved(request);
         },
-        // Si la acción sigue en su columna de origen, el foco vuelve a su tarjeta.
-        onError: () => {
+        (error: unknown) => {
+          // Si la acción sigue en su columna de origen, el foco vuelve a su tarjeta.
           landFocus(request.actionId, request.fromContextId);
+          throw error;
         },
-      },
-    );
+      );
+    run().catch((error: unknown) => {
+      showError(error, { title: strings.kanban.errors.moveTitle, retry: run });
+    });
   }
 
   // La tarjeta o el ítem sale de su lista al pasar de un lado al otro: el foco va al encabezado.
   function changeSomeday(id: string, someday: boolean) {
-    setSomeday.mutate(
-      { id, someday },
-      {
-        onSuccess: () => {
-          announce(someday ? strings.kanban.someday.sent : strings.kanban.someday.reactivated);
-          headingRef.current?.focus();
-        },
-      },
-    );
+    const run = () =>
+      setSomeday.mutateAsync({ id, someday }).then(() => {
+        announce(someday ? strings.kanban.someday.sent : strings.kanban.someday.reactivated);
+        headingRef.current?.focus();
+      });
+    run().catch((error: unknown) => {
+      showError(error, { title: strings.kanban.someday.errorTitle, retry: run });
+    });
   }
 
   function cards({ context, actions }: NonNullable<typeof groups>[number]) {
@@ -290,38 +299,14 @@ export function KanbanPage() {
           </div>
         )}
       </div>
-      {board.isPending && !filters.isError && <p role="status">{strings.kanban.loading}</p>}
-      {(board.isError || filters.isError) && (
-        <>
-          <p role="alert" className="kanban-error">
-            {strings.kanban.loadError}
-          </p>
-          <button
-            type="button"
-            className="kanban-secondary"
-            onClick={() => {
-              void (filters.isError ? filters.refetch() : board.refetch());
-            }}
-          >
-            {strings.kanban.retry}
-          </button>
-        </>
-      )}
-      {move.isError && (
-        <p role="alert" className="kanban-error">
-          {moveFailure(move.error)}
-        </p>
-      )}
-      {batch.isError && (
-        <p role="alert" className="kanban-error">
-          {batchFailure(batch.error)}
-        </p>
-      )}
-      {setSomeday.isError && (
-        <p role="alert" className="kanban-error">
-          {strings.kanban.someday.error}
-        </p>
-      )}
+      {board.isPending && !filters.isError && <Skeleton label={strings.kanban.loading} rows={4} />}
+      <ActionError error={move.error} text={moveFailure} className="kanban-error" />
+      <ActionError error={batch.error} text={batchFailure} className="kanban-error" />
+      <ActionError
+        error={setSomeday.error}
+        text={() => strings.kanban.someday.error}
+        className="kanban-error"
+      />
       {regular && (
         <div
           className="kanban-board"

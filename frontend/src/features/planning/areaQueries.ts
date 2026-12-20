@@ -5,6 +5,7 @@ import { getGeneration } from "../../state/session";
 import { HttpError } from "../inbox/queries";
 import { PROJECTS_KEY, problemError } from "../kanban/queries";
 import { GOALS_KEY } from "./goalQueries";
+import type { OptionalQuery } from "../../state/optionalQuery";
 
 export type Area = components["schemas"]["Area"];
 export type Score = components["schemas"]["AreaScore"];
@@ -16,8 +17,9 @@ async function listAreas() {
   return data;
 }
 
-export function useAreaEmojis() {
+export function useAreaEmojis(options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: ["area-emojis"],
     staleTime: Infinity,
     queryFn: async () => {
@@ -28,14 +30,15 @@ export function useAreaEmojis() {
   });
 }
 
-export function useAreas() {
-  return useQuery({ queryKey: key, queryFn: listAreas });
+export function useAreas(options: OptionalQuery = {}) {
+  return useQuery({ ...options, queryKey: key, queryFn: listAreas });
 }
 
 const scoreKey = (id: string) => ["area-scores", id];
 
-export function useScores(id: string) {
+export function useScores(id: string, options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: scoreKey(id),
     queryFn: async () => {
       const { data, response, error } = await api.GET("/areas/{id}/scores", {

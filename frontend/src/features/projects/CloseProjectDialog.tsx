@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type RefObject } from "react";
 import { strings } from "../../shared/lib/i18n";
+import { Spinner } from "../../shared/ui/Pending";
 
 interface CloseProjectDialogProps {
   openActions: number;
@@ -47,6 +48,7 @@ export function CloseProjectDialog({
       <p>{strings.projectDetail.closeDialog.question(openActions)}</p>
       <div className="project-dialog-actions">
         <button type="button" className="project-save" disabled={pending} onClick={onConfirm}>
+          {pending && <Spinner />}
           {strings.projectDetail.closeDialog.confirm}
         </button>
         <button type="button" className="project-cancel" disabled={pending} onClick={onClose}>

@@ -4,6 +4,7 @@ import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { HttpError } from "../inbox/queries";
 import { problemError } from "../kanban/queries";
+import type { OptionalQuery } from "../../state/optionalQuery";
 
 export type WeekReview = components["schemas"]["WeekReview"];
 export type WeekReviewInput = components["schemas"]["WeekReviewInput"];
@@ -15,8 +16,9 @@ const VALIDATION_CODE = "validation-error";
 const WEEK_NOT_EDITABLE_CODE = "week-not-editable";
 
 /** Revisiones guardadas, más reciente primero, y las dos semanas editables (RN-48, RN-49). */
-export function useWeeklyReviews(scope?: "current") {
+export function useWeeklyReviews(scope?: "current", options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: scope ? [...WEEKLY_REVIEWS_KEY, scope] : WEEKLY_REVIEWS_KEY,
     queryFn: async () => {
       const { data, response } = scope

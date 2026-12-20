@@ -4,6 +4,7 @@ import type { components } from "../../api/generated/schema";
 import { HttpError } from "../inbox/queries";
 import { problemError, SEGMENTS_KEY } from "../kanban/queries";
 import { WEEKLY_REVIEWS_KEY } from "../review/queries";
+import type { OptionalQuery } from "../../state/optionalQuery";
 
 export type UserSettings = components["schemas"]["UserSettings"];
 export type UserSettingsInput = components["schemas"]["UserSettingsInput"];
@@ -12,8 +13,10 @@ const SETTINGS_KEY = ["settings"];
 // Máximo de secundarias que el servidor manda sin preferencias guardadas: el plan lo usa mientras no llega.
 export const DEFAULT_MAX_SECONDARY = 5;
 
-export function useSettings() {
+/** El marco la pide con OPTIONAL (el enlace a la guía); la pantalla de Configuración tiene su propio observador. */
+export function useSettings(options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: SETTINGS_KEY,
     queryFn: async () => {
       const { data, response } = await api.GET("/settings");

@@ -4,6 +4,7 @@ import type { components } from "../../api/generated/schema";
 import { getGeneration } from "../../state/session";
 import { HttpError } from "../inbox/queries";
 import { PROJECTS_KEY, problemError } from "../kanban/queries";
+import type { OptionalQuery } from "../../state/optionalQuery";
 
 export type Goal = components["schemas"]["Goal"];
 export type GoalInput = components["schemas"]["GoalInput"];
@@ -18,8 +19,8 @@ async function listGoals() {
 
 type GoalList = Awaited<ReturnType<typeof listGoals>>;
 
-export function useGoals() {
-  return useQuery({ queryKey: GOALS_KEY, queryFn: listGoals });
+export function useGoals(options: OptionalQuery = {}) {
+  return useQuery({ ...options, queryKey: GOALS_KEY, queryFn: listGoals });
 }
 
 /** Crea el objetivo, o lo reemplaza si trae id. */

@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
+import { classifyError } from "../../shared/lib/classifyError";
 import { HttpError } from "../inbox/queries";
 import { KANBAN_KEY, TODAY_KEY } from "../kanban/queries";
 import { DAILY_PLANS_KEY } from "./dailyPlanQueries";
+import type { OptionalQuery } from "../../state/optionalQuery";
 
 type WaitingItem = components["schemas"]["WaitingItem"];
 
@@ -40,17 +42,17 @@ export function isWaitingStale(item: WaitingItem): item is WaitingStale {
 }
 
 /** Para hoy del usuario, con el vencimiento que calcula el servidor (ADR-0011). */
-export function useToday() {
+export function useToday(options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: TODAY_KEY,
     queryFn: async () => {
       const { data, response } = await api.GET("/today");
       if (!data) throw new HttpError(response.status);
       return data;
     },
-    // Un 404 no se reintenta: el aviso tiene que llegar sin esperar (como en useProject).
-    retry: (failureCount, error) =>
-      !(error instanceof HttpError && error.status === 404) && failureCount < 3,
+    // Hasta tres reintentos de lo que puede salir distinto (5xx, red); un 404 no: el aviso tiene que llegar sin esperar (como en useProject).
+    retry: (failureCount, error) => failureCount < 3 && classifyError(error).retryable,
   });
 }
 

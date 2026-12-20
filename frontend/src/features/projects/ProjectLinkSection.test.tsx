@@ -4,11 +4,14 @@ import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
+import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
 import type { Area } from "../planning/areaQueries";
 import type { Goal } from "../planning/goalQueries";
 import { PROJECTS_KEY } from "../kanban/queries";
 import { ProjectLinkSection } from "./ProjectLinkSection";
 import type { Project } from "./queries";
+import { queryStatusWith, statusWith } from "../../test/status";
+import { throwOnLoadFailure } from "../../state/queryClient";
 
 vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PUT: vi.fn() } }));
 
@@ -109,13 +112,17 @@ function serve(
 }
 
 function renderSection(project: Project) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, throwOnError: throwOnLoadFailure } },
+  });
   const invalidate = vi.spyOn(client, "invalidateQueries");
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <ProjectLinkSection project={project} />
-      </MemoryRouter>
+      <ErrorDialogProvider>
+        <MemoryRouter>
+          <ProjectLinkSection project={project} />
+        </MemoryRouter>
+      </ErrorDialogProvider>
     </QueryClientProvider>,
   );
   return { invalidate };
@@ -240,7 +247,7 @@ describe("ProjectLinkSection: editor", () => {
     fireEvent.change(areaSelect(), { target: { value: CARRERA.id } });
 
     expect(goalSelect().value).toBe("");
-    expect(screen.getByRole("status").textContent).toBe(t.goalReset);
+    expect(statusWith(t.goalReset).textContent).toBe(t.goalReset);
   });
 
   it("un objetivo que no está en la lista no se elige ni se manda", async () => {
@@ -274,10 +281,10 @@ describe("ProjectLinkSection: editor", () => {
     serve();
     renderSection(LINKED);
     await openEditor(t.edit);
-    expect(screen.getByRole("status").textContent).toBe("");
+    expect(queryStatusWith(t.goalReset)).toBeNull();
 
     fireEvent.change(areaSelect(), { target: { value: CARRERA.id } });
-    expect(screen.getByRole("status").textContent).toBe(t.goalReset);
+    expect(statusWith(t.goalReset).textContent).toBe(t.goalReset);
   });
 
   it("un área sin objetivos deshabilita el objetivo y ofrece crear uno", async () => {
