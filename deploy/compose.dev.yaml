@@ -97,7 +97,7 @@ services:
     command: ["sh", "-c", "npm ci && npm run dev -- --host 0.0.0.0"]
     environment:
       KAIZEN_API_PROXY: http://api:8080
-      VITE_KAIZEN_REQUEST_TIMEOUT_MS: ${KAIZEN_REQUEST_TIMEOUT_MS:-15000}
+      VITE_KAIZEN_REQUEST_TIMEOUT_MS: ${KAIZEN_REQUEST_TIMEOUT_MS:-8000}
       VITE_KAIZEN_READ_RETRIES: ${KAIZEN_READ_RETRIES:-2}
     volumes:
       - ../frontend:/src/frontend

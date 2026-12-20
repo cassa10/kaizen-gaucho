@@ -114,7 +114,7 @@ test.describe("con sesión", () => {
     await page.goto("/configuracion");
     await page.route("**/api/v1/settings", async (route) => {
       if (route.request().method() !== "PUT") return route.fallback();
-      await new Promise((resolve) => setTimeout(resolve, 8000));
+      await new Promise((resolve) => setTimeout(resolve, 4500));
       return route.fulfill({ json: route.request().postDataJSON() as unknown });
     });
     const form = page.getByRole("region", { name: "Preferencias" });
@@ -137,7 +137,7 @@ test.describe("con sesión", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     expect(await animation()).toBe("none");
 
-    // El aviso sale a los 3 s y el servidor responde a los 8 s: la espera del expect cubre toda esa ventana.
+    // El aviso sale a los 3 s y el servidor responde a los 4,5 s: la espera del expect cubre toda esa ventana.
     await expect(
       form.getByText("Está tardando más de lo normal. Seguimos intentando."),
     ).toBeVisible({ timeout: 7000 });
@@ -255,7 +255,7 @@ test.describe("con sesión", () => {
     await form.getByRole("button", { name: "Guardar" }).click();
     await expect(input).toBeDisabled();
     const dialog = page.getByRole("alertdialog");
-    await expect(dialog).toContainText("No pudimos confirmar", { timeout: 19_000 });
+    await expect(dialog).toContainText("No pudimos confirmar", { timeout: 11_000 });
     expect(keys).toHaveLength(1);
     await expect(input).toHaveValue(title);
     await dialog.getByRole("button", { name: "Reintentar" }).click();

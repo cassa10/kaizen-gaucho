@@ -6,7 +6,7 @@ export function requestPolicy(timeout: unknown, retries: unknown) {
     return n >= min && n <= max ? n : fallback;
   }
   return {
-    timeoutMs: integer(timeout, 1000, 120_000, 15_000),
+    timeoutMs: integer(timeout, 1000, 120_000, 8_000),
     readRetries: integer(retries, 0, 5, 2),
   };
 }

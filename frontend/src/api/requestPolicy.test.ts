@@ -14,6 +14,6 @@ describe("configuración de pedidos", () => {
     ["120001", "6"],
     ["10s", "1.5"],
   ])("usa los valores seguros ante %s y %s", (timeout, retries) => {
-    expect(requestPolicy(timeout, retries)).toEqual({ timeoutMs: 15000, readRetries: 2 });
+    expect(requestPolicy(timeout, retries)).toEqual({ timeoutMs: 8000, readRetries: 2 });
   });
 });

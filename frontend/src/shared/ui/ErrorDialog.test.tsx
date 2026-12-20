@@ -482,7 +482,7 @@ describe("ErrorDialogProvider", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("un Reintentar que no responde se corta a los 15 s y avisa que el resultado es incierto", async () => {
+  it("un Reintentar que no responde se corta a los 8 s y avisa que el resultado es incierto", async () => {
     vi.useFakeTimers();
     try {
       const retry = vi.fn(() => new Promise<void>(() => undefined));
@@ -491,7 +491,7 @@ describe("ErrorDialogProvider", () => {
       fireEvent.click(screen.getByRole("button", { name: strings.errors.retry }));
       expect(screen.getByRole("button", { name: strings.errors.retrying })).toBeTruthy();
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(14_999);
+        await vi.advanceTimersByTimeAsync(7_999);
       });
       expect(screen.getByRole("button", { name: strings.errors.retrying })).toBeTruthy();
 

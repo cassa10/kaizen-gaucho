@@ -6,7 +6,7 @@ El límite del diálogo de [ADR-0020](0020-errores-de-carga-y-reintentos.md) dej
 
 ## Decisión
 
-Se actualizan los tiempos del punto 6 de [ADR-0019](0019-errores-y-estados-de-espera-comunes.md) y los puntos 5 y 8 de ADR-0020. Se conserva el anillo a los 300 ms, se avisa a los 3 s y cada pedido tiene un plazo de 15 s por defecto. Reintentar a mano inicia un plazo nuevo y mantiene la clave del alta de [ADR-0021](0021-idempotencia-en-altas.md).
+Se actualizan los tiempos del punto 6 de [ADR-0019](0019-errores-y-estados-de-espera-comunes.md) y los puntos 5 y 8 de ADR-0020. Se conserva el anillo a los 300 ms, se avisa a los 3 s y cada pedido tiene un plazo de 8 s por defecto. Reintentar a mano inicia un plazo nuevo y mantiene la clave del alta de [ADR-0021](0021-idempotencia-en-altas.md).
 
 - Cada carga comparte el plazo entre los intentos de TanStack Query y sus esperas. Todas las lecturas admiten hasta dos reintentos por defecto, incluidos Hoy, el plan diario y el detalle del proyecto. Un vencimiento o una cancelación corta los reintentos. Si el último observador se va, la señal de la consulta cancela el pedido.
 - Las escrituras siguen sin reintentos automáticos ante fallos transitorios. Al vencer, el formulario recupera el control sin esperar la actualización de la caché. Navegar no cancela una escritura que pudo haberse confirmado. Una actualización posterior de la caché es una lectura independiente.
