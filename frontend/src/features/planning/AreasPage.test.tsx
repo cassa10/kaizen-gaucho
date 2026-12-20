@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, notifyManager } from "@tanstack/react-query";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
@@ -349,4 +349,125 @@ it("si no cargan las evaluaciones, el detalle lo avisa en línea y Reintentar la
   expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
   fireEvent.click(within(detail).getByRole("button", { name: strings.planning.retry }));
   expect(await within(detail).findByText(t.firstScore)).toBeTruthy();
+});
+
+const heading = () => screen.getByRole("heading", { level: 1 });
+
+// El foco se pone en efectos: puede llegar después de que la lista ya se vea.
+it("al eliminar un área, el foco queda en el título: el botón que abrió el diálogo ya no está", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: t.options(saved.name) }));
+  fireEvent.click(button(t.remove));
+  vi.mocked(api.DELETE).mockResolvedValueOnce({
+    data: undefined,
+    response: new Response(null, { status: 204 }),
+  });
+  fireEvent.click(button(t.remove));
+  await screen.findByText(t.first);
+  await waitFor(() => {
+    expect(document.activeElement).toBe(heading());
+  });
+});
+
+it("al crear la primera área, el foco queda en el título: el botón del estado vacío ya no está", async () => {
+  show(true);
+  fireEvent.click(await screen.findByText(t.first));
+  const name = screen.getByRole("textbox");
+  // fireEvent.click no mueve el foco: se lo pone en el campo, como hace el navegador al abrir el diálogo.
+  name.focus();
+  fireEvent.change(name, { target: { value: saved.name } });
+  vi.mocked(api.POST).mockResolvedValueOnce({ data: saved, response: new Response() });
+  fireEvent.click(button(t.create));
+  await screen.findByRole("button", { name: t.options(saved.name) });
+  await waitFor(() => {
+    expect(document.activeElement).toBe(heading());
+  });
+});
+
+it("al editar un área que sigue en la lista, el foco vuelve al botón que abrió el diálogo", async () => {
+  show();
+  const options = await screen.findByRole("button", { name: t.options(saved.name) });
+  fireEvent.click(options);
+  screen.getByRole("textbox").focus();
+  vi.mocked(api.PUT).mockResolvedValueOnce({ data: saved, response: new Response() });
+  fireEvent.click(button(strings.planning.update));
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  await waitFor(() => {
+    expect(document.activeElement).toBe(options);
+  });
+});
+
+it("al marcar la prioridad con el teclado, el foco queda en la estrella aunque la lista tarde en cambiarla de grupo", async () => {
+  show();
+  // Query avisa a React con un setTimeout: se demora para que la estrella nueva salga después del próximo cuadro.
+  notifyManager.setScheduler((callback) => setTimeout(callback, 100));
+  try {
+    const star = await screen.findByRole("button", { name: t.priorityFor(saved.name) });
+    star.focus();
+    vi.mocked(api.PUT).mockResolvedValueOnce({
+      data: { ...saved, priority: true },
+      response: new Response(),
+    });
+    fireEvent.click(star, { detail: 0 });
+    await waitFor(() => {
+      expect(button(t.priorityFor(saved.name)).getAttribute("aria-pressed")).toBe("true");
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button(t.priorityFor(saved.name)));
+    });
+  } finally {
+    notifyManager.setScheduler((callback) => setTimeout(callback, 0));
+  }
+});
+
+it("al marcar la prioridad con el mouse, el foco no se mueve a la estrella nueva", async () => {
+  show();
+  notifyManager.setScheduler((callback) => setTimeout(callback, 100));
+  try {
+    const star = await screen.findByRole("button", { name: t.priorityFor(saved.name) });
+    star.focus();
+    vi.mocked(api.PUT).mockResolvedValueOnce({
+      data: { ...saved, priority: true },
+      response: new Response(),
+    });
+    fireEvent.click(star, { detail: 1 });
+    await waitFor(() => {
+      expect(button(t.priorityFor(saved.name)).getAttribute("aria-pressed")).toBe("true");
+    });
+    // Deja correr los efectos del render en que cambió de grupo.
+    await act(() => Promise.resolve());
+    expect(document.activeElement).toBe(document.body);
+  } finally {
+    notifyManager.setScheduler((callback) => setTimeout(callback, 0));
+  }
+});
+
+it("si el cambio de prioridad con el teclado falla, el foco no se restaura después", async () => {
+  const client = show();
+  notifyManager.setScheduler((callback) => setTimeout(callback, 100));
+  try {
+    const star = await screen.findByRole("button", { name: t.priorityFor(saved.name) });
+    star.focus();
+    vi.mocked(api.PUT).mockRejectedValueOnce(new Error("red"));
+    fireEvent.click(star, { detail: 0 });
+    const failed = await screen.findByRole("alertdialog");
+    fireEvent.click(within(failed).getByRole("button", { name: strings.errors.close }));
+    // El diálogo de error devuelve el foco a la estrella; se lo saca para ver si algo se lo vuelve a dar.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(star);
+    });
+    star.blur();
+    act(() => {
+      client.setQueryData(["areas"], {
+        areas: [{ ...saved, name: "Otra", recent: [] }],
+        emojis: palette,
+      });
+    });
+    await act(() => Promise.resolve());
+    expect(document.activeElement).toBe(document.body);
+  } finally {
+    notifyManager.setScheduler((callback) => setTimeout(callback, 0));
+  }
 });

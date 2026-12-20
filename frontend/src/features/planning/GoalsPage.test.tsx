@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider, notifyManager } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -545,54 +545,86 @@ describe("GoalsPage", () => {
 
   it("elimina con DELETE, quita la tarjeta sin volver a pedir la lista, avisa y lleva el foco al título", async () => {
     mockApi([SALUD, TRABAJO], [RUN, PORTFOLIO]);
-    renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: t.removeFor(RUN.title) }));
-    const form = dialog();
-    let finish: (value: unknown) => void = () => undefined;
-    del.mockReturnValueOnce(
-      new Promise((resolve) => {
-        finish = resolve;
-      }) as never,
-    );
-    fireEvent.click(form.getByRole("button", { name: t.remove }));
-    await waitFor(() => {
-      expect(form.getByRole("button", { name: t.remove })).toHaveProperty("disabled", true);
-    });
-    expect(form.getByRole("button", { name: strings.planning.cancel })).toHaveProperty(
-      "disabled",
-      true,
-    );
-    finish(deleted());
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog")).toBeNull();
-    });
-    expect(del).toHaveBeenCalledWith("/goals/{id}", { params: { path: { id: RUN.id } } });
-    expect(titles()).toEqual([PORTFOLIO.title]);
-    expect(statusWith(t.removed).textContent).toBe(t.removed);
-    await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
-    });
-    // El aviso se va al abrir otro diálogo.
-    fireEvent.click(button(t.editFor(PORTFOLIO.title)));
-    expect(queryStatusWith(t.removed)).toBeNull();
-  });
-
-  it("al eliminar, el foco queda en el título aunque la lista tarde en sacar la tarjeta", async () => {
-    mockApi([SALUD, TRABAJO], [RUN, PORTFOLIO]);
-    // Query avisa a React con un setTimeout: se demora para que la tarjeta salga después del próximo cuadro.
-    notifyManager.setScheduler((callback) => setTimeout(callback, 100));
+    // La tarjeta sale en el mismo render en que se cierra el diálogo: el foco no puede esperar a requestAnimationFrame.
+    const frames = vi.spyOn(globalThis, "requestAnimationFrame").mockReturnValue(0);
     try {
       renderPage();
       fireEvent.click(await screen.findByRole("button", { name: t.removeFor(RUN.title) }));
-      del.mockResolvedValueOnce(deleted());
-      fireEvent.click(dialog().getByRole("button", { name: t.remove }));
+      const form = dialog();
+      let finish: (value: unknown) => void = () => undefined;
+      del.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }) as never,
+      );
+      fireEvent.click(form.getByRole("button", { name: t.remove }));
       await waitFor(() => {
-        expect(titles()).toEqual([PORTFOLIO.title]);
+        expect(form.getByRole("button", { name: t.remove })).toHaveProperty("disabled", true);
       });
-      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+      expect(form.getByRole("button", { name: strings.planning.cancel })).toHaveProperty(
+        "disabled",
+        true,
+      );
+      finish(deleted());
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(del).toHaveBeenCalledWith("/goals/{id}", { params: { path: { id: RUN.id } } });
+      expect(titles()).toEqual([PORTFOLIO.title]);
+      expect(statusWith(t.removed).textContent).toBe(t.removed);
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+      });
+      // El aviso se va al abrir otro diálogo.
+      fireEvent.click(button(t.editFor(PORTFOLIO.title)));
+      expect(queryStatusWith(t.removed)).toBeNull();
     } finally {
-      notifyManager.setScheduler((callback) => setTimeout(callback, 0));
+      frames.mockRestore();
     }
+  });
+
+  it("al crear el primer objetivo, el foco queda en el título sin esperar al próximo cuadro", async () => {
+    const server = mockApi([SALUD, TRABAJO], []);
+    // El botón del estado vacío sale en el mismo render en que se cierra el diálogo: el foco no puede esperar a requestAnimationFrame.
+    const frames = vi.spyOn(globalThis, "requestAnimationFrame").mockReturnValue(0);
+    try {
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: t.first }));
+      const input = dialog().getByLabelText(t.goal);
+      // fireEvent.click no mueve el foco: se lo pone en el campo, como hace el navegador al abrir el diálogo.
+      input.focus();
+      fireEvent.change(input, { target: { value: "Aprender a nadar" } });
+      const created = goal("Aprender a nadar", SALUD);
+      // Se reasigna: agregar al mismo arreglo cambiaría también lo que ya tiene la caché.
+      server.goals = [created];
+      post.mockResolvedValueOnce(ok(created));
+      fireEvent.click(dialog().getByRole("button", { name: t.create }));
+      await waitFor(() => {
+        expect(titles()).toEqual([created.title]);
+      });
+      // El foco se pone en un efecto: puede llegar después de que la lista ya se vea.
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+      });
+    } finally {
+      frames.mockRestore();
+    }
+  });
+
+  it("al editar un objetivo que sigue en la lista, el foco vuelve al botón que abrió el diálogo", async () => {
+    mockApi([SALUD, TRABAJO], [RUN, PORTFOLIO]);
+    renderPage();
+    const edit = await screen.findByRole("button", { name: t.editFor(RUN.title) });
+    fireEvent.click(edit);
+    dialog().getByLabelText(t.goal).focus();
+    put.mockResolvedValueOnce(ok(RUN));
+    fireEvent.click(dialog().getByRole("button", { name: strings.planning.update }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(edit);
+    });
   });
 
   it("guardar un objetivo y eliminarlo vuelven a pedir los proyectos (RN-57)", async () => {
