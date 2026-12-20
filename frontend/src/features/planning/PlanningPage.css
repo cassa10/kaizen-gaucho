@@ -34,6 +34,7 @@
   text-wrap: pretty;
 }
 
+.planning-monthly,
 .planning-areas {
   text-decoration: none;
 }
@@ -72,6 +73,7 @@
     sans-serif;
 }
 
+.planning-monthly:hover h2,
 .planning-areas:hover h2,
 .planning-vision:hover h2 {
   text-decoration: underline;

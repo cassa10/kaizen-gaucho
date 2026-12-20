@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/cassa10/kaizen-gaucho/backend/internal/app/monthlyreview"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
@@ -32,19 +33,20 @@ type healthBody struct {
 
 // RouterDeps junta lo que necesita NewRouter. Los campos van por nombre: una feature nueva suma un campo sin tocar las llamadas que no lo usan.
 type RouterDeps struct {
-	Logger        *slog.Logger
-	Ready         ReadyChecker
-	Creations     Creations
-	Version       string
-	Auth          AuthDeps
-	Inbox         inbound.Inbox
-	Kanban        inbound.Kanban
-	DailyPlans    inbound.DailyPlans
-	Settings      inbound.Settings
-	Areas         inbound.Areas
-	Goals         inbound.Goals
-	Visions       inbound.AnnualVisions
-	WeeklyReviews inbound.WeeklyReviews
+	Logger         *slog.Logger
+	Ready          ReadyChecker
+	Creations      Creations
+	Version        string
+	Auth           AuthDeps
+	Inbox          inbound.Inbox
+	Kanban         inbound.Kanban
+	DailyPlans     inbound.DailyPlans
+	Settings       inbound.Settings
+	Areas          inbound.Areas
+	Goals          inbound.Goals
+	Visions        inbound.AnnualVisions
+	WeeklyReviews  inbound.WeeklyReviews
+	MonthlyReviews *monthlyreview.Service
 }
 
 func NewRouter(d RouterDeps) http.Handler {
@@ -95,6 +97,7 @@ func newRouter(d RouterDeps) chi.Router {
 		registerAreas(r, logger, d.Areas, d.Creations)
 		registerGoals(r, logger, d.Goals, d.Creations)
 		registerWeeklyReviews(r, logger, d.WeeklyReviews)
+		registerMonthlyReviews(r, logger, d.MonthlyReviews)
 	})
 	mux.NotFound(unmatchedRoute)
 	mux.MethodNotAllowed(unmatchedRoute)

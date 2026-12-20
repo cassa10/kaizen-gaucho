@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router";
 import { strings } from "../../shared/lib/i18n";
 import { Icon } from "../../shared/ui/Icon";
 import { OPTIONAL } from "../../state/optionalQuery";
+import { MONTHLY_REVIEW_STEPS, useMonthlyReviews } from "../review/monthlyQueries";
 import { useAnnualVision } from "./queries";
 import "./PlanningPage.css";
 
@@ -12,6 +13,11 @@ export function PlanningPage() {
   const text = strings.planning;
   // La visión es un adelanto de la tarjeta: si falla, la tarjeta pide escribirla y la pantalla sigue.
   const { data } = useAnnualVision(OPTIONAL);
+
+  const monthly = useMonthlyReviews(OPTIONAL);
+  const pending =
+    monthly.data?.reviews.filter((review) => review.steps_completed < MONTHLY_REVIEW_STEPS)
+      .length ?? 0;
 
   useEffect(() => {
     heading.current?.focus();
@@ -43,13 +49,13 @@ export function PlanningPage() {
         </h2>
         <p>{text.goalsPrompt}</p>
       </Link>
-      <section className="planning-monthly">
+      <Link to="/planificacion/revision-mensual" className="planning-monthly">
         <Icon name="today" />
         <div>
           <h2>{text.monthly}</h2>
-          <p>{text.monthlyPrompt}</p>
+          <p>{pending > 0 ? strings.monthlyReview.pending(pending) : text.monthlyPrompt}</p>
         </div>
-      </section>
+      </Link>
     </div>
   );
 }

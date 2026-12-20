@@ -9,6 +9,7 @@ import { PlanningPage } from "../features/planning/PlanningPage";
 import { ProjectDetailPage } from "../features/projects/ProjectDetailPage";
 import { ProjectsPage } from "../features/projects/ProjectsPage";
 import { RemindersPage } from "../features/reminders/RemindersPage";
+import { MonthlyReviewPage } from "../features/review/MonthlyReviewPage";
 import { ReviewDrafts, WeeklyReviewPage } from "../features/review/WeeklyReviewPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
 import { TodayPage } from "../features/today/TodayPage";
@@ -68,6 +69,7 @@ export const appRoutes = createRoutesFromElements(
           <Route path="/planificacion/areas" element={<AreasPage />} />
           <Route path="/planificacion/objetivos" element={<GoalsPage />} />
           <Route path="/planificacion/vision-anual" element={<AnnualVisionPage />} />
+          <Route path="/planificacion/revision-mensual" element={<MonthlyReviewPage />} />
           <Route path="/recordatorios" element={<RemindersPage />} />
           <Route path="/revision" element={<WeeklyReviewPage />} />
           <Route path="/configuracion" element={<SettingsPage />} />
