@@ -281,7 +281,7 @@ describe("TodayPage", () => {
     get.mockImplementation(() => new Promise<never>(() => undefined));
     renderToday();
 
-    expect(await screen.findByRole("status")).toHaveProperty("textContent", strings.today.loading);
+    expect(await findStatusWith(strings.today.loading)).toBeTruthy();
   });
 
   it("sin acciones para hoy muestra el estado vacío y la fecha que manda el servidor", async () => {
