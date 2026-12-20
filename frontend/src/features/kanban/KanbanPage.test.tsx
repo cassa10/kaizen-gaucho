@@ -10,6 +10,7 @@ import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
+import { SLOW_DELAY_MS, SPINNER_DELAY_MS } from "../../shared/ui/Pending";
 import { renderLoadFailure } from "../../test/renderLoadFailure";
 import { endSession, startSession } from "../../state/session";
 import { DAILY_PLANS_KEY } from "../today/dailyPlanQueries";
@@ -351,6 +352,42 @@ describe("KanbanPage: lote under_10_min", () => {
     expect(call).toHaveProperty("checked", false);
     expect(announce).toHaveBeenCalledWith("2 acciones marcadas como hechas");
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  });
+
+  it("mientras el lote va en vuelo la barra sigue con su cantidad y el botón ocupado, aunque el refresco saque las tarjetas", async () => {
+    mockRefetch([group(BATCH, [CALL, BUY])], [group(BATCH)]);
+    let finish!: (value: Awaited<ReturnType<typeof post>>) => void;
+    post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const { queryClient } = renderKanban();
+    const [call, buy] = await screen.findAllByRole("checkbox");
+    fireEvent.click(call);
+    fireEvent.click(buy);
+    fireEvent.click(submitButton());
+    await waitFor(() => {
+      expect(submitButton().getAttribute("aria-busy")).toBe("true");
+    });
+    expect(submitButton()).toHaveProperty("disabled", true);
+
+    await refetchBoard(queryClient);
+
+    // Ya no quedan tarjetas en el lote, pero la barra cuenta las del pedido en vuelo.
+    await waitFor(() => {
+      expect(screen.queryByRole("checkbox")).toBeNull();
+    });
+    expect(screen.getByText(strings.kanban.batch.selected(2))).toBeTruthy();
+    expect(submitButton().getAttribute("aria-busy")).toBe("true");
+
+    finish({
+      data: { done_ids: [CALL.id, BUY.id] },
+      response: new Response(null, { status: 200 }),
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: strings.kanban.batch.submit })).toBeNull();
+    });
   });
 
   it("al marcar con éxito salen solo las enviadas: lo marcado mientras tanto sigue marcado", async () => {
@@ -805,6 +842,10 @@ describe("KanbanPage: mover a columna", () => {
     vi.mocked(announce).mockClear();
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("el menú ofrece las demás columnas y no la de la acción", async () => {
     mockBoard([group(BATCH, [CALL]), group(CASA), group(TRABAJO)]);
     renderKanban();
@@ -895,6 +936,37 @@ describe("KanbanPage: mover a columna", () => {
     });
   });
 
+  it("el anillo y el aviso de demora salen solo en la tarjeta que espera, a los 300 ms y a los 3 s", async () => {
+    mockBoard([group(BATCH, [CALL, BUY]), group(CASA)]);
+    patch.mockReturnValueOnce(new Promise(() => undefined));
+    renderKanban();
+    await screen.findByRole("button", { name: strings.kanban.actionsFor(CALL.title) });
+    const waiting = screen.getByText(CALL.title).closest("li");
+    const idle = screen.getByText(BUY.title).closest("li");
+    if (!waiting || !idle) throw new Error("faltan las tarjetas");
+    // Los timers falsos arrancan con el tablero ya cargado: findBy y waitFor usan los reales.
+    vi.useFakeTimers();
+
+    fireEvent.click(within(openMoveMenu(CALL.title)).getByRole("button", { name: "Casa" }));
+    act(() => {
+      vi.advanceTimersByTime(SPINNER_DELAY_MS - 1);
+    });
+    expect(waiting.querySelector(".spinner")).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(waiting.querySelector(".spinner")).not.toBeNull();
+    expect(within(waiting).queryByText(strings.errors.slow)).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(SLOW_DELAY_MS - SPINNER_DELAY_MS);
+    });
+    expect(within(waiting).getByText(strings.errors.slow)).toBeTruthy();
+    expect(idle.querySelector(".spinner")).toBeNull();
+    expect(within(idle).queryByText(strings.errors.slow)).toBeNull();
+  });
+
   it("la tarjeta movida queda en la columna nueva, cuyo color es el que hereda", async () => {
     mockRefetch([group(BATCH, [CALL]), group(CASA)], [group(BATCH), group(CASA, [CALL])]);
     patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
@@ -942,6 +1014,12 @@ describe("KanbanPage: mover a columna", () => {
       expect(boardRequests()).toHaveLength(2);
     });
     expect(announce).not.toHaveBeenCalled();
+    // Aunque el movimiento falle, la tarjeta sale de la espera y vuelve a poder abrirse.
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: strings.kanban.actionsFor(CALL.title) }),
+      ).toHaveProperty("disabled", false);
+    });
   });
 
   it("Esc y Cancelar cierran el menú y devuelven el foco al botón que lo abrió", async () => {
@@ -1624,6 +1702,52 @@ describe("KanbanPage: Algún día/Tal vez", () => {
     expect(
       within(screen.getByRole("region", { name: CASA.name })).getByText(PARKED.title),
     ).toBeTruthy();
+  });
+
+  it("dos Reactivar en vuelo esperan por separado y cada uno se libera al terminar", async () => {
+    const SECOND = { ...action(9, "Armar un huerto", CASA), someday: true };
+    mockGets({ board: [[group(BATCH), group(CASA)]], someday: [[PARKED, SECOND]] });
+    const response = { data: undefined, response: new Response(null, { status: 204 }) };
+    let finishFirst!: (value: typeof response) => void;
+    let finishSecond!: (value: typeof response) => void;
+    patch
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishFirst = resolve;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishSecond = resolve;
+        }),
+      );
+    renderKanban();
+    fireEvent.click(await screen.findByRole("button", { name: strings.kanban.someday.title }));
+    const first = await screen.findByRole("button", {
+      name: strings.kanban.someday.reactivateFor(PARKED.title),
+    });
+    const second = screen.getByRole("button", {
+      name: strings.kanban.someday.reactivateFor(SECOND.title),
+    });
+
+    fireEvent.click(first);
+    expect(first).toHaveProperty("disabled", true);
+    expect(first.getAttribute("aria-busy")).toBe("true");
+    expect(second).toHaveProperty("disabled", false);
+    fireEvent.click(second);
+    expect(second).toHaveProperty("disabled", true);
+    expect(second.getAttribute("aria-busy")).toBe("true");
+
+    finishSecond(response);
+    await waitFor(() => {
+      expect(second).toHaveProperty("disabled", false);
+    });
+    expect(first).toHaveProperty("disabled", true);
+    expect(first.getAttribute("aria-busy")).toBe("true");
+    finishFirst(response);
+    await waitFor(() => {
+      expect(first).toHaveProperty("disabled", false);
+    });
   });
 
   it("si falla Reactivar muestra el aviso y la acción sigue en la lista", async () => {
