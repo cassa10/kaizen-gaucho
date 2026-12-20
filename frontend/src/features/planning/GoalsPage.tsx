@@ -320,6 +320,10 @@ export function GoalsPage() {
   useEffect(() => {
     heading.current?.focus();
   }, []);
+  // El aviso solo sale tras eliminar, y eso saca de la vista el botón que abrió el diálogo. Con el diálogo ya cerrado, el foco va al título sin esperar a que la lista saque la tarjeta.
+  useEffect(() => {
+    if (notice && !removing) heading.current?.focus();
+  }, [notice, removing]);
 
   // Sin la zona de la cuenta no se sabe qué trimestre es el actual: no se usa la del navegador.
   const timeZone = me.data?.timezone;
