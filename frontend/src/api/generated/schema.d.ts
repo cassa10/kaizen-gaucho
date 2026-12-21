@@ -406,6 +406,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/habits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lista los hábitos de la cuenta en orden de creación. */
+        get: operations["listHabits"];
+        put?: never;
+        /** Crea un hábito en la cuenta. */
+        post: operations["createHabit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/areas": {
         parameters: {
             query?: never;
@@ -754,6 +772,22 @@ export interface components {
             score: components["schemas"]["ScoreValue"];
             /** Format: date-time */
             scored_at: string;
+        };
+        HabitInput: {
+            /** @description Nombre antes de recortar los espacios de los extremos. */
+            name: string;
+            /** @enum {string} */
+            frequency: "weekly" | "monthly";
+            /** @description Días por período. Hasta 7 si la frecuencia es semanal, hasta 31 si es mensual. */
+            goal_days: number;
+        };
+        Habit: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            frequency: "weekly" | "monthly";
+            goal_days: number;
         };
         AreaInput: {
             /** @description Entre 1 y 60 puntos de código tras recortar espacios, sin NUL. */
@@ -2753,6 +2787,59 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listHabits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lista de hábitos, vacía si todavía no hay ninguno. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        habits: components["schemas"]["Habit"][];
+                    };
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createHabit: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description UUID nuevo por alta. Durante 24 horas, repetir la clave con el mismo usuario, URI y cuerpo idéntico devuelve el 201 original. Otro pedido con esa clave devuelve 409. Los errores no reservan la clave. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HabitInput"];
+            };
+        };
+        responses: {
+            /** @description Hábito guardado. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Habit"];
+                };
+            };
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

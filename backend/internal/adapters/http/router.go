@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/cassa10/kaizen-gaucho/backend/internal/app/habit"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/app/monthlyreview"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
@@ -44,6 +45,7 @@ type RouterDeps struct {
 	Settings       inbound.Settings
 	Areas          inbound.Areas
 	Goals          inbound.Goals
+	Habits         *habit.Service
 	Visions        inbound.AnnualVisions
 	WeeklyReviews  inbound.WeeklyReviews
 	MonthlyReviews *monthlyreview.Service
@@ -96,6 +98,7 @@ func newRouter(d RouterDeps) chi.Router {
 		registerVisions(r, logger, d.Visions)
 		registerAreas(r, logger, d.Areas, d.Creations)
 		registerGoals(r, logger, d.Goals, d.Creations)
+		registerHabits(r, logger, d.Habits, d.Creations)
 		registerWeeklyReviews(r, logger, d.WeeklyReviews)
 		registerMonthlyReviews(r, logger, d.MonthlyReviews)
 	})

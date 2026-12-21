@@ -12,6 +12,7 @@ import { RemindersPage } from "../features/reminders/RemindersPage";
 import { MonthlyReviewPage } from "../features/review/MonthlyReviewPage";
 import { ReviewDrafts, WeeklyReviewPage } from "../features/review/WeeklyReviewPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
+import { HabitsPage } from "../features/habits/HabitsPage";
 import { TodayPage } from "../features/today/TodayPage";
 import { ErrorDialogProvider } from "../shared/ui/ErrorDialog";
 import { AppShell } from "./AppShell";
@@ -71,6 +72,8 @@ export const appRoutes = createRoutesFromElements(
           <Route path="/planificacion/vision-anual" element={<AnnualVisionPage />} />
           <Route path="/planificacion/revision-mensual" element={<MonthlyReviewPage />} />
           <Route path="/recordatorios" element={<RemindersPage />} />
+          <Route path="/habitos" element={<HabitsPage />} />
+          <Route path="/habitos/nuevo" element={<HabitsPage />} />
           <Route path="/revision" element={<WeeklyReviewPage />} />
           <Route path="/configuracion" element={<SettingsPage />} />
         </Route>

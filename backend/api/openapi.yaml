@@ -1015,6 +1015,53 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /habits:
+    get:
+      operationId: listHabits
+      summary: Lista los hábitos de la cuenta en orden de creación.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Lista de hábitos, vacía si todavía no hay ninguno.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [habits]
+                properties:
+                  habits:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Habit"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: createHabit
+      summary: Crea un hábito en la cuenta.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HabitInput"
+      responses:
+        "201":
+          description: Hábito guardado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Habit"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /areas:
     get:
       operationId: listAreas
@@ -1798,6 +1845,40 @@ components:
         scored_at:
           type: string
           format: date-time
+    HabitInput:
+      type: object
+      additionalProperties: false
+      required: [name, frequency, goal_days]
+      properties:
+        name:
+          description: Nombre antes de recortar los espacios de los extremos.
+          type: string
+          minLength: 1
+          maxLength: 200
+        frequency:
+          type: string
+          enum: [weekly, monthly]
+        goal_days:
+          description: Días por período. Hasta 7 si la frecuencia es semanal, hasta 31 si es mensual.
+          type: integer
+          minimum: 1
+          maximum: 31
+    Habit:
+      type: object
+      required: [id, name, frequency, goal_days]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        frequency:
+          type: string
+          enum: [weekly, monthly]
+        goal_days:
+          type: integer
+          minimum: 1
+          maximum: 31
     AreaInput:
       type: object
       additionalProperties: false

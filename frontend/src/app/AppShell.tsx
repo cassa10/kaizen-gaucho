@@ -29,10 +29,13 @@ function ownGuideUrl(url: string | null | undefined): string | undefined {
 const secondary = [
   ["projects", "/proyectos"],
   ["planning", "/planificacion"],
+  ["habits", "/habitos"],
   ["reminders", "/recordatorios"],
   ["review", "/revision"],
   ["settings", "/configuracion"],
 ] as const;
+
+const mobileSecondary = secondary.filter(([name]) => name !== "habits" && name !== "reminders");
 
 function Brand() {
   return (
@@ -94,9 +97,10 @@ export function AppShell() {
       {!desktop && guideUrl && <Icon name="external" />}
     </>
   );
+  const menu = desktop ? secondary : mobileSecondary;
   const sections = (
     <>
-      {secondary.map(([name, to]) => (
+      {menu.map(([name, to]) => (
         <NavLink key={name} to={to} className="app-nav-item">
           <Icon name={name} />
           {strings.shell[name]}
@@ -146,6 +150,13 @@ export function AppShell() {
             <Icon name="today" />
             {strings.shell.today}
           </NavLink>
+          {!desktop && (
+            <NavLink to="/recordatorios" className="app-nav-item">
+              <Icon name="reminders" />
+              <span className="app-reminders-label">{strings.shell.reminders}</span>
+              <span className="app-reminders-short">{strings.shell.remindersShort}</span>
+            </NavLink>
+          )}
           <button
             type="button"
             className="app-fab"
@@ -158,6 +169,12 @@ export function AppShell() {
             <Icon name="kanban" />
             {strings.shell.kanban}
           </NavLink>
+          {!desktop && (
+            <NavLink to="/habitos" className="app-nav-item">
+              <Icon name="habits" />
+              {strings.shell.habits}
+            </NavLink>
+          )}
           {desktop ? (
             sections
           ) : (
@@ -167,7 +184,7 @@ export function AppShell() {
               className="app-nav-item"
               aria-expanded={moreOpen}
               aria-current={
-                secondary.some(([, to]) => pathname === to || pathname.startsWith(`${to}/`))
+                menu.some(([, to]) => pathname === to || pathname.startsWith(`${to}/`))
                   ? "location"
                   : undefined
               }
