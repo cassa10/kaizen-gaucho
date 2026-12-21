@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	habitapp "github.com/cassa10/kaizen-gaucho/backend/internal/app/habit"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/habit"
@@ -23,18 +24,60 @@ func registerHabits(mux chi.Router, logger *slog.Logger, svc *habitapp.Service, 
 	const path = "/api/v1/habits"
 	errs := errorWriter{logger: logger}
 	mux.Get(path, func(w http.ResponseWriter, r *http.Request) {
-		habits, err := svc.List(r.Context(), userIDFrom(r.Context()))
+		today, err := svc.List(r.Context(), userIDFrom(r.Context()))
 		if err != nil {
 			errs.fail(w, r, err)
 			return
 		}
-		list := make([]habitBody, len(habits))
-		for i, h := range habits {
-			list[i] = habitBody(h)
+		type trackingBody struct {
+			habitBody
+			CompletedToday bool `json:"completed_today"`
+			CompletedDays  int  `json:"completed_days"`
+		}
+		list := make([]trackingBody, len(today.Habits))
+		for i, h := range today.Habits {
+			list[i] = trackingBody{habitBody(h.Habit), h.CompletedToday, h.CompletedDays}
 		}
 		writeJSON(w, http.StatusOK, struct {
-			Habits []habitBody `json:"habits"`
-		}{list})
+			Date   string         `json:"date"`
+			Habits []trackingBody `json:"habits"`
+		}{today.Date, list})
+	})
+	mux.Put(path+"/{id}/today", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := canonicalUUID(chi.URLParam(r, "id"))
+		if !ok {
+			writeProblem(w, r, http.StatusNotFound, "habit-not-found", "No encontramos el hábito.")
+			return
+		}
+		var in struct {
+			Date      string `json:"date"`
+			Completed *bool  `json:"completed"`
+		}
+		if !readJSONBody(w, r, &in) {
+			return
+		}
+		var fields []fieldError
+		if date, err := time.Parse(time.DateOnly, in.Date); err != nil || date.Year() < 1 {
+			fields = append(fields, fieldError{Field: "date", Message: "Usá una fecha con formato AAAA-MM-DD."})
+		}
+		if in.Completed == nil {
+			fields = append(fields, fieldError{Field: "completed", Message: "Indicá si cumpliste el hábito."})
+		}
+		if len(fields) != 0 {
+			writeValidation(w, r, fields)
+			return
+		}
+		err := svc.SetToday(r.Context(), userIDFrom(r.Context()), id, in.Date, *in.Completed)
+		switch {
+		case errors.Is(err, habit.ErrNotFound):
+			writeProblem(w, r, http.StatusNotFound, "habit-not-found", "No encontramos el hábito.")
+		case errors.Is(err, habitapp.ErrDayChanged):
+			writeProblem(w, r, http.StatusConflict, "habit-day-changed", "La fecha del listado ya no es hoy en tu cuenta.")
+		case err != nil:
+			errs.fail(w, r, err)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
 	})
 	mux.With(idempotent(creations)).Post(path, func(w http.ResponseWriter, r *http.Request) {
 		var in struct {

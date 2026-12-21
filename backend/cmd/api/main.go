@@ -95,7 +95,7 @@ func run() error {
 			DailyPlans:     dailyPlanSvc,
 			Settings:       settingsSvc,
 			Areas:          area.NewService(postgres.NewAreaRepository(pool)),
-			Habits:         habit.NewService(postgres.NewHabitRepository(pool)),
+			Habits:         habit.NewService(postgres.NewHabitRepository(pool), clk),
 			Goals:          goal.NewService(postgres.NewGoalRepository(pool)),
 			Visions:        vision.NewService(postgres.NewVisionRepository(pool), clk),
 			WeeklyReviews:  weeklyReviewSvc,

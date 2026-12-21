@@ -17,6 +17,7 @@ const (
 var (
 	ErrFrequency = errors.New("frecuencia inválida")
 	ErrGoalDays  = errors.New("objetivo inválido")
+	ErrNotFound  = errors.New("hábito inexistente")
 )
 
 type Habit struct {
@@ -24,6 +25,12 @@ type Habit struct {
 	Name      string
 	Frequency Frequency
 	GoalDays  int
+}
+
+type Tracking struct {
+	Habit
+	CompletedToday bool
+	CompletedDays  int
 }
 
 func (h Habit) Validate() (Habit, error) {

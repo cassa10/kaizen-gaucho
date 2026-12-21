@@ -1018,7 +1018,7 @@ paths:
   /habits:
     get:
       operationId: listHabits
-      summary: Lista los hábitos de la cuenta en orden de creación.
+      summary: Lista los hábitos de la cuenta en orden de creación y su avance hasta hoy.
       security:
         - bearerAuth: []
       responses:
@@ -1027,13 +1027,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [habits]
-                properties:
-                  habits:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/Habit"
+                $ref: "#/components/schemas/HabitList"
         default:
           $ref: "#/components/responses/Problem"
     post:
@@ -1058,6 +1052,54 @@ paths:
                 $ref: "#/components/schemas/Habit"
         "409":
           $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /habits/{id}/today:
+    put:
+      operationId: setHabitToday
+      summary: Marca o deshace el cumplimiento de un hábito propio para hoy.
+      description: Repetir la operación para la misma fecha conserva el estado. La cuenta determina qué día es hoy.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [date, completed]
+              properties:
+                date:
+                  type: string
+                  format: date
+                  description: Fecha devuelta por GET /habits. Debe seguir siendo hoy en la zona de la cuenta.
+                completed:
+                  type: boolean
+      responses:
+        "204":
+          description: Estado aplicado. La respuesta no tiene cuerpo.
+        "404":
+          description: Hábito ajeno, inexistente o con ID inválido. Código habit-not-found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: La fecha enviada ya no es hoy. Código habit-day-changed.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "422":
           $ref: "#/components/responses/Problem"
         default:
@@ -1879,6 +1921,29 @@ components:
           type: integer
           minimum: 1
           maximum: 31
+    HabitList:
+      type: object
+      required: [date, habits]
+      properties:
+        date:
+          type: string
+          format: date
+          description: Hoy en la zona horaria de la cuenta.
+        habits:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/Habit"
+              - type: object
+                required: [completed_today, completed_days]
+                properties:
+                  completed_today:
+                    type: boolean
+                  completed_days:
+                    type: integer
+                    minimum: 0
+                    maximum: 31
+                    description: Días cumplidos desde el lunes (semanal) o desde el primer día del mes (mensual), hasta hoy inclusive.
     AreaInput:
       type: object
       additionalProperties: false
