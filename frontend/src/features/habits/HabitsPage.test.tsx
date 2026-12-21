@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
@@ -89,7 +89,7 @@ it("valida el rango semanal y refleja el alta con objetivo mensual", async () =>
   const list = within(await screen.findByRole("region", { name: t.list }));
   expect(list.getByRole("heading", { name: "Leer" })).toBeTruthy();
   expect(list.getByText("10 días por mes")).toBeTruthy();
-  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(api.POST).toHaveBeenCalledWith("/habits", {
     body: { name: "Leer", frequency: "monthly", goal_days: 10 },
     headers: { "Idempotency-Key": expect.any(String) as unknown },
