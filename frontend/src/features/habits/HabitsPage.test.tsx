@@ -432,8 +432,19 @@ it("actualiza la racha al marcar hoy", async () => {
   vi.mocked(api.PUT).mockResolvedValueOnce({ response: new Response(null, { status: 204 }) });
 
   fireEvent.click(screen.getByRole("button", { name: t.todayFor(saved.name) }));
-  expect(await screen.findAllByText("1 período")).toHaveLength(2);
-  expect(screen.queryByText(t.streakPaused)).toBeNull();
+  await screen.findByText("🔥");
+  const values = () => screen.getAllByRole("definition").map((node) => node.textContent);
+  expect(values()).toEqual(["1 período 🎉", "1 período 🔥"]);
+});
+
+it("celebra solo cuando la racha activa iguala la mejor", async () => {
+  const snapshot = progress(true, 10);
+  snapshot.data.streak = { current: 2, best: 4, paused: false };
+  getProgress.mockResolvedValueOnce(snapshot);
+  show([tracked]);
+  await screen.findByText("🔥");
+  const values = screen.getAllByRole("definition").map((node) => node.textContent);
+  expect(values).toEqual(["4 períodos", "2 períodos 🔥"]);
 });
 
 it("permite reintentar la carga del gráfico", async () => {
