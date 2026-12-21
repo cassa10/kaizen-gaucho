@@ -873,11 +873,11 @@ describe("ProjectsPage: nuevo proyecto", () => {
         .getByRole("button", { name: strings.projects.tabs.future })
         .getAttribute("aria-pressed"),
     ).toBe("true");
+    expect(await screen.findByText("Aprender carpintería")).toBeTruthy();
     expect(get).toHaveBeenCalledWith("/projects", {
       signal: expect.any(AbortSignal) as unknown,
       params: { query: { status: "future" } },
     });
-    expect(await screen.findByText("Aprender carpintería")).toBeTruthy();
   });
 
   it("crear desde Activos refresca la Bolsa ya cacheada, aunque sus datos no estén viejos", async () => {
