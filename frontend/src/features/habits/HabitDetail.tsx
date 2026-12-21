@@ -18,7 +18,7 @@ export function HabitDetail({
   date,
   desktop,
   archived,
-  onArchived,
+  onArchiveChange,
   onEdit,
   onRemove,
 }: {
@@ -26,25 +26,28 @@ export function HabitDetail({
   date: string;
   desktop: boolean;
   archived: boolean;
-  onArchived: () => void;
+  onArchiveChange: () => void;
   onEdit: (button: HTMLButtonElement) => void;
   onRemove: (button: HTMLButtonElement) => void;
 }) {
-  const archive = useChangeHabitLifecycle(habit.id, "archive");
+  const archive = useChangeHabitLifecycle(habit.id, archived ? "unarchive" : "archive");
+  const archiveError = archived ? t.unarchiveError : t.archiveError;
+  const archiveLabel = archived ? t.unarchive : t.archive;
+  const pendingLabel = archived ? t.unarchiving : t.archiving;
   const showError = useErrorDialog();
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (!desktop) heading.current?.focus();
   }, [desktop]);
 
-  function archiveHabit() {
+  function changeArchiveState() {
     const sessionId = getSessionId();
     const run = async () => {
       await archive.mutateAsync(sessionId);
-      if (sessionId === getSessionId()) onArchived();
+      if (sessionId === getSessionId()) onArchiveChange();
     };
     void run().catch((error: unknown) => {
-      showError(error, { title: t.archiveError, retry: run });
+      showError(error, { title: archiveError, retry: run });
     });
   }
 
@@ -62,10 +65,35 @@ export function HabitDetail({
       <header className="habit-detail-header">
         {title}
         <div className="habit-detail-actions">
-          {archived ? (
+          {!archived && (
+            <button
+              type="button"
+              className="habit-button"
+              disabled={archive.isPending}
+              aria-haspopup={desktop ? "dialog" : undefined}
+              onClick={(event) => {
+                onEdit(event.currentTarget);
+              }}
+            >
+              <Icon name="pencil" />
+              {t.edit}
+            </button>
+          )}
+          <button
+            type="button"
+            className="habit-button"
+            disabled={archive.isPending}
+            aria-busy={archive.isPending}
+            onClick={changeArchiveState}
+          >
+            {archive.isPending ? <Spinner /> : <Icon name={archived ? "unarchive" : "archive"} />}
+            {archive.isPending ? pendingLabel : archiveLabel}
+          </button>
+          {archived && (
             <button
               type="button"
               className="habit-button habit-remove"
+              disabled={archive.isPending}
               aria-haspopup="dialog"
               onClick={(event) => {
                 onRemove(event.currentTarget);
@@ -74,35 +102,10 @@ export function HabitDetail({
               <Icon name="trash" />
               {t.remove}
             </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="habit-button"
-                disabled={archive.isPending}
-                aria-haspopup={desktop ? "dialog" : undefined}
-                onClick={(event) => {
-                  onEdit(event.currentTarget);
-                }}
-              >
-                <Icon name="pencil" />
-                {t.edit}
-              </button>
-              <button
-                type="button"
-                className="habit-button"
-                disabled={archive.isPending}
-                aria-busy={archive.isPending}
-                onClick={archiveHabit}
-              >
-                {archive.isPending ? <Spinner /> : <Icon name="archive" />}
-                {archive.isPending ? t.archiving : t.archive}
-              </button>
-            </>
           )}
         </div>
       </header>
-      <ActionError error={archive.error} text={() => t.archiveError} />
+      <ActionError error={archive.error} text={() => archiveError} />
       <p className="habit-detail-frequency">
         {goal} {t.goalUnits(frequency, goal)}
       </p>

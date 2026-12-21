@@ -27,6 +27,7 @@ const paths = {
   arrow: "M3 12h18m-7-7 7 7-7 7",
   trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7",
   archive: "M3 5h18v4H3zM5 9v11h14V9M10 13h4",
+  unarchive: "M12 14V3M8 7l4-4 4 4M4 11h3m10 0h3M5 11v9h14v-9",
   next: "m9 5 7 7-7 7",
   external: "M14 3h7v7m0-7L10 14m0-9H4v15h15v-6",
   info: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 7v.25M10.5 11H12v6m-1.5 0h3",

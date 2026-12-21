@@ -182,6 +182,18 @@ func (r HabitRepository) Archive(ctx context.Context, userID, id, date string) e
 	return nil
 }
 
+func (r HabitRepository) Unarchive(ctx context.Context, userID, id string) error {
+	tag, err := r.pool.Exec(ctx, `UPDATE habits SET archived_on = NULL
+		WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL`, userID, id)
+	if err != nil {
+		return fmt.Errorf("desarchivar hábito: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return habit.ErrNotFound
+	}
+	return nil
+}
+
 func (r HabitRepository) Delete(ctx context.Context, userID, id string) error {
 	tag, err := r.pool.Exec(ctx, `UPDATE habits SET deleted_at = now()
 		WHERE user_id = $1 AND id = $2 AND archived_on IS NOT NULL AND deleted_at IS NULL`, userID, id)

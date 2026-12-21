@@ -16,14 +16,14 @@ import (
 )
 
 type fakeHabits struct {
-	user      string
-	items     []habit.Tracking
-	date      string
-	completed *bool
-	setError  error
-	edited    habit.Habit
-	deleted   string
-	archived  bool
+	user        string
+	items       []habit.Tracking
+	date        string
+	completed   *bool
+	setError    error
+	edited      habit.Habit
+	lifecycleID string
+	archived    bool
 }
 
 func (f *fakeHabits) UserTimezone(_ context.Context, _ string) (string, error) {
@@ -68,7 +68,12 @@ func (f *fakeHabits) Update(_ context.Context, user, date string, edit habit.Hab
 }
 
 func (f *fakeHabits) Archive(_ context.Context, user, id, date string) error {
-	f.user, f.deleted, f.date = user, id, date
+	f.user, f.lifecycleID, f.date = user, id, date
+	return f.setError
+}
+
+func (f *fakeHabits) Unarchive(_ context.Context, user, id string) error {
+	f.user, f.lifecycleID = user, id
 	return f.setError
 }
 
@@ -83,8 +88,10 @@ func TestArchivedHabitRoutes(t *testing.T) {
 	if rec := do(h, http.MethodGet, listPath, "", "", nil, nil); rec.Code != 401 {
 		t.Fatal(rec.Code, rec.Body.String())
 	}
-	if rec := do(h, http.MethodPut, archivePath, "", "", nil, nil); rec.Code != 401 {
-		t.Fatal(rec.Code, rec.Body.String())
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		if rec := do(h, method, archivePath, "", "", nil, nil); rec.Code != 401 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
 	}
 	for _, tc := range []struct {
 		method, path string
@@ -94,8 +101,10 @@ func TestArchivedHabitRoutes(t *testing.T) {
 		{http.MethodGet, listPath, 200, nil},
 		{http.MethodPut, archivePath, 204, nil},
 		{http.MethodPut, archivePath, 404, habit.ErrNotFound},
+		{http.MethodDelete, archivePath, 204, nil},
+		{http.MethodDelete, archivePath, 404, habit.ErrNotFound},
 	} {
-		repo.user, repo.setError = "", tc.repoError
+		repo.user, repo.lifecycleID, repo.setError = "", "", tc.repoError
 		req := httptest.NewRequest(tc.method, tc.path, nil)
 		route, params, err := spec.FindRoute(req)
 		if err != nil {
@@ -108,8 +117,11 @@ func TestArchivedHabitRoutes(t *testing.T) {
 		if tc.method == http.MethodGet && !repo.archived {
 			t.Fatal("no pidió los hábitos archivados")
 		}
-		if tc.method == http.MethodPut && (repo.deleted != id || repo.date != "2028-04-30") {
-			t.Fatal(repo.deleted, repo.date)
+		if tc.method != http.MethodGet && repo.lifecycleID != id {
+			t.Fatal(repo.lifecycleID)
+		}
+		if tc.method == http.MethodPut && repo.date != "2028-04-30" {
+			t.Fatal(repo.date)
 		}
 		output := &openapi3filter.ResponseValidationInput{
 			RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req, Route: route, PathParams: params},
@@ -123,7 +135,7 @@ func TestArchivedHabitRoutes(t *testing.T) {
 }
 
 func (f *fakeHabits) Delete(_ context.Context, user, id string) error {
-	f.user, f.deleted = user, id
+	f.user, f.lifecycleID = user, id
 	return f.setError
 }
 
@@ -147,7 +159,7 @@ func TestDeleteHabitRoute(t *testing.T) {
 		{"propio", path, map[string]string{"Authorization": bearerGood}, nil, 204, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			repo.user, repo.deleted, repo.setError = "", "", tc.repoError
+			repo.user, repo.lifecycleID, repo.setError = "", "", tc.repoError
 			req := httptest.NewRequest(http.MethodDelete, tc.url+"?user_id=otra-cuenta", nil)
 			route, params, err := spec.FindRoute(req)
 			if err != nil {
@@ -157,8 +169,8 @@ func TestDeleteHabitRoute(t *testing.T) {
 			if rec.Code != tc.status || tc.status == 404 && !strings.Contains(rec.Body.String(), "habit-not-found") {
 				t.Fatal(rec.Code, rec.Body.String())
 			}
-			if tc.called && (repo.user != "user-1" || repo.deleted != id) || !tc.called && repo.user != "" {
-				t.Fatal(repo.user, repo.deleted)
+			if tc.called && (repo.user != "user-1" || repo.lifecycleID != id) || !tc.called && repo.user != "" {
+				t.Fatal(repo.user, repo.lifecycleID)
 			}
 			output := &openapi3filter.ResponseValidationInput{
 				RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req, Route: route, PathParams: params},

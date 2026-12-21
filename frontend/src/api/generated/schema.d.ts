@@ -479,7 +479,11 @@ export interface paths {
          */
         put: operations["archiveHabit"];
         post?: never;
-        delete?: never;
+        /**
+         * Devuelve un hábito propio archivado a la lista activa.
+         * @description Conserva los registros y la vigencia de las metas. Repetir la operación sobre un hábito activo propio deja su estado como está.
+         */
+        delete: operations["unarchiveHabit"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3074,6 +3078,36 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Hábito archivado. La respuesta no tiene cuerpo. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Hábito ajeno, eliminado, inexistente o con ID inválido. Código habit-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    unarchiveHabit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hábito activo. La respuesta no tiene cuerpo. */
             204: {
                 headers: {
                     [name: string]: unknown;

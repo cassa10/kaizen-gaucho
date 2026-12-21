@@ -108,7 +108,7 @@ export function useUpdateHabit(id: string | undefined) {
   });
 }
 
-export function useChangeHabitLifecycle(id: string, action: "archive" | "delete") {
+export function useChangeHabitLifecycle(id: string, action: "archive" | "unarchive" | "delete") {
   const client = useQueryClient();
   const listKey = action === "archive" ? key : archivedKey;
   return useMutation({
@@ -118,7 +118,10 @@ export function useChangeHabitLifecycle(id: string, action: "archive" | "delete"
       const { response, error } =
         action === "archive"
           ? await api.PUT("/habits/{id}/archive", options)
-          : await api.DELETE("/habits/{id}", options);
+          : await api.DELETE(
+              action === "unarchive" ? "/habits/{id}/archive" : "/habits/{id}",
+              options,
+            );
       // Si otra pestaña ya lo eliminó, el hábito debe salir del listado igual.
       if (
         !(action === "delete" && response.status === 404 && error?.code === "habit-not-found") &&
@@ -137,8 +140,10 @@ export function useChangeHabitLifecycle(id: string, action: "archive" | "delete"
       );
       client.removeQueries({ queryKey: progressKey(id), exact: true });
       void client.invalidateQueries({ queryKey: listKey, exact: true });
-      if (action === "archive")
-        void client.invalidateQueries({ queryKey: archivedKey, exact: true });
+      if (action !== "delete") {
+        const targetKey = action === "archive" ? archivedKey : key;
+        void client.invalidateQueries({ queryKey: targetKey, exact: true });
+      }
     },
   });
 }

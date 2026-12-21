@@ -107,6 +107,27 @@ func TestArchiveAndListUsesAccountDay(t *testing.T) {
 	}
 }
 
+func (r *memoryRepo) Unarchive(_ context.Context, userID, id string) error {
+	for _, h := range r.byUser[userID] {
+		if h.ID == id {
+			return nil
+		}
+	}
+	return habit.ErrNotFound
+}
+
+func TestUnarchiveHabit(t *testing.T) {
+	ctx := context.Background()
+	repo := &memoryRepo{byUser: map[string][]habit.Habit{"a": {{ID: "habit"}}}}
+	svc := NewService(repo, nil)
+	if err := svc.Unarchive(ctx, "b", "habit"); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := svc.Unarchive(ctx, "a", "habit"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (r *memoryRepo) Delete(_ context.Context, userID, id string) error {
 	items := r.byUser[userID]
 	for i, h := range items {

@@ -18,6 +18,7 @@ type repository interface {
 	Create(ctx context.Context, userID string, h habit.Habit) (habit.Habit, error)
 	Update(ctx context.Context, userID, date string, h habit.Habit) error
 	Archive(ctx context.Context, userID, id, date string) error
+	Unarchive(ctx context.Context, userID, id string) error
 	Delete(ctx context.Context, userID, id string) error
 	SetCompletion(ctx context.Context, userID, id, date string, completed bool) error
 	Progress(ctx context.Context, userID, id, date string) (habit.Progress, error)
@@ -99,6 +100,10 @@ func (s *Service) Archive(ctx context.Context, userID, id string) error {
 		return err
 	}
 	return s.repo.Archive(ctx, userID, id, date)
+}
+
+func (s *Service) Unarchive(ctx context.Context, userID, id string) error {
+	return s.repo.Unarchive(ctx, userID, id)
 }
 
 func (s *Service) Delete(ctx context.Context, userID, id string) error {

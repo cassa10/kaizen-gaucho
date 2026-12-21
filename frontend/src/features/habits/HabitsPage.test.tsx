@@ -313,6 +313,35 @@ it("archiva desde el detalle activo y permite ver el hábito en Archivados", asy
   expect(screen.queryByRole("button", { name: t.markToday })).toBeNull();
 });
 
+it("desarchiva el hábito elegido y vuelve a mostrar sus registros en Mis hábitos", async () => {
+  const habit = { ...tracked, completed_days: 2 };
+  const other = { ...tracked, id: "otro", name: "Caminar" };
+  getProgress.mockResolvedValue(progress(true, 2));
+  show([habit, other], "/habitos/archivados");
+  const unarchive = await screen.findByRole("button", { name: t.unarchive });
+  vi.mocked(api.DELETE).mockResolvedValueOnce({
+    data: undefined,
+    response: new Response(null, { status: 204 }),
+  });
+  getList.mockResolvedValue({ data: { date, habits: [habit] }, response: new Response() });
+  getArchived.mockResolvedValue({ data: { date, habits: [other] }, response: new Response() });
+  fireEvent.click(unarchive);
+
+  expect(await screen.findByText(t.unarchived)).toBeTruthy();
+  expect(screen.queryByRole("link", { name: habit.name })).toBeNull();
+  expect(screen.getByRole("link", { name: other.name })).toBeTruthy();
+  expect(api.DELETE).toHaveBeenCalledExactlyOnceWith("/habits/{id}/archive", {
+    params: { path: { id: saved.id } },
+  });
+
+  fireEvent.click(screen.getByRole("link", { name: t.list }));
+  expect(await screen.findByRole("link", { name: habit.name })).toBeTruthy();
+  expect(
+    await screen.findByText("abril de 2028 · 2 días · Objetivo 10 días · En curso"),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: t.edit })).toBeTruthy();
+});
+
 async function openDelete() {
   fireEvent.click(await screen.findByRole("button", { name: t.remove }));
   return within(await screen.findByRole("dialog", { name: t.removeTitle(saved.name) }));

@@ -1153,6 +1153,30 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+    delete:
+      operationId: unarchiveHabit
+      summary: Devuelve un hábito propio archivado a la lista activa.
+      description: Conserva los registros y la vigencia de las metas. Repetir la operación sobre un hábito activo propio deja su estado como está.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Hábito activo. La respuesta no tiene cuerpo.
+        "404":
+          description: Hábito ajeno, eliminado, inexistente o con ID inválido. Código habit-not-found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /habits/{id}/progress:
     get:
       operationId: getHabitProgress

@@ -92,8 +92,8 @@ export function HabitsPage() {
       date={today.date}
       desktop={desktop}
       archived={archived}
-      onArchived={() => {
-        returnToList(t.archived);
+      onArchiveChange={() => {
+        returnToList(archived ? t.unarchived : t.archived);
       }}
       onEdit={(button) => {
         opener.current = button;

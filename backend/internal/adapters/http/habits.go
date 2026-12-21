@@ -158,6 +158,7 @@ func registerHabits(mux chi.Router, logger *slog.Logger, svc *habitapp.Service, 
 		}
 	}
 	mux.Put(path+"/{id}/archive", changeLifecycle(svc.Archive))
+	mux.Delete(path+"/{id}/archive", changeLifecycle(svc.Unarchive))
 	mux.Delete(path+"/{id}", changeLifecycle(svc.Delete))
 }
 

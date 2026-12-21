@@ -12,7 +12,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
 )
 
-func TestArchiveAndDeleteHabitsWithAndWithoutRecords(t *testing.T) {
+func TestHabitLifecyclePreservesRecordsAndOwnership(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
 	const date = "2028-04-30"
@@ -78,6 +78,31 @@ func TestArchiveAndDeleteHabitsWithAndWithoutRecords(t *testing.T) {
 		t.Fatal(progress, err)
 	}
 
+	if err := repo.Unarchive(ctx, b.ID, tracked.ID); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := repo.Unarchive(ctx, a.ID, tracked.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if list, err := repo.List(ctx, a.ID, date, true); err != nil || len(list) != 1 || list[0].ID != empty.ID {
+		t.Fatal(list, err)
+	}
+	if list, err := repo.List(ctx, a.ID, date, false); err != nil || len(list) != 1 ||
+		list[0].ID != tracked.ID || !list[0].CompletedToday || list[0].GoalDays != 2 ||
+		list[0].NextGoal == nil || list[0].NextGoal.GoalDays != 4 {
+		t.Fatal(list, err)
+	}
+	if list, err := repo.List(ctx, a.ID, later, false); err != nil || len(list) != 1 || list[0].GoalDays != 4 {
+		t.Fatal(list, err)
+	}
+	if err := repo.Delete(ctx, a.ID, tracked.ID); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := repo.Archive(ctx, a.ID, tracked.ID, date); err != nil {
+		t.Fatal(err)
+	}
 	for _, id := range []string{empty.ID, tracked.ID} {
 		if err := repo.Delete(ctx, a.ID, id); err != nil {
 			t.Fatal(err)
@@ -97,6 +122,9 @@ func TestArchiveAndDeleteHabitsWithAndWithoutRecords(t *testing.T) {
 		t.Fatal(list, err)
 	}
 	if err := repo.Archive(ctx, a.ID, tracked.ID, later); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := repo.Unarchive(ctx, a.ID, tracked.ID); !errors.Is(err, habit.ErrNotFound) {
 		t.Fatal(err)
 	}
 	var deleted, stillArchived bool
