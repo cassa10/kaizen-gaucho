@@ -80,7 +80,7 @@
   position: relative;
   display: grid;
   justify-items: end;
-  gap: 0.25rem;
+  gap: 0.5rem;
 }
 
 .habit-done-today {
@@ -180,10 +180,10 @@
   padding-inline: 0.6rem;
 }
 
-.habit-today[aria-pressed="true"] {
-  border-color: transparent;
-  color: var(--color-heading);
-  background: var(--color-green-soft);
+.habit-today[data-completed="true"] {
+  border-color: var(--color-green);
+  color: var(--color-bg);
+  background: var(--color-green);
 }
 
 .habit-today[aria-disabled="true"] {

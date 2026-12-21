@@ -125,8 +125,11 @@ it("marca y deshace el día que vino del servidor, con su avance actualizado", a
     data: { date, habits: [tracked] },
     response: new Response(),
   });
-  fireEvent.click(toggle);
+  expect(detail.getByText(t.doneToday)).toBeTruthy();
+  fireEvent.click(detail.getByRole("button", { name: t.undoToday }));
   await screen.findByRole("button", { name: t.todayFor(saved.name), pressed: false });
+  expect(detail.queryByText(t.doneToday)).toBeNull();
+  expect(detail.getByRole("button", { name: t.markToday })).toBeTruthy();
   expect(detail.getByText("0 de 10 días")).toBeTruthy();
   expect(await detail.findByText(t.trackingEmpty)).toBeTruthy();
   const params = { path: { id: saved.id } };
