@@ -6,7 +6,7 @@ import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
 import { SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { getSessionId } from "../../state/session";
-import { useDeleteHabit, type TrackedHabit } from "./queries";
+import { useChangeHabitLifecycle, type TrackedHabit } from "./queries";
 
 const t = strings.habits;
 
@@ -21,7 +21,7 @@ export function HabitDeleteDialog({
   onClose: () => void;
   onDeleted: () => void;
 }) {
-  const remove = useDeleteHabit(habit.id);
+  const remove = useChangeHabitLifecycle(habit.id, "delete");
   const showError = useErrorDialog();
   const pending = remove.isPending;
   const dialog = useModalDialog({ pending, returnFocusTo, onClose });
@@ -62,6 +62,7 @@ export function HabitDeleteDialog({
           disabled={pending}
           onClick={onClose}
         >
+          <Icon name="close" />
           {t.cancel}
         </button>
         <button
@@ -71,7 +72,7 @@ export function HabitDeleteDialog({
           disabled={pending}
           onClick={confirm}
         >
-          {pending && <Spinner />}
+          {pending ? <Spinner /> : <Icon name="trash" />}
           {pending ? t.removing : t.remove}
         </button>
       </div>

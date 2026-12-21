@@ -1,11 +1,15 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { strings } from "../../shared/lib/i18n";
+import { ActionError } from "../../shared/ui/ActionError";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
 import { Notice } from "../../shared/ui/Notice";
+import { Spinner } from "../../shared/ui/Pending";
+import { getSessionId } from "../../state/session";
 import { HabitProgressBar } from "./HabitCard";
 import { HabitChart } from "./HabitChart";
 import { HabitToday } from "./HabitToday";
-import type { TrackedHabit } from "./queries";
+import { useChangeHabitLifecycle, type TrackedHabit } from "./queries";
 
 const t = strings.habits;
 
@@ -13,21 +17,36 @@ export function HabitDetail({
   habit,
   date,
   desktop,
+  archived,
+  onArchived,
   onEdit,
   onRemove,
 }: {
   habit: TrackedHabit;
   date: string;
   desktop: boolean;
+  archived: boolean;
+  onArchived: () => void;
   onEdit: (button: HTMLButtonElement) => void;
   onRemove: (button: HTMLButtonElement) => void;
 }) {
-  const menuId = useId();
-  const menuButton = useRef<HTMLButtonElement>(null);
+  const archive = useChangeHabitLifecycle(habit.id, "archive");
+  const showError = useErrorDialog();
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (!desktop) heading.current?.focus();
   }, [desktop]);
+
+  function archiveHabit() {
+    const sessionId = getSessionId();
+    const run = async () => {
+      await archive.mutateAsync(sessionId);
+      if (sessionId === getSessionId()) onArchived();
+    };
+    void run().catch((error: unknown) => {
+      showError(error, { title: t.archiveError, retry: run });
+    });
+  }
 
   const { name, frequency, goal_days: goal, completed_days: days } = habit;
   const title = desktop ? (
@@ -43,52 +62,56 @@ export function HabitDetail({
       <header className="habit-detail-header">
         {title}
         <div className="habit-detail-actions">
-          <button
-            type="button"
-            className="habit-button"
-            aria-haspopup={desktop ? "dialog" : undefined}
-            onClick={(event) => {
-              onEdit(event.currentTarget);
-            }}
-          >
-            {t.edit}
-          </button>
-          <button
-            ref={menuButton}
-            type="button"
-            className="habit-button habit-more"
-            aria-label={t.actionsFor(name)}
-            popoverTarget={menuId}
-          >
-            <Icon name="more" />
-          </button>
-          <div id={menuId} popover="auto" className="habit-menu">
+          {archived ? (
             <button
               type="button"
-              className="habit-button"
+              className="habit-button habit-remove"
               aria-haspopup="dialog"
-              popoverTarget={menuId}
-              popoverTargetAction="hide"
-              onClick={() => {
-                const button = menuButton.current;
-                if (button) onRemove(button);
+              onClick={(event) => {
+                onRemove(event.currentTarget);
               }}
             >
               <Icon name="trash" />
               {t.remove}
             </button>
-          </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="habit-button"
+                disabled={archive.isPending}
+                aria-haspopup={desktop ? "dialog" : undefined}
+                onClick={(event) => {
+                  onEdit(event.currentTarget);
+                }}
+              >
+                <Icon name="pencil" />
+                {t.edit}
+              </button>
+              <button
+                type="button"
+                className="habit-button"
+                disabled={archive.isPending}
+                aria-busy={archive.isPending}
+                onClick={archiveHabit}
+              >
+                {archive.isPending ? <Spinner /> : <Icon name="archive" />}
+                {archive.isPending ? t.archiving : t.archive}
+              </button>
+            </>
+          )}
         </div>
       </header>
+      <ActionError error={archive.error} text={() => t.archiveError} />
       <p className="habit-detail-frequency">
         {goal} {t.goalUnits(frequency, goal)}
       </p>
       <div className="habit-detail-summary">
         <div>
           <strong>{t.progress(days, goal)}</strong>
-          <p>{t.currentPeriod[frequency]}</p>
+          <p>{archived ? t.archivedProgress : t.currentPeriod[frequency]}</p>
         </div>
-        <HabitToday habit={habit} date={date} detail />
+        {!archived && <HabitToday habit={habit} date={date} detail />}
         <HabitProgressBar habit={habit} />
       </div>
       {habit.next_goal && (

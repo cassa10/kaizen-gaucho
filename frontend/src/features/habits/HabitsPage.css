@@ -32,8 +32,21 @@
   gap: 0.75rem;
 }
 
-.habits-layout > section > h2 {
-  margin: 0 0 0.75rem;
+.habit-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.habit-list-header h2 {
+  margin: 0;
+}
+
+.habit-list-header a {
+  text-decoration: none;
 }
 
 .habit-card,
@@ -123,40 +136,26 @@
   gap: 0.4rem;
 }
 
-.habit-button.habit-more {
-  width: var(--control-height);
-  padding: 0;
+.habit-detail-actions svg,
+.habit-list-header svg,
+.habit-delete-actions svg {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
 }
 
-.habit-menu {
-  box-sizing: border-box;
-  width: min(13rem, calc(100% - 2rem));
-  padding: 0.35rem;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius);
-  background: var(--color-surface);
-  box-shadow: 0 0.5rem 1.5rem #0002;
-}
-
-@supports (top: anchor(bottom)) {
-  .habit-menu {
-    margin: 0.25rem 0 0;
-    inset: auto;
-    top: anchor(bottom);
-    right: anchor(right);
-    position-try-fallbacks: flip-block;
-  }
-}
-
-.habit-menu .habit-button {
-  width: 100%;
-  justify-content: flex-start;
-  border-color: transparent;
+.habit-button.habit-remove {
   color: var(--color-danger);
 }
 
-.habit-menu .habit-button:hover {
-  background: var(--color-sunken);
+.habit-detail > [role="alert"]:not(.notice) {
+  color: var(--color-error);
+}
+
+@media (max-width: 28rem) {
+  .habit-detail-header {
+    flex-wrap: wrap;
+  }
 }
 
 .habit-detail > .notice {
@@ -395,7 +394,11 @@
 @media (max-width: 47.99rem) {
   .habit-delete-actions {
     display: grid;
-    grid-template-columns: 1fr 1.4fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  }
+
+  .habit-delete-actions .habit-button {
+    padding-inline: 0.5rem;
   }
 }
 

@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -23,31 +24,35 @@ type habitBody struct {
 func registerHabits(mux chi.Router, logger *slog.Logger, svc *habitapp.Service, creations Creations) {
 	const path = "/api/v1/habits"
 	errs := errorWriter{logger: logger}
-	mux.Get(path, func(w http.ResponseWriter, r *http.Request) {
-		today, err := svc.List(r.Context(), userIDFrom(r.Context()))
-		if err != nil {
-			errs.fail(w, r, err)
-			return
-		}
-		type trackingBody struct {
-			habitBody
-			CompletedToday bool                 `json:"completed_today"`
-			CompletedDays  int                  `json:"completed_days"`
-			NextGoal       *habitGoalChangeBody `json:"next_goal,omitempty"`
-		}
-		list := make([]trackingBody, len(today.Habits))
-		for i, h := range today.Habits {
-			var nextGoal *habitGoalChangeBody
-			if h.NextGoal != nil {
-				nextGoal = &habitGoalChangeBody{h.NextGoal.StartsOn, h.NextGoal.Frequency, h.NextGoal.GoalDays}
+	listHabits := func(archived bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			today, err := svc.List(r.Context(), userIDFrom(r.Context()), archived)
+			if err != nil {
+				errs.fail(w, r, err)
+				return
 			}
-			list[i] = trackingBody{habitBody(h.Habit), h.CompletedToday, h.CompletedDays, nextGoal}
+			type trackingBody struct {
+				habitBody
+				CompletedToday bool                 `json:"completed_today"`
+				CompletedDays  int                  `json:"completed_days"`
+				NextGoal       *habitGoalChangeBody `json:"next_goal,omitempty"`
+			}
+			list := make([]trackingBody, len(today.Habits))
+			for i, h := range today.Habits {
+				var nextGoal *habitGoalChangeBody
+				if h.NextGoal != nil {
+					nextGoal = &habitGoalChangeBody{h.NextGoal.StartsOn, h.NextGoal.Frequency, h.NextGoal.GoalDays}
+				}
+				list[i] = trackingBody{habitBody(h.Habit), h.CompletedToday, h.CompletedDays, nextGoal}
+			}
+			writeJSON(w, http.StatusOK, struct {
+				Date   string         `json:"date"`
+				Habits []trackingBody `json:"habits"`
+			}{today.Date, list})
 		}
-		writeJSON(w, http.StatusOK, struct {
-			Date   string         `json:"date"`
-			Habits []trackingBody `json:"habits"`
-		}{today.Date, list})
-	})
+	}
+	mux.Get(path, listHabits(false))
+	mux.Get(path+"/archived", listHabits(true))
 	mux.Get(path+"/{id}/progress", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := canonicalUUID(chi.URLParam(r, "id"))
 		if !ok {
@@ -134,22 +139,26 @@ func registerHabits(mux chi.Router, logger *slog.Logger, svc *habitapp.Service, 
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.Delete(path+"/{id}", func(w http.ResponseWriter, r *http.Request) {
-		id, ok := canonicalUUID(chi.URLParam(r, "id"))
-		if !ok {
-			writeProblem(w, r, http.StatusNotFound, "habit-not-found", "No encontramos el hábito.")
-			return
+	changeLifecycle := func(change func(context.Context, string, string) error) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			id, ok := canonicalUUID(chi.URLParam(r, "id"))
+			if !ok {
+				writeProblem(w, r, http.StatusNotFound, "habit-not-found", "No encontramos el hábito.")
+				return
+			}
+			err := change(r.Context(), userIDFrom(r.Context()), id)
+			switch {
+			case errors.Is(err, habit.ErrNotFound):
+				writeProblem(w, r, http.StatusNotFound, "habit-not-found", "No encontramos el hábito.")
+			case err != nil:
+				errs.fail(w, r, err)
+			default:
+				w.WriteHeader(http.StatusNoContent)
+			}
 		}
-		err := svc.Delete(r.Context(), userIDFrom(r.Context()), id)
-		switch {
-		case errors.Is(err, habit.ErrNotFound):
-			writeProblem(w, r, http.StatusNotFound, "habit-not-found", "No encontramos el hábito.")
-		case err != nil:
-			errs.fail(w, r, err)
-		default:
-			w.WriteHeader(http.StatusNoContent)
-		}
-	})
+	}
+	mux.Put(path+"/{id}/archive", changeLifecycle(svc.Archive))
+	mux.Delete(path+"/{id}", changeLifecycle(svc.Delete))
 }
 
 func readHabit(w http.ResponseWriter, r *http.Request) (habit.Habit, bool) {

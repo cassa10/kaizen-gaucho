@@ -18,6 +18,7 @@ const date = "2028-04-30";
 const tracked = { ...saved, completed_today: false, completed_days: 0 };
 const getList = vi.fn<() => ReturnType<typeof api.GET>>();
 const getProgress = vi.fn<() => ReturnType<typeof api.GET>>();
+const getArchived = vi.fn<() => ReturnType<typeof api.GET>>();
 const monthly = [
   "2027-11-01",
   "2027-12-01",
@@ -49,20 +50,23 @@ function progress(hasRecords: boolean, currentMonthDays = 0) {
 beforeEach(() => {
   vi.resetAllMocks();
   getProgress.mockResolvedValue(progress(false));
-  vi.mocked(api.GET).mockImplementation((path) =>
-    path === "/habits/{id}/progress" ? getProgress() : getList(),
-  );
+  vi.mocked(api.GET).mockImplementation((path) => {
+    if (path === "/habits/{id}/progress") return getProgress();
+    if (path === "/habits/archived") return getArchived();
+    return getList();
+  });
 });
 
 afterEach(() => vi.restoreAllMocks());
 
-function show(habits: TrackedHabit[] = []) {
-  getList.mockResolvedValueOnce({ data: { date, habits }, response: new Response() });
+function show(habits: TrackedHabit[] = [], initialPath = "/habitos") {
+  const list = initialPath === "/habitos/archivados" ? getArchived : getList;
+  list.mockResolvedValueOnce({ data: { date, habits }, response: new Response() });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <ErrorDialogProvider>
-        <MemoryRouter initialEntries={["/habitos"]}>
+        <MemoryRouter initialEntries={[initialPath]}>
           <HabitsPage />
         </MemoryRouter>
       </ErrorDialogProvider>
@@ -88,7 +92,8 @@ it("valida el rango semanal y refleja el alta con objetivo mensual", async () =>
     response: new Response(),
   });
   fireEvent.click(editor.getByRole("button", { name: t.create }));
-  const list = within(await screen.findByRole("region", { name: t.list }));
+  await screen.findByRole("link", { name: saved.name });
+  const list = within(screen.getByRole("region", { name: t.list }));
   expect(list.getByRole("heading", { name: "Leer" })).toBeTruthy();
   expect(list.getByText("10 días por mes")).toBeTruthy();
   await waitFor(() => {
@@ -279,12 +284,37 @@ it("guarda desde el formulario móvil y distingue la meta vigente de la programa
   );
 });
 
+it("archiva desde el detalle activo y permite ver el hábito en Archivados", async () => {
+  getProgress.mockResolvedValue(progress(true, 2));
+  const habit = { ...tracked, completed_days: 2 };
+  show([habit]);
+  const archive = await screen.findByRole("button", { name: t.archive });
+  expect(screen.queryByRole("button", { name: t.remove })).toBeNull();
+  vi.mocked(api.PUT).mockResolvedValueOnce({
+    data: undefined,
+    response: new Response(null, { status: 204 }),
+  });
+  getList.mockResolvedValue({ data: { date, habits: [] }, response: new Response() });
+  getArchived.mockResolvedValue({ data: { date, habits: [habit] }, response: new Response() });
+  fireEvent.click(archive);
+
+  await screen.findByRole("heading", { name: t.empty });
+  expect(await screen.findByText(t.archived)).toBeTruthy();
+  expect(api.PUT).toHaveBeenCalledExactlyOnceWith("/habits/{id}/archive", {
+    params: { path: { id: saved.id } },
+  });
+  fireEvent.click(screen.getByRole("link", { name: t.archivedList }));
+  expect(await screen.findByRole("link", { name: saved.name })).toBeTruthy();
+  expect(
+    await screen.findByText("abril de 2028 · 2 días · Objetivo 10 días · En curso"),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: t.remove })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t.edit })).toBeNull();
+  expect(screen.queryByRole("button", { name: t.markToday })).toBeNull();
+});
+
 async function openDelete() {
-  const more = await screen.findByRole("button", { name: t.actionsFor(saved.name) });
-  // jsdom no abre popovers nativos. La apertura por teclado se verifica en el navegador.
-  const menu = document.getElementById(more.getAttribute("popovertarget") ?? "");
-  if (!menu) throw new Error("Falta el menú del hábito");
-  fireEvent.click(within(menu).getByText(t.remove));
+  fireEvent.click(await screen.findByRole("button", { name: t.remove }));
   return within(await screen.findByRole("dialog", { name: t.removeTitle(saved.name) }));
 }
 
@@ -293,7 +323,7 @@ it.each(["escritorio", "móvil"])(
   async (viewport) => {
     if (viewport === "móvil") mobile();
     getProgress.mockResolvedValue(progress(true, 2));
-    show([{ ...tracked, completed_days: 2, completed_today: true }]);
+    show([{ ...tracked, completed_days: 2 }], "/habitos/archivados");
     if (viewport === "móvil")
       fireEvent.click(await screen.findByRole("link", { name: saved.name }));
     const confirmation = await openDelete();
@@ -303,9 +333,7 @@ it.each(["escritorio", "móvil"])(
     fireEvent.click(cancel);
 
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: t.actionsFor(saved.name) }),
-    );
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: t.remove }));
     expect(
       await screen.findByText("abril de 2028 · 2 días · Objetivo 10 días · En curso"),
     ).toBeTruthy();
@@ -313,19 +341,19 @@ it.each(["escritorio", "móvil"])(
   },
 );
 
-it("confirma en móvil y vuelve al listado vacío al borrar el último hábito", async () => {
+it("confirma en móvil y vuelve a Archivados al eliminar el último hábito archivado", async () => {
   mobile();
-  show([tracked]);
+  show([tracked], "/habitos/archivados");
   fireEvent.click(await screen.findByRole("link", { name: saved.name }));
   const confirmation = await openDelete();
   vi.mocked(api.DELETE).mockResolvedValueOnce({
     data: undefined,
     response: new Response(null, { status: 204 }),
   });
-  getList.mockResolvedValue({ data: { date, habits: [] }, response: new Response() });
+  getArchived.mockResolvedValue({ data: { date, habits: [] }, response: new Response() });
   fireEvent.click(confirmation.getByRole("button", { name: t.remove }));
 
-  expect(await screen.findByRole("heading", { name: t.empty })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: t.emptyArchived })).toBeTruthy();
   expect(screen.getByText(t.removed)).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("region", { name: t.tracking })).toBeNull();

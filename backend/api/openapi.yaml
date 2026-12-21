@@ -1018,7 +1018,7 @@ paths:
   /habits:
     get:
       operationId: listHabits
-      summary: Lista los hábitos de la cuenta en orden de creación y su avance hasta hoy.
+      summary: Lista los hábitos activos de la cuenta en orden de creación y su avance hasta hoy.
       security:
         - bearerAuth: []
       responses:
@@ -1056,10 +1056,25 @@ paths:
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /habits/archived:
+    get:
+      operationId: listArchivedHabits
+      summary: Lista los hábitos archivados de la cuenta, con avance al día del archivado.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Lista de hábitos archivados visibles, ordenada por fecha de archivado descendente.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HabitList"
+        default:
+          $ref: "#/components/responses/Problem"
   /habits/{id}:
     put:
       operationId: updateHabit
-      summary: Edita el nombre y el objetivo de un hábito propio.
+      summary: Edita el nombre y el objetivo de un hábito activo propio.
       description: El nombre cambia al guardar. La frecuencia y el objetivo rigen desde el próximo lunes o el primer día del próximo mes, según la nueva frecuencia y la fecha de la cuenta. Un cambio pendiente se reemplaza al editarlo. Guardar los valores vigentes cancela ese cambio. Se conservan los cumplimientos y los objetivos históricos.
       security:
         - bearerAuth: []
@@ -1091,8 +1106,8 @@ paths:
           $ref: "#/components/responses/Problem"
     delete:
       operationId: deleteHabit
-      summary: Elimina definitivamente un hábito propio.
-      description: Borra el hábito, sus registros de cumplimiento y sus cambios de objetivo. El seguimiento deja de estar disponible.
+      summary: Elimina de forma lógica un hábito propio archivado.
+      description: El hábito deja de aparecer en la lista de archivados y su seguimiento deja de estar disponible. Se conservan el hábito, sus registros de cumplimiento y sus cambios de objetivo en la base.
       security:
         - bearerAuth: []
       parameters:
@@ -1106,7 +1121,32 @@ paths:
         "204":
           description: Hábito eliminado. La respuesta no tiene cuerpo.
         "404":
-          description: Hábito ajeno, inexistente o con ID inválido. Código habit-not-found.
+          description: Hábito activo, ajeno, ya eliminado, inexistente o con ID inválido. Código habit-not-found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /habits/{id}/archive:
+    put:
+      operationId: archiveHabit
+      summary: Archiva un hábito propio.
+      description: El hábito sale de la lista activa y conserva su seguimiento hasta el día de archivado en la zona de la cuenta. Repetir el archivado conserva esa fecha.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Hábito archivado. La respuesta no tiene cuerpo.
+        "404":
+          description: Hábito ajeno, eliminado, inexistente o con ID inválido. Código habit-not-found.
           content:
             application/problem+json:
               schema:
@@ -1117,7 +1157,7 @@ paths:
     get:
       operationId: getHabitProgress
       summary: Devuelve el seguimiento de un hábito propio por semanas y meses.
-      description: Incluye los últimos seis períodos de cada vista, del más antiguo al actual. Las semanas empiezan el lunes y los meses el día 1. Los registros se cuentan hasta el día de hoy en la zona de la cuenta.
+      description: Incluye los últimos seis períodos de cada vista, del más antiguo al actual. Las semanas empiezan el lunes y los meses el día 1. Los registros se cuentan hasta hoy en la zona de la cuenta, o hasta la fecha de archivado si está archivado. Los hábitos eliminados quedan fuera.
       security:
         - bearerAuth: []
       parameters:
