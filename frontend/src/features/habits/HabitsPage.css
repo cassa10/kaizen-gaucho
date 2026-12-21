@@ -1,0 +1,231 @@
+.habits-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  border-bottom: 1px solid var(--color-divider);
+  padding-bottom: var(--space);
+  margin-bottom: var(--space);
+}
+
+.habits-page h1 {
+  margin: 0;
+  font-size: clamp(2rem, 4vw, 3.25rem);
+  line-height: 1.1;
+}
+
+.habits-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: 0.75rem;
+}
+
+.habits-list li,
+.habits-empty {
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  padding: var(--space);
+}
+
+.habits-list h3 {
+  margin: 0;
+  color: var(--color-heading);
+  font: bold 1.35rem/1.2 var(--font-display);
+  overflow-wrap: anywhere;
+}
+
+.habits-list p,
+.habits-empty p {
+  color: var(--color-muted);
+  margin: 0.35rem 0 0;
+}
+
+.habits-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  padding: clamp(1.25rem, 5vw, 3.25rem);
+}
+
+.habits-empty h2 {
+  margin: 0.75rem 0 0;
+  line-height: 1.2;
+}
+
+.habits-empty .habit-button {
+  margin-top: 1.5rem;
+}
+
+.habit-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  background: var(--color-green-soft);
+  color: var(--color-heading);
+}
+
+.habit-button,
+.habit-back,
+.habit-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: var(--control-height);
+  padding: 0.4rem 0.85rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  color: var(--color-heading);
+  background: var(--color-surface);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.habit-button.primary {
+  border-color: transparent;
+  color: white;
+  background: var(--color-primary);
+}
+
+.habit-button:disabled,
+.habit-back:disabled,
+.habit-dismiss:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.habit-drawer {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(28rem, 100%);
+  height: 100dvh;
+  max-width: 100%;
+  max-height: 100%;
+  padding: 3.25rem 1.5rem 1.5rem;
+  border: 0;
+  border-left: 1px solid var(--color-divider);
+  color: var(--color-text);
+  background: var(--color-bg);
+}
+
+.habit-drawer::backdrop {
+  background: rgb(8 30 25 / 55%);
+}
+
+.habit-drawer h2 {
+  margin: 0;
+  font-size: 2.25rem;
+}
+
+.habit-dismiss {
+  position: absolute;
+  inset: 0.5rem 0.5rem auto auto;
+}
+
+.habit-dismiss,
+.habit-back {
+  background: transparent;
+  border: 0;
+}
+
+.habit-back {
+  padding-inline: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.habit-back svg {
+  transform: rotate(180deg);
+}
+
+.habit-form {
+  margin-top: 1.5rem;
+}
+
+.habit-form label,
+.habit-form legend {
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+.habit-form > fieldset > label {
+  display: block;
+  margin-bottom: 0.4rem;
+}
+
+.habit-form input:not([type="radio"]),
+.habit-frequency label {
+  box-sizing: border-box;
+  min-height: var(--control-height);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.habit-form input:not([type="radio"]) {
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+}
+
+.habit-form input[aria-invalid="true"] {
+  border-color: var(--color-error);
+}
+
+.habit-frequency {
+  margin: 1rem 0;
+  padding: 0;
+  border: 0;
+}
+
+.habit-frequency > div,
+.habit-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.habit-frequency label {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.habit-frequency label:has(:checked) {
+  color: var(--color-heading);
+  background: var(--color-green-soft);
+  border-color: var(--color-green);
+}
+
+.habit-frequency label:has(:focus-visible) {
+  outline: 3px solid var(--color-celeste);
+  outline-offset: 2px;
+}
+
+.habit-goal {
+  display: grid;
+  grid-template-columns: 6rem 1fr;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--color-muted);
+}
+
+.habit-form [role="alert"]:not(.notice) {
+  margin: 0.35rem 0;
+  color: var(--color-error);
+}
+
+.habit-actions {
+  margin-top: 1.5rem;
+}

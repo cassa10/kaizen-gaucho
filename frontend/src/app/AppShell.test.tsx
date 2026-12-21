@@ -110,6 +110,17 @@ describe("AppShell", () => {
       fireEvent.change(input, { target: { value: "Pendiente" } });
       const more = screen.getByRole("button", { name: strings.shell.more });
       expect(screen.queryByRole("link", { name: strings.shell.projects })).toBeNull();
+      const primary = within(screen.getByRole("navigation", { name: strings.shell.nav }));
+      expect(primary.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
+        "/",
+        "/hoy",
+        "/recordatorios",
+        "/kanban",
+        "/habitos",
+      ]);
+      expect(
+        primary.getByRole("button", { name: strings.shell.captureFab }).previousElementSibling,
+      ).toBe(primary.getByRole("link", { name: /Recordatorios/ }));
       fireEvent.click(more);
       const heading = screen.getByRole("heading", { name: strings.shell.more });
       expect(document.activeElement).toBe(heading);
@@ -117,7 +128,6 @@ describe("AppShell", () => {
       expect(nav.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
         "/proyectos",
         "/planificacion",
-        "/recordatorios",
         "/revision",
         "/configuracion",
         "https://example.test/guia",
