@@ -89,7 +89,9 @@ it("valida el rango semanal y refleja el alta con objetivo mensual", async () =>
   const list = within(await screen.findByRole("region", { name: t.list }));
   expect(list.getByRole("heading", { name: "Leer" })).toBeTruthy();
   expect(list.getByText("10 días por mes")).toBeTruthy();
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
   expect(api.POST).toHaveBeenCalledWith("/habits", {
     body: { name: "Leer", frequency: "monthly", goal_days: 10 },
     headers: { "Idempotency-Key": expect.any(String) as unknown },
