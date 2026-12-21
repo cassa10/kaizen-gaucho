@@ -40,6 +40,7 @@ function progress(hasRecords: boolean, currentMonthDays = 0) {
   return {
     data: {
       has_records: hasRecords,
+      streak: { current: 0, best: 0, paused: false },
       weekly: periods(weekly, null, Math.min(currentMonthDays, 2)),
       monthly: periods(monthly, 10, currentMonthDays),
     },
@@ -403,6 +404,36 @@ it("muestra distintas metas históricas y conserva la leyenda cuando el período
   expect(chart.getByText("Semana del 17 de abril de 2028 · 0 días · Objetivo 4 días")).toBeTruthy();
   expect(chart.getByText("Semana del 24 de abril de 2028 · 2 días · En curso")).toBeTruthy();
   expect(chart.getByText(t.goal)).toBeTruthy();
+});
+
+it("muestra la mejor racha antes que la actual y avisa la pausa con texto", async () => {
+  const snapshot = progress(true, 2);
+  snapshot.data.streak = { current: 1, best: 4, paused: true };
+  getProgress.mockResolvedValueOnce(snapshot);
+  show([tracked]);
+  const tracking = within(await screen.findByRole("region", { name: t.tracking }));
+  await tracking.findByText(t.streakPaused);
+  const texts = (role: string) => tracking.getAllByRole(role).map((node) => node.textContent);
+  expect(texts("term")).toEqual([t.bestStreak, t.currentStreak]);
+  expect(texts("definition")).toEqual(["4 períodos", "1 período", t.streakPaused]);
+});
+
+it("actualiza la racha al marcar hoy", async () => {
+  getProgress.mockResolvedValueOnce(progress(true, 9));
+  const done = progress(true, 10);
+  done.data.streak = { current: 1, best: 1, paused: false };
+  show([tracked]);
+  expect(await screen.findAllByText("0 períodos")).toHaveLength(2);
+  getProgress.mockResolvedValue(done);
+  getList.mockResolvedValue({
+    data: { date, habits: [{ ...tracked, completed_today: true, completed_days: 10 }] },
+    response: new Response(),
+  });
+  vi.mocked(api.PUT).mockResolvedValueOnce({ response: new Response(null, { status: 204 }) });
+
+  fireEvent.click(screen.getByRole("button", { name: t.todayFor(saved.name) }));
+  expect(await screen.findAllByText("1 período")).toHaveLength(2);
+  expect(screen.queryByText(t.streakPaused)).toBeNull();
 });
 
 it("permite reintentar la carga del gráfico", async () => {

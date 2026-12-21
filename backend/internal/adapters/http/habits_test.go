@@ -42,7 +42,7 @@ func (f *fakeHabits) Progress(_ context.Context, user, id, date string) (habit.P
 		weekly[i] = habit.Period{StartsOn: "2028-04-24", GoalDays: &goal, CompletedDays: 2, InProgress: i == 5}
 		monthly[i] = habit.Period{StartsOn: "2028-04-01", CompletedDays: 5, InProgress: i == 5}
 	}
-	return habit.Progress{HasRecords: true, Weekly: weekly, Monthly: monthly}, nil
+	return habit.Progress{HasRecords: true, Streak: habit.Streak{Current: 4, Best: 6, Paused: true}, Weekly: weekly, Monthly: monthly}, nil
 }
 
 func (f *fakeHabits) SetCompletion(_ context.Context, user, id, date string, completed bool) error {
@@ -72,8 +72,8 @@ func (f *fakeHabits) Archive(_ context.Context, user, id, date string) error {
 	return f.setError
 }
 
-func (f *fakeHabits) Unarchive(_ context.Context, user, id string) error {
-	f.user, f.lifecycleID = user, id
+func (f *fakeHabits) Unarchive(_ context.Context, user, id, date string) error {
+	f.user, f.lifecycleID, f.date = user, id, date
 	return f.setError
 }
 
@@ -270,6 +270,7 @@ func TestHabitProgressRoute(t *testing.T) {
 	}
 	var progress struct {
 		HasRecords bool              `json:"has_records"`
+		Streak     habitStreakBody   `json:"streak"`
 		Weekly     []habitPeriodBody `json:"weekly"`
 		Monthly    []habitPeriodBody `json:"monthly"`
 	}
@@ -277,7 +278,7 @@ func TestHabitProgressRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	week, month := progress.Weekly[5], progress.Monthly[5]
-	if !progress.HasRecords || !week.InProgress || week.StartsOn != "2028-04-24" || week.CompletedDays != 2 ||
+	if !progress.HasRecords || progress.Streak != (habitStreakBody{4, 6, true}) || !week.InProgress || week.StartsOn != "2028-04-24" || week.CompletedDays != 2 ||
 		week.GoalDays == nil || *week.GoalDays != 3 || !month.InProgress || month.CompletedDays != 5 || month.GoalDays != nil {
 		t.Fatal(rec.Body.String())
 	}

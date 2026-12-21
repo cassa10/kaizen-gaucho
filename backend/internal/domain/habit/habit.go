@@ -49,6 +49,7 @@ type Period struct {
 
 type Progress struct {
 	HasRecords bool
+	Streak     Streak
 	Weekly     []Period
 	Monthly    []Period
 }

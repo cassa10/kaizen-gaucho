@@ -107,24 +107,31 @@ func TestArchiveAndListUsesAccountDay(t *testing.T) {
 	}
 }
 
-func (r *memoryRepo) Unarchive(_ context.Context, userID, id string) error {
+func (r *memoryRepo) Unarchive(_ context.Context, userID, id, date string) error {
 	for _, h := range r.byUser[userID] {
 		if h.ID == id {
+			r.lastDate = date
 			return nil
 		}
 	}
 	return habit.ErrNotFound
 }
 
-func TestUnarchiveHabit(t *testing.T) {
+func TestUnarchiveUsesAccountDay(t *testing.T) {
 	ctx := context.Background()
-	repo := &memoryRepo{byUser: map[string][]habit.Habit{"a": {{ID: "habit"}}}}
-	svc := NewService(repo, nil)
+	repo := &memoryRepo{
+		byUser: map[string][]habit.Habit{"a": {{ID: "habit"}}},
+		zones:  map[string]string{"a": "America/Argentina/Buenos_Aires", "b": "UTC"},
+	}
+	svc := NewService(repo, &testClock{now: time.Date(2028, 5, 1, 2, 59, 0, 0, time.UTC)})
+	if err := svc.Unarchive(ctx, "sin-zona", "habit"); err == nil || repo.lastDate != "" {
+		t.Fatal(err, repo.lastDate)
+	}
 	if err := svc.Unarchive(ctx, "b", "habit"); !errors.Is(err, habit.ErrNotFound) {
 		t.Fatal(err)
 	}
-	if err := svc.Unarchive(ctx, "a", "habit"); err != nil {
-		t.Fatal(err)
+	if err := svc.Unarchive(ctx, "a", "habit"); err != nil || repo.lastDate != "2028-04-30" {
+		t.Fatal(err, repo.lastDate)
 	}
 }
 

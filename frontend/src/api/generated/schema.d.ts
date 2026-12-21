@@ -481,7 +481,7 @@ export interface paths {
         post?: never;
         /**
          * Devuelve un hábito propio archivado a la lista activa.
-         * @description Conserva los registros y la vigencia de las metas. Repetir la operación sobre un hábito activo propio deja su estado como está.
+         * @description Conserva los registros, la vigencia de las metas y el tramo archivado, que la racha trata como neutral (RN-59). Repetir la operación sobre un hábito activo propio deja su estado como está.
          */
         delete: operations["unarchiveHabit"];
         options?: never;
@@ -498,7 +498,7 @@ export interface paths {
         };
         /**
          * Devuelve el seguimiento de un hábito propio por semanas y meses.
-         * @description Incluye los últimos seis períodos de cada vista, del más antiguo al actual. Las semanas empiezan el lunes y los meses el día 1. Los registros se cuentan hasta hoy en la zona de la cuenta, o hasta la fecha de archivado si está archivado. Los hábitos eliminados quedan fuera.
+         * @description Incluye los últimos seis períodos de cada vista, del más antiguo al actual, y la racha flexible de toda la historia (RN-59). Las semanas empiezan el lunes y los meses el día 1. Los registros se cuentan hasta hoy en la zona de la cuenta, o hasta la fecha de archivado si está archivado. Los hábitos eliminados quedan fuera.
          */
         get: operations["getHabitProgress"];
         put?: never;
@@ -881,8 +881,16 @@ export interface components {
         HabitProgress: {
             /** @description Indica si hay al menos un registro hasta hoy, aunque quede fuera de los períodos mostrados. */
             has_records: boolean;
+            streak: components["schemas"]["HabitStreak"];
             weekly: components["schemas"]["HabitPeriod"][];
             monthly: components["schemas"]["HabitPeriod"][];
+        };
+        /** @description Racha flexible en períodos cumplidos, calculada con toda la historia del hábito (RN-59). */
+        HabitStreak: {
+            current: number;
+            best: number;
+            /** @description El último período cerrado que cuenta no llegó a su objetivo y la racha actual conserva su valor. */
+            paused: boolean;
         };
         HabitPeriod: {
             /** Format: date */

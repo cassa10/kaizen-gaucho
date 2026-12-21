@@ -135,6 +135,17 @@ export function HabitChart({ habit, desktop }: { habit: TrackedHabit; desktop: b
       {data &&
         (data.has_records ? (
           <>
+            <dl className="habit-streak">
+              <div>
+                <dt>{t.bestStreak}</dt>
+                <dd>{t.streakPeriods(data.streak.best)}</dd>
+              </div>
+              <div>
+                <dt>{t.currentStreak}</dt>
+                <dd>{t.streakPeriods(data.streak.current)}</dd>
+                {data.streak.paused && <dd className="habit-streak-paused">{t.streakPaused}</dd>}
+              </div>
+            </dl>
             <div className="habit-chart-views" role="group" aria-label={t.periodPicker}>
               {views.map((period) => (
                 <button
