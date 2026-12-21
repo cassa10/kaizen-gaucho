@@ -16,6 +16,7 @@ type memoryRepo struct {
 	lastDate string
 	writes   []completion
 	edited   habit.Habit
+	archived bool
 }
 
 type completion struct {
@@ -35,8 +36,8 @@ func (r *memoryRepo) UserTimezone(_ context.Context, userID string) (string, err
 	return zone, nil
 }
 
-func (r *memoryRepo) List(_ context.Context, userID, date string) ([]habit.Tracking, error) {
-	r.lastDate = date
+func (r *memoryRepo) List(_ context.Context, userID, date string, archived bool) ([]habit.Tracking, error) {
+	r.lastDate, r.archived = date, archived
 	var items []habit.Tracking
 	for _, h := range r.byUser[userID] {
 		items = append(items, habit.Tracking{Habit: h})
@@ -73,6 +74,84 @@ func (r *memoryRepo) Update(_ context.Context, userID, date string, h habit.Habi
 		}
 	}
 	return habit.ErrNotFound
+}
+
+func (r *memoryRepo) Archive(_ context.Context, userID, id, date string) error {
+	for _, h := range r.byUser[userID] {
+		if h.ID == id {
+			r.lastDate = date
+			return nil
+		}
+	}
+	return habit.ErrNotFound
+}
+
+func TestArchiveAndListUsesAccountDay(t *testing.T) {
+	ctx := context.Background()
+	repo := &memoryRepo{
+		byUser: map[string][]habit.Habit{"a": {{ID: "habit"}}},
+		zones:  map[string]string{"a": "America/Argentina/Buenos_Aires", "b": "UTC"},
+	}
+	svc := NewService(repo, &testClock{now: time.Date(2028, 5, 1, 2, 59, 0, 0, time.UTC)})
+	if err := svc.Archive(ctx, "sin-zona", "habit"); err == nil || repo.lastDate != "" {
+		t.Fatal(err, repo.lastDate)
+	}
+	if err := svc.Archive(ctx, "b", "habit"); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := svc.Archive(ctx, "a", "habit"); err != nil || repo.lastDate != "2028-04-30" {
+		t.Fatal(err, repo.lastDate)
+	}
+	if list, err := svc.List(ctx, "a", true); err != nil || !repo.archived || list.Date != repo.lastDate {
+		t.Fatal(list, err)
+	}
+}
+
+func (r *memoryRepo) Unarchive(_ context.Context, userID, id string) error {
+	for _, h := range r.byUser[userID] {
+		if h.ID == id {
+			return nil
+		}
+	}
+	return habit.ErrNotFound
+}
+
+func TestUnarchiveHabit(t *testing.T) {
+	ctx := context.Background()
+	repo := &memoryRepo{byUser: map[string][]habit.Habit{"a": {{ID: "habit"}}}}
+	svc := NewService(repo, nil)
+	if err := svc.Unarchive(ctx, "b", "habit"); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := svc.Unarchive(ctx, "a", "habit"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (r *memoryRepo) Delete(_ context.Context, userID, id string) error {
+	items := r.byUser[userID]
+	for i, h := range items {
+		if h.ID == id {
+			r.byUser[userID] = slices.Delete(items, i, i+1)
+			return nil
+		}
+	}
+	return habit.ErrNotFound
+}
+
+func TestDeleteHabit(t *testing.T) {
+	ctx := context.Background()
+	repo := &memoryRepo{byUser: map[string][]habit.Habit{"a": {{ID: "habit"}}}}
+	svc := NewService(repo, nil)
+	if err := svc.Delete(ctx, "b", "habit"); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := svc.Delete(ctx, "a", "habit"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Delete(ctx, "a", "habit"); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
 }
 
 func TestUpdateValidatesAndUsesAccountDay(t *testing.T) {
@@ -142,7 +221,7 @@ func TestCreateAndList(t *testing.T) {
 	if want := (habit.Habit{ID: "habit-id", Name: "Leer", Frequency: habit.Monthly, GoalDays: 10}); err != nil || saved != want {
 		t.Fatalf("alta = %+v, %v; se esperaba %+v", saved, err, want)
 	}
-	list, err := svc.List(ctx, "a")
+	list, err := svc.List(ctx, "a", false)
 	if err != nil || list.Date != "2028-05-01" || !slices.Equal(list.Habits, []habit.Tracking{{Habit: saved}}) {
 		t.Fatal(list, err)
 	}
@@ -155,7 +234,7 @@ func TestTodayFollowsAccountAcrossMidnight(t *testing.T) {
 	svc := NewService(repo, clock)
 
 	for user, date := range map[string]string{"a": "2028-04-30", "b": "2028-05-01"} {
-		list, err := svc.List(ctx, user)
+		list, err := svc.List(ctx, user, false)
 		if err != nil || list.Date != date || repo.lastDate != date {
 			t.Fatal(user, list, err, repo.lastDate)
 		}
@@ -167,7 +246,7 @@ func TestTodayFollowsAccountAcrossMidnight(t *testing.T) {
 	if err := svc.SetToday(ctx, "a", "habit", "2028-04-30", true); !errors.Is(err, ErrDayChanged) {
 		t.Fatal(err)
 	}
-	list, err := svc.List(ctx, "a")
+	list, err := svc.List(ctx, "a", false)
 	if err != nil || list.Date != "2028-05-01" {
 		t.Fatal(list, err)
 	}
@@ -184,7 +263,7 @@ func TestTodayRejectsMissingOrInvalidTimezone(t *testing.T) {
 	repo := &memoryRepo{zones: map[string]string{"empty": "", "local": "Local", "invalid": "No/Existe"}}
 	svc := NewService(repo, &testClock{})
 	for _, user := range []string{"missing", "empty", "local", "invalid"} {
-		if list, err := svc.List(ctx, user); err == nil || list.Date != "" {
+		if list, err := svc.List(ctx, user, false); err == nil || list.Date != "" {
 			t.Fatal(user, list, err)
 		}
 		if err := svc.SetToday(ctx, user, "habit", "2028-04-30", true); err == nil {

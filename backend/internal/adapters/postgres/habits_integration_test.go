@@ -12,6 +12,132 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
 )
 
+func TestHabitLifecyclePreservesRecordsAndOwnership(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	const date = "2028-04-30"
+	a, b := e.newUser(identidad.RoleMember), e.newUser(identidad.RoleMember)
+	repo := NewHabitRepository(e.pool)
+	create := func(user, name string) habit.Habit {
+		t.Helper()
+		h, err := repo.Create(ctx, user, habit.Habit{Name: name, Frequency: habit.Weekly, GoalDays: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	empty := create(a.ID, "Leer")
+	tracked := create(a.ID, "Caminar")
+	other := create(b.ID, "Caminar")
+	for _, record := range []struct{ user, id string }{{a.ID, tracked.ID}, {b.ID, other.ID}} {
+		if err := repo.SetCompletion(ctx, record.user, record.id, date, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tracked.GoalDays = 4
+	if err := repo.Update(ctx, a.ID, date, tracked); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{empty.ID, tracked.ID} {
+		if err := repo.Archive(ctx, b.ID, id, date); !errors.Is(err, habit.ErrNotFound) {
+			t.Fatal(err)
+		}
+		if err := repo.Delete(ctx, a.ID, id); !errors.Is(err, habit.ErrNotFound) {
+			t.Fatal("no se puede eliminar uno activo", err)
+		}
+		if err := repo.Archive(ctx, a.ID, id, date); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.Delete(ctx, b.ID, id); !errors.Is(err, habit.ErrNotFound) {
+			t.Fatal(err)
+		}
+	}
+	const later = "2029-01-01"
+	if err := repo.Archive(ctx, a.ID, tracked.ID, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetCompletion(ctx, a.ID, tracked.ID, later, true); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := repo.Update(ctx, a.ID, later, tracked); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if list, err := repo.List(ctx, a.ID, later, false); err != nil || len(list) != 0 {
+		t.Fatal(list, err)
+	}
+	if list, err := repo.List(ctx, b.ID, later, true); err != nil || len(list) != 0 {
+		t.Fatal(list, err)
+	}
+	if list, err := repo.List(ctx, a.ID, later, true); err != nil || len(list) != 2 ||
+		list[0].ID != empty.ID || list[1].ID != tracked.ID || list[1].CompletedDays != 1 ||
+		list[1].CompletedToday || list[1].GoalDays != 2 || list[1].NextGoal != nil {
+		t.Fatal(list, err)
+	}
+	if progress, err := repo.Progress(ctx, a.ID, tracked.ID, later); err != nil || !progress.HasRecords ||
+		progress.Weekly[5].StartsOn != "2028-04-24" || progress.Weekly[5].InProgress {
+		t.Fatal(progress, err)
+	}
+
+	if err := repo.Unarchive(ctx, b.ID, tracked.ID); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := repo.Unarchive(ctx, a.ID, tracked.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if list, err := repo.List(ctx, a.ID, date, true); err != nil || len(list) != 1 || list[0].ID != empty.ID {
+		t.Fatal(list, err)
+	}
+	if list, err := repo.List(ctx, a.ID, date, false); err != nil || len(list) != 1 ||
+		list[0].ID != tracked.ID || !list[0].CompletedToday || list[0].GoalDays != 2 ||
+		list[0].NextGoal == nil || list[0].NextGoal.GoalDays != 4 {
+		t.Fatal(list, err)
+	}
+	if list, err := repo.List(ctx, a.ID, later, false); err != nil || len(list) != 1 || list[0].GoalDays != 4 {
+		t.Fatal(list, err)
+	}
+	if err := repo.Delete(ctx, a.ID, tracked.ID); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := repo.Archive(ctx, a.ID, tracked.ID, date); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{empty.ID, tracked.ID} {
+		if err := repo.Delete(ctx, a.ID, id); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.Delete(ctx, a.ID, id); !errors.Is(err, habit.ErrNotFound) {
+			t.Fatal(err)
+		}
+		if _, err := repo.Progress(ctx, a.ID, id, date); !errors.Is(err, habit.ErrNotFound) {
+			t.Fatal(err)
+		}
+	}
+	if list, err := repo.List(ctx, a.ID, date, true); err != nil || len(list) != 0 {
+		t.Fatal(list, err)
+	}
+	if list, err := repo.List(ctx, b.ID, date, false); err != nil || len(list) != 1 ||
+		list[0].Habit != other || !list[0].CompletedToday {
+		t.Fatal(list, err)
+	}
+	if err := repo.Archive(ctx, a.ID, tracked.ID, later); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := repo.Unarchive(ctx, a.ID, tracked.ID); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	var deleted, stillArchived bool
+	var completions, changes int
+	err := e.pool.QueryRow(ctx, `SELECT deleted_at IS NOT NULL, archived_on = $2::date,
+		(SELECT count(*) FROM habit_completions WHERE habit_id = $1),
+		(SELECT count(*) FROM habit_goal_changes WHERE habit_id = $1)
+		FROM habits WHERE id = $1`, tracked.ID, date).Scan(&deleted, &stillArchived, &completions, &changes)
+	if err != nil || !deleted || !stillArchived || completions != 1 || changes != 1 {
+		t.Fatal(deleted, stillArchived, completions, changes, err)
+	}
+}
+
 func TestHabitCompletions(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -34,7 +160,7 @@ func TestHabitCompletions(t *testing.T) {
 	check := func(date string, weekly, monthly habit.Tracking) {
 		t.Helper()
 		weekly.Habit, monthly.Habit = walk, read
-		got, err := repo.List(ctx, a.ID, date)
+		got, err := repo.List(ctx, a.ID, date, false)
 		if err != nil || !slices.Equal(got, []habit.Tracking{weekly, monthly}) {
 			t.Fatal(date, got, err)
 		}
@@ -56,7 +182,7 @@ func TestHabitCompletions(t *testing.T) {
 			}
 		}
 	}
-	if got, err := repo.List(ctx, b.ID, "2028-04-30"); err != nil || len(got) != 0 {
+	if got, err := repo.List(ctx, b.ID, "2028-04-30", false); err != nil || len(got) != 0 {
 		t.Fatal(got, err)
 	}
 	check("2028-04-30", habit.Tracking{CompletedToday: true, CompletedDays: 2}, habit.Tracking{CompletedToday: true, CompletedDays: 3})
@@ -175,7 +301,7 @@ func TestHabitGoalChanges(t *testing.T) {
 	}
 	list := func(date string, frequency habit.Frequency, goal, completed int, next habit.GoalChange) {
 		t.Helper()
-		got, err := repo.List(ctx, a.ID, date)
+		got, err := repo.List(ctx, a.ID, date, false)
 		if err != nil || len(got) != 1 {
 			t.Fatal(got, err)
 		}
@@ -262,7 +388,7 @@ func TestHabitRepositoryIsolation(t *testing.T) {
 	}
 	check := func(user string, want ...habit.Habit) {
 		t.Helper()
-		tracked, err := repo.List(ctx, user, "2028-04-30")
+		tracked, err := repo.List(ctx, user, "2028-04-30", false)
 		var got []habit.Habit
 		for _, h := range tracked {
 			got = append(got, h.Habit)

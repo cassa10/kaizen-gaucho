@@ -1,10 +1,15 @@
 import { useEffect, useRef } from "react";
 import { strings } from "../../shared/lib/i18n";
+import { ActionError } from "../../shared/ui/ActionError";
+import { useErrorDialog } from "../../shared/ui/ErrorDialog";
+import { Icon } from "../../shared/ui/Icon";
 import { Notice } from "../../shared/ui/Notice";
+import { Spinner } from "../../shared/ui/Pending";
+import { getSessionId } from "../../state/session";
 import { HabitProgressBar } from "./HabitCard";
 import { HabitChart } from "./HabitChart";
 import { HabitToday } from "./HabitToday";
-import type { TrackedHabit } from "./queries";
+import { useChangeHabitLifecycle, type TrackedHabit } from "./queries";
 
 const t = strings.habits;
 
@@ -12,17 +17,39 @@ export function HabitDetail({
   habit,
   date,
   desktop,
+  archived,
+  onArchiveChange,
   onEdit,
+  onRemove,
 }: {
   habit: TrackedHabit;
   date: string;
   desktop: boolean;
+  archived: boolean;
+  onArchiveChange: () => void;
   onEdit: (button: HTMLButtonElement) => void;
+  onRemove: (button: HTMLButtonElement) => void;
 }) {
+  const archive = useChangeHabitLifecycle(habit.id, archived ? "unarchive" : "archive");
+  const archiveError = archived ? t.unarchiveError : t.archiveError;
+  const archiveLabel = archived ? t.unarchive : t.archive;
+  const pendingLabel = archived ? t.unarchiving : t.archiving;
+  const showError = useErrorDialog();
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (!desktop) heading.current?.focus();
   }, [desktop]);
+
+  function changeArchiveState() {
+    const sessionId = getSessionId();
+    const run = async () => {
+      await archive.mutateAsync(sessionId);
+      if (sessionId === getSessionId()) onArchiveChange();
+    };
+    void run().catch((error: unknown) => {
+      showError(error, { title: archiveError, retry: run });
+    });
+  }
 
   const { name, frequency, goal_days: goal, completed_days: days } = habit;
   const title = desktop ? (
@@ -37,26 +64,57 @@ export function HabitDetail({
     <section className="habit-detail" aria-labelledby="habit-detail-title">
       <header className="habit-detail-header">
         {title}
-        <button
-          type="button"
-          className="habit-button"
-          aria-haspopup={desktop ? "dialog" : undefined}
-          onClick={(event) => {
-            onEdit(event.currentTarget);
-          }}
-        >
-          {t.edit}
-        </button>
+        <div className="habit-detail-actions">
+          {!archived && (
+            <button
+              type="button"
+              className="habit-button"
+              disabled={archive.isPending}
+              aria-haspopup={desktop ? "dialog" : undefined}
+              onClick={(event) => {
+                onEdit(event.currentTarget);
+              }}
+            >
+              <Icon name="pencil" />
+              {t.edit}
+            </button>
+          )}
+          <button
+            type="button"
+            className="habit-button"
+            disabled={archive.isPending}
+            aria-busy={archive.isPending}
+            onClick={changeArchiveState}
+          >
+            {archive.isPending ? <Spinner /> : <Icon name={archived ? "unarchive" : "archive"} />}
+            {archive.isPending ? pendingLabel : archiveLabel}
+          </button>
+          {archived && (
+            <button
+              type="button"
+              className="habit-button habit-remove"
+              disabled={archive.isPending}
+              aria-haspopup="dialog"
+              onClick={(event) => {
+                onRemove(event.currentTarget);
+              }}
+            >
+              <Icon name="trash" />
+              {t.remove}
+            </button>
+          )}
+        </div>
       </header>
+      <ActionError error={archive.error} text={() => archiveError} />
       <p className="habit-detail-frequency">
         {goal} {t.goalUnits(frequency, goal)}
       </p>
       <div className="habit-detail-summary">
         <div>
           <strong>{t.progress(days, goal)}</strong>
-          <p>{t.currentPeriod[frequency]}</p>
+          <p>{archived ? t.archivedProgress : t.currentPeriod[frequency]}</p>
         </div>
-        <HabitToday habit={habit} date={date} detail />
+        {!archived && <HabitToday habit={habit} date={date} detail />}
         <HabitProgressBar habit={habit} />
       </div>
       {habit.next_goal && (

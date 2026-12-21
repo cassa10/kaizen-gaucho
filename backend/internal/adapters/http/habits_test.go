@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,12 +16,14 @@ import (
 )
 
 type fakeHabits struct {
-	user      string
-	items     []habit.Tracking
-	date      string
-	completed *bool
-	setError  error
-	edited    habit.Habit
+	user        string
+	items       []habit.Tracking
+	date        string
+	completed   *bool
+	setError    error
+	edited      habit.Habit
+	lifecycleID string
+	archived    bool
 }
 
 func (f *fakeHabits) UserTimezone(_ context.Context, _ string) (string, error) {
@@ -47,8 +50,8 @@ func (f *fakeHabits) SetCompletion(_ context.Context, user, id, date string, com
 	return f.setError
 }
 
-func (f *fakeHabits) List(_ context.Context, user, date string) ([]habit.Tracking, error) {
-	f.user = user
+func (f *fakeHabits) List(_ context.Context, user, date string, archived bool) ([]habit.Tracking, error) {
+	f.user, f.archived = user, archived
 	return f.items, nil
 }
 
@@ -62,6 +65,123 @@ func (f *fakeHabits) Create(_ context.Context, user string, h habit.Habit) (habi
 func (f *fakeHabits) Update(_ context.Context, user, date string, edit habit.Habit) error {
 	f.user, f.date, f.edited = user, date, edit
 	return f.setError
+}
+
+func (f *fakeHabits) Archive(_ context.Context, user, id, date string) error {
+	f.user, f.lifecycleID, f.date = user, id, date
+	return f.setError
+}
+
+func (f *fakeHabits) Unarchive(_ context.Context, user, id string) error {
+	f.user, f.lifecycleID = user, id
+	return f.setError
+}
+
+func TestArchivedHabitRoutes(t *testing.T) {
+	const id = "10000000-0000-4000-8000-000000000001"
+	const archivePath = "/api/v1/habits/" + id + "/archive"
+	const listPath = "/api/v1/habits/archived"
+	_, spec := loadSpec(t)
+	repo := &fakeHabits{}
+	h := NewRouter(testDeps(RouterDeps{Habits: habitapp.NewService(repo, monthlyClock{time.Date(2028, 5, 1, 2, 59, 0, 0, time.UTC)})}))
+	auth := map[string]string{"Authorization": bearerGood}
+	if rec := do(h, http.MethodGet, listPath, "", "", nil, nil); rec.Code != 401 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		if rec := do(h, method, archivePath, "", "", nil, nil); rec.Code != 401 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+	}
+	for _, tc := range []struct {
+		method, path string
+		status       int
+		repoError    error
+	}{
+		{http.MethodGet, listPath, 200, nil},
+		{http.MethodPut, archivePath, 204, nil},
+		{http.MethodPut, archivePath, 404, habit.ErrNotFound},
+		{http.MethodDelete, archivePath, 204, nil},
+		{http.MethodDelete, archivePath, 404, habit.ErrNotFound},
+	} {
+		repo.user, repo.lifecycleID, repo.setError = "", "", tc.repoError
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		route, params, err := spec.FindRoute(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := do(h, tc.method, tc.path, "", "", nil, auth)
+		if rec.Code != tc.status || repo.user != "user-1" {
+			t.Fatal(rec.Code, rec.Body.String(), repo.user)
+		}
+		if tc.method == http.MethodGet && !repo.archived {
+			t.Fatal("no pidió los hábitos archivados")
+		}
+		if tc.method != http.MethodGet && repo.lifecycleID != id {
+			t.Fatal(repo.lifecycleID)
+		}
+		if tc.method == http.MethodPut && repo.date != "2028-04-30" {
+			t.Fatal(repo.date)
+		}
+		output := &openapi3filter.ResponseValidationInput{
+			RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req, Route: route, PathParams: params},
+			Status:                 rec.Code, Header: rec.Header(),
+		}
+		output.SetBodyBytes(rec.Body.Bytes())
+		if err := openapi3filter.ValidateResponse(req.Context(), output); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func (f *fakeHabits) Delete(_ context.Context, user, id string) error {
+	f.user, f.lifecycleID = user, id
+	return f.setError
+}
+
+func TestDeleteHabitRoute(t *testing.T) {
+	const id = "10000000-0000-4000-8000-000000000001"
+	const path = "/api/v1/habits/" + id
+	_, spec := loadSpec(t)
+	repo := &fakeHabits{}
+	h := NewRouter(testDeps(RouterDeps{Habits: habitapp.NewService(repo, nil)}))
+	for _, tc := range []struct {
+		name, url string
+		auth      map[string]string
+		repoError error
+		status    int
+		called    bool
+	}{
+		{"sin sesión", path, nil, nil, 401, false},
+		{"ID inválido", "/api/v1/habits/invalido", map[string]string{"Authorization": bearerGood}, nil, 404, false},
+		{"ajeno o inexistente", path, map[string]string{"Authorization": bearerGood}, habit.ErrNotFound, 404, true},
+		{"error de persistencia", path, map[string]string{"Authorization": bearerGood}, errors.New("db"), 500, true},
+		{"propio", path, map[string]string{"Authorization": bearerGood}, nil, 204, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo.user, repo.lifecycleID, repo.setError = "", "", tc.repoError
+			req := httptest.NewRequest(http.MethodDelete, tc.url+"?user_id=otra-cuenta", nil)
+			route, params, err := spec.FindRoute(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := do(h, http.MethodDelete, req.URL.String(), "", "", nil, tc.auth)
+			if rec.Code != tc.status || tc.status == 404 && !strings.Contains(rec.Body.String(), "habit-not-found") {
+				t.Fatal(rec.Code, rec.Body.String())
+			}
+			if tc.called && (repo.user != "user-1" || repo.lifecycleID != id) || !tc.called && repo.user != "" {
+				t.Fatal(repo.user, repo.lifecycleID)
+			}
+			output := &openapi3filter.ResponseValidationInput{
+				RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req, Route: route, PathParams: params},
+				Status:                 rec.Code, Header: rec.Header(),
+			}
+			output.SetBodyBytes(rec.Body.Bytes())
+			if err := openapi3filter.ValidateResponse(req.Context(), output); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
 
 func TestUpdateHabitRoute(t *testing.T) {

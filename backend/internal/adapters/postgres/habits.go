@@ -18,13 +18,14 @@ func (r HabitRepository) UserTimezone(ctx context.Context, userID string) (strin
 	return NewSettingsRepository(r.pool).UserTimezone(ctx, userID)
 }
 
-func (r HabitRepository) List(ctx context.Context, userID, date string) ([]habit.Tracking, error) {
+func (r HabitRepository) List(ctx context.Context, userID, date string, archived bool) ([]habit.Tracking, error) {
 	rows, err := r.pool.Query(ctx, `SELECT h.id, h.name, active.frequency, active.goal_days,
 			p.completed_today, p.completed_days, next.starts_on::text, next.frequency, next.goal_days
 		FROM habits h
+		CROSS JOIN LATERAL (SELECT coalesce(h.archived_on, $2::date) AS day) cutoff
 		LEFT JOIN LATERAL (
 			SELECT frequency, goal_days FROM habit_goal_changes
-			WHERE habit_id = h.id AND starts_on <= $2::date
+			WHERE habit_id = h.id AND starts_on <= cutoff.day
 			ORDER BY starts_on DESC LIMIT 1
 		) previous ON true
 		CROSS JOIN LATERAL (
@@ -33,19 +34,20 @@ func (r HabitRepository) List(ctx context.Context, userID, date string) ([]habit
 		) active
 		LEFT JOIN LATERAL (
 			SELECT starts_on, frequency, goal_days FROM habit_goal_changes
-			WHERE habit_id = h.id AND starts_on > $2::date
+			WHERE habit_id = h.id AND starts_on > cutoff.day AND h.archived_on IS NULL
 			ORDER BY starts_on LIMIT 1
 		) next ON true
 		CROSS JOIN LATERAL (
-			SELECT coalesce(bool_or(c.completed_on = $2::date), false) AS completed_today, count(*) AS completed_days
+			SELECT coalesce(bool_or(h.archived_on IS NULL AND c.completed_on = cutoff.day), false) AS completed_today, count(*) AS completed_days
 			FROM habit_completions c
 			WHERE c.habit_id = h.id AND c.completed_on BETWEEN
 				CASE active.frequency
-					WHEN 'weekly' THEN date_trunc('week', $2::date::timestamp)::date
-					ELSE date_trunc('month', $2::date::timestamp)::date
-				END AND $2::date
+					WHEN 'weekly' THEN date_trunc('week', cutoff.day::timestamp)::date
+					ELSE date_trunc('month', cutoff.day::timestamp)::date
+				END AND cutoff.day
 		) p
-		WHERE h.user_id = $1 ORDER BY h.id`, userID, date)
+		WHERE h.user_id = $1 AND h.deleted_at IS NULL AND (h.archived_on IS NOT NULL) = $3
+		ORDER BY h.archived_on DESC, h.id`, userID, date, archived)
 	if err != nil {
 		return nil, fmt.Errorf("listar hábitos: %w", err)
 	}
@@ -68,21 +70,21 @@ func (r HabitRepository) List(ctx context.Context, userID, date string) ([]habit
 
 func (r HabitRepository) Progress(ctx context.Context, userID, id, date string) (habit.Progress, error) {
 	rows, err := r.pool.Query(ctx, `WITH owned AS (
-			SELECT id, frequency, goal_days,
+			SELECT id, frequency, goal_days, archived_on, coalesce(archived_on, $3::date) AS day,
 				EXISTS (
-					SELECT 1 FROM habit_completions c WHERE c.habit_id = h.id AND c.completed_on <= $3::date
+					SELECT 1 FROM habit_completions c WHERE c.habit_id = h.id AND c.completed_on <= coalesce(h.archived_on, $3::date)
 				) AS has_records
-			FROM habits h WHERE user_id = $1 AND id = $2
+			FROM habits h WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL
 		)
 		SELECT g.frequency, p.starts_on::text, c.completed_days,
 			CASE WHEN coalesce(goal.frequency, o.frequency) = g.frequency THEN coalesce(goal.goal_days, o.goal_days) END,
-			n.periods_ago = 0, o.has_records
+			n.periods_ago = 0 AND o.archived_on IS NULL, o.has_records
 		FROM owned o
 		CROSS JOIN (VALUES ('weekly', 'week', interval '1 week'), ('monthly', 'month', interval '1 month'))
 			AS g(frequency, unit, step)
 		CROSS JOIN generate_series(5, 0, -1) AS n(periods_ago)
 		CROSS JOIN LATERAL (
-			SELECT (date_trunc(g.unit, $3::date::timestamp) - n.periods_ago * g.step)::date AS starts_on
+			SELECT (date_trunc(g.unit, o.day::timestamp) - n.periods_ago * g.step)::date AS starts_on
 		) p
 		LEFT JOIN LATERAL (
 			SELECT frequency, goal_days FROM habit_goal_changes
@@ -93,7 +95,7 @@ func (r HabitRepository) Progress(ctx context.Context, userID, id, date string) 
 			SELECT count(*) AS completed_days
 			FROM habit_completions c
 			WHERE c.habit_id = o.id AND c.completed_on >= p.starts_on
-				AND c.completed_on < LEAST(p.starts_on + g.step, $3::date + 1)
+				AND c.completed_on < LEAST(p.starts_on + g.step, o.day + 1)
 		) c
 		ORDER BY g.frequency, p.starts_on`, userID, id, date)
 	if err != nil {
@@ -132,7 +134,7 @@ func (r HabitRepository) Update(ctx context.Context, userID, date string, h habi
 	// El UPDATE bloquea el hábito para serializar ediciones de la misma cuenta.
 	var originalFrequency habit.Frequency
 	var originalGoal int
-	err = tx.QueryRow(ctx, `UPDATE habits SET name = $3 WHERE user_id = $1 AND id = $2
+	err = tx.QueryRow(ctx, `UPDATE habits SET name = $3 WHERE user_id = $1 AND id = $2 AND archived_on IS NULL
 		RETURNING frequency, goal_days`, userID, h.ID, h.Name).Scan(&originalFrequency, &originalGoal)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return habit.ErrNotFound
@@ -168,10 +170,47 @@ func (r HabitRepository) Update(ctx context.Context, userID, date string, h habi
 	return nil
 }
 
+func (r HabitRepository) Archive(ctx context.Context, userID, id, date string) error {
+	tag, err := r.pool.Exec(ctx, `UPDATE habits SET archived_on = coalesce(archived_on, $3::date)
+		WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL`, userID, id, date)
+	if err != nil {
+		return fmt.Errorf("archivar hábito: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return habit.ErrNotFound
+	}
+	return nil
+}
+
+func (r HabitRepository) Unarchive(ctx context.Context, userID, id string) error {
+	tag, err := r.pool.Exec(ctx, `UPDATE habits SET archived_on = NULL
+		WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL`, userID, id)
+	if err != nil {
+		return fmt.Errorf("desarchivar hábito: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return habit.ErrNotFound
+	}
+	return nil
+}
+
+func (r HabitRepository) Delete(ctx context.Context, userID, id string) error {
+	tag, err := r.pool.Exec(ctx, `UPDATE habits SET deleted_at = now()
+		WHERE user_id = $1 AND id = $2 AND archived_on IS NOT NULL AND deleted_at IS NULL`, userID, id)
+	if err != nil {
+		return fmt.Errorf("eliminar hábito: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return habit.ErrNotFound
+	}
+	return nil
+}
+
 func (r HabitRepository) SetCompletion(ctx context.Context, userID, id, date string, completed bool) error {
 	var owned bool
 	err := r.pool.QueryRow(ctx, `WITH owned AS (
-			SELECT id FROM habits WHERE user_id = $1 AND id = $2
+			SELECT id FROM habits WHERE user_id = $1 AND id = $2 AND archived_on IS NULL
+			FOR UPDATE
 		), marked AS (
 			INSERT INTO habit_completions (habit_id, completed_on)
 			SELECT id, $3::date FROM owned WHERE $4::boolean

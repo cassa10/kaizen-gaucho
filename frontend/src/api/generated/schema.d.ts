@@ -413,11 +413,28 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Lista los hábitos de la cuenta en orden de creación y su avance hasta hoy. */
+        /** Lista los hábitos activos de la cuenta en orden de creación y su avance hasta hoy. */
         get: operations["listHabits"];
         put?: never;
         /** Crea un hábito en la cuenta. */
         post: operations["createHabit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/habits/archived": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lista los hábitos archivados de la cuenta, con avance al día del archivado. */
+        get: operations["listArchivedHabits"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -433,12 +450,40 @@ export interface paths {
         };
         get?: never;
         /**
-         * Edita el nombre y el objetivo de un hábito propio.
+         * Edita el nombre y el objetivo de un hábito activo propio.
          * @description El nombre cambia al guardar. La frecuencia y el objetivo rigen desde el próximo lunes o el primer día del próximo mes, según la nueva frecuencia y la fecha de la cuenta. Un cambio pendiente se reemplaza al editarlo. Guardar los valores vigentes cancela ese cambio. Se conservan los cumplimientos y los objetivos históricos.
          */
         put: operations["updateHabit"];
         post?: never;
-        delete?: never;
+        /**
+         * Elimina de forma lógica un hábito propio archivado.
+         * @description El hábito deja de aparecer en la lista de archivados y su seguimiento deja de estar disponible. Se conservan el hábito, sus registros de cumplimiento y sus cambios de objetivo en la base.
+         */
+        delete: operations["deleteHabit"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/habits/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Archiva un hábito propio.
+         * @description El hábito sale de la lista activa y conserva su seguimiento hasta el día de archivado en la zona de la cuenta. Repetir el archivado conserva esa fecha.
+         */
+        put: operations["archiveHabit"];
+        post?: never;
+        /**
+         * Devuelve un hábito propio archivado a la lista activa.
+         * @description Conserva los registros y la vigencia de las metas. Repetir la operación sobre un hábito activo propio deja su estado como está.
+         */
+        delete: operations["unarchiveHabit"];
         options?: never;
         head?: never;
         patch?: never;
@@ -453,7 +498,7 @@ export interface paths {
         };
         /**
          * Devuelve el seguimiento de un hábito propio por semanas y meses.
-         * @description Incluye los últimos seis períodos de cada vista, del más antiguo al actual. Las semanas empiezan el lunes y los meses el día 1. Los registros se cuentan hasta el día de hoy en la zona de la cuenta.
+         * @description Incluye los últimos seis períodos de cada vista, del más antiguo al actual. Las semanas empiezan el lunes y los meses el día 1. Los registros se cuentan hasta hoy en la zona de la cuenta, o hasta la fecha de archivado si está archivado. Los hábitos eliminados quedan fuera.
          */
         get: operations["getHabitProgress"];
         put?: never;
@@ -2935,6 +2980,27 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    listArchivedHabits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lista de hábitos archivados visibles, ordenada por fecha de archivado descendente. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HabitList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     updateHabit: {
         parameters: {
             query?: never;
@@ -2967,6 +3033,96 @@ export interface operations {
                 };
             };
             422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteHabit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hábito eliminado. La respuesta no tiene cuerpo. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Hábito activo, ajeno, ya eliminado, inexistente o con ID inválido. Código habit-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    archiveHabit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hábito archivado. La respuesta no tiene cuerpo. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Hábito ajeno, eliminado, inexistente o con ID inválido. Código habit-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    unarchiveHabit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hábito activo. La respuesta no tiene cuerpo. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Hábito ajeno, eliminado, inexistente o con ID inválido. Código habit-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             default: components["responses"]["Problem"];
         };
     };

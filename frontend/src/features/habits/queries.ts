@@ -12,15 +12,18 @@ type HabitList = components["schemas"]["HabitList"];
 export type TrackedHabit = HabitList["habits"][number];
 export type HabitPeriod = components["schemas"]["HabitPeriod"];
 const key = ["habits"];
+const archivedKey = [...key, "archived"];
 const progressKey = (id: string) => [...key, "progress", id];
 const todayKey = (id: string) => [...key, "today", id];
 
-export function useHabits() {
+export function useHabits(archived: boolean) {
   return useQuery({
-    queryKey: key,
+    queryKey: archived ? archivedKey : key,
     refetchInterval: 60_000,
     queryFn: read(async (signal) => {
-      const { data, response, error } = await api.GET("/habits", { signal });
+      const { data, response, error } = await api.GET(archived ? "/habits/archived" : "/habits", {
+        signal,
+      });
       if (!data) throw problemError(response.status, error);
       return data;
     }),
@@ -100,6 +103,46 @@ export function useUpdateHabit(id: string | undefined) {
             client.invalidateQueries({ queryKey: progressKey(id) }),
           ]),
         );
+      }
+    },
+  });
+}
+
+export function useChangeHabitLifecycle(id: string, action: "archive" | "unarchive" | "delete") {
+  const client = useQueryClient();
+  const listKey = action === "archive" ? key : archivedKey;
+  return useMutation({
+    mutationFn: async (sessionId: number) => {
+      if (sessionId !== getSessionId()) throw new DOMException("", "AbortError");
+      const options = { params: { path: { id } } };
+      const { response, error } =
+        action === "archive"
+          ? await api.PUT("/habits/{id}/archive", options)
+          : await api.DELETE(
+              action === "unarchive" ? "/habits/{id}/archive" : "/habits/{id}",
+              options,
+            );
+      // Si otra pestaña ya lo eliminó, el hábito debe salir del listado igual.
+      if (
+        !(action === "delete" && response.status === 404 && error?.code === "habit-not-found") &&
+        !response.ok
+      ) {
+        throw problemError(response.status, error);
+      }
+    },
+    onSuccess: async (_, sessionId) => {
+      if (sessionId !== getSessionId()) return;
+      await client.cancelQueries({ queryKey: listKey, exact: true });
+      if (sessionId !== getSessionId()) return;
+      client.setQueryData<HabitList>(
+        listKey,
+        (old) => old && { ...old, habits: old.habits.filter((habit) => habit.id !== id) },
+      );
+      client.removeQueries({ queryKey: progressKey(id), exact: true });
+      void client.invalidateQueries({ queryKey: listKey, exact: true });
+      if (action !== "delete") {
+        const targetKey = action === "archive" ? archivedKey : key;
+        void client.invalidateQueries({ queryKey: targetKey, exact: true });
       }
     },
   });

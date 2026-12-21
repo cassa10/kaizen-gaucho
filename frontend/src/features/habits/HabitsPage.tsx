@@ -4,8 +4,9 @@ import { strings } from "../../shared/lib/i18n";
 import { useIsDesktop } from "../../shared/lib/useIsDesktop";
 import { Icon } from "../../shared/ui/Icon";
 import { Skeleton } from "../../shared/ui/Skeleton";
-import { useHabits } from "./queries";
+import { useHabits, type TrackedHabit } from "./queries";
 import { HabitCard } from "./HabitCard";
+import { HabitDeleteDialog } from "./HabitDeleteDialog";
 import { HabitDetail } from "./HabitDetail";
 import { HabitEditor } from "./HabitEditor";
 import "./HabitsPage.css";
@@ -14,14 +15,17 @@ const t = strings.habits;
 const formatDate = new Intl.DateTimeFormat("es-AR", { dateStyle: "full", timeZone: "UTC" });
 
 export function HabitsPage() {
-  const list = useHabits();
+  const archived = !!useMatch("/habitos/archivados/*");
+  const list = useHabits(archived);
   const navigate = useNavigate();
   const fromHabits = useLocation().state === "habits";
   const desktop = useIsDesktop();
   const creating = !!useMatch("/habitos/nuevo");
   const editId = useMatch("/habitos/:id/editar")?.params.id;
   const matchedId = useMatch("/habitos/:id")?.params.id;
-  const detailId = creating ? undefined : (editId ?? matchedId);
+  const archivedId = useMatch("/habitos/archivados/:id")?.params.id;
+  const listPath = archived ? "/habitos/archivados" : "/habitos";
+  const detailId = archived ? archivedId : creating ? undefined : (editId ?? matchedId);
   const editing = creating || !!editId;
   const mobileDetail = !!detailId && !desktop;
   const today = list.data;
@@ -32,6 +36,7 @@ export function HabitsPage() {
       : undefined;
   const opener = useRef<HTMLButtonElement>(null);
   const [announcement, setAnnouncement] = useState("");
+  const [removing, setRemoving] = useState<TrackedHabit>();
   const close = () => {
     if (fromHabits) void navigate(-1);
     else void navigate(editId ? `/habitos/${editId}` : "/habitos", { replace: true });
@@ -49,6 +54,11 @@ export function HabitsPage() {
     close();
   }
 
+  function returnToList(message: string) {
+    setAnnouncement(message);
+    if (detailId) void navigate(listPath, { replace: true });
+  }
+
   const editor = (creating || (editId && selected && today)) && (
     <HabitEditor
       key={editId ?? "new"}
@@ -61,32 +71,56 @@ export function HabitsPage() {
   );
   if (!desktop && editor) return editor;
 
+  const confirmation = removing && (
+    <HabitDeleteDialog
+      key={`delete-${removing.id}`}
+      habit={removing}
+      returnFocusTo={opener}
+      onClose={() => {
+        setRemoving(undefined);
+      }}
+      onDeleted={() => {
+        setRemoving(undefined);
+        returnToList(t.removed);
+      }}
+    />
+  );
   const detail = selected && today && (
     <HabitDetail
       key={selected.id}
       habit={selected}
       date={today.date}
       desktop={desktop}
+      archived={archived}
+      onArchiveChange={() => {
+        returnToList(archived ? t.unarchived : t.archived);
+      }}
       onEdit={(button) => {
         opener.current = button;
         setAnnouncement("");
         void navigate(`/habitos/${selected.id}/editar`, { state: "habits" });
+      }}
+      onRemove={(button) => {
+        opener.current = button;
+        setAnnouncement("");
+        setRemoving(selected);
       }}
     />
   );
   if (mobileDetail) {
     return (
       <section className="habits-page">
-        <Link to="/habitos" className="habit-back">
+        <Link to={listPath} className="habit-back">
           <Icon name="next" />
-          {t.title}
+          {archived ? t.archivedList : t.title}
         </Link>
         <p role="status" className="visually-hidden">
           {announcement}
         </p>
         {list.isPending && <Skeleton label={t.loading} />}
-        {list.isError && <p role="alert">{t.progressError}</p>}
+        {list.isError && <p role="alert">{t.listError}</p>}
         {today && (detail ?? <h1>{t.notFound}</h1>)}
+        {confirmation}
       </section>
     );
   }
@@ -107,14 +141,23 @@ export function HabitsPage() {
     </button>
   );
 
+  const listHeader = (
+    <header className="habit-list-header">
+      <h2 id="habit-list-title">{archived ? t.archivedList : t.list}</h2>
+      <Link className="habit-button" to={archived ? "/habitos" : "/habitos/archivados"}>
+        <Icon name={archived ? "habits" : "archive"} />
+        {archived ? t.list : t.archivedList}
+      </Link>
+    </header>
+  );
   return (
     <section className="habits-page">
       <header className="habits-header">
         <h1 ref={heading} tabIndex={-1}>
           {t.title}
         </h1>
-        {!!today?.habits.length && add}
-        {today && (
+        {!archived && !!today?.habits.length && add}
+        {!archived && today && (
           <time className="habits-date" dateTime={today.date}>
             {formatDate.format(new Date(today.date))}
           </time>
@@ -124,11 +167,12 @@ export function HabitsPage() {
         {announcement}
       </p>
       {list.isPending && <Skeleton label={t.loading} />}
+      {list.isError && <p role="alert">{t.listError}</p>}
       {today &&
         (today.habits.length ? (
           <div className="habits-layout">
             <section aria-labelledby="habit-list-title">
-              <h2 id="habit-list-title">{t.list}</h2>
+              {listHeader}
               <ul className="habits-list" role="list">
                 {today.habits.map((habit) => (
                   <HabitCard
@@ -136,6 +180,7 @@ export function HabitsPage() {
                     habit={habit}
                     date={today.date}
                     selected={habit.id === selected?.id}
+                    archived={archived}
                   />
                 ))}
               </ul>
@@ -143,16 +188,20 @@ export function HabitsPage() {
             {detail ?? (detailId && <p role="status">{t.notFound}</p>)}
           </div>
         ) : (
-          <div className="habits-empty">
-            <span className="habit-empty-icon">
-              <Icon name="habits" />
-            </span>
-            <h2>{detailId ? t.notFound : t.empty}</h2>
-            <p>{t.emptyDetail}</p>
-            {add}
-          </div>
+          <section aria-labelledby="habit-list-title">
+            {listHeader}
+            <div className="habits-empty">
+              <span className="habit-empty-icon">
+                <Icon name={archived ? "archive" : "habits"} />
+              </span>
+              <h2>{detailId ? t.notFound : archived ? t.emptyArchived : t.empty}</h2>
+              {!archived && <p>{t.emptyDetail}</p>}
+              {!archived && add}
+            </div>
+          </section>
         ))}
       {editor}
+      {confirmation}
     </section>
   );
 }

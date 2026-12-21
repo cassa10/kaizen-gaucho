@@ -21,10 +21,12 @@ export function HabitCard({
   habit,
   date,
   selected,
+  archived,
 }: {
   habit: TrackedHabit;
   date: string;
   selected: boolean;
+  archived: boolean;
 }) {
   const { id, name, frequency, goal_days: goal, completed_days: days } = habit;
 
@@ -32,7 +34,10 @@ export function HabitCard({
     <li className="habit-card" data-selected={selected}>
       <div className="habit-card-label">
         <h3>
-          <Link to={`/habitos/${id}`} aria-current={selected ? "true" : undefined}>
+          <Link
+            to={`${archived ? "/habitos/archivados" : "/habitos"}/${id}`}
+            aria-current={selected ? "true" : undefined}
+          >
             {name}
           </Link>
         </h3>
@@ -40,7 +45,7 @@ export function HabitCard({
           {goal} {t.goalUnits(frequency, goal)}
         </p>
       </div>
-      <HabitToday habit={habit} date={date} />
+      {!archived && <HabitToday habit={habit} date={date} />}
       <div className="habit-card-progress">
         <span>{t.progress(days, goal)}</span>
         <HabitProgressBar habit={habit} />

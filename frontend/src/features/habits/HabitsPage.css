@@ -32,8 +32,21 @@
   gap: 0.75rem;
 }
 
-.habits-layout > section > h2 {
-  margin: 0 0 0.75rem;
+.habit-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.habit-list-header h2 {
+  margin: 0;
+}
+
+.habit-list-header a {
+  text-decoration: none;
 }
 
 .habit-card,
@@ -117,8 +130,32 @@
   gap: 0.75rem;
 }
 
-.habit-detail-header button {
+.habit-detail-actions {
+  display: flex;
   flex: none;
+  gap: 0.4rem;
+}
+
+.habit-detail-actions svg,
+.habit-list-header svg,
+.habit-delete-actions svg {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+}
+
+.habit-button.habit-remove {
+  color: var(--color-danger);
+}
+
+.habit-detail > [role="alert"]:not(.notice) {
+  color: var(--color-error);
+}
+
+@media (max-width: 28rem) {
+  .habit-detail-header {
+    flex-wrap: wrap;
+  }
 }
 
 .habit-detail > .notice {
@@ -299,6 +336,70 @@
   border-color: transparent;
   color: white;
   background: var(--color-primary);
+}
+
+.habit-button.destructive {
+  border-color: transparent;
+  color: white;
+  background: var(--color-destructive);
+}
+
+.habit-delete-dialog {
+  box-sizing: border-box;
+  width: min(32rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: clamp(1rem, 4vw, 1.5rem);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.habit-delete-dialog::backdrop {
+  background: rgb(8 30 25 / 55%);
+}
+
+.habit-delete-dialog h2 {
+  margin: 0.5rem 0 0;
+  font-size: clamp(1.5rem, 4vw, 2rem);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.habit-delete-dialog p {
+  margin: 0.75rem 0 0;
+}
+
+.habit-delete-dialog > [role="alert"]:not(.notice) {
+  color: var(--color-error);
+}
+
+.habit-delete-icon {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-destructive) 20%, var(--color-surface));
+  color: var(--color-danger);
+}
+
+.habit-delete-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+}
+
+@media (max-width: 47.99rem) {
+  .habit-delete-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  }
+
+  .habit-delete-actions .habit-button {
+    padding-inline: 0.5rem;
+  }
 }
 
 .habit-button:disabled,
