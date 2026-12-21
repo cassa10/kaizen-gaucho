@@ -117,6 +117,14 @@ export const strings = {
     saveChanges: "Guardar cambios",
     edited: "Hábito actualizado.",
     editError: "No pudimos editar el hábito.",
+    actionsFor: (name: string) => `Más acciones para ${name}`,
+    remove: "Eliminar hábito",
+    removeTitle: (name: string) => `¿Eliminar «${name}»?`,
+    removeConsequence:
+      "Se eliminarán el hábito y sus registros. Su gráfico dejará de estar disponible. Esta acción es definitiva.",
+    removing: "Eliminando…",
+    removed: "Hábito eliminado.",
+    removeError: "No pudimos eliminar el hábito.",
     goalStarts: (days: number, frequency: "weekly" | "monthly", date: Date) =>
       `El objetivo de ${String(days)} ${days === 1 ? "día" : "días"} por ${frequency === "weekly" ? "semana" : "mes"} empieza el ${new Intl.DateTimeFormat("es-AR", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(date)}.`,
     goalHistory: "El seguimiento anterior conserva sus objetivos.",

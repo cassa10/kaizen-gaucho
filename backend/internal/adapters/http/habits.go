@@ -134,6 +134,22 @@ func registerHabits(mux chi.Router, logger *slog.Logger, svc *habitapp.Service, 
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.Delete(path+"/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := canonicalUUID(chi.URLParam(r, "id"))
+		if !ok {
+			writeProblem(w, r, http.StatusNotFound, "habit-not-found", "No encontramos el hábito.")
+			return
+		}
+		err := svc.Delete(r.Context(), userIDFrom(r.Context()), id)
+		switch {
+		case errors.Is(err, habit.ErrNotFound):
+			writeProblem(w, r, http.StatusNotFound, "habit-not-found", "No encontramos el hábito.")
+		case err != nil:
+			errs.fail(w, r, err)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
 }
 
 func readHabit(w http.ResponseWriter, r *http.Request) (habit.Habit, bool) {

@@ -75,6 +75,32 @@ func (r *memoryRepo) Update(_ context.Context, userID, date string, h habit.Habi
 	return habit.ErrNotFound
 }
 
+func (r *memoryRepo) Delete(_ context.Context, userID, id string) error {
+	items := r.byUser[userID]
+	for i, h := range items {
+		if h.ID == id {
+			r.byUser[userID] = slices.Delete(items, i, i+1)
+			return nil
+		}
+	}
+	return habit.ErrNotFound
+}
+
+func TestDeleteHabit(t *testing.T) {
+	ctx := context.Background()
+	repo := &memoryRepo{byUser: map[string][]habit.Habit{"a": {{ID: "habit"}}}}
+	svc := NewService(repo, nil)
+	if err := svc.Delete(ctx, "b", "habit"); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := svc.Delete(ctx, "a", "habit"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Delete(ctx, "a", "habit"); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+}
+
 func TestUpdateValidatesAndUsesAccountDay(t *testing.T) {
 	ctx := context.Background()
 	repo := &memoryRepo{

@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { strings } from "../../shared/lib/i18n";
+import { Icon } from "../../shared/ui/Icon";
 import { Notice } from "../../shared/ui/Notice";
 import { HabitProgressBar } from "./HabitCard";
 import { HabitChart } from "./HabitChart";
@@ -13,12 +14,16 @@ export function HabitDetail({
   date,
   desktop,
   onEdit,
+  onRemove,
 }: {
   habit: TrackedHabit;
   date: string;
   desktop: boolean;
   onEdit: (button: HTMLButtonElement) => void;
+  onRemove: (button: HTMLButtonElement) => void;
 }) {
+  const menuId = useId();
+  const menuButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (!desktop) heading.current?.focus();
@@ -37,16 +42,43 @@ export function HabitDetail({
     <section className="habit-detail" aria-labelledby="habit-detail-title">
       <header className="habit-detail-header">
         {title}
-        <button
-          type="button"
-          className="habit-button"
-          aria-haspopup={desktop ? "dialog" : undefined}
-          onClick={(event) => {
-            onEdit(event.currentTarget);
-          }}
-        >
-          {t.edit}
-        </button>
+        <div className="habit-detail-actions">
+          <button
+            type="button"
+            className="habit-button"
+            aria-haspopup={desktop ? "dialog" : undefined}
+            onClick={(event) => {
+              onEdit(event.currentTarget);
+            }}
+          >
+            {t.edit}
+          </button>
+          <button
+            ref={menuButton}
+            type="button"
+            className="habit-button habit-more"
+            aria-label={t.actionsFor(name)}
+            popoverTarget={menuId}
+          >
+            <Icon name="more" />
+          </button>
+          <div id={menuId} popover="auto" className="habit-menu">
+            <button
+              type="button"
+              className="habit-button"
+              aria-haspopup="dialog"
+              popoverTarget={menuId}
+              popoverTargetAction="hide"
+              onClick={() => {
+                const button = menuButton.current;
+                if (button) onRemove(button);
+              }}
+            >
+              <Icon name="trash" />
+              {t.remove}
+            </button>
+          </div>
+        </div>
       </header>
       <p className="habit-detail-frequency">
         {goal} {t.goalUnits(frequency, goal)}

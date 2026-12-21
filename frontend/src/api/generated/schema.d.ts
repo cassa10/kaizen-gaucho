@@ -438,7 +438,11 @@ export interface paths {
          */
         put: operations["updateHabit"];
         post?: never;
-        delete?: never;
+        /**
+         * Elimina definitivamente un hábito propio.
+         * @description Borra el hábito, sus registros de cumplimiento y sus cambios de objetivo. El seguimiento deja de estar disponible.
+         */
+        delete: operations["deleteHabit"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2967,6 +2971,36 @@ export interface operations {
                 };
             };
             422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteHabit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hábito eliminado. La respuesta no tiene cuerpo. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Hábito ajeno, inexistente o con ID inválido. Código habit-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             default: components["responses"]["Problem"];
         };
     };

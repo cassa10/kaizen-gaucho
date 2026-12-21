@@ -8,7 +8,9 @@ import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
 import { HabitsPage } from "./HabitsPage";
 import type { HabitPeriod, TrackedHabit } from "./queries";
 
-vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn(), PUT: vi.fn() } }));
+vi.mock("../../api/client", () => ({
+  api: { GET: vi.fn(), POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() },
+}));
 
 const t = strings.habits;
 const saved = { id: "id", name: "Leer", frequency: "monthly", goal_days: 10 } as const;
@@ -275,6 +277,61 @@ it("guarda desde el formulario móvil y distingue la meta vigente de la programa
   expect((await screen.findByRole<HTMLInputElement>("spinbutton", { name: t.goal })).value).toBe(
     "12",
   );
+});
+
+async function openDelete() {
+  const more = await screen.findByRole("button", { name: t.actionsFor(saved.name) });
+  // jsdom no abre popovers nativos. La apertura por teclado se verifica en el navegador.
+  const menu = document.getElementById(more.getAttribute("popovertarget") ?? "");
+  if (!menu) throw new Error("Falta el menú del hábito");
+  fireEvent.click(within(menu).getByText(t.remove));
+  return within(await screen.findByRole("dialog", { name: t.removeTitle(saved.name) }));
+}
+
+it.each(["escritorio", "móvil"])(
+  "identifica el hábito y conserva el gráfico al cancelar la eliminación en %s",
+  async (viewport) => {
+    if (viewport === "móvil") mobile();
+    getProgress.mockResolvedValue(progress(true, 2));
+    show([{ ...tracked, completed_days: 2, completed_today: true }]);
+    if (viewport === "móvil")
+      fireEvent.click(await screen.findByRole("link", { name: saved.name }));
+    const confirmation = await openDelete();
+    expect(confirmation.getByText(t.removeConsequence)).toBeTruthy();
+    const cancel = confirmation.getByRole("button", { name: t.cancel });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.click(cancel);
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: t.actionsFor(saved.name) }),
+    );
+    expect(
+      await screen.findByText("abril de 2028 · 2 días · Objetivo 10 días · En curso"),
+    ).toBeTruthy();
+    expect(api.DELETE).not.toHaveBeenCalled();
+  },
+);
+
+it("confirma en móvil y vuelve al listado vacío al borrar el último hábito", async () => {
+  mobile();
+  show([tracked]);
+  fireEvent.click(await screen.findByRole("link", { name: saved.name }));
+  const confirmation = await openDelete();
+  vi.mocked(api.DELETE).mockResolvedValueOnce({
+    data: undefined,
+    response: new Response(null, { status: 204 }),
+  });
+  getList.mockResolvedValue({ data: { date, habits: [] }, response: new Response() });
+  fireEvent.click(confirmation.getByRole("button", { name: t.remove }));
+
+  expect(await screen.findByRole("heading", { name: t.empty })).toBeTruthy();
+  expect(screen.getByText(t.removed)).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("region", { name: t.tracking })).toBeNull();
+  expect(api.DELETE).toHaveBeenCalledExactlyOnceWith("/habits/{id}", {
+    params: { path: { id: saved.id } },
+  });
 });
 
 it("muestra distintas metas históricas y conserva la leyenda cuando el período actual no tiene meta", async () => {

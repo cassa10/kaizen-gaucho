@@ -168,6 +168,17 @@ func (r HabitRepository) Update(ctx context.Context, userID, date string, h habi
 	return nil
 }
 
+func (r HabitRepository) Delete(ctx context.Context, userID, id string) error {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM habits WHERE user_id = $1 AND id = $2`, userID, id)
+	if err != nil {
+		return fmt.Errorf("eliminar hábito: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return habit.ErrNotFound
+	}
+	return nil
+}
+
 func (r HabitRepository) SetCompletion(ctx context.Context, userID, id, date string, completed bool) error {
 	var owned bool
 	err := r.pool.QueryRow(ctx, `WITH owned AS (

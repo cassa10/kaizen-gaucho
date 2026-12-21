@@ -1089,6 +1089,30 @@ paths:
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
+    delete:
+      operationId: deleteHabit
+      summary: Elimina definitivamente un hábito propio.
+      description: Borra el hábito, sus registros de cumplimiento y sus cambios de objetivo. El seguimiento deja de estar disponible.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Hábito eliminado. La respuesta no tiene cuerpo.
+        "404":
+          description: Hábito ajeno, inexistente o con ID inválido. Código habit-not-found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /habits/{id}/progress:
     get:
       operationId: getHabitProgress

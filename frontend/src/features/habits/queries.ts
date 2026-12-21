@@ -105,6 +105,31 @@ export function useUpdateHabit(id: string | undefined) {
   });
 }
 
+export function useDeleteHabit(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (sessionId: number) => {
+      if (sessionId !== getSessionId()) throw new DOMException("", "AbortError");
+      const { response, error } = await api.DELETE("/habits/{id}", { params: { path: { id } } });
+      // Si otra pestaña ya lo eliminó, el hábito debe salir del listado igual.
+      if (!response.ok && !(response.status === 404 && error?.code === "habit-not-found")) {
+        throw problemError(response.status, error);
+      }
+    },
+    onSuccess: async (_, sessionId) => {
+      if (sessionId !== getSessionId()) return;
+      await client.cancelQueries({ queryKey: key, exact: true });
+      if (sessionId !== getSessionId()) return;
+      client.setQueryData<HabitList>(
+        key,
+        (old) => old && { ...old, habits: old.habits.filter((habit) => habit.id !== id) },
+      );
+      client.removeQueries({ queryKey: progressKey(id), exact: true });
+      void client.invalidateQueries({ queryKey: key, exact: true });
+    },
+  });
+}
+
 export function useCreateHabit() {
   const client = useQueryClient();
   return useMutation({

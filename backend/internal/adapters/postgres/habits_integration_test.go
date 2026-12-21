@@ -12,6 +12,68 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
 )
 
+func TestDeleteHabitWithAndWithoutRecords(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	const date = "2028-04-30"
+	a, b := e.newUser(identidad.RoleMember), e.newUser(identidad.RoleMember)
+	repo := NewHabitRepository(e.pool)
+	create := func(user, name string) habit.Habit {
+		t.Helper()
+		h, err := repo.Create(ctx, user, habit.Habit{Name: name, Frequency: habit.Weekly, GoalDays: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	empty := create(a.ID, "Leer")
+	tracked := create(a.ID, "Caminar")
+	other := create(b.ID, "Caminar")
+	for _, record := range []struct{ user, id string }{{a.ID, tracked.ID}, {b.ID, other.ID}} {
+		if err := repo.SetCompletion(ctx, record.user, record.id, date, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tracked.GoalDays = 4
+	if err := repo.Update(ctx, a.ID, date, tracked); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{empty.ID, tracked.ID} {
+		if err := repo.Delete(ctx, b.ID, id); !errors.Is(err, habit.ErrNotFound) {
+			t.Fatal(err)
+		}
+	}
+	if progress, err := repo.Progress(ctx, a.ID, tracked.ID, date); err != nil || !progress.HasRecords {
+		t.Fatal(progress, err)
+	}
+
+	for _, id := range []string{empty.ID, tracked.ID} {
+		if err := repo.Delete(ctx, a.ID, id); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.Delete(ctx, a.ID, id); !errors.Is(err, habit.ErrNotFound) {
+			t.Fatal(err)
+		}
+		if _, err := repo.Progress(ctx, a.ID, id, date); !errors.Is(err, habit.ErrNotFound) {
+			t.Fatal(err)
+		}
+	}
+	if list, err := repo.List(ctx, a.ID, date); err != nil || len(list) != 0 {
+		t.Fatal(list, err)
+	}
+	if list, err := repo.List(ctx, b.ID, date); err != nil || len(list) != 1 ||
+		list[0].Habit != other || !list[0].CompletedToday {
+		t.Fatal(list, err)
+	}
+	var completions, changes int
+	err := e.pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM habit_completions WHERE habit_id = $1),
+		(SELECT count(*) FROM habit_goal_changes WHERE habit_id = $1)`, tracked.ID).Scan(&completions, &changes)
+	if err != nil || completions != 0 || changes != 0 {
+		t.Fatal(completions, changes, err)
+	}
+}
+
 func TestHabitCompletions(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
