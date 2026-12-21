@@ -32,7 +32,10 @@ function PeriodChart({ periods, view }: { periods: HabitPeriod[]; view: View }) 
   const max = Math.ceil(peak / step) * step;
   const percent = (value: number) => `${String((value / max) * 100)}%`;
   const ticks = Array.from({ length: max / step + 1 }, (_, index) => index * step);
-  const currentGoal = periods.find((period) => period.in_progress)?.goal_days;
+  const goals = [
+    ...new Set(periods.flatMap(({ goal_days }) => (goal_days === null ? [] : [goal_days]))),
+  ];
+  const varyingGoals = goals.length > 1;
 
   return (
     <figure className="habit-chart">
@@ -73,6 +76,11 @@ function PeriodChart({ periods, view }: { periods: HabitPeriod[]; view: View }) 
                 </div>
                 <time dateTime={starts_on}>
                   <span aria-hidden="true">{shortLabel}</span>
+                  {varyingGoals && goal_days !== null && (
+                    <span aria-hidden="true" className="habit-chart-goal-value">
+                      {goal_days}
+                    </span>
+                  )}
                   <span className="visually-hidden">
                     {label} · {t.days(completed_days)}
                     {goal_days !== null && ` · ${t.goal} ${t.days(goal_days)}`}
@@ -85,9 +93,9 @@ function PeriodChart({ periods, view }: { periods: HabitPeriod[]; view: View }) 
         </ol>
       </div>
       <div className="habit-chart-legend">
-        {currentGoal != null && (
+        {goals.length > 0 && (
           <span className="habit-chart-goal-key">
-            {t.goal} · {t.days(currentGoal)}
+            {varyingGoals ? t.goal : `${t.goal} · ${t.days(goals[0])}`}
           </span>
         )}
         <span className="habit-chart-current-key">{t.current}</span>

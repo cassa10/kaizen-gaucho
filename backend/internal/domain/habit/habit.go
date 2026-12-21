@@ -31,6 +31,13 @@ type Tracking struct {
 	Habit
 	CompletedToday bool
 	CompletedDays  int
+	NextGoal       *GoalChange
+}
+
+type GoalChange struct {
+	StartsOn  string
+	Frequency Frequency
+	GoalDays  int
 }
 
 type Period struct {

@@ -1056,6 +1056,39 @@ paths:
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /habits/{id}:
+    put:
+      operationId: updateHabit
+      summary: Edita el nombre y el objetivo de un hábito propio.
+      description: El nombre cambia al guardar. La frecuencia y el objetivo rigen desde el próximo lunes o el primer día del próximo mes, según la nueva frecuencia y la fecha de la cuenta. Un cambio pendiente se reemplaza al editarlo. Guardar los valores vigentes cancela ese cambio. Se conservan los cumplimientos y los objetivos históricos.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HabitInput"
+      responses:
+        "204":
+          description: Cambios guardados. La respuesta no tiene cuerpo.
+        "404":
+          description: Hábito ajeno, inexistente o con ID inválido. Código habit-not-found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /habits/{id}/progress:
     get:
       operationId: getHabitProgress
@@ -1950,7 +1983,7 @@ components:
           type: [integer, "null"]
           minimum: 1
           maximum: 31
-          description: Objetivo en días del período. Es nulo si la frecuencia del hábito no coincide con la vista.
+          description: Objetivo en días vigente al inicio del período. Es nulo si la frecuencia vigente al inicio no coincide con la vista.
         in_progress:
           type: boolean
     HabitInput:
@@ -2010,6 +2043,21 @@ components:
                     minimum: 0
                     maximum: 31
                     description: Días cumplidos desde el lunes (semanal) o desde el primer día del mes (mensual), hasta hoy inclusive.
+                  next_goal:
+                    description: Próximo cambio de frecuencia y objetivo. Se omite si no hay un cambio pendiente.
+                    type: object
+                    required: [starts_on, frequency, goal_days]
+                    properties:
+                      starts_on:
+                        type: string
+                        format: date
+                      frequency:
+                        type: string
+                        enum: [weekly, monthly]
+                      goal_days:
+                        type: integer
+                        minimum: 1
+                        maximum: 31
     AreaInput:
       type: object
       additionalProperties: false

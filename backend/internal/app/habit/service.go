@@ -16,6 +16,7 @@ type repository interface {
 	UserTimezone(ctx context.Context, userID string) (string, error)
 	List(ctx context.Context, userID, date string) ([]habit.Tracking, error)
 	Create(ctx context.Context, userID string, h habit.Habit) (habit.Habit, error)
+	Update(ctx context.Context, userID, date string, h habit.Habit) error
 	SetCompletion(ctx context.Context, userID, id, date string, completed bool) error
 	Progress(ctx context.Context, userID, id, date string) (habit.Progress, error)
 }
@@ -76,6 +77,18 @@ func (s *Service) localDate(ctx context.Context, userID string) (string, error) 
 		return "", fmt.Errorf("cargar zona horaria %q: %w", tz, err)
 	}
 	return s.clock.Now().In(loc).Format(time.DateOnly), nil
+}
+
+func (s *Service) Update(ctx context.Context, userID string, h habit.Habit) error {
+	valid, err := h.Validate()
+	if err != nil {
+		return err
+	}
+	date, err := s.localDate(ctx, userID)
+	if err != nil {
+		return err
+	}
+	return s.repo.Update(ctx, userID, date, valid)
 }
 
 func (s *Service) Create(ctx context.Context, userID string, h habit.Habit) (habit.Habit, error) {

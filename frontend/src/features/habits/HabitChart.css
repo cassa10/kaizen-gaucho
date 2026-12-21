@@ -136,6 +136,11 @@
   text-transform: capitalize;
 }
 
+.habit-chart-goal-value {
+  display: block;
+  color: var(--color-ocre);
+}
+
 .habit-chart-current time {
   color: var(--color-heading);
   font-weight: 700;

@@ -22,6 +22,7 @@ export function HabitToday({
   const save = useSetHabitToday(id);
   const pending = useIsSettingHabitToday(id);
   const showError = useErrorDialog();
+  const completionIcon = detail ? "undo" : "check";
 
   function toggle() {
     if (pending) return;
@@ -46,13 +47,18 @@ export function HabitToday({
         <button
           type="button"
           className="habit-button habit-today"
+          data-completed={completed}
           aria-label={detail ? undefined : t.todayFor(name)}
           aria-pressed={detail ? undefined : completed}
           aria-disabled={pending}
           aria-busy={pending}
           onClick={toggle}
         >
-          {pending ? <Spinner /> : !detail && <Icon name={completed ? "check" : "plus"} />}
+          {pending ? (
+            <Spinner />
+          ) : (
+            (completed || !detail) && <Icon name={completed ? completionIcon : "plus"} />
+          )}
           {detail ? (completed ? t.undoToday : t.markToday) : t.today}
         </button>
       </div>

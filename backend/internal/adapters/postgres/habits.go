@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/habit"
@@ -18,13 +19,28 @@ func (r HabitRepository) UserTimezone(ctx context.Context, userID string) (strin
 }
 
 func (r HabitRepository) List(ctx context.Context, userID, date string) ([]habit.Tracking, error) {
-	rows, err := r.pool.Query(ctx, `SELECT h.id, h.name, h.frequency, h.goal_days, p.completed_today, p.completed_days
+	rows, err := r.pool.Query(ctx, `SELECT h.id, h.name, active.frequency, active.goal_days,
+			p.completed_today, p.completed_days, next.starts_on::text, next.frequency, next.goal_days
 		FROM habits h
+		LEFT JOIN LATERAL (
+			SELECT frequency, goal_days FROM habit_goal_changes
+			WHERE habit_id = h.id AND starts_on <= $2::date
+			ORDER BY starts_on DESC LIMIT 1
+		) previous ON true
+		CROSS JOIN LATERAL (
+			SELECT coalesce(previous.frequency, h.frequency) AS frequency,
+				coalesce(previous.goal_days, h.goal_days) AS goal_days
+		) active
+		LEFT JOIN LATERAL (
+			SELECT starts_on, frequency, goal_days FROM habit_goal_changes
+			WHERE habit_id = h.id AND starts_on > $2::date
+			ORDER BY starts_on LIMIT 1
+		) next ON true
 		CROSS JOIN LATERAL (
 			SELECT coalesce(bool_or(c.completed_on = $2::date), false) AS completed_today, count(*) AS completed_days
 			FROM habit_completions c
 			WHERE c.habit_id = h.id AND c.completed_on BETWEEN
-				CASE h.frequency
+				CASE active.frequency
 					WHEN 'weekly' THEN date_trunc('week', $2::date::timestamp)::date
 					ELSE date_trunc('month', $2::date::timestamp)::date
 				END AND $2::date
@@ -35,7 +51,13 @@ func (r HabitRepository) List(ctx context.Context, userID, date string) ([]habit
 	}
 	result, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (habit.Tracking, error) {
 		var h habit.Tracking
-		err := row.Scan(&h.ID, &h.Name, &h.Frequency, &h.GoalDays, &h.CompletedToday, &h.CompletedDays)
+		var startsOn, frequency *string
+		var goalDays *int
+		err := row.Scan(&h.ID, &h.Name, &h.Frequency, &h.GoalDays, &h.CompletedToday, &h.CompletedDays,
+			&startsOn, &frequency, &goalDays)
+		if err == nil && startsOn != nil {
+			h.NextGoal = &habit.GoalChange{StartsOn: *startsOn, Frequency: habit.Frequency(*frequency), GoalDays: *goalDays}
+		}
 		return h, err
 	})
 	if err != nil {
@@ -53,7 +75,7 @@ func (r HabitRepository) Progress(ctx context.Context, userID, id, date string) 
 			FROM habits h WHERE user_id = $1 AND id = $2
 		)
 		SELECT g.frequency, p.starts_on::text, c.completed_days,
-			CASE WHEN o.frequency = g.frequency THEN o.goal_days END,
+			CASE WHEN coalesce(goal.frequency, o.frequency) = g.frequency THEN coalesce(goal.goal_days, o.goal_days) END,
 			n.periods_ago = 0, o.has_records
 		FROM owned o
 		CROSS JOIN (VALUES ('weekly', 'week', interval '1 week'), ('monthly', 'month', interval '1 month'))
@@ -62,6 +84,11 @@ func (r HabitRepository) Progress(ctx context.Context, userID, id, date string) 
 		CROSS JOIN LATERAL (
 			SELECT (date_trunc(g.unit, $3::date::timestamp) - n.periods_ago * g.step)::date AS starts_on
 		) p
+		LEFT JOIN LATERAL (
+			SELECT frequency, goal_days FROM habit_goal_changes
+			WHERE habit_id = o.id AND starts_on <= p.starts_on
+			ORDER BY starts_on DESC LIMIT 1
+		) goal ON true
 		CROSS JOIN LATERAL (
 			SELECT count(*) AS completed_days
 			FROM habit_completions c
@@ -93,6 +120,52 @@ func (r HabitRepository) Progress(ctx context.Context, userID, id, date string) 
 		return habit.Progress{}, habit.ErrNotFound
 	}
 	return progress, nil
+}
+
+func (r HabitRepository) Update(ctx context.Context, userID, date string, h habit.Habit) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("iniciar edición del hábito: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// El UPDATE bloquea el hábito para serializar ediciones de la misma cuenta.
+	var originalFrequency habit.Frequency
+	var originalGoal int
+	err = tx.QueryRow(ctx, `UPDATE habits SET name = $3 WHERE user_id = $1 AND id = $2
+		RETURNING frequency, goal_days`, userID, h.ID, h.Name).Scan(&originalFrequency, &originalGoal)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return habit.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("actualizar nombre del hábito: %w", err)
+	}
+
+	// Solo se reemplaza el cambio pendiente. Volver a la meta vigente lo cancela.
+	if _, err := tx.Exec(ctx, `DELETE FROM habit_goal_changes WHERE habit_id = $1 AND starts_on > $2::date`, h.ID, date); err != nil {
+		return fmt.Errorf("reemplazar objetivo pendiente: %w", err)
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO habit_goal_changes (habit_id, starts_on, frequency, goal_days)
+		SELECT $1,
+			CASE $3::text
+				WHEN 'weekly' THEN date_trunc('week', $2::date::timestamp) + interval '1 week'
+				ELSE date_trunc('month', $2::date::timestamp) + interval '1 month'
+			END, $3, $4
+		FROM (VALUES ($5::text, $6::integer)) AS original(frequency, goal_days)
+		LEFT JOIN LATERAL (
+			SELECT frequency, goal_days FROM habit_goal_changes WHERE habit_id = $1 AND starts_on <= $2::date
+			ORDER BY starts_on DESC LIMIT 1
+		) active ON true
+		WHERE ($3, $4) IS DISTINCT FROM (
+			coalesce(active.frequency, original.frequency), coalesce(active.goal_days, original.goal_days)
+		)`, h.ID, date, h.Frequency, h.GoalDays, originalFrequency, originalGoal)
+	if err != nil {
+		return fmt.Errorf("programar objetivo del hábito: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("confirmar edición del hábito: %w", err)
+	}
+	return nil
 }
 
 func (r HabitRepository) SetCompletion(ctx context.Context, userID, id, date string, completed bool) error {

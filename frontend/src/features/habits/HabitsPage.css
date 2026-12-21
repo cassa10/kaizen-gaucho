@@ -80,7 +80,7 @@
   position: relative;
   display: grid;
   justify-items: end;
-  gap: 0.25rem;
+  gap: 0.5rem;
 }
 
 .habit-done-today {
@@ -108,6 +108,26 @@
 
 .habit-detail {
   min-width: 0;
+}
+
+.habit-detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.habit-detail-header button {
+  flex: none;
+}
+
+.habit-detail > .notice {
+  margin-top: 0.75rem;
+}
+
+.habit-form .notice small {
+  display: block;
+  margin-top: 0.25rem;
 }
 
 .habit-detail h1,
@@ -160,10 +180,10 @@
   padding-inline: 0.6rem;
 }
 
-.habit-today[aria-pressed="true"] {
-  border-color: transparent;
-  color: var(--color-heading);
-  background: var(--color-green-soft);
+.habit-today[data-completed="true"] {
+  border-color: var(--color-green);
+  color: var(--color-bg);
+  background: var(--color-green);
 }
 
 .habit-today[aria-disabled="true"] {
@@ -328,6 +348,12 @@
   padding-inline: 0.25rem;
   margin-bottom: 0.5rem;
   text-decoration: none;
+}
+
+.habit-back {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
 }
 
 .habit-back svg {

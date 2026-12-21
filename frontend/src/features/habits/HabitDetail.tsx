@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { strings } from "../../shared/lib/i18n";
+import { Notice } from "../../shared/ui/Notice";
 import { HabitProgressBar } from "./HabitCard";
 import { HabitChart } from "./HabitChart";
 import { HabitToday } from "./HabitToday";
@@ -11,10 +12,12 @@ export function HabitDetail({
   habit,
   date,
   desktop,
+  onEdit,
 }: {
   habit: TrackedHabit;
   date: string;
   desktop: boolean;
+  onEdit: (button: HTMLButtonElement) => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -32,7 +35,19 @@ export function HabitDetail({
 
   return (
     <section className="habit-detail" aria-labelledby="habit-detail-title">
-      {title}
+      <header className="habit-detail-header">
+        {title}
+        <button
+          type="button"
+          className="habit-button"
+          aria-haspopup={desktop ? "dialog" : undefined}
+          onClick={(event) => {
+            onEdit(event.currentTarget);
+          }}
+        >
+          {t.edit}
+        </button>
+      </header>
       <p className="habit-detail-frequency">
         {goal} {t.goalUnits(frequency, goal)}
       </p>
@@ -44,7 +59,16 @@ export function HabitDetail({
         <HabitToday habit={habit} date={date} detail />
         <HabitProgressBar habit={habit} />
       </div>
-      <HabitChart habit={habit} desktop={desktop} />
+      {habit.next_goal && (
+        <Notice>
+          {t.goalStarts(
+            habit.next_goal.goal_days,
+            habit.next_goal.frequency,
+            new Date(habit.next_goal.starts_on),
+          )}
+        </Notice>
+      )}
+      <HabitChart key={frequency} habit={habit} desktop={desktop} />
     </section>
   );
 }

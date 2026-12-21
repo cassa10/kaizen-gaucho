@@ -32,6 +32,7 @@ const paths = {
   overdue: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 7v6m0 4v-.25",
   upcoming: "M10.3 4a2 2 0 0 1 3.4 0l8.1 14a2 2 0 0 1-1.7 3H3.9a2 2 0 0 1-1.7-3ZM12 9v4m0 4v-.25",
   check: "M5 12.5l4.5 4.5L19 7.5",
+  undo: "M4 11h10a5 5 0 0 1 0 10h-3M9 6l-5 5 5 5",
 };
 export function Icon({ name }: { name: keyof typeof paths }) {
   return (

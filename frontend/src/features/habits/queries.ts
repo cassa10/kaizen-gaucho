@@ -80,6 +80,31 @@ export function useSetHabitToday(id: string) {
   });
 }
 
+export function useUpdateHabit(id: string | undefined) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ body, sessionId }: { body: HabitInput; sessionId: number }) => {
+      if (!id || sessionId !== getSessionId()) throw new DOMException("", "AbortError");
+      const { response, error } = await api.PUT("/habits/{id}", {
+        params: { path: { id } },
+        body,
+      });
+      if (!response.ok) throw problemError(response.status, error);
+    },
+    onSettled: (_, error, { sessionId }) => {
+      if (id && sessionId === getSessionId()) {
+        return refreshAfterWrite(
+          error,
+          Promise.all([
+            client.invalidateQueries({ queryKey: key, exact: true }),
+            client.invalidateQueries({ queryKey: progressKey(id) }),
+          ]),
+        );
+      }
+    },
+  });
+}
+
 export function useCreateHabit() {
   const client = useQueryClient();
   return useMutation({

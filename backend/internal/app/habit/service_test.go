@@ -15,6 +15,7 @@ type memoryRepo struct {
 	zones    map[string]string
 	lastDate string
 	writes   []completion
+	edited   habit.Habit
 }
 
 type completion struct {
@@ -62,6 +63,44 @@ func (r *memoryRepo) Create(_ context.Context, userID string, h habit.Habit) (ha
 	h.ID = "habit-id"
 	r.byUser[userID] = append(r.byUser[userID], h)
 	return h, nil
+}
+
+func (r *memoryRepo) Update(_ context.Context, userID, date string, h habit.Habit) error {
+	r.lastDate, r.edited = date, h
+	for _, saved := range r.byUser[userID] {
+		if saved.ID == h.ID {
+			return nil
+		}
+	}
+	return habit.ErrNotFound
+}
+
+func TestUpdateValidatesAndUsesAccountDay(t *testing.T) {
+	ctx := context.Background()
+	repo := &memoryRepo{
+		byUser: map[string][]habit.Habit{"a": {{ID: "habit"}}},
+		zones:  map[string]string{"a": "America/Argentina/Buenos_Aires", "b": "UTC"},
+	}
+	svc := NewService(repo, &testClock{now: time.Date(2028, 5, 1, 2, 59, 0, 0, time.UTC)})
+	edit := habit.Habit{ID: "habit", Name: " Leer ", Frequency: habit.Monthly, GoalDays: 12}
+	bad := edit
+	bad.GoalDays = 32
+	if err := svc.Update(ctx, "a", bad); !errors.Is(err, habit.ErrGoalDays) || repo.lastDate != "" {
+		t.Fatal(err, repo)
+	}
+	if err := svc.Update(ctx, "sin-zona", edit); err == nil || repo.lastDate != "" {
+		t.Fatal(err, repo)
+	}
+	if err := svc.Update(ctx, "b", edit); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := svc.Update(ctx, "a", edit); err != nil || repo.lastDate != "2028-04-30" {
+		t.Fatal(err, repo)
+	}
+	edit.Name = "Leer"
+	if repo.edited != edit {
+		t.Fatal(repo.edited)
+	}
 }
 
 func TestProgressUsesAccountDay(t *testing.T) {

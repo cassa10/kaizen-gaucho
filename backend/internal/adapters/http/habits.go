@@ -31,12 +31,17 @@ func registerHabits(mux chi.Router, logger *slog.Logger, svc *habitapp.Service, 
 		}
 		type trackingBody struct {
 			habitBody
-			CompletedToday bool `json:"completed_today"`
-			CompletedDays  int  `json:"completed_days"`
+			CompletedToday bool                 `json:"completed_today"`
+			CompletedDays  int                  `json:"completed_days"`
+			NextGoal       *habitGoalChangeBody `json:"next_goal,omitempty"`
 		}
 		list := make([]trackingBody, len(today.Habits))
 		for i, h := range today.Habits {
-			list[i] = trackingBody{habitBody(h.Habit), h.CompletedToday, h.CompletedDays}
+			var nextGoal *habitGoalChangeBody
+			if h.NextGoal != nil {
+				nextGoal = &habitGoalChangeBody{h.NextGoal.StartsOn, h.NextGoal.Frequency, h.NextGoal.GoalDays}
+			}
+			list[i] = trackingBody{habitBody(h.Habit), h.CompletedToday, h.CompletedDays, nextGoal}
 		}
 		writeJSON(w, http.StatusOK, struct {
 			Date   string         `json:"date"`
@@ -101,33 +106,69 @@ func registerHabits(mux chi.Router, logger *slog.Logger, svc *habitapp.Service, 
 		}
 	})
 	mux.With(idempotent(creations)).Post(path, func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Name      string          `json:"name"`
-			Frequency habit.Frequency `json:"frequency"`
-			GoalDays  json.RawMessage `json:"goal_days"`
-		}
-		if !readJSONBody(w, r, &in) {
+		in, ok := readHabit(w, r)
+		if !ok {
 			return
 		}
-		// Un objetivo ausente, nulo o no entero se informa junto con los otros campos inválidos.
-		var days int
-		if err := json.Unmarshal(in.GoalDays, &days); err != nil {
-			days = 0
-		}
-		saved, err := svc.Create(r.Context(), userIDFrom(r.Context()), habit.Habit{
-			Name: in.Name, Frequency: in.Frequency, GoalDays: days,
-		})
+		saved, err := svc.Create(r.Context(), userIDFrom(r.Context()), in)
 		if err != nil {
-			fields := habitFieldErrors(err, in.Frequency)
-			if len(fields) != 0 {
-				writeValidation(w, r, fields)
-				return
-			}
-			errs.fail(w, r, err)
+			errs.habitSave(w, r, err, in.Frequency)
 			return
 		}
 		writeJSON(w, http.StatusCreated, habitBody(saved))
 	})
+	mux.Put(path+"/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := canonicalUUID(chi.URLParam(r, "id"))
+		if !ok {
+			writeProblem(w, r, http.StatusNotFound, "habit-not-found", "No encontramos el hábito.")
+			return
+		}
+		in, ok := readHabit(w, r)
+		if !ok {
+			return
+		}
+		in.ID = id
+		if err := svc.Update(r.Context(), userIDFrom(r.Context()), in); err != nil {
+			errs.habitSave(w, r, err, in.Frequency)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+}
+
+func readHabit(w http.ResponseWriter, r *http.Request) (habit.Habit, bool) {
+	var in struct {
+		Name      string          `json:"name"`
+		Frequency habit.Frequency `json:"frequency"`
+		GoalDays  json.RawMessage `json:"goal_days"`
+	}
+	if !readJSONBody(w, r, &in) {
+		return habit.Habit{}, false
+	}
+	// Un objetivo ausente, nulo o no entero se informa junto con los otros campos inválidos.
+	var days int
+	if err := json.Unmarshal(in.GoalDays, &days); err != nil {
+		days = 0
+	}
+	return habit.Habit{Name: in.Name, Frequency: in.Frequency, GoalDays: days}, true
+}
+
+func (e errorWriter) habitSave(w http.ResponseWriter, r *http.Request, err error, frequency habit.Frequency) {
+	fields := habitFieldErrors(err, frequency)
+	switch {
+	case errors.Is(err, habit.ErrNotFound):
+		writeProblem(w, r, http.StatusNotFound, "habit-not-found", "No encontramos el hábito.")
+	case len(fields) != 0:
+		writeValidation(w, r, fields)
+	default:
+		e.fail(w, r, err)
+	}
+}
+
+type habitGoalChangeBody struct {
+	StartsOn  string          `json:"starts_on"`
+	Frequency habit.Frequency `json:"frequency"`
+	GoalDays  int             `json:"goal_days"`
 }
 
 type habitPeriodBody struct {

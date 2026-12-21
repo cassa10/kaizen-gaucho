@@ -75,6 +75,7 @@ export const appRoutes = createRoutesFromElements(
           <Route path="/habitos" element={<HabitsPage />} />
           <Route path="/habitos/nuevo" element={<HabitsPage />} />
           <Route path="/habitos/:id" element={<HabitsPage />} />
+          <Route path="/habitos/:id/editar" element={<HabitsPage />} />
           <Route path="/revision" element={<WeeklyReviewPage />} />
           <Route path="/configuracion" element={<SettingsPage />} />
         </Route>

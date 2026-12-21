@@ -20,6 +20,7 @@ type fakeHabits struct {
 	date      string
 	completed *bool
 	setError  error
+	edited    habit.Habit
 }
 
 func (f *fakeHabits) UserTimezone(_ context.Context, _ string) (string, error) {
@@ -56,6 +57,63 @@ func (f *fakeHabits) Create(_ context.Context, user string, h habit.Habit) (habi
 	h.ID = "10000000-0000-4000-8000-000000000001"
 	f.items = append(f.items, habit.Tracking{Habit: h})
 	return h, nil
+}
+
+func (f *fakeHabits) Update(_ context.Context, user, date string, edit habit.Habit) error {
+	f.user, f.date, f.edited = user, date, edit
+	return f.setError
+}
+
+func TestUpdateHabitRoute(t *testing.T) {
+	const id = "10000000-0000-4000-8000-000000000001"
+	const path = "/api/v1/habits/" + id
+	const body = `{"name":" Leer más ","frequency":"monthly","goal_days":12}`
+	_, spec := loadSpec(t)
+	repo := &fakeHabits{}
+	h := NewRouter(testDeps(RouterDeps{Habits: habitapp.NewService(repo, monthlyClock{time.Date(2028, 5, 1, 2, 59, 0, 0, time.UTC)})}))
+	if rec := do(h, http.MethodPut, path, validJSON, body, nil, nil); rec.Code != 401 || repo.user != "" {
+		t.Fatal(rec.Code, repo.user)
+	}
+	req := httptest.NewRequest(http.MethodPut, path, nil)
+	route, params, err := spec.FindRoute(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := map[string]string{"Authorization": bearerGood}
+	for _, tc := range []struct {
+		path, body, code string
+		status           int
+		err              error
+	}{
+		{path, body, "", 204, nil},
+		{path, body, "habit-not-found", 404, habit.ErrNotFound},
+		{"/api/v1/habits/invalido", body, "habit-not-found", 404, nil},
+		{path, `{"name":" ","frequency":"daily","goal_days":1.5}`, "validation-error", 422, nil},
+		{path, `{"name":"Leer","frequency":"weekly","goal_days":8}`, "validation-error", 422, nil},
+		{path, `{"name":"Leer","frequency":"weekly","goal_days":3,"user_id":"otro"}`, "bad-request", 400, nil},
+	} {
+		repo.user, repo.edited, repo.setError = "", habit.Habit{}, tc.err
+		rec := do(h, http.MethodPut, tc.path+"?user_id=otra-cuenta", validJSON, tc.body, nil, auth)
+		if rec.Code != tc.status || (tc.code != "" && !strings.Contains(rec.Body.String(), tc.code)) {
+			t.Fatal(tc, rec.Code, rec.Body.String())
+		}
+		if tc.path == path && tc.body == body {
+			want := habit.Habit{ID: id, Name: "Leer más", Frequency: habit.Monthly, GoalDays: 12}
+			if repo.user != "user-1" || repo.date != "2028-04-30" || repo.edited != want {
+				t.Fatal(repo.user, repo.date, repo.edited)
+			}
+		} else if repo.user != "" {
+			t.Fatal(repo.user)
+		}
+		output := &openapi3filter.ResponseValidationInput{
+			RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req, Route: route, PathParams: params},
+			Status:                 rec.Code, Header: rec.Header(),
+		}
+		output.SetBodyBytes(rec.Body.Bytes())
+		if err := openapi3filter.ValidateResponse(req.Context(), output); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestHabitProgressRoute(t *testing.T) {
@@ -181,9 +239,12 @@ func TestHabitRoutes(t *testing.T) {
 		{"POST", `{"name":"Leer","frequency":"monthly","goal_days":2.5}`, 422, []string{`"field":"goal_days"`}},
 		{"POST", `{"name":"  ","frequency":"daily"}`, 422, []string{`"field":"name"`, `"field":"frequency"`, `"field":"goal_days"`}},
 		{"POST", `{"name":"Ajeno","frequency":"weekly","goal_days":1,"user_id":"otro"}`, 400, nil},
-		{"GET", "", 200, []string{`"name":"Caminar"`, `"name":"Leer"`, `"completed_today":false`, `"completed_days":0`}},
+		{"GET", "", 200, []string{`"name":"Caminar"`, `"name":"Leer"`, `"completed_today":false`, `"completed_days":0`, `"next_goal":{"starts_on":"2028-05-01","frequency":"weekly","goal_days":4}`}},
 	} {
 		repo.user = ""
+		if tc.method == http.MethodGet && len(repo.items) > 0 {
+			repo.items[0].NextGoal = &habit.GoalChange{StartsOn: "2028-05-01", Frequency: habit.Weekly, GoalDays: 4}
+		}
 		rec := do(h, tc.method, path+"?user_id=otra-cuenta", validJSON, tc.body, nil, auth)
 		if user := repo.user; rec.Code != tc.status || (tc.status < 300 && user != "user-1") || (tc.status >= 400 && user != "") {
 			t.Fatal(tc, rec.Code, rec.Body.String(), user)
