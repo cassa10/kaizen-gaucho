@@ -126,6 +126,13 @@ export const strings = {
       `${days === 1 ? "día" : "días"} por ${frequency === "weekly" ? "semana" : "mes"}`,
     goalError: (max: number) => `Ingresá un objetivo entero de 1 a ${String(max)} días.`,
     saveError: "No pudimos crear el hábito.",
+    today: "Hoy",
+    todayFor: (name: string) => `Cumplimiento de hoy · ${name}`,
+    progress: (completed: number, goal: number) =>
+      `${String(completed)} de ${String(goal)} ${goal === 1 ? "día" : "días"}`,
+    progressFor: (name: string) => `Avance de ${name}`,
+    completionError: "No pudimos actualizar el cumplimiento.",
+    dayChanged: "Cambió el día de tu cuenta. Revisá la fecha y volvé a elegir si lo cumpliste.",
   },
   planning: {
     vision: "Visión anual",

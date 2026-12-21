@@ -12,10 +12,12 @@ import { Skeleton } from "../../shared/ui/Skeleton";
 import { getSessionId } from "../../state/session";
 import { HttpError } from "../inbox/queries";
 import { useCreateHabit, useHabits, type HabitInput } from "./queries";
+import { HabitCard } from "./HabitCard";
 import "./HabitsPage.css";
 
 const t = strings.habits;
 const frequencies = ["weekly", "monthly"] as const;
+const formatDate = new Intl.DateTimeFormat("es-AR", { dateStyle: "full", timeZone: "UTC" });
 
 interface EditorProps {
   onClose: () => void;
@@ -248,7 +250,7 @@ export function HabitsPage() {
     return <MobileHabitEditor onClose={close} onSaved={saved} />;
   }
 
-  const habits = list.data?.habits;
+  const today = list.data;
   const add = (
     <button
       type="button"
@@ -261,7 +263,7 @@ export function HabitsPage() {
       }}
     >
       <Icon name="plus" />
-      {habits?.length ? t.add : t.create}
+      {today?.habits.length ? t.add : t.create}
     </button>
   );
 
@@ -271,24 +273,24 @@ export function HabitsPage() {
         <h1 ref={heading} tabIndex={-1}>
           {t.title}
         </h1>
-        {!!habits?.length && add}
+        {!!today?.habits.length && add}
+        {today && (
+          <time className="habits-date" dateTime={today.date}>
+            {formatDate.format(new Date(today.date))}
+          </time>
+        )}
       </header>
       <p role="status" className="visually-hidden">
         {announcement}
       </p>
       {list.isPending && <Skeleton label={t.loading} />}
-      {habits &&
-        (habits.length ? (
+      {today &&
+        (today.habits.length ? (
           <>
             <h2>{t.list}</h2>
             <ul className="habits-list">
-              {habits.map(({ id, name, frequency, goal_days }) => (
-                <li key={id}>
-                  <h3>{name}</h3>
-                  <p>
-                    {goal_days} {t.goalUnits(frequency, goal_days)}
-                  </p>
-                </li>
+              {today.habits.map((habit) => (
+                <HabitCard key={habit.id} habit={habit} date={today.date} />
               ))}
             </ul>
           </>

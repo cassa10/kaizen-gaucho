@@ -2,21 +2,71 @@ package habit
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/habit"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 )
 
+var ErrDayChanged = errors.New("habit: cambió el día de la cuenta")
+
 type repository interface {
-	List(ctx context.Context, userID string) ([]habit.Habit, error)
+	UserTimezone(ctx context.Context, userID string) (string, error)
+	List(ctx context.Context, userID, date string) ([]habit.Tracking, error)
 	Create(ctx context.Context, userID string, h habit.Habit) (habit.Habit, error)
+	SetCompletion(ctx context.Context, userID, id, date string, completed bool) error
 }
 
-type Service struct{ repo repository }
+type Today struct {
+	Date   string
+	Habits []habit.Tracking
+}
 
-func NewService(repo repository) *Service { return &Service{repo: repo} }
+type Service struct {
+	repo  repository
+	clock outbound.Clock
+}
 
-func (s *Service) List(ctx context.Context, userID string) ([]habit.Habit, error) {
-	return s.repo.List(ctx, userID)
+func NewService(repo repository, clock outbound.Clock) *Service {
+	return &Service{repo: repo, clock: clock}
+}
+
+func (s *Service) List(ctx context.Context, userID string) (Today, error) {
+	date, err := s.localDate(ctx, userID)
+	if err != nil {
+		return Today{}, err
+	}
+	habits, err := s.repo.List(ctx, userID, date)
+	return Today{Date: date, Habits: habits}, err
+}
+
+func (s *Service) SetToday(ctx context.Context, userID, id, date string, completed bool) error {
+	today, err := s.localDate(ctx, userID)
+	if err != nil {
+		return err
+	}
+	// Un toque o un reintento desde un listado viejo no debe tocar otro día.
+	if date != today {
+		return ErrDayChanged
+	}
+	return s.repo.SetCompletion(ctx, userID, id, today, completed)
+}
+
+func (s *Service) localDate(ctx context.Context, userID string) (string, error) {
+	tz, err := s.repo.UserTimezone(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	if tz == "" || tz == "Local" {
+		return "", fmt.Errorf("zona horaria %q no es IANA", tz)
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return "", fmt.Errorf("cargar zona horaria %q: %w", tz, err)
+	}
+	return s.clock.Now().In(loc).Format(time.DateOnly), nil
 }
 
 func (s *Service) Create(ctx context.Context, userID string, h habit.Habit) (habit.Habit, error) {

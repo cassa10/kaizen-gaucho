@@ -1,9 +1,8 @@
 .habits-header {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.75rem;
+  gap: 0.35rem 0.75rem;
   border-bottom: 1px solid var(--color-divider);
   padding-bottom: var(--space);
   margin-bottom: var(--space);
@@ -13,6 +12,16 @@
   margin: 0;
   font-size: clamp(2rem, 4vw, 3.25rem);
   line-height: 1.1;
+}
+
+.habits-date {
+  display: block;
+  grid-column: 1 / -1;
+  color: var(--color-muted);
+}
+
+.habits-date::first-letter {
+  text-transform: uppercase;
 }
 
 .habits-list {
@@ -30,6 +39,70 @@
   border-radius: var(--radius);
   background: var(--color-surface);
   padding: var(--space);
+}
+
+.habit-card-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.75rem;
+}
+
+.habit-today {
+  min-width: 4.5rem;
+  padding-inline: 0.6rem;
+}
+
+.habit-today[aria-pressed="true"] {
+  border-color: transparent;
+  color: var(--color-heading);
+  background: var(--color-green-soft);
+}
+
+.habit-today[aria-disabled="true"] {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.habit-card-progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  margin-top: 0.65rem;
+  font-size: 0.875rem;
+}
+
+.habit-card-progress progress {
+  appearance: none;
+  flex: 1 0 4rem;
+  height: 0.45rem;
+  border: 0;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: var(--color-sunken);
+}
+
+.habit-card-progress progress::-webkit-progress-bar {
+  background: var(--color-sunken);
+}
+
+.habit-card-progress progress::-webkit-progress-value {
+  background: var(--color-green);
+}
+
+.habit-card-progress progress::-moz-progress-bar {
+  background: var(--color-green);
+}
+
+@media (forced-colors: active) {
+  .habit-card-progress progress {
+    appearance: auto;
+  }
+}
+
+.habits-list .habit-completion-error {
+  color: var(--color-error);
 }
 
 .habits-list h3 {

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	habitapp "github.com/cassa10/kaizen-gaucho/backend/internal/app/habit"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/habit"
@@ -13,11 +14,23 @@ import (
 )
 
 type fakeHabits struct {
-	user  string
-	items []habit.Habit
+	user      string
+	items     []habit.Tracking
+	date      string
+	completed *bool
+	setError  error
 }
 
-func (f *fakeHabits) List(_ context.Context, user string) ([]habit.Habit, error) {
+func (f *fakeHabits) UserTimezone(_ context.Context, _ string) (string, error) {
+	return "America/Argentina/Buenos_Aires", nil
+}
+
+func (f *fakeHabits) SetCompletion(_ context.Context, user, id, date string, completed bool) error {
+	f.user, f.date, f.completed = user, date, &completed
+	return f.setError
+}
+
+func (f *fakeHabits) List(_ context.Context, user, date string) ([]habit.Tracking, error) {
 	f.user = user
 	return f.items, nil
 }
@@ -25,15 +38,66 @@ func (f *fakeHabits) List(_ context.Context, user string) ([]habit.Habit, error)
 func (f *fakeHabits) Create(_ context.Context, user string, h habit.Habit) (habit.Habit, error) {
 	f.user = user
 	h.ID = "10000000-0000-4000-8000-000000000001"
-	f.items = append(f.items, h)
+	f.items = append(f.items, habit.Tracking{Habit: h})
 	return h, nil
+}
+
+func TestSetHabitToday(t *testing.T) {
+	const path = "/api/v1/habits/10000000-0000-4000-8000-000000000001/today"
+	_, spec := loadSpec(t)
+	repo := &fakeHabits{}
+	h := NewRouter(testDeps(RouterDeps{Habits: habitapp.NewService(repo, monthlyClock{time.Date(2028, 5, 1, 2, 59, 0, 0, time.UTC)})}))
+	auth := map[string]string{"Authorization": bearerGood}
+	if rec := do(h, http.MethodPut, path, validJSON, "{}", nil, nil); rec.Code != 401 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodPut, path, nil)
+	route, params, err := spec.FindRoute(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path, body, code string
+		status           int
+		write            bool
+		err              error
+	}{
+		{path, `{"date":"2028-04-30","completed":true}`, "", 204, true, nil},
+		{path, `{"date":"2028-04-30","completed":false}`, "", 204, true, nil},
+		{path, `{"date":"2028-05-01","completed":false}`, "habit-day-changed", 409, false, nil},
+		{path, `{"date":"2028-02-30","completed":null}`, "validation-error", 422, false, nil},
+		{path, `{"date":"2028-04-30","completed":false,"user_id":"otro"}`, "bad-request", 400, false, nil},
+		{"/api/v1/habits/invalido/today", `{}`, "habit-not-found", 404, false, nil},
+		{path, `{"date":"2028-04-30","completed":false}`, "habit-not-found", 404, true, habit.ErrNotFound},
+	} {
+		repo.user, repo.date, repo.completed, repo.setError = "", "", nil, tc.err
+		rec := do(h, http.MethodPut, tc.path+"?user_id=otra-cuenta", validJSON, tc.body, nil, auth)
+		if rec.Code != tc.status || (tc.code != "" && !strings.Contains(rec.Body.String(), tc.code)) {
+			t.Fatal(tc, rec.Code, rec.Body.String())
+		}
+		if tc.write {
+			if repo.date != "2028-04-30" || repo.user != "user-1" || repo.completed == nil || *repo.completed != strings.Contains(tc.body, "true") {
+				t.Fatal(tc, repo)
+			}
+		} else if repo.user != "" {
+			t.Fatal(tc, repo)
+		}
+		output := &openapi3filter.ResponseValidationInput{
+			RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req, Route: route, PathParams: params},
+			Status:                 rec.Code, Header: rec.Header(),
+		}
+		output.SetBodyBytes(rec.Body.Bytes())
+		if err := openapi3filter.ValidateResponse(req.Context(), output); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestHabitRoutes(t *testing.T) {
 	const path = "/api/v1/habits"
 	_, spec := loadSpec(t)
 	repo := &fakeHabits{}
-	h := NewRouter(testDeps(RouterDeps{Habits: habitapp.NewService(repo)}))
+	h := NewRouter(testDeps(RouterDeps{Habits: habitapp.NewService(repo, monthlyClock{time.Date(2028, 5, 1, 2, 59, 0, 0, time.UTC)})}))
 	auth := map[string]string{"Authorization": bearerGood}
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		if rec := do(h, method, path, validJSON, "{}", nil, nil); rec.Code != 401 || repo.user != "" {
@@ -46,7 +110,7 @@ func TestHabitRoutes(t *testing.T) {
 		status int
 		want   []string
 	}{
-		{"GET", "", 200, []string{`"habits":[]`}},
+		{"GET", "", 200, []string{`"habits":[]`, `"date":"2028-04-30"`}},
 		{"POST", `{"name":"  Caminar ","frequency":"weekly","goal_days":3}`, 201, []string{`"name":"Caminar"`, `"frequency":"weekly"`, `"goal_days":3`}},
 		{"POST", `{"name":"Leer","frequency":"monthly","goal_days":31}`, 201, []string{`"goal_days":31`}},
 		{"POST", `{"name":"Caminar","frequency":"weekly","goal_days":8}`, 422, []string{`"field":"goal_days"`, "1 a 7"}},
@@ -54,7 +118,7 @@ func TestHabitRoutes(t *testing.T) {
 		{"POST", `{"name":"Leer","frequency":"monthly","goal_days":2.5}`, 422, []string{`"field":"goal_days"`}},
 		{"POST", `{"name":"  ","frequency":"daily"}`, 422, []string{`"field":"name"`, `"field":"frequency"`, `"field":"goal_days"`}},
 		{"POST", `{"name":"Ajeno","frequency":"weekly","goal_days":1,"user_id":"otro"}`, 400, nil},
-		{"GET", "", 200, []string{`"name":"Caminar"`, `"name":"Leer"`}},
+		{"GET", "", 200, []string{`"name":"Caminar"`, `"name":"Leer"`, `"completed_today":false`, `"completed_days":0`}},
 	} {
 		repo.user = ""
 		rec := do(h, tc.method, path+"?user_id=otra-cuenta", validJSON, tc.body, nil, auth)

@@ -413,11 +413,31 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Lista los hábitos de la cuenta en orden de creación. */
+        /** Lista los hábitos de la cuenta en orden de creación y su avance hasta hoy. */
         get: operations["listHabits"];
         put?: never;
         /** Crea un hábito en la cuenta. */
         post: operations["createHabit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/habits/{id}/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Marca o deshace el cumplimiento de un hábito propio para hoy.
+         * @description Repetir la operación para la misma fecha conserva el estado. La cuenta determina qué día es hoy.
+         */
+        put: operations["setHabitToday"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -788,6 +808,18 @@ export interface components {
             /** @enum {string} */
             frequency: "weekly" | "monthly";
             goal_days: number;
+        };
+        HabitList: {
+            /**
+             * Format: date
+             * @description Hoy en la zona horaria de la cuenta.
+             */
+            date: string;
+            habits: (components["schemas"]["Habit"] & {
+                completed_today: boolean;
+                /** @description Días cumplidos desde el lunes (semanal) o desde el primer día del mes (mensual), hasta hoy inclusive. */
+                completed_days: number;
+            })[];
         };
         AreaInput: {
             /** @description Entre 1 y 60 puntos de código tras recortar espacios, sin NUL. */
@@ -2805,9 +2837,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        habits: components["schemas"]["Habit"][];
-                    };
+                    "application/json": components["schemas"]["HabitList"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -2839,6 +2869,57 @@ export interface operations {
                 };
             };
             409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    setHabitToday: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: date
+                     * @description Fecha devuelta por GET /habits. Debe seguir siendo hoy en la zona de la cuenta.
+                     */
+                    date: string;
+                    completed: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Estado aplicado. La respuesta no tiene cuerpo. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Hábito ajeno, inexistente o con ID inválido. Código habit-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description La fecha enviada ya no es hoy. Código habit-day-changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             422: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };

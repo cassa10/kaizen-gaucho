@@ -7,17 +7,19 @@ import { strings } from "../../shared/lib/i18n";
 import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
 import { HabitsPage } from "./HabitsPage";
 
-vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
+vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn(), PUT: vi.fn() } }));
 
 const t = strings.habits;
 const saved = { id: "id", name: "Leer", frequency: "monthly", goal_days: 10 } as const;
+const date = "2028-04-30";
+const tracked = { ...saved, completed_today: false, completed_days: 0 };
 
 beforeEach(() => {
   vi.resetAllMocks();
 });
 
-function show() {
-  vi.mocked(api.GET).mockResolvedValueOnce({ data: { habits: [] }, response: new Response() });
+function show(habits: (typeof tracked)[] = []) {
+  vi.mocked(api.GET).mockResolvedValueOnce({ data: { date, habits }, response: new Response() });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -43,7 +45,10 @@ it("valida el rango semanal y refleja el alta con objetivo mensual", async () =>
 
   fireEvent.click(editor.getByRole("radio", { name: t.frequencies.monthly }));
   vi.mocked(api.POST).mockResolvedValueOnce({ data: saved, response: new Response() });
-  vi.mocked(api.GET).mockResolvedValueOnce({ data: { habits: [saved] }, response: new Response() });
+  vi.mocked(api.GET).mockResolvedValueOnce({
+    data: { date, habits: [tracked] },
+    response: new Response(),
+  });
   fireEvent.click(editor.getByRole("button", { name: t.create }));
   expect(await screen.findByRole("heading", { name: "Leer" })).toBeTruthy();
   expect(screen.getByText("10 días por mes")).toBeTruthy();
@@ -52,6 +57,69 @@ it("valida el rango semanal y refleja el alta con objetivo mensual", async () =>
     body: { name: "Leer", frequency: "monthly", goal_days: 10 },
     headers: { "Idempotency-Key": expect.any(String) as unknown },
   });
+});
+
+it("marca y deshace el día que vino del servidor, con su avance actualizado", async () => {
+  show([tracked]);
+  const toggle = await screen.findByRole("button", {
+    name: t.todayFor(saved.name),
+    pressed: false,
+  });
+  expect(screen.getByText(/30 de abril de 2028/).getAttribute("datetime")).toBe(date);
+
+  vi.mocked(api.PUT).mockResolvedValue({ response: new Response(null, { status: 204 }) });
+  vi.mocked(api.GET).mockResolvedValueOnce({
+    data: { date, habits: [{ ...tracked, completed_today: true, completed_days: 1 }] },
+    response: new Response(),
+  });
+  fireEvent.click(toggle);
+  await screen.findByRole("button", { name: t.todayFor(saved.name), pressed: true });
+  expect(screen.getByText("1 de 10 días")).toBeTruthy();
+
+  vi.mocked(api.GET).mockResolvedValueOnce({
+    data: { date, habits: [tracked] },
+    response: new Response(),
+  });
+  fireEvent.click(toggle);
+  await screen.findByRole("button", { name: t.todayFor(saved.name), pressed: false });
+  expect(screen.getByText("0 de 10 días")).toBeTruthy();
+  const params = { path: { id: saved.id } };
+  expect(api.PUT).toHaveBeenNthCalledWith(1, "/habits/{id}/today", {
+    params,
+    body: { date, completed: true },
+    signal: undefined,
+  });
+  expect(api.PUT).toHaveBeenNthCalledWith(2, "/habits/{id}/today", {
+    params,
+    body: { date, completed: false },
+    signal: undefined,
+  });
+});
+
+it("actualiza el listado y avisa si cambió el día de la cuenta", async () => {
+  show([tracked]);
+  const toggle = await screen.findByRole("button", {
+    name: t.todayFor(saved.name),
+    pressed: false,
+  });
+  vi.mocked(api.PUT).mockResolvedValueOnce({
+    response: new Response(null, { status: 409 }),
+    error: {
+      status: 409,
+      title: "Cambió el día",
+      type: "https://example.test/habit-day-changed",
+      code: "habit-day-changed",
+    },
+  });
+  const newDate = "2028-05-01";
+  vi.mocked(api.GET).mockResolvedValueOnce({
+    data: { date: newDate, habits: [tracked] },
+    response: new Response(),
+  });
+  fireEvent.click(toggle);
+  expect((await screen.findByRole("alert")).textContent).toBe(t.dayChanged);
+  expect(screen.getByText(/1 de mayo de 2028/).getAttribute("datetime")).toBe(newDate);
+  expect(api.PUT).toHaveBeenCalledTimes(1);
 });
 
 it("asocia la validación del servidor con los campos del formulario", async () => {
