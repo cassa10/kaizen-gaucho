@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,6 +26,21 @@ func (f *fakeHabits) UserTimezone(_ context.Context, _ string) (string, error) {
 	return "America/Argentina/Buenos_Aires", nil
 }
 
+func (f *fakeHabits) Progress(_ context.Context, user, id, date string) (habit.Progress, error) {
+	f.user, f.date = user, date
+	if id != "10000000-0000-4000-8000-000000000001" {
+		return habit.Progress{}, habit.ErrNotFound
+	}
+	goal := 3
+	weekly := make([]habit.Period, 6)
+	monthly := make([]habit.Period, 6)
+	for i := range weekly {
+		weekly[i] = habit.Period{StartsOn: "2028-04-24", GoalDays: &goal, CompletedDays: 2, InProgress: i == 5}
+		monthly[i] = habit.Period{StartsOn: "2028-04-01", CompletedDays: 5, InProgress: i == 5}
+	}
+	return habit.Progress{HasRecords: true, Weekly: weekly, Monthly: monthly}, nil
+}
+
 func (f *fakeHabits) SetCompletion(_ context.Context, user, id, date string, completed bool) error {
 	f.user, f.date, f.completed = user, date, &completed
 	return f.setError
@@ -40,6 +56,53 @@ func (f *fakeHabits) Create(_ context.Context, user string, h habit.Habit) (habi
 	h.ID = "10000000-0000-4000-8000-000000000001"
 	f.items = append(f.items, habit.Tracking{Habit: h})
 	return h, nil
+}
+
+func TestHabitProgressRoute(t *testing.T) {
+	const path = "/api/v1/habits/10000000-0000-4000-8000-000000000001/progress"
+	_, spec := loadSpec(t)
+	repo := &fakeHabits{}
+	h := NewRouter(testDeps(RouterDeps{Habits: habitapp.NewService(repo, monthlyClock{time.Date(2028, 5, 1, 2, 59, 0, 0, time.UTC)})}))
+	if rec := do(h, http.MethodGet, path, "", "", nil, nil); rec.Code != 401 || repo.user != "" {
+		t.Fatal(rec.Code, repo.user)
+	}
+	auth := map[string]string{"Authorization": bearerGood}
+	for _, url := range []string{"/api/v1/habits/invalido/progress", "/api/v1/habits/10000000-0000-4000-8000-000000000002/progress"} {
+		rec := do(h, http.MethodGet, url, "", "", nil, auth)
+		if rec.Code != 404 || !strings.Contains(rec.Body.String(), "habit-not-found") {
+			t.Fatal(url, rec.Code, rec.Body.String())
+		}
+	}
+	rec := do(h, http.MethodGet, path+"?user_id=otra-cuenta", "", "", nil, auth)
+	if rec.Code != 200 || repo.user != "user-1" || repo.date != "2028-04-30" {
+		t.Fatal(rec.Code, repo.user, repo.date, rec.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	route, params, err := spec.FindRoute(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := &openapi3filter.ResponseValidationInput{
+		RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req, Route: route, PathParams: params},
+		Status:                 rec.Code, Header: rec.Header(),
+	}
+	output.SetBodyBytes(rec.Body.Bytes())
+	if err := openapi3filter.ValidateResponse(req.Context(), output); err != nil {
+		t.Fatal(err)
+	}
+	var progress struct {
+		HasRecords bool              `json:"has_records"`
+		Weekly     []habitPeriodBody `json:"weekly"`
+		Monthly    []habitPeriodBody `json:"monthly"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &progress); err != nil {
+		t.Fatal(err)
+	}
+	week, month := progress.Weekly[5], progress.Monthly[5]
+	if !progress.HasRecords || !week.InProgress || week.StartsOn != "2028-04-24" || week.CompletedDays != 2 ||
+		week.GoalDays == nil || *week.GoalDays != 3 || !month.InProgress || month.CompletedDays != 5 || month.GoalDays != nil {
+		t.Fatal(rec.Body.String())
+	}
 }
 
 func TestSetHabitToday(t *testing.T) {

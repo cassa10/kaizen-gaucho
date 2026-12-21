@@ -33,6 +33,19 @@ type Tracking struct {
 	CompletedDays  int
 }
 
+type Period struct {
+	StartsOn      string
+	CompletedDays int
+	GoalDays      *int
+	InProgress    bool
+}
+
+type Progress struct {
+	HasRecords bool
+	Weekly     []Period
+	Monthly    []Period
+}
+
 func (h Habit) Validate() (Habit, error) {
 	name, nameErr := inbox.NormalizeTitle(h.Name)
 	var frequencyErr, goalErr error

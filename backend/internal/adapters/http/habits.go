@@ -43,6 +43,27 @@ func registerHabits(mux chi.Router, logger *slog.Logger, svc *habitapp.Service, 
 			Habits []trackingBody `json:"habits"`
 		}{today.Date, list})
 	})
+	mux.Get(path+"/{id}/progress", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := canonicalUUID(chi.URLParam(r, "id"))
+		if !ok {
+			writeProblem(w, r, http.StatusNotFound, "habit-not-found", "No encontramos el hábito.")
+			return
+		}
+		progress, err := svc.Progress(r.Context(), userIDFrom(r.Context()), id)
+		if errors.Is(err, habit.ErrNotFound) {
+			writeProblem(w, r, http.StatusNotFound, "habit-not-found", "No encontramos el hábito.")
+			return
+		}
+		if err != nil {
+			errs.fail(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, struct {
+			HasRecords bool              `json:"has_records"`
+			Weekly     []habitPeriodBody `json:"weekly"`
+			Monthly    []habitPeriodBody `json:"monthly"`
+		}{progress.HasRecords, habitPeriods(progress.Weekly), habitPeriods(progress.Monthly)})
+	})
 	mux.Put(path+"/{id}/today", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := canonicalUUID(chi.URLParam(r, "id"))
 		if !ok {
@@ -107,6 +128,21 @@ func registerHabits(mux chi.Router, logger *slog.Logger, svc *habitapp.Service, 
 		}
 		writeJSON(w, http.StatusCreated, habitBody(saved))
 	})
+}
+
+type habitPeriodBody struct {
+	StartsOn      string `json:"starts_on"`
+	CompletedDays int    `json:"completed_days"`
+	GoalDays      *int   `json:"goal_days"`
+	InProgress    bool   `json:"in_progress"`
+}
+
+func habitPeriods(periods []habit.Period) []habitPeriodBody {
+	result := make([]habitPeriodBody, len(periods))
+	for i, p := range periods {
+		result[i] = habitPeriodBody{p.StartsOn, p.CompletedDays, p.GoalDays, p.InProgress}
+	}
+	return result
 }
 
 func habitFieldErrors(err error, frequency habit.Frequency) []fieldError {

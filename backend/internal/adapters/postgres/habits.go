@@ -44,6 +44,57 @@ func (r HabitRepository) List(ctx context.Context, userID, date string) ([]habit
 	return result, nil
 }
 
+func (r HabitRepository) Progress(ctx context.Context, userID, id, date string) (habit.Progress, error) {
+	rows, err := r.pool.Query(ctx, `WITH owned AS (
+			SELECT id, frequency, goal_days,
+				EXISTS (
+					SELECT 1 FROM habit_completions c WHERE c.habit_id = h.id AND c.completed_on <= $3::date
+				) AS has_records
+			FROM habits h WHERE user_id = $1 AND id = $2
+		)
+		SELECT g.frequency, p.starts_on::text, c.completed_days,
+			CASE WHEN o.frequency = g.frequency THEN o.goal_days END,
+			n.periods_ago = 0, o.has_records
+		FROM owned o
+		CROSS JOIN (VALUES ('weekly', 'week', interval '1 week'), ('monthly', 'month', interval '1 month'))
+			AS g(frequency, unit, step)
+		CROSS JOIN generate_series(5, 0, -1) AS n(periods_ago)
+		CROSS JOIN LATERAL (
+			SELECT (date_trunc(g.unit, $3::date::timestamp) - n.periods_ago * g.step)::date AS starts_on
+		) p
+		CROSS JOIN LATERAL (
+			SELECT count(*) AS completed_days
+			FROM habit_completions c
+			WHERE c.habit_id = o.id AND c.completed_on >= p.starts_on
+				AND c.completed_on < LEAST(p.starts_on + g.step, $3::date + 1)
+		) c
+		ORDER BY g.frequency, p.starts_on`, userID, id, date)
+	if err != nil {
+		return habit.Progress{}, fmt.Errorf("consultar seguimiento del hábito: %w", err)
+	}
+	defer rows.Close()
+	var progress habit.Progress
+	for rows.Next() {
+		var period habit.Period
+		var frequency habit.Frequency
+		if err := rows.Scan(&frequency, &period.StartsOn, &period.CompletedDays, &period.GoalDays, &period.InProgress, &progress.HasRecords); err != nil {
+			return habit.Progress{}, fmt.Errorf("leer período del hábito: %w", err)
+		}
+		if frequency == habit.Weekly {
+			progress.Weekly = append(progress.Weekly, period)
+		} else {
+			progress.Monthly = append(progress.Monthly, period)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return habit.Progress{}, fmt.Errorf("leer seguimiento del hábito: %w", err)
+	}
+	if len(progress.Weekly) == 0 {
+		return habit.Progress{}, habit.ErrNotFound
+	}
+	return progress, nil
+}
+
 func (r HabitRepository) SetCompletion(ctx context.Context, userID, id, date string, completed bool) error {
 	var owned bool
 	err := r.pool.QueryRow(ctx, `WITH owned AS (

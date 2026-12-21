@@ -1,0 +1,217 @@
+.habit-tracking {
+  margin-top: 1.25rem;
+}
+
+.habit-tracking h2,
+.habit-tracking h3 {
+  margin: 0 0 0.65rem;
+  font: bold 1.45rem/1.2 var(--font-display);
+  color: var(--color-heading);
+}
+
+.habit-chart-views {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 0.15rem;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius);
+  background: var(--color-sunken);
+}
+
+.habit-chart-views button {
+  min-height: var(--control-height);
+  padding: 0.25rem 0.85rem;
+  border: 0;
+  border-radius: calc(var(--radius) - 0.15rem);
+  background: transparent;
+  color: var(--color-heading);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.habit-chart-views button[aria-pressed="true"] {
+  background: var(--color-green-soft);
+  font-weight: 700;
+}
+
+.habit-chart {
+  --habit-axis-width: 1.5rem;
+  --habit-plot-height: clamp(8rem, 15vw, 12rem);
+  margin: 1rem 0 0;
+  color: var(--color-muted);
+  font-size: 0.875rem;
+}
+
+.habit-chart-plot {
+  position: relative;
+  padding-top: 1.15rem;
+}
+
+.habit-chart-axis {
+  position: absolute;
+  inset: 1.15rem 0 auto var(--habit-axis-width);
+  height: var(--habit-plot-height);
+  font-variant-numeric: tabular-nums;
+}
+
+.habit-chart-tick {
+  position: absolute;
+  width: 100%;
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.habit-chart-tick span {
+  position: absolute;
+  right: calc(100% + 0.35rem);
+  transform: translateY(-50%);
+  font-size: 0.75rem;
+}
+
+.habit-chart-periods {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  margin: 0;
+  padding: 0 0 0 var(--habit-axis-width);
+  list-style: none;
+  text-align: center;
+}
+
+.habit-chart-column {
+  position: relative;
+  height: var(--habit-plot-height);
+}
+
+.habit-chart-bar,
+.habit-chart-count,
+.habit-chart-goal-line {
+  position: absolute;
+}
+
+.habit-chart-bar {
+  box-sizing: border-box;
+  bottom: 0;
+  left: 50%;
+  width: min(64%, 3.75rem);
+  min-height: 2px;
+  transform: translateX(-50%);
+  border: 1px solid var(--color-green);
+  border-radius: 0.2rem 0.2rem 0 0;
+  background: var(--color-green);
+}
+
+.habit-chart-count {
+  inset-inline: 0;
+  font-size: 0.8rem;
+  font-weight: 650;
+  line-height: 1.25;
+  color: var(--color-heading);
+}
+
+.habit-chart-count[data-inside="true"] {
+  transform: translateY(calc(100% + 0.15rem));
+  color: var(--color-surface);
+}
+
+.habit-chart-current .habit-chart-count {
+  color: var(--color-heading);
+}
+
+.habit-chart-current .habit-chart-bar,
+.habit-chart-current-key::before {
+  border: 1px dashed var(--color-green);
+  background: var(--color-green-soft);
+}
+
+.habit-chart-goal-line {
+  inset-inline: 0;
+  border-top: 2px dashed var(--color-ocre);
+}
+
+.habit-chart-periods time {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: clamp(0.625rem, 2.65vw, 0.8rem);
+  line-height: 1.25;
+  text-transform: capitalize;
+}
+
+.habit-chart-current time {
+  color: var(--color-heading);
+  font-weight: 700;
+}
+
+.habit-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.habit-chart-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.habit-chart-goal-key::before {
+  content: "";
+  width: 1.2rem;
+  border-top: 2px dashed var(--color-ocre);
+}
+
+.habit-chart-current-key {
+  margin-left: auto;
+}
+
+.habit-chart-current-key::before {
+  content: "";
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 0.15rem;
+}
+
+.habit-chart-message {
+  padding: var(--space);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius);
+}
+
+.habit-chart-message p {
+  margin: 0.35rem 0 0;
+}
+
+.habit-chart-message p + p {
+  color: var(--color-muted);
+  font-size: 0.875rem;
+}
+
+.habit-chart-message button {
+  margin-top: 0.5rem;
+}
+
+@media (forced-colors: active) {
+  .habit-chart-bar {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .habit-chart-current .habit-chart-bar {
+    border-color: CanvasText;
+    background: Canvas;
+  }
+
+  .habit-chart-count[data-inside="true"] {
+    forced-color-adjust: none;
+    color: Canvas;
+  }
+
+  .habit-chart-current .habit-chart-count[data-inside="true"] {
+    color: CanvasText;
+  }
+
+  .habit-chart-views button[aria-pressed="true"] {
+    outline: 1px solid ButtonText;
+  }
+}

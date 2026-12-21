@@ -17,6 +17,7 @@ type repository interface {
 	List(ctx context.Context, userID, date string) ([]habit.Tracking, error)
 	Create(ctx context.Context, userID string, h habit.Habit) (habit.Habit, error)
 	SetCompletion(ctx context.Context, userID, id, date string, completed bool) error
+	Progress(ctx context.Context, userID, id, date string) (habit.Progress, error)
 }
 
 type Today struct {
@@ -40,6 +41,14 @@ func (s *Service) List(ctx context.Context, userID string) (Today, error) {
 	}
 	habits, err := s.repo.List(ctx, userID, date)
 	return Today{Date: date, Habits: habits}, err
+}
+
+func (s *Service) Progress(ctx context.Context, userID, id string) (habit.Progress, error) {
+	date, err := s.localDate(ctx, userID)
+	if err != nil {
+		return habit.Progress{}, err
+	}
+	return s.repo.Progress(ctx, userID, id, date)
 }
 
 func (s *Service) SetToday(ctx context.Context, userID, id, date string, completed bool) error {

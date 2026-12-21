@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { useLocation, useMatch, useNavigate } from "react-router";
+import { Link, useLocation, useMatch, useNavigate } from "react-router";
 import { creation, type Creation } from "../../api/creation";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
@@ -13,6 +13,7 @@ import { getSessionId } from "../../state/session";
 import { HttpError } from "../inbox/queries";
 import { useCreateHabit, useHabits, type HabitInput } from "./queries";
 import { HabitCard } from "./HabitCard";
+import { HabitDetail } from "./HabitDetail";
 import "./HabitsPage.css";
 
 const t = strings.habits;
@@ -229,6 +230,15 @@ export function HabitsPage() {
   const fromList = useLocation().state === "habits-list";
   const desktop = useIsDesktop();
   const editing = !!useMatch("/habitos/nuevo");
+  const matchedId = useMatch("/habitos/:id")?.params.id;
+  const detailId = editing ? undefined : matchedId;
+  const mobileDetail = !!detailId && !desktop;
+  const today = list.data;
+  const selected = detailId
+    ? today?.habits.find((habit) => habit.id === detailId)
+    : desktop
+      ? today?.habits[0]
+      : undefined;
   const opener = useRef<HTMLButtonElement>(null);
   const [announcement, setAnnouncement] = useState("");
   const close = () => {
@@ -238,8 +248,10 @@ export function HabitsPage() {
 
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (!editing && (!opener.current?.isConnected || announcement)) heading.current?.focus();
-  }, [editing, announcement]);
+    if (!editing && !mobileDetail && (!opener.current?.isConnected || announcement)) {
+      heading.current?.focus();
+    }
+  }, [editing, announcement, mobileDetail]);
 
   function saved() {
     setAnnouncement(t.saved);
@@ -250,7 +262,23 @@ export function HabitsPage() {
     return <MobileHabitEditor onClose={close} onSaved={saved} />;
   }
 
-  const today = list.data;
+  const detail = selected && today && (
+    <HabitDetail key={selected.id} habit={selected} date={today.date} desktop={desktop} />
+  );
+  if (mobileDetail) {
+    return (
+      <section className="habits-page">
+        <Link to="/habitos" className="habit-back">
+          <Icon name="next" />
+          {t.title}
+        </Link>
+        {list.isPending && <Skeleton label={t.loadingProgress} />}
+        {list.isError && <p role="alert">{t.progressError}</p>}
+        {today && (detail ?? <h1>{t.notFound}</h1>)}
+      </section>
+    );
+  }
+
   const add = (
     <button
       type="button"
@@ -286,14 +314,22 @@ export function HabitsPage() {
       {list.isPending && <Skeleton label={t.loading} />}
       {today &&
         (today.habits.length ? (
-          <>
-            <h2>{t.list}</h2>
-            <ul className="habits-list">
-              {today.habits.map((habit) => (
-                <HabitCard key={habit.id} habit={habit} date={today.date} />
-              ))}
-            </ul>
-          </>
+          <div className="habits-layout">
+            <section aria-labelledby="habit-list-title">
+              <h2 id="habit-list-title">{t.list}</h2>
+              <ul className="habits-list" role="list">
+                {today.habits.map((habit) => (
+                  <HabitCard
+                    key={habit.id}
+                    habit={habit}
+                    date={today.date}
+                    selected={habit.id === selected?.id}
+                  />
+                ))}
+              </ul>
+            </section>
+            {detail ?? (detailId && <p role="status">{t.notFound}</p>)}
+          </div>
         ) : (
           <div className="habits-empty">
             <span className="habit-empty-icon">

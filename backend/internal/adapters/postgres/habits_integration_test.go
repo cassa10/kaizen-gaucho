@@ -70,6 +70,88 @@ func TestHabitCompletions(t *testing.T) {
 	check("2028-04-30", habit.Tracking{CompletedToday: true, CompletedDays: 2}, habit.Tracking{CompletedToday: true, CompletedDays: 3})
 }
 
+func TestHabitProgress(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	a, b := e.newUser(identidad.RoleMember), e.newUser(identidad.RoleMember)
+	repo := NewHabitRepository(e.pool)
+	walk, err := repo.Create(ctx, a.ID, habit.Habit{Name: "Caminar", Frequency: habit.Weekly, GoalDays: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := repo.Create(ctx, b.ID, habit.Habit{Name: "Leer", Frequency: habit.Monthly, GoalDays: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(user, id, date string) habit.Progress {
+		t.Helper()
+		got, err := repo.Progress(ctx, user, id, date)
+		if err != nil || len(got.Weekly) != 6 || len(got.Monthly) != 6 {
+			t.Fatal(date, got, err)
+		}
+		return got
+	}
+	check := func(period habit.Period, start string, days, goal int, ongoing bool) {
+		t.Helper()
+		if period.StartsOn != start || period.CompletedDays != days || period.InProgress != ongoing {
+			t.Fatal(period, start, days, ongoing)
+		}
+		if goal == 0 {
+			if period.GoalDays != nil {
+				t.Fatal(period)
+			}
+		} else if period.GoalDays == nil || *period.GoalDays != goal {
+			t.Fatal(period, goal)
+		}
+	}
+	mark := func(user, id string, dates ...string) {
+		t.Helper()
+		for _, date := range dates {
+			if err := repo.SetCompletion(ctx, user, id, date, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	empty := get(a.ID, walk.ID, "2028-04-30")
+	if empty.HasRecords {
+		t.Fatal(empty)
+	}
+	check(empty.Weekly[0], "2028-03-20", 0, 2, false)
+	check(empty.Monthly[0], "2027-11-01", 0, 0, false)
+	check(empty.Weekly[5], "2028-04-24", 0, 2, true)
+	check(empty.Monthly[5], "2028-04-01", 0, 0, true)
+
+	mark(a.ID, walk.ID, "2027-01-01", "2028-04-23", "2028-04-24", "2028-04-29", "2028-04-30", "2028-05-01", "2028-05-02")
+	before := get(a.ID, walk.ID, "2028-04-30")
+	if !before.HasRecords {
+		t.Fatal(before)
+	}
+	check(before.Weekly[4], "2028-04-17", 1, 2, false)
+	check(before.Weekly[5], "2028-04-24", 3, 2, true)
+	check(before.Monthly[5], "2028-04-01", 4, 0, true)
+	after := get(a.ID, walk.ID, "2028-05-01")
+	check(after.Weekly[4], "2028-04-24", 3, 2, false)
+	check(after.Weekly[5], "2028-05-01", 1, 2, true)
+	check(after.Monthly[4], "2028-04-01", 4, 0, false)
+	check(after.Monthly[5], "2028-05-01", 1, 0, true)
+
+	if got := get(a.ID, walk.ID, "2027-12-01"); !got.HasRecords || got.Monthly[5].CompletedDays != 0 {
+		t.Fatal(got)
+	}
+	mark(b.ID, read.ID, "2028-02-29", "2028-03-01", "2028-03-02")
+	leap := get(b.ID, read.ID, "2028-03-01")
+	check(leap.Weekly[5], "2028-02-28", 2, 0, true)
+	check(leap.Monthly[4], "2028-02-01", 1, 10, false)
+	check(leap.Monthly[5], "2028-03-01", 1, 10, true)
+
+	for _, id := range []string{walk.ID, e.newID()} {
+		if _, err := repo.Progress(ctx, b.ID, id, "2028-04-30"); !errors.Is(err, habit.ErrNotFound) {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestHabitRepositoryIsolation(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()

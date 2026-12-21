@@ -424,6 +424,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/habits/{id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Devuelve el seguimiento de un hábito propio por semanas y meses.
+         * @description Incluye los últimos seis períodos de cada vista, del más antiguo al actual. Las semanas empiezan el lunes y los meses el día 1. Los registros se cuentan hasta el día de hoy en la zona de la cuenta.
+         */
+        get: operations["getHabitProgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/habits/{id}/today": {
         parameters: {
             query?: never;
@@ -792,6 +812,20 @@ export interface components {
             score: components["schemas"]["ScoreValue"];
             /** Format: date-time */
             scored_at: string;
+        };
+        HabitProgress: {
+            /** @description Indica si hay al menos un registro hasta hoy, aunque quede fuera de los períodos mostrados. */
+            has_records: boolean;
+            weekly: components["schemas"]["HabitPeriod"][];
+            monthly: components["schemas"]["HabitPeriod"][];
+        };
+        HabitPeriod: {
+            /** Format: date */
+            starts_on: string;
+            completed_days: number;
+            /** @description Objetivo en días del período. Es nulo si la frecuencia del hábito no coincide con la vista. */
+            goal_days: number | null;
+            in_progress: boolean;
         };
         HabitInput: {
             /** @description Nombre antes de recortar los espacios de los extremos. */
@@ -2870,6 +2904,38 @@ export interface operations {
             };
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getHabitProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Seguimiento del hábito. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HabitProgress"];
+                };
+            };
+            /** @description Hábito ajeno, inexistente o con ID inválido. Código habit-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             default: components["responses"]["Problem"];
         };
     };

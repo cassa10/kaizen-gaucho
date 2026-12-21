@@ -1,7 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { Creation } from "../../api/creation";
 import type { components } from "../../api/generated/schema";
+import { OPTIONAL } from "../../state/optionalQuery";
 import { read, refreshAfterWrite } from "../../state/read";
 import { getSessionId } from "../../state/session";
 import { problemError } from "../kanban/queries";
@@ -9,7 +10,10 @@ import { problemError } from "../kanban/queries";
 export type HabitInput = components["schemas"]["HabitInput"];
 type HabitList = components["schemas"]["HabitList"];
 export type TrackedHabit = HabitList["habits"][number];
+export type HabitPeriod = components["schemas"]["HabitPeriod"];
 const key = ["habits"];
+const progressKey = (id: string) => [...key, "progress", id];
+const todayKey = (id: string) => [...key, "today", id];
 
 export function useHabits() {
   return useQuery({
@@ -23,9 +27,30 @@ export function useHabits() {
   });
 }
 
+export function useHabitProgress(id: string) {
+  return useQuery({
+    ...OPTIONAL,
+    queryKey: progressKey(id),
+    refetchInterval: 60_000,
+    queryFn: read(async (signal) => {
+      const { data, response, error } = await api.GET("/habits/{id}/progress", {
+        params: { path: { id } },
+        signal,
+      });
+      if (!data) throw problemError(response.status, error);
+      return data;
+    }),
+  });
+}
+
+export function useIsSettingHabitToday(id: string) {
+  return useIsMutating({ mutationKey: todayKey(id) }) > 0;
+}
+
 export function useSetHabitToday(id: string) {
   const client = useQueryClient();
   return useMutation({
+    mutationKey: todayKey(id),
     mutationFn: async (request: {
       date: string;
       completed: boolean;
@@ -43,7 +68,13 @@ export function useSetHabitToday(id: string) {
     },
     onSettled: (_, error, { sessionId }) => {
       if (sessionId === getSessionId()) {
-        return refreshAfterWrite(error, client.invalidateQueries({ queryKey: key }));
+        return refreshAfterWrite(
+          error,
+          Promise.all([
+            client.invalidateQueries({ queryKey: key, exact: true }),
+            client.invalidateQueries({ queryKey: progressKey(id) }),
+          ]),
+        );
       }
     },
   });
@@ -61,7 +92,7 @@ export function useCreateHabit() {
     },
     onSuccess: async (saved, { sessionId }) => {
       if (sessionId !== getSessionId()) return;
-      await client.cancelQueries({ queryKey: key });
+      await client.cancelQueries({ queryKey: key, exact: true });
       if (sessionId !== getSessionId()) return;
       client.setQueryData<HabitList>(key, (old) => {
         if (!old || old.habits.some((habit) => habit.id === saved.id)) return old;
@@ -70,7 +101,7 @@ export function useCreateHabit() {
           habits: [...old.habits, { ...saved, completed_today: false, completed_days: 0 }],
         };
       });
-      void client.invalidateQueries({ queryKey: key });
+      void client.invalidateQueries({ queryKey: key, exact: true });
     },
   });
 }

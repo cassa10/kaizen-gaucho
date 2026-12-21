@@ -1056,6 +1056,35 @@ paths:
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /habits/{id}/progress:
+    get:
+      operationId: getHabitProgress
+      summary: Devuelve el seguimiento de un hábito propio por semanas y meses.
+      description: Incluye los últimos seis períodos de cada vista, del más antiguo al actual. Las semanas empiezan el lunes y los meses el día 1. Los registros se cuentan hasta el día de hoy en la zona de la cuenta.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Seguimiento del hábito.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HabitProgress"
+        "404":
+          description: Hábito ajeno, inexistente o con ID inválido. Código habit-not-found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /habits/{id}/today:
     put:
       operationId: setHabitToday
@@ -1887,6 +1916,43 @@ components:
         scored_at:
           type: string
           format: date-time
+    HabitProgress:
+      type: object
+      required: [has_records, weekly, monthly]
+      properties:
+        has_records:
+          type: boolean
+          description: Indica si hay al menos un registro hasta hoy, aunque quede fuera de los períodos mostrados.
+        weekly:
+          type: array
+          minItems: 6
+          maxItems: 6
+          items:
+            $ref: "#/components/schemas/HabitPeriod"
+        monthly:
+          type: array
+          minItems: 6
+          maxItems: 6
+          items:
+            $ref: "#/components/schemas/HabitPeriod"
+    HabitPeriod:
+      type: object
+      required: [starts_on, completed_days, goal_days, in_progress]
+      properties:
+        starts_on:
+          type: string
+          format: date
+        completed_days:
+          type: integer
+          minimum: 0
+          maximum: 31
+        goal_days:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 31
+          description: Objetivo en días del período. Es nulo si la frecuencia del hábito no coincide con la vista.
+        in_progress:
+          type: boolean
     HabitInput:
       type: object
       additionalProperties: false

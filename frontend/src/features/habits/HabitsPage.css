@@ -29,11 +29,15 @@
   padding: 0;
   list-style: none;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
   gap: 0.75rem;
 }
 
-.habits-list li,
+.habits-layout > section > h2 {
+  margin: 0 0 0.75rem;
+}
+
+.habit-card,
+.habit-detail-summary,
 .habits-empty {
   border: 1px solid var(--color-divider);
   border-radius: var(--radius);
@@ -41,11 +45,114 @@
   padding: var(--space);
 }
 
-.habit-card-top {
+.habit-card,
+.habit-detail-summary {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
-  gap: 0.75rem;
+  gap: 0.65rem;
+}
+
+.habit-card[data-selected="true"] {
+  border-color: var(--color-green);
+  background: var(--color-green-soft);
+}
+
+.habit-card h3 a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.habit-card h3 a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius);
+}
+
+.habit-card h3 a:focus-visible::after {
+  outline: 3px solid var(--color-celeste);
+  outline-offset: 2px;
+}
+
+.habit-today-action {
+  position: relative;
+  display: grid;
+  justify-items: end;
+  gap: 0.25rem;
+}
+
+.habit-done-today {
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+  padding: 0.2rem 0.5rem;
+  border-radius: var(--radius);
+  color: var(--color-heading);
+  background: var(--color-green-soft);
+  font-size: 0.8rem;
+}
+
+.habit-done-today svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.habit-card-progress,
+.habit-detail-summary .habit-progress,
+.habit-card > [role="alert"],
+.habit-detail-summary > [role="alert"] {
+  grid-column: 1 / -1;
+}
+
+.habit-detail {
+  min-width: 0;
+}
+
+.habit-detail h1,
+.habit-detail h2 {
+  overflow-wrap: anywhere;
+}
+
+.habit-detail h2 {
+  font-size: 2rem;
+}
+
+.habit-detail-frequency {
+  margin: 0.25rem 0 0.9rem;
+  color: var(--color-muted);
+}
+
+.habit-detail-summary strong {
+  display: block;
+  font: bold clamp(1.35rem, 3vw, 1.85rem) / 1.2 var(--font-display);
+  color: var(--color-heading);
+}
+
+.habit-detail-summary p {
+  margin: 0.2rem 0 0;
+}
+
+.habit-detail-summary .habit-progress {
+  width: 100%;
+  margin-top: 0.4rem;
+}
+
+@media (min-width: 48rem) {
+  .habits-layout {
+    display: grid;
+    grid-template-columns: minmax(10rem, 0.9fr) minmax(0, 1.6fr);
+    align-items: start;
+    gap: clamp(0.75rem, 2vw, 1.5rem);
+  }
+
+  .habit-detail {
+    padding: clamp(0.75rem, 2vw, 1.5rem);
+    border: 1px solid var(--color-divider);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+  }
 }
 
 .habit-today {
@@ -69,11 +176,16 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 0.25rem 0.75rem;
-  margin-top: 0.65rem;
   font-size: 0.875rem;
 }
 
-.habit-card-progress progress {
+.habit-card-progress svg {
+  width: 1rem;
+  height: 1rem;
+  color: var(--color-muted);
+}
+
+.habit-progress {
   appearance: none;
   flex: 1 0 4rem;
   height: 0.45rem;
@@ -83,25 +195,25 @@
   background: var(--color-sunken);
 }
 
-.habit-card-progress progress::-webkit-progress-bar {
+.habit-progress::-webkit-progress-bar {
   background: var(--color-sunken);
 }
 
-.habit-card-progress progress::-webkit-progress-value {
+.habit-progress::-webkit-progress-value {
   background: var(--color-green);
 }
 
-.habit-card-progress progress::-moz-progress-bar {
+.habit-progress::-moz-progress-bar {
   background: var(--color-green);
 }
 
 @media (forced-colors: active) {
-  .habit-card-progress progress {
+  .habit-progress {
     appearance: auto;
   }
 }
 
-.habits-list .habit-completion-error {
+.habits-page .habit-completion-error {
   color: var(--color-error);
 }
 
@@ -215,6 +327,7 @@
 .habit-back {
   padding-inline: 0.25rem;
   margin-bottom: 0.5rem;
+  text-decoration: none;
 }
 
 .habit-back svg {
