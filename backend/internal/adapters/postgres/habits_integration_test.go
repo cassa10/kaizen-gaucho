@@ -152,6 +152,97 @@ func TestHabitProgress(t *testing.T) {
 	}
 }
 
+func TestHabitGoalChanges(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	a, b := e.newUser(identidad.RoleMember), e.newUser(identidad.RoleMember)
+	repo := NewHabitRepository(e.pool)
+	walk, err := repo.Create(ctx, a.ID, habit.Habit{Name: "Caminar", Frequency: habit.Weekly, GoalDays: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, day := range []string{"2028-04-20", "2028-04-24", "2028-04-30", "2028-05-01", "2028-05-08"} {
+		if err := repo.SetCompletion(ctx, a.ID, walk.ID, day, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := func(date string, frequency habit.Frequency, goal int) {
+		t.Helper()
+		h := habit.Habit{ID: walk.ID, Name: "Pasear", Frequency: frequency, GoalDays: goal}
+		if err := repo.Update(ctx, a.ID, date, h); err != nil {
+			t.Fatal(date, err)
+		}
+	}
+	list := func(date string, frequency habit.Frequency, goal, completed int, next habit.GoalChange) {
+		t.Helper()
+		got, err := repo.List(ctx, a.ID, date)
+		if err != nil || len(got) != 1 {
+			t.Fatal(got, err)
+		}
+		h := got[0]
+		if h.ID != walk.ID || h.Name != "Pasear" || h.Frequency != frequency || h.GoalDays != goal || h.CompletedDays != completed {
+			t.Fatalf("lista %s: %+v", date, h)
+		}
+		switch {
+		case next.StartsOn == "" && h.NextGoal == nil:
+		case h.NextGoal != nil && *h.NextGoal == next:
+		default:
+			t.Fatalf("próximo objetivo al %s: %+v, se esperaba %+v", date, h.NextGoal, next)
+		}
+	}
+	chart := func(date string) habit.Progress {
+		t.Helper()
+		got, err := repo.Progress(ctx, a.ID, walk.ID, date)
+		if err != nil || len(got.Weekly) != 6 || len(got.Monthly) != 6 || !got.HasRecords {
+			t.Fatal(got, err)
+		}
+		return got
+	}
+	period := func(p habit.Period, start string, goal, days int) {
+		t.Helper()
+		if p.StartsOn != start || p.CompletedDays != days || (goal == 0 && p.GoalDays != nil) ||
+			(goal > 0 && (p.GoalDays == nil || *p.GoalDays != goal)) {
+			t.Fatalf("período %+v, se esperaba %s con %d días y objetivo %d", p, start, days, goal)
+		}
+	}
+
+	if err := repo.Update(ctx, b.ID, "2028-04-21", walk); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	edit("2028-04-20", habit.Weekly, 4)
+	edit("2028-04-21", habit.Weekly, 5)
+	edit("2028-04-21", habit.Weekly, 5) // reintento
+	list("2028-04-23", habit.Weekly, 3, 1, habit.GoalChange{StartsOn: "2028-04-24", Frequency: habit.Weekly, GoalDays: 5})
+	period(chart("2028-04-23").Weekly[5], "2028-04-17", 3, 1)
+
+	list("2028-04-24", habit.Weekly, 5, 1, habit.GoalChange{})
+	edit("2028-04-24", habit.Weekly, 6) // aun el lunes se aplica desde el próximo lunes
+	list("2028-04-24", habit.Weekly, 5, 1, habit.GoalChange{StartsOn: "2028-05-01", Frequency: habit.Weekly, GoalDays: 6})
+	edit("2028-04-24", habit.Monthly, 10)
+	list("2028-04-30", habit.Weekly, 5, 2, habit.GoalChange{StartsOn: "2028-05-01", Frequency: habit.Monthly, GoalDays: 10})
+	period(chart("2028-04-30").Monthly[5], "2028-04-01", 0, 3)
+
+	list("2028-05-01", habit.Monthly, 10, 1, habit.GoalChange{})
+	may := chart("2028-05-01")
+	period(may.Weekly[3], "2028-04-17", 3, 1)
+	period(may.Weekly[4], "2028-04-24", 5, 2)
+	period(may.Weekly[5], "2028-05-01", 0, 1)
+	period(may.Monthly[5], "2028-05-01", 10, 1)
+
+	edit("2028-05-01", habit.Monthly, 12)
+	list("2028-05-01", habit.Monthly, 10, 1, habit.GoalChange{StartsOn: "2028-06-01", Frequency: habit.Monthly, GoalDays: 12})
+	edit("2028-05-02", habit.Monthly, 10)
+	list("2028-05-02", habit.Monthly, 10, 1, habit.GoalChange{})
+	edit("2028-05-02", habit.Weekly, 4)
+	list("2028-05-07", habit.Monthly, 10, 1, habit.GoalChange{StartsOn: "2028-05-08", Frequency: habit.Weekly, GoalDays: 4})
+	list("2028-05-08", habit.Weekly, 4, 1, habit.GoalChange{})
+	after := chart("2028-05-08")
+	period(after.Weekly[4], "2028-05-01", 0, 1)
+	period(after.Weekly[5], "2028-05-08", 4, 1)
+	period(after.Monthly[5], "2028-05-01", 10, 2) // el mes en curso conserva la meta de su inicio
+	period(chart("2028-06-01").Monthly[5], "2028-06-01", 0, 0)
+}
+
 func TestHabitRepositoryIsolation(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()

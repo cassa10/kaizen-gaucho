@@ -181,13 +181,17 @@ it("alterna meses y semanas y muestra el objetivo solo en la frecuencia del háb
   expect(getProgress).toHaveBeenCalledTimes(1);
 });
 
-it("en móvil abre el detalle del hábito y vuelve al listado", async () => {
+function mobile() {
   const matchMedia = window.matchMedia.bind(window);
   vi.spyOn(window, "matchMedia").mockImplementation((query) => {
     const media = matchMedia(query);
     Object.defineProperty(media, "matches", { value: false });
     return media;
   });
+}
+
+it("en móvil abre el detalle del hábito y vuelve al listado", async () => {
+  mobile();
   show([tracked]);
   const card = await screen.findByRole("link", { name: saved.name });
   expect(getProgress).not.toHaveBeenCalled();
@@ -198,6 +202,88 @@ it("en móvil abre el detalle del hábito y vuelve al listado", async () => {
   fireEvent.click(screen.getByRole("link", { name: t.title }));
   expect(await screen.findByRole("link", { name: saved.name })).toBeTruthy();
   expect(screen.queryByRole("region", { name: t.tracking })).toBeNull();
+});
+
+it("precarga el hábito y cancela la edición de escritorio sin guardar", async () => {
+  show([tracked]);
+  const edit = await screen.findByRole("button", { name: t.edit });
+  fireEvent.click(edit);
+  const editor = within(await screen.findByRole("dialog", { name: t.editTitle }));
+  const name = editor.getByRole<HTMLInputElement>("textbox", { name: t.name });
+  expect(name.value).toBe(saved.name);
+  expect(editor.getByRole<HTMLInputElement>("radio", { name: t.frequencies.monthly }).checked).toBe(
+    true,
+  );
+  const goal = editor.getByRole<HTMLInputElement>("spinbutton", { name: t.goal });
+  expect(goal.value).toBe("10");
+  fireEvent.change(name, { target: { value: "Leer ficción" } });
+  fireEvent.click(editor.getByRole("radio", { name: t.frequencies.weekly }));
+  fireEvent.click(editor.getByRole("button", { name: t.saveChanges }));
+  expect(editor.getByText(t.goalError(7))).toBeTruthy();
+  expect(api.PUT).not.toHaveBeenCalled();
+  fireEvent.change(goal, { target: { value: "4" } });
+  expect(editor.getByText(/4 días por semana empieza el 1 de mayo de 2028/)).toBeTruthy();
+  fireEvent.click(editor.getByRole("button", { name: t.cancel }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(await screen.findByRole("link", { name: saved.name })).toBeTruthy();
+  expect(api.PUT).not.toHaveBeenCalled();
+});
+
+it("guarda desde el formulario móvil y distingue la meta vigente de la programada", async () => {
+  mobile();
+  show([{ ...tracked, completed_days: 2, completed_today: true }]);
+  fireEvent.click(await screen.findByRole("link", { name: saved.name }));
+  fireEvent.click(await screen.findByRole("button", { name: t.edit }));
+  const heading = await screen.findByRole("heading", { level: 1, name: t.editTitle });
+  expect(document.activeElement).toBe(heading);
+  fireEvent.change(screen.getByRole("textbox", { name: t.name }), {
+    target: { value: "Leer ficción" },
+  });
+  fireEvent.change(screen.getByRole("spinbutton", { name: t.goal }), { target: { value: "12" } });
+  expect(screen.getByText(/12 días por mes empieza el 1 de mayo de 2028/)).toBeTruthy();
+
+  vi.mocked(api.PUT).mockResolvedValue({ response: new Response(null, { status: 204 }) });
+  getList.mockResolvedValue({
+    data: {
+      date,
+      habits: [
+        {
+          ...tracked,
+          name: "Leer ficción",
+          completed_days: 2,
+          completed_today: true,
+          next_goal: { starts_on: "2028-05-01", frequency: "monthly", goal_days: 12 },
+        },
+      ],
+    },
+    response: new Response(),
+  });
+  fireEvent.click(screen.getByRole("button", { name: t.saveChanges }));
+  await screen.findByRole("heading", { level: 1, name: "Leer ficción" });
+  expect(screen.getByText("2 de 10 días")).toBeTruthy();
+  expect(screen.getByText(/12 días por mes empieza el 1 de mayo de 2028/)).toBeTruthy();
+  expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
+    params: { path: { id: saved.id } },
+    body: { name: "Leer ficción", frequency: "monthly", goal_days: 12 },
+  });
+  fireEvent.click(screen.getByRole("button", { name: t.edit }));
+  expect((await screen.findByRole<HTMLInputElement>("spinbutton", { name: t.goal })).value).toBe(
+    "12",
+  );
+});
+
+it("muestra distintas metas históricas y conserva la leyenda cuando el período actual no tiene meta", async () => {
+  const snapshot = progress(true, 12);
+  snapshot.data.weekly[3].goal_days = 3;
+  snapshot.data.weekly[4].goal_days = 4;
+  getProgress.mockResolvedValue(snapshot);
+  show([tracked]);
+  const chart = within(await screen.findByRole("region", { name: t.tracking }));
+  fireEvent.click(await chart.findByRole("button", { name: t.periods.weekly }));
+  expect(chart.getByText("Semana del 10 de abril de 2028 · 0 días · Objetivo 3 días")).toBeTruthy();
+  expect(chart.getByText("Semana del 17 de abril de 2028 · 0 días · Objetivo 4 días")).toBeTruthy();
+  expect(chart.getByText("Semana del 24 de abril de 2028 · 2 días · En curso")).toBeTruthy();
+  expect(chart.getByText(t.goal)).toBeTruthy();
 });
 
 it("permite reintentar la carga del gráfico", async () => {

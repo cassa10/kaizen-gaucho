@@ -424,6 +424,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/habits/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edita el nombre y el objetivo de un hábito propio.
+         * @description El nombre cambia al guardar. La frecuencia y el objetivo rigen desde el próximo lunes o el primer día del próximo mes, según la nueva frecuencia y la fecha de la cuenta. Un cambio pendiente se reemplaza al editarlo. Guardar los valores vigentes cancela ese cambio. Se conservan los cumplimientos y los objetivos históricos.
+         */
+        put: operations["updateHabit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/habits/{id}/progress": {
         parameters: {
             query?: never;
@@ -823,7 +843,7 @@ export interface components {
             /** Format: date */
             starts_on: string;
             completed_days: number;
-            /** @description Objetivo en días del período. Es nulo si la frecuencia del hábito no coincide con la vista. */
+            /** @description Objetivo en días vigente al inicio del período. Es nulo si la frecuencia vigente al inicio no coincide con la vista. */
             goal_days: number | null;
             in_progress: boolean;
         };
@@ -853,6 +873,14 @@ export interface components {
                 completed_today: boolean;
                 /** @description Días cumplidos desde el lunes (semanal) o desde el primer día del mes (mensual), hasta hoy inclusive. */
                 completed_days: number;
+                /** @description Próximo cambio de frecuencia y objetivo. Se omite si no hay un cambio pendiente. */
+                next_goal?: {
+                    /** Format: date */
+                    starts_on: string;
+                    /** @enum {string} */
+                    frequency: "weekly" | "monthly";
+                    goal_days: number;
+                };
             })[];
         };
         AreaInput: {
@@ -2903,6 +2931,41 @@ export interface operations {
                 };
             };
             409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateHabit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HabitInput"];
+            };
+        };
+        responses: {
+            /** @description Cambios guardados. La respuesta no tiene cuerpo. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Hábito ajeno, inexistente o con ID inválido. Código habit-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             422: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
