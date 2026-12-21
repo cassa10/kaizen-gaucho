@@ -43,6 +43,16 @@ func (r *memoryRepo) List(_ context.Context, userID, date string) ([]habit.Track
 	return items, nil
 }
 
+func (r *memoryRepo) Progress(_ context.Context, user, id, date string) (habit.Progress, error) {
+	r.lastDate = date
+	for _, h := range r.byUser[user] {
+		if h.ID == id {
+			return habit.Progress{HasRecords: true}, nil
+		}
+	}
+	return habit.Progress{}, habit.ErrNotFound
+}
+
 func (r *memoryRepo) SetCompletion(_ context.Context, userID, id, date string, done bool) error {
 	r.writes = append(r.writes, completion{userID, id, date, done})
 	return nil
@@ -52,6 +62,31 @@ func (r *memoryRepo) Create(_ context.Context, userID string, h habit.Habit) (ha
 	h.ID = "habit-id"
 	r.byUser[userID] = append(r.byUser[userID], h)
 	return h, nil
+}
+
+func TestProgressUsesAccountDay(t *testing.T) {
+	ctx := context.Background()
+	repo := &memoryRepo{
+		byUser: map[string][]habit.Habit{"a": {{ID: "habit"}}},
+		zones:  map[string]string{"a": "America/Argentina/Buenos_Aires", "b": "UTC"},
+	}
+	clock := &testClock{now: time.Date(2028, 5, 1, 2, 59, 0, 0, time.UTC)}
+	svc := NewService(repo, clock)
+
+	for _, day := range []string{"2028-04-30", "2028-05-01"} {
+		progress, err := svc.Progress(ctx, "a", "habit")
+		if err != nil || !progress.HasRecords || repo.lastDate != day {
+			t.Fatal(progress, err, repo.lastDate)
+		}
+		clock.now = clock.now.Add(time.Minute)
+	}
+	if _, err := svc.Progress(ctx, "b", "habit"); !errors.Is(err, habit.ErrNotFound) {
+		t.Fatal(err)
+	}
+	repo.lastDate = ""
+	if _, err := svc.Progress(ctx, "sin-zona", "habit"); err == nil || repo.lastDate != "" {
+		t.Fatal(err, repo.lastDate)
+	}
 }
 
 func TestCreateAndList(t *testing.T) {

@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
 import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
 import { HabitsPage } from "./HabitsPage";
+import type { HabitPeriod, TrackedHabit } from "./queries";
 
 vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn(), PUT: vi.fn() } }));
 
@@ -13,13 +14,48 @@ const t = strings.habits;
 const saved = { id: "id", name: "Leer", frequency: "monthly", goal_days: 10 } as const;
 const date = "2028-04-30";
 const tracked = { ...saved, completed_today: false, completed_days: 0 };
+const getList = vi.fn<() => ReturnType<typeof api.GET>>();
+const getProgress = vi.fn<() => ReturnType<typeof api.GET>>();
+const monthly = [
+  "2027-11-01",
+  "2027-12-01",
+  "2028-01-01",
+  "2028-02-01",
+  "2028-03-01",
+  "2028-04-01",
+];
+const weekly = ["2028-03-20", "2028-03-27", "2028-04-03", "2028-04-10", "2028-04-17", "2028-04-24"];
+
+function progress(hasRecords: boolean, currentMonthDays = 0) {
+  const periods = (dates: string[], goal: number | null, currentDays: number): HabitPeriod[] =>
+    dates.map((starts_on, i) => ({
+      starts_on,
+      goal_days: goal,
+      completed_days: i === dates.length - 1 ? currentDays : 0,
+      in_progress: i === dates.length - 1,
+    }));
+  return {
+    data: {
+      has_records: hasRecords,
+      weekly: periods(weekly, null, Math.min(currentMonthDays, 2)),
+      monthly: periods(monthly, 10, currentMonthDays),
+    },
+    response: new Response(),
+  };
+}
 
 beforeEach(() => {
   vi.resetAllMocks();
+  getProgress.mockResolvedValue(progress(false));
+  vi.mocked(api.GET).mockImplementation((path) =>
+    path === "/habits/{id}/progress" ? getProgress() : getList(),
+  );
 });
 
-function show(habits: (typeof tracked)[] = []) {
-  vi.mocked(api.GET).mockResolvedValueOnce({ data: { date, habits }, response: new Response() });
+afterEach(() => vi.restoreAllMocks());
+
+function show(habits: TrackedHabit[] = []) {
+  getList.mockResolvedValueOnce({ data: { date, habits }, response: new Response() });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -45,13 +81,14 @@ it("valida el rango semanal y refleja el alta con objetivo mensual", async () =>
 
   fireEvent.click(editor.getByRole("radio", { name: t.frequencies.monthly }));
   vi.mocked(api.POST).mockResolvedValueOnce({ data: saved, response: new Response() });
-  vi.mocked(api.GET).mockResolvedValueOnce({
+  getList.mockResolvedValueOnce({
     data: { date, habits: [tracked] },
     response: new Response(),
   });
   fireEvent.click(editor.getByRole("button", { name: t.create }));
-  expect(await screen.findByRole("heading", { name: "Leer" })).toBeTruthy();
-  expect(screen.getByText("10 días por mes")).toBeTruthy();
+  const list = within(await screen.findByRole("region", { name: t.list }));
+  expect(list.getByRole("heading", { name: "Leer" })).toBeTruthy();
+  expect(list.getByText("10 días por mes")).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(api.POST).toHaveBeenCalledWith("/habits", {
     body: { name: "Leer", frequency: "monthly", goal_days: 10 },
@@ -68,21 +105,28 @@ it("marca y deshace el día que vino del servidor, con su avance actualizado", a
   expect(screen.getByText(/30 de abril de 2028/).getAttribute("datetime")).toBe(date);
 
   vi.mocked(api.PUT).mockResolvedValue({ response: new Response(null, { status: 204 }) });
-  vi.mocked(api.GET).mockResolvedValueOnce({
+  getList.mockResolvedValueOnce({
     data: { date, habits: [{ ...tracked, completed_today: true, completed_days: 1 }] },
     response: new Response(),
   });
+  await screen.findByText(t.trackingEmpty);
+  getProgress.mockResolvedValueOnce(progress(true, 1));
   fireEvent.click(toggle);
   await screen.findByRole("button", { name: t.todayFor(saved.name), pressed: true });
-  expect(screen.getByText("1 de 10 días")).toBeTruthy();
+  const detail = within(screen.getByRole("region", { name: saved.name }));
+  expect(detail.getByText("1 de 10 días")).toBeTruthy();
+  expect(
+    await detail.findByText("abril de 2028 · 1 día · Objetivo 10 días · En curso"),
+  ).toBeTruthy();
 
-  vi.mocked(api.GET).mockResolvedValueOnce({
+  getList.mockResolvedValueOnce({
     data: { date, habits: [tracked] },
     response: new Response(),
   });
   fireEvent.click(toggle);
   await screen.findByRole("button", { name: t.todayFor(saved.name), pressed: false });
-  expect(screen.getByText("0 de 10 días")).toBeTruthy();
+  expect(detail.getByText("0 de 10 días")).toBeTruthy();
+  expect(await detail.findByText(t.trackingEmpty)).toBeTruthy();
   const params = { path: { id: saved.id } };
   expect(api.PUT).toHaveBeenNthCalledWith(1, "/habits/{id}/today", {
     params,
@@ -112,14 +156,60 @@ it("actualiza el listado y avisa si cambió el día de la cuenta", async () => {
     },
   });
   const newDate = "2028-05-01";
-  vi.mocked(api.GET).mockResolvedValueOnce({
+  getList.mockResolvedValueOnce({
     data: { date: newDate, habits: [tracked] },
     response: new Response(),
   });
   fireEvent.click(toggle);
-  expect((await screen.findByRole("alert")).textContent).toBe(t.dayChanged);
+  expect(await screen.findByText(t.dayChanged)).toBeTruthy();
   expect(screen.getByText(/1 de mayo de 2028/).getAttribute("datetime")).toBe(newDate);
   expect(api.PUT).toHaveBeenCalledTimes(1);
+});
+
+it("alterna meses y semanas y muestra el objetivo solo en la frecuencia del hábito", async () => {
+  getProgress.mockResolvedValue(progress(true, 12));
+  show([tracked]);
+  const chart = within(await screen.findByRole("region", { name: t.tracking }));
+  expect(await chart.findByRole("button", { name: t.periods.monthly, pressed: true })).toBeTruthy();
+  expect(chart.getByText("abril de 2028 · 12 días · Objetivo 10 días · En curso")).toBeTruthy();
+  expect(chart.getByText("Objetivo · 10 días")).toBeTruthy();
+
+  fireEvent.click(chart.getByRole("button", { name: t.periods.weekly }));
+  expect(chart.getByRole("button", { name: t.periods.weekly, pressed: true })).toBeTruthy();
+  expect(chart.getByText("Semana del 24 de abril de 2028 · 2 días · En curso")).toBeTruthy();
+  expect(chart.queryByText("Objetivo · 10 días")).toBeNull();
+  expect(getProgress).toHaveBeenCalledTimes(1);
+});
+
+it("en móvil abre el detalle del hábito y vuelve al listado", async () => {
+  const matchMedia = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    const media = matchMedia(query);
+    Object.defineProperty(media, "matches", { value: false });
+    return media;
+  });
+  show([tracked]);
+  const card = await screen.findByRole("link", { name: saved.name });
+  expect(getProgress).not.toHaveBeenCalled();
+  fireEvent.click(card);
+  const title = await screen.findByRole("heading", { level: 1, name: saved.name });
+  expect(document.activeElement).toBe(title);
+  expect(await screen.findByText(t.trackingEmpty)).toBeTruthy();
+  fireEvent.click(screen.getByRole("link", { name: t.title }));
+  expect(await screen.findByRole("link", { name: saved.name })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: t.tracking })).toBeNull();
+});
+
+it("permite reintentar la carga del gráfico", async () => {
+  getProgress.mockResolvedValueOnce({
+    response: new Response(null, { status: 503 }),
+    error: { type: "about:blank", title: "Indisponible", status: 503, code: "unavailable" },
+  });
+  show([tracked]);
+  const chart = within(await screen.findByRole("region", { name: t.tracking }));
+  expect((await chart.findByRole("alert")).textContent).toBe(t.progressError);
+  fireEvent.click(chart.getByRole("button", { name: strings.errors.retry }));
+  expect(await chart.findByText(t.trackingEmpty)).toBeTruthy();
 });
 
 it("asocia la validación del servidor con los campos del formulario", async () => {
