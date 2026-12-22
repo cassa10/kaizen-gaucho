@@ -1856,11 +1856,12 @@ describe("KanbanPage: editar tarea", () => {
     );
   });
 
-  it("Guardar llama PUT con título, descripción y fecha, y cierra el panel", async () => {
+  it("Guardar llama PUT con título, descripción y fecha, cierra el panel y devuelve el foco", async () => {
     mockGets({ board: [[group(BATCH, [CALL]), group(CASA)]], today: [], timezone: ZONE });
     put.mockResolvedValueOnce({ data: undefined, response: SAVED });
     renderKanban();
     const dialog = await openEditor(CALL.title);
+    const opener = screen.getByRole("button", { name: strings.kanban.actionsFor(CALL.title) });
 
     fireEvent.change(within(dialog).getByLabelText(strings.actions.edit.titleLabel), {
       target: { value: "Llamar al contador de la casa" },
@@ -1876,6 +1877,7 @@ describe("KanbanPage: editar tarea", () => {
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: strings.actions.edit.taskTitle })).toBeNull();
     });
+    expect(document.activeElement).toBe(opener);
     expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
       params: { path: { id: CALL.id } },
       body: {
@@ -1983,6 +1985,22 @@ describe("KanbanPage: editar tarea", () => {
     );
   });
 
+  it("si la tarea está en Algún día, pide borrar la fecha para guardar", async () => {
+    mockGets({ board: [[group(BATCH, [CALL]), group(CASA)]], today: [], timezone: ZONE });
+    put.mockResolvedValueOnce(fail(422, "action-not-plannable"));
+    renderKanban();
+    const dialog = await openEditor(CALL.title);
+    fireEvent.change(within(dialog).getByLabelText(strings.actions.edit.dateLabel), {
+      target: { value: "2026-12-15" },
+    });
+    save(dialog);
+
+    expect(await within(dialog).findByRole("alert")).toHaveProperty(
+      "textContent",
+      "Las tareas de Algún día/Tal vez no admiten fecha. Borrá la fecha para guardar los cambios.",
+    );
+  });
+
   it("con otra zona muestra el día de la cuenta, y guardar sin tocarlo manda ese mismo día", async () => {
     // En Auckland (UTC+13 en diciembre) el 10 empieza el 9 a las 11:00 UTC: en UTC se vería el 9.
     mockGets({
@@ -2048,8 +2066,8 @@ describe("KanbanPage: editar tarea", () => {
     expect(edit).toHaveProperty("disabled", true);
   });
 
-  // Un 409 al guardar: la acción ya está hecha, así que el refresco la saca del tablero.
-  function boardLosesCardOn409() {
+  // Si la acción ya está hecha o no existe, el refresco la saca del tablero.
+  function boardLosesCardOnFailure(status: number, code: string) {
     mockGets({
       board: [
         [group(BATCH, [CALL]), group(CASA)],
@@ -2058,7 +2076,7 @@ describe("KanbanPage: editar tarea", () => {
       today: [],
       timezone: ZONE,
     });
-    put.mockResolvedValueOnce(fail(409, "already-done"));
+    put.mockResolvedValueOnce(fail(status, code));
     renderKanban();
   }
 
@@ -2070,28 +2088,31 @@ describe("KanbanPage: editar tarea", () => {
     });
   }
 
-  it("si un 409 saca la tarjeta del tablero, el panel sigue abierto con lo escrito y el aviso", async () => {
-    boardLosesCardOn409();
-    const dialog = await openEditor(CALL.title);
-    fireEvent.change(within(dialog).getByLabelText(strings.actions.edit.titleLabel), {
-      target: { value: "Título escrito" },
-    });
-    save(dialog);
+  it.each([
+    [409, "already-done", strings.actions.edit.errors.done],
+    [404, "not-found", strings.actions.edit.errors.notFound],
+  ])(
+    "si un %s saca la tarjeta del tablero, el panel mantiene lo escrito y muestra el aviso",
+    async (status, code, message) => {
+      boardLosesCardOnFailure(status, code);
+      const dialog = await openEditor(CALL.title);
+      fireEvent.change(within(dialog).getByLabelText(strings.actions.edit.titleLabel), {
+        target: { value: "Título escrito" },
+      });
+      save(dialog);
 
-    expect(await within(dialog).findByRole("alert")).toHaveProperty(
-      "textContent",
-      strings.actions.edit.errors.done,
-    );
-    await cardIsGone();
-    expect(screen.getByRole("dialog", { name: strings.actions.edit.taskTitle })).toBe(dialog);
-    expect(within(dialog).getByLabelText(strings.actions.edit.titleLabel)).toHaveProperty(
-      "value",
-      "Título escrito",
-    );
-  });
+      expect(await within(dialog).findByRole("alert")).toHaveProperty("textContent", message);
+      await cardIsGone();
+      expect(screen.getByRole("dialog", { name: strings.actions.edit.taskTitle })).toBe(dialog);
+      expect(within(dialog).getByLabelText(strings.actions.edit.titleLabel)).toHaveProperty(
+        "value",
+        "Título escrito",
+      );
+    },
+  );
 
   it("con la tarjeta ya fuera del tablero, Cancelar devuelve el foco al encabezado", async () => {
-    boardLosesCardOn409();
+    boardLosesCardOnFailure(409, "already-done");
     const dialog = await openEditor(CALL.title);
     save(dialog);
     await within(dialog).findByRole("alert");

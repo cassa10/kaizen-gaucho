@@ -517,6 +517,9 @@ export const strings = {
         generic: "No pudimos guardar los cambios. Probá de nuevo.",
         unprocessable: (reason: string) => `No se pudo guardar: ${reason}`,
         incomplete: "La fecha o la hora está incompleta. Completala o borrala antes de guardar.",
+        incompleteReminder: "Completá la fecha y la hora del recordatorio antes de guardar.",
+        notPlannable:
+          "Las tareas de Algún día/Tal vez no admiten fecha. Borrá la fecha para guardar los cambios.",
         done: "Ya está hecho y no se puede editar. Actualizamos la pantalla.",
         changed:
           "Esto cambió desde que lo abriste. Cerrá el panel y volvé a abrirlo para editar la versión actual.",
