@@ -97,12 +97,12 @@ done
 # 10. Los probes no son públicos por la web: /readyz debe dar 404.
 docker run --rm --network "$NET" node:26.14.0-alpine node -e "fetch('http://web:8080/readyz').then((r) => { console.log('readyz via web:', r.status); process.exit(r.status === 404 ? 0 : 1); })"
 
-# 11. Playwright en su imagen oficial (v1.65.2, igual que frontend/package.json).
+# 11. Playwright en su imagen oficial (v1.66.0, igual que frontend/package.json).
 #     --network container:<web>: localhost:8080 es la web, así Chromium trata el origen como seguro y acepta la cookie Secure.
 docker run --rm --name "$PREFIX-pw" --network "container:$PREFIX-web" \
   -e E2E_BASE_URL=http://localhost:8080 -e E2E_EMAIL -e E2E_PASSWORD \
   -v "$REPO/frontend:/work/frontend" -v "$PREFIX-pw-nm:/work/frontend/node_modules" \
-  -w /work/frontend mcr.microsoft.com/playwright:v1.65.2-noble \
+  -w /work/frontend mcr.microsoft.com/playwright:v1.66.0-noble \
   sh -c 'npm ci && npx playwright test'
 
 echo "E2E OK"

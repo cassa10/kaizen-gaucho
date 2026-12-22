@@ -83,6 +83,55 @@
   border-block-start: 1px solid var(--color-divider);
 }
 
+.today-section-title-toggle::after {
+  content: none;
+}
+
+.today-section-toggle {
+  display: flex;
+  flex: 1;
+  gap: 0.75rem;
+  align-items: center;
+  min-height: var(--control-height);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.today-section-count {
+  color: var(--color-muted);
+  font:
+    400 0.875rem / 1.5 system-ui,
+    sans-serif;
+}
+
+/* La línea y la flecha del título plegable, como en el ritual de la mañana. */
+.today-section-toggle::before {
+  content: "";
+  flex: 1;
+  order: 1;
+  border-block-start: 1px solid var(--color-divider);
+}
+
+.today-section-toggle::after {
+  content: "";
+  order: 2;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-inline-end: 0.25rem;
+  border-inline-end: 2px solid currentColor;
+  border-block-end: 2px solid currentColor;
+  rotate: 45deg;
+}
+
+.today-section-toggle[aria-expanded="true"]::after {
+  rotate: 225deg;
+}
+
 .today-list {
   display: grid;
   gap: 0.5rem;
@@ -146,6 +195,15 @@
 
 .today-waiting-actions .today-button:last-child {
   background: var(--color-green-soft);
+}
+
+.today-row-meta .reminder-badge {
+  margin-inline-end: 0.25rem;
+}
+
+.today-row-meta .reminder-badge svg {
+  width: 1rem;
+  height: 1rem;
 }
 
 .today-goal {

@@ -469,6 +469,68 @@ describe("TodayPage", () => {
     expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
   });
 
+  describe("Recordatorios", () => {
+    const reminders = () => screen.getByRole("region", { name: strings.reminders.title });
+
+    it("muestra los vencidos primero y después los próximos, con el estado en texto", async () => {
+      mockToday(todayReply([], [RENEW, REPORT, CALL_BACK]));
+      renderToday();
+
+      await screen.findByRole("region", { name: strings.reminders.title });
+      const rows = within(reminders()).getAllByRole("listitem");
+      expect(rows).toHaveLength(2);
+      expect(await within(rows[0]).findByText(strings.reminders.overdue)).toBeTruthy();
+      expect(rows[0].textContent).toContain(RENEW.title);
+      expect(await within(rows[1]).findByText(strings.reminders.upcoming)).toBeTruthy();
+      expect(rows[1].textContent).toContain(CALL_BACK.title);
+    });
+
+    it("va antes del plan y sus ítems no se repiten en En Espera", async () => {
+      mockToday(todayReply([], [QUOTE, CALL_BACK]));
+      renderToday();
+
+      const block = await screen.findByRole("region", { name: strings.reminders.title });
+      const plan = await screen.findByRole("region", { name: strings.today.plan.title });
+      expect(block.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.getAllByText(CALL_BACK.title)).toHaveLength(1);
+      expect(within(waitingSection()).queryByText(CALL_BACK.title)).toBeNull();
+    });
+
+    it("se pliega y se despliega, y plegado muestra cuántos hay", async () => {
+      mockToday(todayReply([], [RENEW, CALL_BACK]));
+      renderToday();
+
+      const toggle = await screen.findByRole("button", {
+        name: `${strings.reminders.title} 2`,
+      });
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(within(reminders()).queryAllByRole("listitem")).toHaveLength(0);
+
+      fireEvent.click(toggle);
+      expect(within(reminders()).getAllByRole("listitem")).toHaveLength(2);
+    });
+
+    it("sin recordatorios no muestra el bloque", async () => {
+      mockToday(todayReply([], [QUOTE]));
+      renderToday();
+
+      await screen.findByRole("region", { name: strings.today.waiting.title });
+      expect(screen.queryByRole("region", { name: strings.reminders.title })).toBeNull();
+    });
+
+    it("con solo recordatorios no muestra En Espera ni dice que no hay nada", async () => {
+      mockToday(todayReply([], [CALL_BACK]));
+      renderToday();
+
+      await screen.findByRole("region", { name: strings.reminders.title });
+      expect(screen.queryByRole("region", { name: strings.today.waiting.title })).toBeNull();
+      expect(screen.queryByText(strings.today.empty)).toBeNull();
+    });
+  });
+
   describe("En Espera", () => {
     it("va después de Para hoy", async () => {
       mockToday(todayReply([CALL], [QUOTE]));
@@ -489,13 +551,13 @@ describe("TodayPage", () => {
     });
 
     it("muestra los ítems en el orden que llega del servidor, sin reordenarlos", async () => {
-      mockToday(todayReply([], [QUOTE, CALL_BACK, REPORT]));
+      mockToday(todayReply([], [QUOTE, WEEKLY, REPORT]));
       renderToday();
 
       await screen.findByRole("region", { name: strings.today.waiting.title });
       const rows = within(waitingSection()).getAllByRole("listitem");
       expect(rows).toHaveLength(3);
-      [QUOTE, CALL_BACK, REPORT].forEach((item, index) => {
+      [QUOTE, WEEKLY, REPORT].forEach((item, index) => {
         expect(rows[index].textContent).toContain(item.title);
       });
     });
@@ -509,17 +571,17 @@ describe("TodayPage", () => {
 
     it("un ítem sin los campos de su kind no se muestra, y los demás sí", async () => {
       const broken = { ...QUOTE, delegated_to: null };
-      mockToday(todayReply([], [broken, CALL_BACK]));
+      mockToday(todayReply([], [broken, WEEKLY]));
       renderToday();
 
       await screen.findByRole("region", { name: strings.today.waiting.title });
       const rows = within(waitingSection()).getAllByRole("listitem");
       expect(rows).toHaveLength(1);
-      expect(rows[0].textContent).toContain(CALL_BACK.title);
+      expect(rows[0].textContent).toContain(WEEKLY.title);
     });
 
-    it("un vencido, delegado o recordatorio, no lleva badge ni la palabra Vencido", async () => {
-      mockToday(todayReply([], [REPORT, CALL_BACK, RENEW]));
+    it("una delegada vencida no lleva badge ni la palabra Vencido", async () => {
+      mockToday(todayReply([], [REPORT]));
       renderToday();
 
       await screen.findByRole("region", { name: strings.today.waiting.title });
@@ -537,7 +599,7 @@ describe("TodayPage", () => {
       mockToday(todayReply([], [CALL_BACK]));
       renderToday();
 
-      await screen.findByRole("region", { name: strings.today.waiting.title });
+      await screen.findByRole("region", { name: strings.reminders.title });
       expect(await within(rowOf(CALL_BACK.title)).findByText(/12.*dic.*2026, 17:00/)).toBeTruthy();
     });
 
@@ -569,14 +631,14 @@ describe("TodayPage", () => {
       }
     });
 
-    it("mezcla los cuatro tipos en el orden que llega del servidor", async () => {
-      const items = [REPORT, STUCK, CALL_BACK, WEEKLY];
+    it("mezcla delegadas, semana y estancadas en el orden que llega del servidor", async () => {
+      const items = [REPORT, STUCK, WEEKLY];
       mockToday(todayReply([], items));
       renderToday();
 
       await screen.findByRole("region", { name: strings.today.waiting.title });
       const rows = within(waitingSection()).getAllByRole("listitem");
-      expect(rows).toHaveLength(4);
+      expect(rows).toHaveLength(3);
       items.forEach((item, index) => {
         expect(rows[index].textContent).toContain(item.title);
       });
