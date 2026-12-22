@@ -251,7 +251,9 @@ export function EditActionDialog({
         </PendingFieldset>
         {dateIncomplete && (
           <p role="alert" className="action-edit-error">
-            {strings.actions.edit.errors.incomplete}
+            {target.kind === "reminder"
+              ? strings.actions.edit.errors.incompleteReminder
+              : strings.actions.edit.errors.incomplete}
           </p>
         )}
         <ActionError error={edit.error} text={editFailure} className="action-edit-error" />

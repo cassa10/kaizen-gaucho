@@ -625,6 +625,26 @@ describe("RemindersPage", () => {
       expect(put).not.toHaveBeenCalled();
     });
 
+    it.each([strings.actions.edit.dateLabel, strings.inbox.timeLabel])(
+      "si %s queda a medio escribir, pide completar la fecha y la hora",
+      async (label) => {
+        mockApi(remindersReply([WITH_NOTE]));
+        renderPage();
+        const dialog = await openEdit();
+        const input = within(dialog).getByLabelText(label);
+        // jsdom no marca badInput para entradas parciales de fecha u hora.
+        Object.defineProperty(input, "validity", { value: { badInput: true } });
+        fireEvent.input(input);
+        fireEvent.click(saveEdit(dialog));
+
+        expect(within(dialog).getByRole("alert")).toHaveProperty(
+          "textContent",
+          "Completá la fecha y la hora del recordatorio antes de guardar.",
+        );
+        expect(put).not.toHaveBeenCalled();
+      },
+    );
+
     it("Cancelar devuelve el foco al botón Editar de la fila", async () => {
       mockApi(remindersReply([WITH_NOTE]));
       renderPage();

@@ -196,12 +196,33 @@ test("Edición: cambiar título y fecha de una tarea desde el Kanban y el títul
   await dialog.getByLabel("Fecha").fill(date);
   await dialog.getByRole("button", { name: "Guardar" }).click();
   await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: `Acciones de "${actionEdited}"` })).toBeFocused();
   await page.reload();
   await page.getByRole("button", { name: `Acciones de "${actionEdited}"` }).click();
   await page.getByRole("button", { name: `Editar "${actionEdited}"` }).click();
   await expect(dialog.getByLabel("Título")).toHaveValue(actionEdited);
   await expect(dialog.getByLabel("Fecha")).toHaveValue(date);
-  await dialog.getByRole("button", { name: "Cancelar" }).click();
+
+  // Un error de guardado enfoca Reintentar. Cuando sale bien, se cierran ambos diálogos.
+  const editEndpoint = /\/api\/v1\/next-actions\/[^/]+$/;
+  await page.route(editEndpoint, (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    return route.fulfill({
+      status: 500,
+      contentType: "application/problem+json",
+      json: { status: 500, code: "internal-error", title: "Error interno" },
+    });
+  });
+  await dialog.getByLabel("Descripción").fill("Revisar el calendario");
+  await dialog.getByRole("button", { name: "Guardar" }).click();
+  const error = page.getByRole("alertdialog", { name: "No pudimos guardar los cambios" });
+  const retry = error.getByRole("button", { name: "Reintentar" });
+  await expect(retry).toBeFocused();
+  await page.unroute(editEndpoint);
+  await retry.click();
+  await expect(error).toBeHidden();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("heading", { level: 1, name: "Kanban" })).toBeFocused();
 
   // Recordatorios: editar el título desde su pantalla.
   await page.goto("/recordatorios");

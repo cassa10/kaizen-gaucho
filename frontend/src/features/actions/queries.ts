@@ -50,7 +50,7 @@ export function editFailure(error: unknown): string {
   if (isEditConflict(error)) return messages.changed;
   if (error instanceof HttpError) {
     if (error.code === PLAN_FULL_CODE) return strings.today.errors.planFull;
-    if (error.code === NOT_PLANNABLE_CODE) return strings.today.errors.notPlannable;
+    if (error.code === NOT_PLANNABLE_CODE) return messages.notPlannable;
     if (error.status === 409) return messages.done;
     if (error.status === 404) return messages.notFound;
     if (error.status === 422) {
