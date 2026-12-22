@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { ActionError } from "../../shared/ui/ActionError";
+import { Icon } from "../../shared/ui/Icon";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Skeleton } from "../../shared/ui/Skeleton";
 import { useMe } from "../auth/queries";
@@ -31,6 +32,7 @@ type WaitingItem = components["schemas"]["WaitingItem"];
 const OVERDUE_ID = "today-overdue";
 const DUE_TODAY_ID = "today-due";
 const WAITING_ID = "today-waiting";
+const REMINDERS_ID = "today-reminders";
 const GOALS_ID = "today-goals";
 const WIDE_TODAY = "(min-width: 64rem)";
 
@@ -54,6 +56,9 @@ export function TodayPage() {
   const showError = useErrorDialog();
   const actions = today.data?.actions ?? [];
   const waiting = today.data?.waiting ?? [];
+  // Los recordatorios tienen bloque propio (RN-38): no se repiten en En Espera. El orden es el del servidor.
+  const reminders = waiting.filter(isWaitingReminder);
+  const inWaiting = waiting.filter((item) => item.kind !== "reminder");
   const overdue = actions.filter((action) => action.due_status === "overdue");
   const dueToday = actions.filter((action) => action.due_status !== "overdue");
   const removingId = setToday.isPending ? setToday.variables.id : null;
@@ -77,6 +82,14 @@ export function TodayPage() {
       )}
       <div className="today-layout">
         <div className="today-main">
+          {reminders.length > 0 && (
+            <TrackedSection
+              id={REMINDERS_ID}
+              title={strings.reminders.title}
+              icon={<Icon name="reminders" />}
+              items={reminders}
+            />
+          )}
           {today.data && (
             <PlanSection today={today.data.date} ritualSlot={wide ? ritualSlot : null} />
           )}
@@ -109,7 +122,9 @@ export function TodayPage() {
         </div>
         <div className="today-tracking">
           {wide && <div ref={setRitualSlot} className="today-ritual-slot" />}
-          {waiting.length > 0 && <WaitingSection items={waiting} />}
+          {inWaiting.length > 0 && (
+            <TrackedSection id={WAITING_ID} title={strings.today.waiting.title} items={inWaiting} />
+          )}
           {today.data && <GoalsSection />}
         </div>
       </div>
@@ -192,12 +207,15 @@ function TodaySection({ id, title, actions, removingId, onRemove }: TodaySection
   );
 }
 
-interface WaitingSectionProps {
+interface TrackedSectionProps {
+  id: string;
+  title: string;
+  icon?: ReactNode;
   items: WaitingItem[];
 }
 
-/** En Espera: delegadas con seguimiento, recordatorios próximos o vencidos y acciones de la semana o estancadas, en el orden que manda el servidor (RN-36, RN-37, RN-38). */
-function WaitingSection({ items }: WaitingSectionProps) {
+/** Recordatorios o En Espera (delegadas, de la semana y estancadas), en el orden que manda el servidor (RN-36, RN-37, RN-38). */
+function TrackedSection({ id, title, icon, items }: TrackedSectionProps) {
   const me = useMe(OPTIONAL);
   const complete = useCompleteNextAction();
   const showError = useErrorDialog();
@@ -217,9 +235,10 @@ function WaitingSection({ items }: WaitingSectionProps) {
 
   return (
     <>
-      <section aria-labelledby={WAITING_ID} className="today-section">
-        <h2 id={WAITING_ID} className="today-section-title">
-          {strings.today.waiting.title}
+      <section aria-labelledby={id} className="today-section">
+        <h2 id={id} className="today-section-title">
+          {icon}
+          {title}
         </h2>
         <ul className="today-list">
           {items.map((item) => {
@@ -254,11 +273,19 @@ function WaitingSection({ items }: WaitingSectionProps) {
                   key={item.id}
                   item={item}
                   meta={
-                    timeZone === undefined ? null : (
-                      <time dateTime={item.reminder_at}>
-                        {formatWhen(item.reminder_at, timeZone)}
-                      </time>
-                    )
+                    <>
+                      {item.due_status !== "none" && (
+                        <span className={`reminder-badge reminder-badge-${item.due_status}`}>
+                          <Icon name={item.due_status} />
+                          {strings.reminders[item.due_status]}
+                        </span>
+                      )}{" "}
+                      {timeZone !== undefined && (
+                        <time dateTime={item.reminder_at}>
+                          {formatWhen(item.reminder_at, timeZone)}
+                        </time>
+                      )}
+                    </>
                   }
                   rescheduleDisabled={timeZone === undefined}
                   completing={completingId === item.id}

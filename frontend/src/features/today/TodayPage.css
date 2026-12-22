@@ -148,6 +148,15 @@
   background: var(--color-green-soft);
 }
 
+.today-row-meta .reminder-badge {
+  margin-inline-end: 0.25rem;
+}
+
+.today-row-meta .reminder-badge svg {
+  width: 1rem;
+  height: 1rem;
+}
+
 .today-goal {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
