@@ -2842,6 +2842,7 @@ func TestEditNextActionRejectsWithoutWriting(t *testing.T) {
 		{name: "descripción de 5001 puntos de código", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", Description: strings.Repeat("ñ", 5001)}, wantErr: kanban.ErrInvalidActionDescription},
 		{name: "fecha que no existe", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", ActionDate: strPtr("2026-02-30")}, wantErr: kanban.ErrInvalidActionDate},
 		{name: "acción hecha (409)", actionID: "act-2", in: inbound.EditInput{Title: "Revisar"}, wantErr: kanban.ErrAlreadyDone},
+		{name: "versión desactualizada (409)", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", UpdatedAt: now}, wantErr: kanban.ErrActionChanged},
 		{name: "acción ajena responde no encontrado (RN-19)", actionID: "act-ajena", in: inbound.EditInput{Title: "Revisar"}, wantErr: kanban.ErrNotFound},
 		{name: "acción inexistente", actionID: "nope", in: inbound.EditInput{Title: "Revisar"}, wantErr: kanban.ErrNotFound},
 		{name: "aviso de 721 horas", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", ReminderAt: &later, WarnBeforeHours: intPtr(721)}, wantErr: kanban.ErrInvalidWarnBeforeHours},
@@ -2924,6 +2925,183 @@ func TestEditNextActionStartOfDayError(t *testing.T) {
 	}
 	if len(f.edits) != 0 {
 		t.Fatalf("falló pero escribió: %+v", f.edits)
+	}
+}
+
+// recordatorioAt es la hora del recordatorio de editFixture guardado (RN-60).
+var recordatorioAt = now.Add(72 * time.Hour)
+
+func timePtr(t time.Time) *time.Time { return &t }
+
+// saveAs deja la acción como la dejó un guardado: su contenido (fn) y su versión (at).
+func saveAs(t *testing.T, f *fakeRepo, id string, at time.Time, fn func(a *fakeAction)) {
+	t.Helper()
+	for i := range f.actions {
+		if f.actions[i].na.ID == id {
+			fn(&f.actions[i])
+			f.actions[i].na.UpdatedAt = at
+			return
+		}
+	}
+	t.Fatalf("no hay acción %s", id)
+}
+
+// guardado deja las acciones de editFixture como las dejó el guardado original (RN-60): su contenido y la versión now. Los tests de reintento reenvían pedidos con la versión vieja.
+func guardado(t *testing.T, f *fakeRepo) {
+	t.Helper()
+	saveAs(t, f, "act-1", now, func(*fakeAction) {})
+	saveAs(t, f, "act-hoy", now, func(a *fakeAction) {
+		a.na.Title, a.na.Description, a.na.ActionDate = "De hoy", strPtr("Nota"), datePtr("2026-12-09")
+	})
+	saveAs(t, f, "act-delegada", now, func(a *fakeAction) {
+		a.na.Title, a.na.Description = "Pedir el informe", strPtr("Con plazo")
+		a.na.Delegation = &inbox.Delegation{To: "Ana", FollowUp: dayStart("2026-12-20")}
+	})
+	saveAs(t, f, "rec-proximo", now, func(a *fakeAction) {
+		a.na.Title, a.na.ReminderAt, a.na.WarnBeforeHours = "Llamar al banco", timePtr(recordatorioAt), 6
+	})
+}
+
+// Un reintento: el guardado original llegó a la base, pero la respuesta se perdió y el cliente reenvía el mismo pedido con la versión vieja. Lo guardado ya es lo pedido: responde nil y no escribe (RN-60). El recordatorio con nanosegundos sigue siendo el mismo instante: la base guarda microsegundos.
+func TestEditNextActionRetryAfterSave(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		actionID string
+		in       inbound.EditInput
+	}{
+		{name: "acción sin fecha", actionID: "act-1", in: inbound.EditInput{Title: "Revisar contrato", Description: ""}},
+		{name: "acción con fecha y descripción", actionID: "act-hoy", in: inbound.EditInput{Title: "De hoy", Description: "Nota", ActionDate: strPtr("2026-12-09")}},
+		{name: "delegada", actionID: "act-delegada", in: inbound.EditInput{Title: "Pedir el informe", Description: "Con plazo", DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-20")}},
+		{name: "recordatorio", actionID: "rec-proximo", in: inbound.EditInput{Title: "Llamar al banco", ReminderAt: timePtr(recordatorioAt), WarnBeforeHours: intPtr(6)}},
+		{name: "recordatorio con nanosegundos", actionID: "rec-proximo", in: inbound.EditInput{Title: "Llamar al banco", ReminderAt: timePtr(recordatorioAt.Add(789 * time.Nanosecond)), WarnBeforeHours: intPtr(6)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := editFixture()
+			guardado(t, f)
+			svc, _ := newService(f)
+			in := tt.in
+			in.UpdatedAt = now.Add(-time.Hour) // la versión que vio el cliente antes del guardado
+			if err := svc.EditNextAction(context.Background(), userA, tt.actionID, in); err != nil {
+				t.Fatalf("EditNextAction: %v, want nil: lo guardado ya es lo pedido", err)
+			}
+			if len(f.edits) != 0 {
+				t.Fatalf("el reintento escribió: %+v", f.edits)
+			}
+		})
+	}
+}
+
+// Si lo guardado no es lo pedido, sigue siendo un conflicto (409) y no escribe: cada campo distinto y un campo de otro tipo que lo guardado no tiene. Una fecha que no existe tampoco pasa a 422: con versión vieja, el 409 manda.
+func TestEditNextActionStaleDiffersConflicts(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		actionID string
+		in       inbound.EditInput
+	}{
+		{name: "título distinto", actionID: "act-hoy", in: inbound.EditInput{Title: "Otro", Description: "Nota", ActionDate: strPtr("2026-12-09")}},
+		{name: "descripción distinta", actionID: "act-hoy", in: inbound.EditInput{Title: "De hoy", Description: "Otra", ActionDate: strPtr("2026-12-09")}},
+		{name: "descripción borrada", actionID: "act-hoy", in: inbound.EditInput{Title: "De hoy", ActionDate: strPtr("2026-12-09")}},
+		{name: "fecha distinta", actionID: "act-hoy", in: inbound.EditInput{Title: "De hoy", Description: "Nota", ActionDate: strPtr("2026-12-10")}},
+		{name: "fecha quitada", actionID: "act-hoy", in: inbound.EditInput{Title: "De hoy", Description: "Nota"}},
+		{name: "fecha que no existe", actionID: "act-1", in: inbound.EditInput{Title: "Revisar contrato", ActionDate: strPtr("2026-02-30")}},
+		{name: "persona de Delegar en una común", actionID: "act-hoy", in: inbound.EditInput{Title: "De hoy", Description: "Nota", DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-20")}},
+		{name: "recordatorio en una común", actionID: "act-1", in: inbound.EditInput{Title: "Revisar contrato", ReminderAt: timePtr(recordatorioAt), WarnBeforeHours: intPtr(6)}},
+		{name: "persona distinta en una delegada", actionID: "act-delegada", in: inbound.EditInput{Title: "Pedir el informe", Description: "Con plazo", DelegatedTo: strPtr("Luis"), FollowUpDate: strPtr("2026-12-20")}},
+		{name: "seguimiento distinto en una delegada", actionID: "act-delegada", in: inbound.EditInput{Title: "Pedir el informe", Description: "Con plazo", DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-21")}},
+		{name: "delegada sin campos de Delegar", actionID: "act-delegada", in: inbound.EditInput{Title: "Pedir el informe", Description: "Con plazo"}},
+		{name: "delegada con fecha", actionID: "act-delegada", in: inbound.EditInput{Title: "Pedir el informe", Description: "Con plazo", ActionDate: strPtr("2026-12-09"), DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-20")}},
+		{name: "hora distinta en un recordatorio", actionID: "rec-proximo", in: inbound.EditInput{Title: "Llamar al banco", ReminderAt: timePtr(recordatorioAt.Add(time.Hour)), WarnBeforeHours: intPtr(6)}},
+		{name: "aviso distinto en un recordatorio", actionID: "rec-proximo", in: inbound.EditInput{Title: "Llamar al banco", ReminderAt: timePtr(recordatorioAt), WarnBeforeHours: intPtr(7)}},
+		{name: "recordatorio sin hora", actionID: "rec-proximo", in: inbound.EditInput{Title: "Llamar al banco", WarnBeforeHours: intPtr(6)}},
+		{name: "recordatorio con fecha", actionID: "rec-proximo", in: inbound.EditInput{Title: "Llamar al banco", ActionDate: strPtr("2026-12-09"), ReminderAt: timePtr(recordatorioAt), WarnBeforeHours: intPtr(6)}},
+		{name: "recordatorio con persona", actionID: "rec-proximo", in: inbound.EditInput{Title: "Llamar al banco", DelegatedTo: strPtr("Ana"), ReminderAt: timePtr(recordatorioAt), WarnBeforeHours: intPtr(6)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := editFixture()
+			guardado(t, f)
+			svc, _ := newService(f)
+			in := tt.in
+			in.UpdatedAt = now.Add(-time.Hour)
+			if err := svc.EditNextAction(context.Background(), userA, tt.actionID, in); !errors.Is(err, kanban.ErrActionChanged) {
+				t.Fatalf("err = %v, want ErrActionChanged", err)
+			}
+			if len(f.edits) != 0 {
+				t.Fatalf("conflicto escribió: %+v", f.edits)
+			}
+		})
+	}
+}
+
+// Si otro guardado gana la carrera (la lectura vio la versión vieja y el repo, al bloquear, ya no), la edición relee y aplica la misma comparación: lo que quedó igual es nil, otra cosa 409, hecha es already-done y, si la relectura falla, sube ese error. No escribe en ningún caso.
+func TestEditNextActionRaceWithOriginalSave(t *testing.T) {
+	t.Parallel()
+	sameAsTheRetry := func(a *fakeAction) { a.na.Title, a.na.ActionDate = "Revisar contrato", datePtr("2026-12-09") }
+	tests := []struct {
+		name      string
+		saved     func(a *fakeAction) // lo que dejó el guardado que ganó la carrera
+		rereadErr bool
+		wantErr   error
+	}{
+		{name: "quedó lo mismo: es un reintento", saved: sameAsTheRetry},
+		{name: "quedó otra cosa: conflicto", saved: func(a *fakeAction) { a.na.Title, a.na.ActionDate = "Otra", datePtr("2026-12-09") }, wantErr: kanban.ErrActionChanged},
+		{name: "quedó hecha: ya está hecha", saved: func(a *fakeAction) { sameAsTheRetry(a); a.done = true }, wantErr: kanban.ErrAlreadyDone},
+		{name: "releer falla: sube el error", saved: sameAsTheRetry, rereadErr: true, wantErr: errBoom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := editFixture()
+			saveAs(t, f, "act-1", now.Add(-time.Hour), func(*fakeAction) {}) // la versión que leyó la edición
+			f.fail["EditAction"] = kanban.ErrActionChanged                   // al bloquear, la base ya tiene otra versión
+			f.raceSave = func() { saveAs(t, f, "act-1", now, tt.saved) }
+			if tt.rereadErr {
+				f.fail["FindAction#2"] = errBoom
+			}
+			svc, _ := newService(f)
+			in := inbound.EditInput{Title: "Revisar contrato", ActionDate: strPtr("2026-12-09"), UpdatedAt: now.Add(-time.Hour)}
+			if err := svc.EditNextAction(context.Background(), userA, "act-1", in); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.edits) != 0 {
+				t.Fatalf("la carrera escribió: %+v", f.edits)
+			}
+		})
+	}
+}
+
+// Si la zona del usuario no se lee al comparar, el error sube y no escribe: sin la zona no se sabe si lo guardado es lo pedido.
+func TestEditNextActionStaleErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		actionID string
+		in       inbound.EditInput
+	}{
+		{name: "zona horaria de la fecha guardada", actionID: "act-1", in: inbound.EditInput{Title: "Revisar contrato"}},
+		{name: "zona horaria del seguimiento de Delegar", actionID: "act-delegada", in: inbound.EditInput{Title: "Pedir el informe", Description: "Con plazo", DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-20")}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := editFixture()
+			guardado(t, f)
+			f.fail["UserTimezone"] = errBoom
+			svc, _ := newService(f)
+			in := tt.in
+			in.UpdatedAt = now.Add(-time.Hour)
+			if err := svc.EditNextAction(context.Background(), userA, tt.actionID, in); !errors.Is(err, errBoom) {
+				t.Fatalf("err = %v, want errBoom", err)
+			}
+			if len(f.edits) != 0 {
+				t.Fatalf("falló pero escribió: %+v", f.edits)
+			}
+		})
 	}
 }
 

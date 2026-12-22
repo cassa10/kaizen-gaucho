@@ -63,6 +63,7 @@ export function RemindersPage() {
       id: reminder.id,
       title: reminder.title,
       description: reminder.description,
+      updatedAt: reminder.updated_at,
       kind: "reminder",
       reminderAt: reminder.reminder_at,
       warnBeforeHours: reminder.warn_before_hours,

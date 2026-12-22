@@ -1463,6 +1463,11 @@ export interface components {
              * @description Fecha y hora del recordatorio, en RFC 3339.
              */
             reminder_at: string;
+            /**
+             * Format: date-time
+             * @description Versión del recordatorio. Mandala tal cual para editarlo con PUT /next-actions/{id}.
+             */
+            updated_at: string;
             /** @description Horas de aviso antes de reminder_at. */
             warn_before_hours: number;
             /**
@@ -1587,7 +1592,13 @@ export interface components {
             groups: {
                 context: components["schemas"]["Context"];
                 /** @description Acciones no hechas del contexto. */
-                actions: components["schemas"]["NextAction"][];
+                actions: (components["schemas"]["NextAction"] & {
+                    /**
+                     * Format: date-time
+                     * @description Versión de la acción. Mandala tal cual para editarla con PUT /next-actions/{id}.
+                     */
+                    updated_at: string;
+                })[];
             }[];
         };
         KanbanFilters: {
@@ -1653,6 +1664,11 @@ export interface components {
             title: string;
             /** @description Texto plano. La cadena vacía borra la descripción. Se recortan los espacios de los extremos; hasta 5000 caracteres, sin caracteres NUL. */
             description: string;
+            /**
+             * Format: date-time
+             * @description Versión leída al abrir la edición. Conservá la precisión que devolvió la API.
+             */
+            updated_at: string;
             /**
              * Format: date
              * @description Para hoy o para mañana, en AAAA-MM-DD. Ausente o null quita la fecha. Si la fecha cambia, la acción entra o sale de los planes de hoy y de mañana (RN-54).
@@ -3950,7 +3966,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Acción editada. */
+            /** @description Acción editada. Si cambió la versión pero lo guardado ya es lo pedido (un reintento de un guardado que llegó), también responde 204 y no escribe. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -3966,7 +3982,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description La Acción Siguiente ya está hecha: code already-done. */
+            /** @description La acción ya está hecha (code already-done) o cambió desde la versión enviada en updated_at y lo guardado no es lo pedido (code action-changed). En ambos casos se conserva lo guardado. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3976,7 +3992,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description code validation-error con errors[]: el id de la ruta no es uuid; falta description; un título vacío o inválido va en title; una descripción inválida, en description; una fecha que no es AAAA-MM-DD o no existe, en action_date; reminder_at sin RFC 3339 con offset, en reminder_at; un recordatorio sin reminder_at o sin warn_before_hours, en el campo que falta; warn_before_hours fuera de 0..720, en warn_before_hours. Una delegada o un recordatorio con action_date, en action_date; un recordatorio con delegated_to o follow_up_date, o una persona o una fecha de seguimiento fuera de Delegar, en delegated_to; una delegada sin persona o sin fecha de seguimiento, en su campo. code not-a-reminder: reminder_at o warn_before_hours en una acción que no es recordatorio. code plan-full: la fecha nueva no entra en el plan de hoy o de mañana. code action-not-plannable: una acción en Algún día con fecha nueva. Ante cualquier 422 no cambia nada. */
+            /** @description code validation-error con errors[]: el id de la ruta no es uuid; falta description; falta updated_at o no es RFC 3339; un título vacío o inválido va en title; una descripción inválida, en description; una fecha que no es AAAA-MM-DD o no existe, en action_date; reminder_at sin RFC 3339 con offset, en reminder_at; un recordatorio sin reminder_at o sin warn_before_hours, en el campo que falta; warn_before_hours fuera de 0..720, en warn_before_hours. Una delegada o un recordatorio con action_date, en action_date; un recordatorio con delegated_to o follow_up_date, o una persona o una fecha de seguimiento fuera de Delegar, en delegated_to; una delegada sin persona o sin fecha de seguimiento, en su campo. code not-a-reminder: reminder_at o warn_before_hours en una acción que no es recordatorio. code plan-full: la fecha nueva no entra en el plan de hoy o de mañana. code action-not-plannable: una acción en Algún día con fecha nueva. Ante cualquier 422 no cambia nada. */
             422: {
                 headers: {
                     [name: string]: unknown;

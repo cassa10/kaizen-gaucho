@@ -11,11 +11,16 @@ import {
 } from "../delegation/DelegationFields";
 import { toRfc3339, wallClock, zoneOffset } from "../inbox/time";
 import { parseWarnBeforeHours } from "../reminders/warn";
-import { editFailure, useEditNextAction, type EditNextActionRequest } from "./queries";
+import {
+  editFailure,
+  isEditConflict,
+  useEditNextAction,
+  type EditNextActionRequest,
+} from "./queries";
 import "./EditActionDialog.css";
 
 /** Lo que el panel edita: una acción, una delegada o un recordatorio, con los instantes que devuelve la API. */
-export type EditTarget = { id: string; title: string; description?: string } & (
+export type EditTarget = { id: string; title: string; description?: string; updatedAt: string } & (
   | { kind: "action"; actionDate?: string | null }
   | { kind: "delegated"; delegatedTo?: string; followUpDate?: string }
   | { kind: "reminder"; reminderAt: string; warnBeforeHours: number }
@@ -70,7 +75,7 @@ function initialForm(target: EditTarget, timeZone: string): Form {
 
 /** Cuerpo del PUT: la acción manda action_date (null si no hay fecha); la delegada, persona y seguimiento; el recordatorio, instante y aviso. */
 function bodyOf(target: EditTarget, form: Form, timeZone: string): EditNextActionRequest {
-  const base = { title: form.title, description: form.description };
+  const base = { title: form.title, description: form.description, updated_at: target.updatedAt };
   if (target.kind === "action") return { ...base, action_date: form.date || null };
   if (target.kind === "delegated") {
     return {
@@ -110,6 +115,7 @@ export function EditActionDialog({
   const edit = useEditNextAction();
   const showError = useErrorDialog();
   const pending = edit.isPending;
+  const changed = isEditConflict(edit.error);
   const modal = useModalDialog({ returnFocusTo, onClose, pending });
   const warnBeforeHours = parseWarnBeforeHours(form.warn);
   const incomplete =
@@ -124,7 +130,7 @@ export function EditActionDialog({
   };
 
   function submit(element: HTMLFormElement) {
-    if (pending) return;
+    if (pending || changed) return;
     if (hasIncompleteDate(element)) {
       setDateIncomplete(true);
       return;
@@ -250,7 +256,11 @@ export function EditActionDialog({
         )}
         <ActionError error={edit.error} text={editFailure} className="action-edit-error" />
         <div className="action-edit-actions">
-          <button type="submit" className="action-edit-primary" disabled={incomplete || pending}>
+          <button
+            type="submit"
+            className="action-edit-primary"
+            disabled={incomplete || pending || changed}
+          >
             {pending && <Spinner />}
             {pending ? strings.inbox.saving : strings.actions.edit.save}
           </button>

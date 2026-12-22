@@ -518,6 +518,8 @@ export const strings = {
         unprocessable: (reason: string) => `No se pudo guardar: ${reason}`,
         incomplete: "La fecha o la hora está incompleta. Completala o borrala antes de guardar.",
         done: "Ya está hecho y no se puede editar. Actualizamos la pantalla.",
+        changed:
+          "Esto cambió desde que lo abriste. Cerrá el panel y volvé a abrirlo para editar la versión actual.",
         notFound: "Ya no existe lo que querías editar. Actualizamos la pantalla.",
       },
     },

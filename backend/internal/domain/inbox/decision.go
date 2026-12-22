@@ -126,7 +126,8 @@ type NextAction struct {
 	ID              string
 	UserID          string
 	Title           string
-	Description     *string // texto plano; nil si la acción no tiene descripción
+	Description     *string   // texto plano; nil si la acción no tiene descripción
+	UpdatedAt       time.Time // versión leída por el tablero antes de editar
 	ContextID       string
 	SegmentID       string
 	SegmentName     string

@@ -6,6 +6,7 @@ import "errors"
 var (
 	ErrNotFound                  = errors.New("kanban: no encontrado")                    // 404; también para lo ajeno (RN-19)
 	ErrAlreadyDone               = errors.New("kanban: la acción ya está hecha")          // 409
+	ErrActionChanged             = errors.New("kanban: la acción cambió")                 // 409 action-changed
 	ErrInvalidContextName        = errors.New("kanban: nombre de contexto inválido")      // 422
 	ErrInvalidContextColor       = errors.New("kanban: color de contexto inválido")       // 422 color
 	ErrInvalidContextUpdate      = errors.New("kanban: enviá nombre o color")             // 422 name

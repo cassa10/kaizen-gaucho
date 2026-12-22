@@ -26,6 +26,7 @@ type ReminderEdit struct {
 type ActionEdit struct {
 	Title       string
 	Description *string
+	UpdatedAt   time.Time // versión exigida bajo el bloqueo de la acción
 	Delegation  *inbox.Delegation
 	Day         *DayChange
 	Reminder    *ReminderEdit
@@ -66,7 +67,7 @@ type KanbanRepository interface {
 	TodayActions(ctx context.Context, userID string, before time.Time) ([]kanban.TodayAction, error)
 	// SetActionDay fija (date no nil) o quita (nil) la fecha "para hoy" o "para mañana" (action_date) de la acción del usuario y sincroniza los planes del día en una transacción. add es la fecha del plan donde entra la acción: si no existe, se crea con newPlanID; remove son las fechas de las que sale, y un plan que no existe no se crea. Devuelve kanban.ErrNotFound si no existe o es de otro usuario, kanban.ErrAlreadyDone si ya está hecha, kanban.ErrReminderNotTodayable si es un recordatorio con fecha, dailyplan.ErrActionNotPlannable si con fecha es delegada o Algún día, y dailyplan.ErrPlanFull si no entra como secundaria. Ningún error escribe.
 	SetActionDay(ctx context.Context, userID, actionID string, date *time.Time, add *string, remove []string, newPlanID string) error
-	// EditAction reemplaza título y descripción de la acción del usuario y, según e, su fecha (con los planes, como SetActionDay), su delegación o su recordatorio, en una transacción. Si e.Day no es nil, aplica el cambio de planes antes de bloquear la acción (orden de locks: cuenta, planes, acciones). Con e.Delegation o e.Reminder en nil no toca esos campos, pero la acción tiene que coincidir: si es delegada o recordatorio y e no lo trae (o al revés), responde kanban.ErrInvalidUpdate. Devuelve kanban.ErrNotFound si no existe o es de otro usuario, kanban.ErrAlreadyDone si ya está hecha, y los errores de SetActionDay si la fecha no entra. Ningún error escribe.
+	// EditAction reemplaza título, descripción y, según e, fecha y planes, delegación o recordatorio. Si cambia la fecha, conserva el orden de locks de SetActionDay (cuenta, planes, acciones). Compara e.UpdatedAt con la versión bloqueada y devuelve kanban.ErrActionChanged si difiere. Una acción ajena o inexistente da kanban.ErrNotFound y una hecha, kanban.ErrAlreadyDone. Ningún error escribe.
 	EditAction(ctx context.Context, userID, actionID string, e ActionEdit) error
 	// OpenReminders devuelve los recordatorios abiertos (is_reminder y no hechos) del usuario que no son de Algún día (RN-45). El vencimiento y el orden los pone el app.
 	OpenReminders(ctx context.Context, userID string) ([]kanban.ReminderView, error)

@@ -13,6 +13,10 @@ export type EditNextActionRequest = components["schemas"]["EditNextActionRequest
 const PLAN_FULL_CODE = "plan-full";
 const NOT_PLANNABLE_CODE = "action-not-plannable";
 
+export function isEditConflict(error: unknown): boolean {
+  return error instanceof HttpError && error.status === 409 && error.code === "action-changed";
+}
+
 /** Reemplaza título, descripción y fechas de una acción o un recordatorio. Refresca lo que muestra esas fechas. */
 export function useEditNextAction() {
   const queryClient = useQueryClient();
@@ -43,6 +47,7 @@ export function useEditNextAction() {
 /** Aviso de una edición fallida. Decide por status y body.code: plan lleno, no planeable, ya hecha, no existe y datos inválidos tienen texto propio. */
 export function editFailure(error: unknown): string {
   const messages = strings.actions.edit.errors;
+  if (isEditConflict(error)) return messages.changed;
   if (error instanceof HttpError) {
     if (error.code === PLAN_FULL_CODE) return strings.today.errors.planFull;
     if (error.code === NOT_PLANNABLE_CODE) return strings.today.errors.notPlannable;

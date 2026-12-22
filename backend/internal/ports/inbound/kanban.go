@@ -49,7 +49,8 @@ type ReminderInput struct {
 type EditInput struct {
 	Title           string
 	Description     string
-	ActionDate      *string // AAAA-MM-DD; nil: sin fecha
+	UpdatedAt       time.Time // versión que vio el cliente
+	ActionDate      *string   // AAAA-MM-DD; nil: sin fecha
 	DelegatedTo     *string
 	FollowUpDate    *string
 	ReminderAt      *time.Time

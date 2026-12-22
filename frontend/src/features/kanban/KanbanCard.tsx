@@ -17,7 +17,7 @@ import { todayFailure } from "./queries";
 import { useDraggableCard } from "./useCardDnd";
 import { OPTIONAL } from "../../state/optionalQuery";
 
-type Action = components["schemas"]["NextAction"];
+type Action = components["schemas"]["KanbanBoard"]["groups"][number]["actions"][number];
 type Context = components["schemas"]["Context"];
 
 interface KanbanCardProps {
@@ -248,7 +248,12 @@ export function KanbanCard({
 
 /** Lo que el panel de edición toma de la tarjeta. Una delegada se edita con persona y seguimiento, no con fecha. */
 function editTargetOf(action: Action, delegated: boolean): EditTarget {
-  const base = { id: action.id, title: action.title, description: action.description };
+  const base = {
+    id: action.id,
+    title: action.title,
+    description: action.description,
+    updatedAt: action.updated_at,
+  };
   return delegated
     ? {
         ...base,

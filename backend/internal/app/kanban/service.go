@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	// La imagen distroless no trae zoneinfo; el binario lo embebe (ADR-0011).
@@ -356,7 +357,7 @@ func (s *Service) setActionDay(ctx context.Context, userID, actionID string, for
 	return nil
 }
 
-// EditNextAction reemplaza título, descripción y fechas de una acción o de un recordatorio (RN-60). Valida antes de tocar el repo: título y descripción, la acción (hecha, 409) y que cada campo sea de su tipo. Un recordatorio exige hora y aviso; una acción común, fecha y delegación. Con fecha nueva, editDay arma el cambio de planes. El repo escribe todo en una transacción.
+// EditNextAction reemplaza título, descripción y fechas de una acción o de un recordatorio (RN-60). Valida antes de tocar el repo: título y descripción, la acción (hecha, 409) y que cada campo sea de su tipo. Un recordatorio exige hora y aviso; una acción común, fecha y delegación. Con fecha nueva, editDay arma el cambio de planes. El repo escribe todo en una transacción. Si la versión cambió, sameAsStored decide: lo ya guardado igual a lo pedido es un reintento y no escribe.
 func (s *Service) EditNextAction(ctx context.Context, userID, actionID string, in inbound.EditInput) error {
 	title, err := inbox.NormalizeTitle(in.Title)
 	if err != nil {
@@ -373,7 +374,10 @@ func (s *Service) EditNextAction(ctx context.Context, userID, actionID string, i
 	if action.Done {
 		return kanban.ErrAlreadyDone
 	}
-	e := outbound.ActionEdit{Title: title, Description: desc}
+	if !action.UpdatedAt.Equal(in.UpdatedAt) {
+		return s.sameAsStored(ctx, userID, action, title, desc, in)
+	}
+	e := outbound.ActionEdit{Title: title, Description: desc, UpdatedAt: in.UpdatedAt}
 	if action.IsReminder {
 		if in.ActionDate != nil {
 			return kanban.ErrActionDateNotAllowed
@@ -414,7 +418,60 @@ func (s *Service) EditNextAction(ctx context.Context, userID, actionID string, i
 		}
 	}
 	if err := s.repo.EditAction(ctx, userID, actionID, e); err != nil {
-		return fmt.Errorf("editar acción: %w", err)
+		if !errors.Is(err, kanban.ErrActionChanged) {
+			return fmt.Errorf("editar acción: %w", err)
+		}
+		// Otro guardado ganó la carrera después de nuestra lectura: se relee y, si ya dejó lo pedido, es un reintento.
+		again, err := s.repo.FindAction(ctx, userID, actionID)
+		if err != nil {
+			return fmt.Errorf("buscar acción: %w", err)
+		}
+		if again.Done {
+			return kanban.ErrAlreadyDone
+		}
+		return s.sameAsStored(ctx, userID, again, title, desc, in)
+	}
+	return nil
+}
+
+// sameAsStored responde nil si lo guardado ya es lo que pide la edición (un reintento de un guardado que llegó, RN-60) y kanban.ErrActionChanged si no. Compara como lo guardaría la base: título, descripción (vacía es NULL) y lo que sea del tipo guardado. Un campo de otro tipo no coincide, así que la versión vieja no sube un 422. No escribe.
+func (s *Service) sameAsStored(ctx context.Context, userID string, a kanban.ActionSnapshot, title string, desc *string, in inbound.EditInput) error {
+	if a.Title != title || !reflect.DeepEqual(a.Description, desc) {
+		return kanban.ErrActionChanged
+	}
+	if a.IsReminder {
+		if in.ActionDate != nil || in.DelegatedTo != nil || in.FollowUpDate != nil || in.ReminderAt == nil || in.WarnBeforeHours == nil {
+			return kanban.ErrActionChanged
+		}
+		// pgx guarda el instante truncado a microsegundos: se compara así.
+		if a.ReminderAt == nil || !a.ReminderAt.Equal(in.ReminderAt.Truncate(time.Microsecond)) || a.WarnBeforeHours != *in.WarnBeforeHours {
+			return kanban.ErrActionChanged
+		}
+		return nil
+	}
+	if in.ReminderAt != nil || in.WarnBeforeHours != nil {
+		return kanban.ErrActionChanged
+	}
+	// Un error de NewDelegation es un campo que el tipo guardado no admite: no coincide.
+	d, err := inbox.NewDelegation(a.ContextCode, false, in.DelegatedTo, in.FollowUpDate)
+	if err != nil || (d != nil && in.ActionDate != nil) {
+		return kanban.ErrActionChanged
+	}
+	if d != nil {
+		if err := s.followUpInUserZone(ctx, userID, d); err != nil {
+			return err
+		}
+		if a.Delegation == nil || a.Delegation.To != d.To || !a.Delegation.FollowUp.Equal(d.FollowUp) {
+			return kanban.ErrActionChanged
+		}
+		return nil
+	}
+	loc, err := s.userLocation(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if (a.ActionDate == nil) != (in.ActionDate == nil) || (in.ActionDate != nil && kanban.LocalDate(*a.ActionDate, loc) != *in.ActionDate) {
+		return kanban.ErrActionChanged
 	}
 	return nil
 }

@@ -36,7 +36,7 @@ func NewKanbanRepository(pool *pgxpool.Pool, ids outbound.IDGenerator) KanbanRep
 // El JOIN con segments trae el nombre del segmento y exige el mismo usuario (RN-19). segment_id es NOT NULL con FK compuesta: no pierde filas.
 func (r KanbanRepository) OpenActions(ctx context.Context, userID string, f kanban.Filter) ([]inbox.NextAction, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday, na.description, na.delegated_to, na.follow_up_date FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND NOT na.someday AND ($2::uuid IS NULL OR na.segment_id = $2) AND ($3::uuid IS NULL OR na.project_id = $3) AND ($4::bool OR $3::uuid IS NOT NULL OR NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = na.project_id AND p.user_id = na.user_id AND p.status = 'paused')) ORDER BY na.created_at, na.id`,
+		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday, na.description, na.delegated_to, na.follow_up_date, na.updated_at FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND NOT na.someday AND ($2::uuid IS NULL OR na.segment_id = $2) AND ($3::uuid IS NULL OR na.project_id = $3) AND ($4::bool OR $3::uuid IS NOT NULL OR NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = na.project_id AND p.user_id = na.user_id AND p.status = 'paused')) ORDER BY na.created_at, na.id`,
 		userID, f.SegmentID, f.ProjectID, f.ShowPaused)
 	if err != nil {
 		return nil, fmt.Errorf("listar acciones: %w", err)
@@ -45,7 +45,7 @@ func (r KanbanRepository) OpenActions(ctx context.Context, userID string, f kanb
 		var a inbox.NextAction
 		var to *string
 		var followUp *time.Time
-		err := row.Scan(append(actionFields(&a), &to, &followUp)...)
+		err := row.Scan(append(actionFields(&a), &to, &followUp, &a.UpdatedAt)...)
 		if to != nil && followUp != nil {
 			a.Delegation = &inbox.Delegation{To: *to, FollowUp: *followUp}
 		}
@@ -418,17 +418,22 @@ func (r KanbanRepository) CheckFilter(ctx context.Context, userID string, f kanb
 	return nil
 }
 
-// FindAction devuelve kanban.ErrNotFound si la acción no existe o es de otro usuario. El join con contexts exige el mismo usuario (RN-19).
+// FindAction devuelve kanban.ErrNotFound si la acción no existe o es de otro usuario. El join con contexts exige el mismo usuario (RN-19). Trae también lo que compara una edición (RN-60): título, descripción, delegación y recordatorio.
 func (r KanbanRepository) FindAction(ctx context.Context, userID, id string) (kanban.ActionSnapshot, error) {
 	var s kanban.ActionSnapshot
+	var to *string
+	var followUp *time.Time
 	err := r.pool.QueryRow(ctx,
-		`SELECT na.id::text, na.done, c.code, na.is_reminder, na.action_date FROM next_actions na JOIN contexts c ON c.id = na.context_id AND c.user_id = na.user_id WHERE na.id = $2 AND na.user_id = $1`,
-		userID, id).Scan(&s.ID, &s.Done, &s.ContextCode, &s.IsReminder, &s.ActionDate)
+		`SELECT na.id::text, na.done, c.code, na.is_reminder, na.action_date, na.updated_at, na.title, na.description, na.delegated_to, na.follow_up_date, na.reminder_at, na.warn_before_hours FROM next_actions na JOIN contexts c ON c.id = na.context_id AND c.user_id = na.user_id WHERE na.id = $2 AND na.user_id = $1`,
+		userID, id).Scan(&s.ID, &s.Done, &s.ContextCode, &s.IsReminder, &s.ActionDate, &s.UpdatedAt, &s.Title, &s.Description, &to, &followUp, &s.ReminderAt, &s.WarnBeforeHours)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return kanban.ActionSnapshot{}, kanban.ErrNotFound
 	}
 	if err != nil {
 		return kanban.ActionSnapshot{}, fmt.Errorf("buscar acción: %w", err)
+	}
+	if to != nil && followUp != nil {
+		s.Delegation = &inbox.Delegation{To: *to, FollowUp: *followUp}
 	}
 	return s, nil
 }
@@ -496,7 +501,7 @@ func (r KanbanRepository) SetActionDay(ctx context.Context, userID, actionID str
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
-	if err := applyActionDay(ctx, tx, userID, cid, outbound.DayChange{Date: date, Add: add, Remove: remove, NewPlanID: newPlanID}); err != nil {
+	if err := applyActionDay(ctx, tx, userID, cid, outbound.DayChange{Date: date, Add: add, Remove: remove, NewPlanID: newPlanID}, nil); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -505,8 +510,8 @@ func (r KanbanRepository) SetActionDay(ctx context.Context, userID, actionID str
 	return nil
 }
 
-// applyActionDay es el cuerpo transaccional de SetActionDay, sin confirmar: lo usan SetActionDay y EditAction. Toma los locks en el orden de SetActionDay (cuenta, planes, acciones) y no escribe si devuelve error.
-func applyActionDay(ctx context.Context, tx pgx.Tx, userID, cid string, day outbound.DayChange) error {
+// applyActionDay toma los locks de cuenta, planes y acciones, en ese orden. Si expected viene de EditAction, compara la versión bloqueada antes de cambiar la fecha y los ítems. Ante un error, la transacción llamadora revierte todos los cambios.
+func applyActionDay(ctx context.Context, tx pgx.Tx, userID, cid string, day outbound.DayChange, expected *time.Time) error {
 	date, add, remove, newPlanID := day.Date, day.Add, day.Remove, day.NewPlanID
 	limit, err := lockedMaxSecondaries(ctx, tx, userID)
 	if err != nil {
@@ -548,9 +553,10 @@ func applyActionDay(ctx context.Context, tx pgx.Tx, userID, cid string, day outb
 	}
 
 	var done, reminder, someday, delegated, rock bool
+	var updatedAt time.Time
 	err = tx.QueryRow(ctx,
-		`SELECT na.done, na.is_reminder, na.someday, na.delegated_to IS NOT NULL, c.code = 'rock' FROM next_actions na JOIN contexts c ON c.id = na.context_id AND c.user_id = na.user_id WHERE na.id = $2 AND na.user_id = $1`,
-		userID, cid).Scan(&done, &reminder, &someday, &delegated, &rock)
+		`SELECT na.done, na.is_reminder, na.someday, na.delegated_to IS NOT NULL, c.code = 'rock', na.updated_at FROM next_actions na JOIN contexts c ON c.id = na.context_id AND c.user_id = na.user_id WHERE na.id = $2 AND na.user_id = $1`,
+		userID, cid).Scan(&done, &reminder, &someday, &delegated, &rock, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return kanban.ErrNotFound
 	}
@@ -559,6 +565,9 @@ func applyActionDay(ctx context.Context, tx pgx.Tx, userID, cid string, day outb
 	}
 	if done {
 		return kanban.ErrAlreadyDone
+	}
+	if expected != nil && !updatedAt.Equal(*expected) {
+		return kanban.ErrActionChanged
 	}
 	if date != nil {
 		if reminder {
@@ -604,7 +613,7 @@ func sameItems(a, b dailyplan.Plan) bool {
 	return reflect.DeepEqual(a.RockID, b.RockID) && slices.Equal(a.SecondaryIDs, b.SecondaryIDs)
 }
 
-// EditAction reemplaza título y descripción de la acción en una transacción (RN-60). Si hay Day, applyActionDay va primero para que los locks sigan el orden de SetActionDay. Después bloquea la acción (FOR UPDATE), exige que Delegation y Reminder coincidan con lo guardado (kanban.ErrInvalidUpdate si no) y escribe. Sin Delegation no toca delegated_to ni follow_up_date, y sin Reminder no toca reminder_at ni warn_before_hours: el COALESCE deja lo guardado. updated_at es clock_timestamp(), leído después del bloqueo. Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+// EditAction comprueba la versión bajo el bloqueo de la acción antes de reemplazar sus campos (RN-60). Si hay Day, applyActionDay toma los locks en el orden de SetActionDay y comprueba la versión antes de cambiar la fecha y sus planes.
 func (r KanbanRepository) EditAction(ctx context.Context, userID, actionID string, e outbound.ActionEdit) error {
 	cid, ok := canonicalID(actionID)
 	if !ok {
@@ -617,14 +626,15 @@ func (r KanbanRepository) EditAction(ctx context.Context, userID, actionID strin
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
 	if e.Day != nil {
-		if err := applyActionDay(ctx, tx, userID, cid, *e.Day); err != nil {
+		if err := applyActionDay(ctx, tx, userID, cid, *e.Day, &e.UpdatedAt); err != nil {
 			return err
 		}
 	}
 	var done, reminder, delegated bool
+	var updatedAt time.Time
 	err = tx.QueryRow(ctx,
-		`SELECT done, is_reminder, delegated_to IS NOT NULL FROM next_actions WHERE id = $2 AND user_id = $1 FOR UPDATE`,
-		userID, cid).Scan(&done, &reminder, &delegated)
+		`SELECT done, is_reminder, delegated_to IS NOT NULL, updated_at FROM next_actions WHERE id = $2 AND user_id = $1 FOR UPDATE`,
+		userID, cid).Scan(&done, &reminder, &delegated, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return kanban.ErrNotFound
 	}
@@ -633,6 +643,9 @@ func (r KanbanRepository) EditAction(ctx context.Context, userID, actionID strin
 	}
 	if done {
 		return kanban.ErrAlreadyDone
+	}
+	if e.Day == nil && !updatedAt.Equal(e.UpdatedAt) {
+		return kanban.ErrActionChanged
 	}
 	if (e.Delegation != nil) != delegated || (e.Reminder != nil) != reminder {
 		return kanban.ErrInvalidUpdate
@@ -706,7 +719,7 @@ func (r KanbanRepository) OpenSomeday(ctx context.Context, userID string) ([]inb
 // OpenReminders devuelve los recordatorios abiertos del usuario, sin los de Algún día (RN-45), por reminder_at e id (el índice de la migración 00008). El vencimiento lo pone el app.
 func (r KanbanRepository) OpenReminders(ctx context.Context, userID string) ([]kanban.ReminderView, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id::text, title, context_id::text, segment_id::text, project_id::text, reminder_at, warn_before_hours, description FROM next_actions WHERE user_id = $1 AND is_reminder AND NOT done AND NOT someday ORDER BY reminder_at, id`,
+		`SELECT id::text, title, context_id::text, segment_id::text, project_id::text, reminder_at, warn_before_hours, description, updated_at FROM next_actions WHERE user_id = $1 AND is_reminder AND NOT done AND NOT someday ORDER BY reminder_at, id`,
 		userID)
 	if err != nil {
 		return nil, fmt.Errorf("listar recordatorios: %w", err)
@@ -1100,7 +1113,7 @@ func scanDelegated(row pgx.CollectableRow) (inbox.NextAction, error) {
 // scanReminder lee las columnas de OpenReminders, en el mismo orden del SELECT. El vencimiento lo pone el app.
 func scanReminder(row pgx.CollectableRow) (kanban.ReminderView, error) {
 	var r kanban.ReminderView
-	err := row.Scan(&r.ID, &r.Title, &r.ContextID, &r.SegmentID, &r.ProjectID, &r.ReminderAt, &r.WarnBeforeHours, &r.Description)
+	err := row.Scan(&r.ID, &r.Title, &r.ContextID, &r.SegmentID, &r.ProjectID, &r.ReminderAt, &r.WarnBeforeHours, &r.Description, &r.UpdatedAt)
 	return r, err
 }
 

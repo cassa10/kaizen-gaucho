@@ -35,6 +35,7 @@ function reminder(
   return {
     id: `a0000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
     title,
+    updated_at: "2026-12-08T12:34:56.123456Z",
     context_id: CONTEXT_ID,
     segment_id: SEGMENT_ID,
     project_id: null,
@@ -582,6 +583,7 @@ describe("RemindersPage", () => {
         body: {
           title: "Renovar el seguro del auto",
           description: "Llevar el DNI",
+          updated_at: WITH_NOTE.updated_at,
           reminder_at: "2026-12-20T10:30:45-03:00",
           warn_before_hours: 24,
         },
@@ -605,6 +607,7 @@ describe("RemindersPage", () => {
         body: {
           title: WITH_NOTE.title,
           description: "Llevar el DNI",
+          updated_at: WITH_NOTE.updated_at,
           reminder_at: "2026-12-20T11:15:00-03:00",
           warn_before_hours: 24,
         },

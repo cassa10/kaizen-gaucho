@@ -16,6 +16,7 @@ type ReminderView struct {
 	ID              string
 	Title           string
 	Description     *string
+	UpdatedAt       time.Time
 	ContextID       string
 	SegmentID       string
 	ProjectID       *string

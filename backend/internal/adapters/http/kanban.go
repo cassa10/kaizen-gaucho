@@ -57,8 +57,13 @@ type kanbanBoardBody struct {
 }
 
 type kanbanGroupBody struct {
-	Context contextBody      `json:"context"`
-	Actions []nextActionBody `json:"actions"`
+	Context contextBody        `json:"context"`
+	Actions []kanbanActionBody `json:"actions"`
+}
+
+type kanbanActionBody struct {
+	nextActionBody
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type nextActionBody struct {
@@ -150,10 +155,11 @@ type reminderRequest struct {
 	WarnBeforeHours *int   `json:"warn_before_hours"`
 }
 
-// editNextActionRequest: title y description son obligatorios; description "" borra la descripción. action_date ausente o null es sin fecha. delegated_to y follow_up_date van solo en Delegar; reminder_at y warn_before_hours, solo en un recordatorio, y los dos juntos (RN-60).
+// editNextActionRequest exige title, description y la versión updated_at que leyó el cliente (RN-60).
 type editNextActionRequest struct {
 	Title           string  `json:"title"`
 	Description     *string `json:"description"`
+	UpdatedAt       string  `json:"updated_at"`
 	ActionDate      *string `json:"action_date"`
 	DelegatedTo     *string `json:"delegated_to"`
 	FollowUpDate    *string `json:"follow_up_date"`
@@ -166,6 +172,7 @@ type reminderBody struct {
 	ID              string    `json:"id"`
 	Title           string    `json:"title"`
 	Description     *string   `json:"description,omitempty"`
+	UpdatedAt       time.Time `json:"updated_at"`
 	ContextID       string    `json:"context_id"`
 	SegmentID       string    `json:"segment_id"`
 	ProjectID       *string   `json:"project_id"`
@@ -285,9 +292,9 @@ func (h *kanbanHandler) board(w http.ResponseWriter, r *http.Request) {
 	}
 	body := kanbanBoardBody{Groups: make([]kanbanGroupBody, 0, len(groups))}
 	for _, g := range groups {
-		actions := make([]nextActionBody, 0, len(g.Actions))
+		actions := make([]kanbanActionBody, 0, len(g.Actions))
 		for _, a := range g.Actions {
-			actions = append(actions, toNextActionBody(a))
+			actions = append(actions, kanbanActionBody{nextActionBody: toNextActionBody(a), UpdatedAt: a.UpdatedAt.UTC()})
 		}
 		body.Groups = append(body.Groups, kanbanGroupBody{Context: toContextBody(g.Context), Actions: actions})
 	}
@@ -536,7 +543,7 @@ func (h *kanbanHandler) reminders(w http.ResponseWriter, r *http.Request) {
 	}
 	body := listBody[reminderBody]{Items: make([]reminderBody, 0, len(rs))}
 	for _, rm := range rs {
-		body.Items = append(body.Items, reminderBody{ID: rm.ID, Title: rm.Title, Description: rm.Description, ContextID: rm.ContextID, SegmentID: rm.SegmentID, ProjectID: rm.ProjectID, ReminderAt: rm.ReminderAt.UTC(), WarnBeforeHours: rm.WarnBeforeHours, DueStatus: rm.DueStatus})
+		body.Items = append(body.Items, reminderBody{ID: rm.ID, Title: rm.Title, Description: rm.Description, UpdatedAt: rm.UpdatedAt.UTC(), ContextID: rm.ContextID, SegmentID: rm.SegmentID, ProjectID: rm.ProjectID, ReminderAt: rm.ReminderAt.UTC(), WarnBeforeHours: rm.WarnBeforeHours, DueStatus: rm.DueStatus})
 	}
 	writeJSON(w, http.StatusOK, body)
 }
@@ -613,7 +620,7 @@ func (h *kanbanHandler) updateNextAction(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// editNextAction reemplaza título, descripción y fechas de una acción o de un recordatorio (RN-60). Un id mal formado, description ausente y un reminder_at mal formado responden 422 antes del caso de uso. Lo demás lo decide el caso de uso, también qué campo de recordatorio falta; su aviso de horas va en warn_before_hours, porque el cuerpo es plano.
+// editNextAction valida el formato del pedido. El caso de uso compara la versión y decide qué campos admite cada tipo de acción (RN-60).
 func (h *kanbanHandler) editNextAction(w http.ResponseWriter, r *http.Request) {
 	var body editNextActionRequest
 	if !readJSONBody(w, r, &body) {
@@ -629,6 +636,11 @@ func (h *kanbanHandler) editNextAction(w http.ResponseWriter, r *http.Request) {
 		errs = append(errs, fieldError{Field: "description", Message: "Mandá description, aunque sea vacía para borrarla."})
 	} else {
 		in.Description = *body.Description
+	}
+	if at, err := time.Parse(time.RFC3339, body.UpdatedAt); err != nil {
+		errs = append(errs, fieldError{Field: "updated_at", Message: "Mandá el updated_at que leíste, en RFC 3339."})
+	} else {
+		in.UpdatedAt = at
 	}
 	if body.ReminderAt != nil {
 		if at, err := time.Parse(time.RFC3339, *body.ReminderAt); err != nil {
