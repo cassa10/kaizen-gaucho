@@ -590,12 +590,27 @@ describe("TodayPage", () => {
       expect(rows[0].textContent).toContain(WEEKLY.title);
     });
 
-    it("una delegada vencida no lleva badge ni la palabra Vencido", async () => {
-      mockToday(todayReply([], [REPORT]));
+    it("rotula cada fila: Vencido la atrasada y Próximo a vencer el resto", async () => {
+      mockToday(todayReply([], [REPORT, QUOTE]));
       renderToday();
 
       await screen.findByRole("region", { name: strings.today.waiting.title });
-      expect(screen.queryByText(/vencid/i)).toBeNull();
+      expect(within(rowOf(REPORT.title)).getByText(strings.reminders.overdue)).toBeTruthy();
+      expect(within(rowOf(QUOTE.title)).getByText(strings.reminders.upcoming)).toBeTruthy();
+    });
+
+    it("se pliega, y el contador muestra el total con el color de lo más grave", async () => {
+      mockToday(todayReply([], [REPORT, QUOTE]));
+      renderToday();
+
+      const toggle = await screen.findByRole("button", {
+        name: `${strings.today.waiting.title} 2 ${strings.reminders.overdue}`,
+      });
+      expect(toggle.querySelector(".reminder-badge-overdue")?.textContent).toBe("2");
+
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(within(waitingSection()).queryAllByRole("listitem")).toHaveLength(0);
     });
 
     it("una delegada muestra la persona y la fecha de seguimiento", async () => {
