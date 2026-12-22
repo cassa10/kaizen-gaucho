@@ -86,7 +86,7 @@ docker run -d --name "$PREFIX-web" --network "$NET" --network-alias web \
 # 9. Espera a /readyz de la api y a la web (desde la red, con un contenedor node descartable).
 ready=0
 for _ in $(seq 1 60); do
-  if docker run --rm --network "$NET" node:26.14.0-alpine node -e "fetch('http://api:8080/readyz').then((r) => { if (!r.ok) process.exit(1); return fetch('http://web:8080/'); }).then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1))"; then
+  if docker run --rm --network "$NET" node:26.15.1-alpine node -e "fetch('http://api:8080/readyz').then((r) => { if (!r.ok) process.exit(1); return fetch('http://web:8080/'); }).then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1))"; then
     ready=1
     break
   fi
@@ -95,7 +95,7 @@ done
 [ "$ready" -eq 1 ] || { echo "api/web no respondieron a tiempo"; exit 1; }
 
 # 10. Los probes no son públicos por la web: /readyz debe dar 404.
-docker run --rm --network "$NET" node:26.14.0-alpine node -e "fetch('http://web:8080/readyz').then((r) => { console.log('readyz via web:', r.status); process.exit(r.status === 404 ? 0 : 1); })"
+docker run --rm --network "$NET" node:26.15.1-alpine node -e "fetch('http://web:8080/readyz').then((r) => { console.log('readyz via web:', r.status); process.exit(r.status === 404 ? 0 : 1); })"
 
 # 11. Playwright en su imagen oficial (v1.66.0, igual que frontend/package.json).
 #     --network container:<web>: localhost:8080 es la web, así Chromium trata el origen como seguro y acepta la cookie Secure.
