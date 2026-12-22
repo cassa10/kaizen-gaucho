@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode, useId, useRef, useState } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { classifyError } from "../../shared/lib/classifyError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
@@ -12,6 +12,7 @@ import { formatDay } from "../inbox/time";
 import { hasNextAction, useProjectsByStatus } from "../projects/queries";
 import { useFocusInvalid } from "../settings/useFocusInvalid";
 import { useToday } from "../today/queries";
+import { useDrafts, type Draft, type GoalDraft } from "./ReviewDrafts";
 import {
   reviewFailure,
   usePutWeeklyReview,
@@ -43,31 +44,6 @@ const EMPTY_CHECKLIST: Checklist = {
 const MAX_GOALS = 3;
 
 const copy = strings.review;
-
-interface Draft {
-  checklist: Checklist;
-  goals: GoalDraft[];
-}
-
-function useDraftState() {
-  const [selected, select] = useState<string>();
-  const [drafts, setDrafts] = useState<Record<string, Draft | undefined>>({});
-  return { selected, select, drafts, setDrafts };
-}
-
-const DraftContext = createContext<ReturnType<typeof useDraftState> | null>(null);
-
-// Vive en las rutas privadas: se conserva entre pantallas y se desmonta al salir de la sesión.
-export function ReviewDrafts({ children }: { children: ReactNode }) {
-  const state = useDraftState();
-  return <DraftContext value={state}>{children}</DraftContext>;
-}
-
-function useDrafts() {
-  const state = useContext(DraftContext);
-  if (!state) throw new Error("Falta ReviewDrafts");
-  return state;
-}
 
 /** Revisión semanal (RN-48 a RN-50): se edita la semana actual y la próxima; las pasadas quedan de solo lectura. */
 export function WeeklyReviewPage() {
@@ -247,12 +223,6 @@ function WithStepHints({ children }: { children: (hints: StepHints) => ReactNode
       count: paused.data && copy.counts.paused(paused.data.length),
     },
   });
-}
-
-// El avance se edita como texto: un campo vacío no se vuelve 0 en silencio.
-interface GoalDraft {
-  title: string;
-  progress: string;
 }
 
 // Lo que el cliente ya sabe que el servidor va a rechazar (RN-50): título vacío al recortar, avance que no es entero de 0 a 100.

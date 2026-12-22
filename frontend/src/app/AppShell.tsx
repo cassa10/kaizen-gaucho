@@ -1,8 +1,9 @@
-import { useRef, useState, type MouseEvent } from "react";
+import { Suspense, useRef, useState, type MouseEvent } from "react";
 import { flushSync } from "react-dom";
 import { useIsDesktop } from "../shared/lib/useIsDesktop";
 import { ThemePicker } from "../shared/ui/ThemePicker";
 import { Icon } from "../shared/ui/Icon";
+import { Skeleton } from "../shared/ui/Skeleton";
 import { NavLink, Outlet, useLocation } from "react-router";
 import logoUrl from "../../../assets/brand/kaizen-gaucho-logo.webp";
 import { Greeting } from "../features/auth/Greeting";
@@ -11,6 +12,7 @@ import { CaptureDialog } from "../features/inbox/CaptureDialog";
 import { CAPTURE_INPUT_ID } from "../features/inbox/CaptureForm";
 import { useInboxItems } from "../features/inbox/queries";
 import { useReminderCounts, type ReminderCounts } from "../features/reminders/queries";
+import { ReviewDrafts } from "../features/review/ReviewDrafts";
 import { useSettings } from "../features/settings/queries";
 import { strings } from "../shared/lib/i18n";
 import { OfflineNotice } from "./OfflineNotice";
@@ -269,7 +271,11 @@ export function AppShell() {
         {/* Conservamos el formulario y lo sacamos del recorrido del teclado mientras se ve Más. */}
         <div hidden={moreOpen}>
           <OfflineNotice />
-          <Outlet />
+          <ReviewDrafts>
+            <Suspense fallback={<Skeleton label={strings.shell.loadingScreen} />}>
+              <Outlet />
+            </Suspense>
+          </ReviewDrafts>
         </div>
       </main>
       {captureOpen && (

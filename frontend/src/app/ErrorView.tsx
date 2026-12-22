@@ -7,6 +7,7 @@ import { strings } from "../shared/lib/i18n";
 import { Icon } from "../shared/ui/Icon";
 import { Notice } from "../shared/ui/Notice";
 import { Spinner } from "../shared/ui/Pending";
+import { RouteModuleError } from "./lazyRoute";
 import "./ErrorView.css";
 
 /** errorElement de las rutas: un error de render o de carga nunca deja la pantalla en blanco. */
@@ -15,7 +16,9 @@ export function ErrorView() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   // Un 429 no es una falla de la pantalla sino un aviso: dice que hay que esperar. Cualquier otro error, el texto común.
-  const info = classifyError(useRouteError());
+  const error = useRouteError();
+  const moduleFailed = error instanceof RouteModuleError;
+  const info = classifyError(error);
   // Qué control está recuperando: ambos se bloquean hasta que termina, así un segundo toque no lanza otra recuperación.
   const [recovering, setRecovering] = useState<"retry" | "home" | null>(null);
   const mounted = useRef(true);
@@ -62,7 +65,13 @@ export function ErrorView() {
       {info.kind === "rate-limited" ? (
         <Notice>{info.message}</Notice>
       ) : (
-        <p>{info.kind === "timeout" ? strings.errors.loadTimeout : strings.errors.view.body}</p>
+        <p>
+          {moduleFailed
+            ? strings.errors.view.moduleFailed
+            : info.kind === "timeout"
+              ? strings.errors.loadTimeout
+              : strings.errors.view.body}
+        </p>
       )}
       <div className="error-view-actions">
         {/* Se recuperan las consultas y se navega a la misma URL con replace: el router queda sin el error y la vista se vuelve a montar con datos nuevos. */}
@@ -72,13 +81,23 @@ export function ErrorView() {
           disabled={recovering !== null}
           aria-busy={recovering === "retry"}
           onClick={() => {
+            // React conserva el import rechazado. Recargar vuelve a pedir el HTML y sus módulos.
+            if (moduleFailed) {
+              setRecovering("retry");
+              window.location.reload();
+              return;
+            }
             void recover("retry", () => {
               void navigate(location, { replace: true });
             });
           }}
         >
           {recovering === "retry" && <Spinner />}
-          {recovering === "retry" ? strings.errors.retrying : strings.errors.retry}
+          {moduleFailed
+            ? strings.errors.view.reload
+            : recovering === "retry"
+              ? strings.errors.retrying
+              : strings.errors.retry}
         </button>
         <Link
           to="/"
