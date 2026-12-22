@@ -670,6 +670,7 @@ export const strings = {
     complete: "Completar",
     completeFor: (title: string) => `Completar "${title}"`,
     helpFor: (title: string) => `Ayuda sobre las acciones de "${title}"`,
+    editHelp: "Cambiá el título, la descripción, la fecha, la hora o el aviso.",
     rescheduleHelp: "Cambiá la fecha, la hora o el aviso previo.",
     completeHelp: "Marcá el recordatorio como hecho para que salga de la agenda.",
     dialogTitle: "Reprogramar recordatorio",
