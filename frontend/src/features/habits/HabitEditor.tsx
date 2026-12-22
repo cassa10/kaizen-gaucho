@@ -59,11 +59,13 @@ function DesktopEditor({
 export function HabitEditor({
   editing,
   desktop,
+  focusGoal,
   onClose,
   onSaved,
   returnFocusTo,
 }: Pick<FormProps, "editing" | "onClose" | "onSaved"> & {
   desktop: boolean;
+  focusGoal: boolean;
   returnFocusTo: RefObject<HTMLElement | null>;
 }) {
   const create = useCreateHabit();
@@ -71,14 +73,18 @@ export function HabitEditor({
   const pending = editing ? update.isPending : create.isPending;
   const title = editing ? t.editTitle : t.add;
   const heading = useRef<HTMLHeadingElement>(null);
+  const goal = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (!desktop) heading.current?.focus();
-  }, [desktop]);
+    // Corre después de que el diálogo se abrió: showModal lleva el foco al primer control.
+    if (focusGoal) goal.current?.focus();
+    else if (!desktop) heading.current?.focus();
+  }, [desktop, focusGoal]);
   const form = (
     <HabitForm
       create={create}
       update={update}
       editing={editing}
+      goalRef={goal}
       onClose={onClose}
       onSaved={onSaved}
     />
@@ -113,11 +119,12 @@ type FormProps = {
   create: ReturnType<typeof useCreateHabit>;
   update: ReturnType<typeof useUpdateHabit>;
   editing?: { habit: TrackedHabit; date: string };
+  goalRef: RefObject<HTMLInputElement | null>;
   onClose: () => void;
   onSaved: () => void;
 };
 
-function HabitForm({ create, update, editing, onClose, onSaved }: FormProps) {
+function HabitForm({ create, update, editing, goalRef, onClose, onSaved }: FormProps) {
   const habit = editing?.habit;
   const initial = habit?.next_goal ?? habit;
   const [name, setName] = useState(habit?.name ?? "");
@@ -227,6 +234,7 @@ function HabitForm({ create, update, editing, onClose, onSaved }: FormProps) {
         <label htmlFor="habit-goal">{t.goal}</label>
         <div className="habit-goal">
           <input
+            ref={goalRef}
             type="number"
             id="habit-goal"
             min={1}

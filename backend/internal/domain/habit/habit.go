@@ -32,6 +32,7 @@ type Tracking struct {
 	CompletedToday bool
 	CompletedDays  int
 	NextGoal       *GoalChange
+	Suggestion     *Suggestion
 }
 
 type GoalChange struct {

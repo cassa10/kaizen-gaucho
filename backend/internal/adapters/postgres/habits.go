@@ -20,8 +20,10 @@ func (r HabitRepository) UserTimezone(ctx context.Context, userID string) (strin
 
 func (r HabitRepository) List(ctx context.Context, userID, date string, archived bool) ([]habit.Tracking, error) {
 	rows, err := r.pool.Query(ctx, `SELECT h.id, h.name, active.frequency, active.goal_days,
-			p.completed_today, p.completed_days, next.starts_on::text, next.frequency, next.goal_days
+			p.completed_today, p.completed_days, next.starts_on::text, next.frequency, next.goal_days,
+			w.completed_days, s.steady
 		FROM habits h
+		JOIN users u ON u.id = h.user_id
 		CROSS JOIN LATERAL (SELECT coalesce(h.archived_on, $2::date) AS day) cutoff
 		LEFT JOIN LATERAL (
 			SELECT frequency, goal_days FROM habit_goal_changes
@@ -46,6 +48,23 @@ func (r HabitRepository) List(ctx context.Context, userID, date string, archived
 					ELSE date_trunc('month', cutoff.day::timestamp)::date
 				END AND cutoff.day
 		) p
+		-- La ventana de 28 días termina hoy si ya se cumplió, o ayer si no (RN-61).
+		CROSS JOIN LATERAL (
+			SELECT cutoff.day - CASE WHEN p.completed_today THEN 0 ELSE 1 END AS window_end
+		) win
+		CROSS JOIN LATERAL (
+			SELECT count(*) AS completed_days
+			FROM habit_completions c
+			WHERE c.habit_id = h.id AND c.completed_on BETWEEN win.window_end - 27 AND win.window_end
+		) w
+		-- uuidv7 guarda el instante de creación en el id: así no hace falta una columna created_at.
+		CROSS JOIN LATERAL (
+			SELECT h.archived_on IS NULL
+				AND (uuid_extract_timestamp(h.id) AT TIME ZONE u.timezone)::date <= win.window_end - 27
+				AND NOT EXISTS (SELECT 1 FROM habit_goal_changes WHERE habit_id = h.id AND starts_on > win.window_end - 27)
+				AND NOT EXISTS (SELECT 1 FROM habit_archive_periods WHERE habit_id = h.id AND unarchived_on > win.window_end - 27)
+				AS steady
+		) s
 		WHERE h.user_id = $1 AND h.deleted_at IS NULL AND (h.archived_on IS NOT NULL) = $3
 		ORDER BY h.archived_on DESC, h.id`, userID, date, archived)
 	if err != nil {
@@ -55,10 +74,15 @@ func (r HabitRepository) List(ctx context.Context, userID, date string, archived
 		var h habit.Tracking
 		var startsOn, frequency *string
 		var goalDays *int
+		var windowDays int
+		var steady bool
 		err := row.Scan(&h.ID, &h.Name, &h.Frequency, &h.GoalDays, &h.CompletedToday, &h.CompletedDays,
-			&startsOn, &frequency, &goalDays)
+			&startsOn, &frequency, &goalDays, &windowDays, &steady)
 		if err == nil && startsOn != nil {
 			h.NextGoal = &habit.GoalChange{StartsOn: *startsOn, Frequency: habit.Frequency(*frequency), GoalDays: *goalDays}
+		}
+		if err == nil && steady {
+			h.Suggestion = habit.SuggestionFor(h.Frequency, h.GoalDays, windowDays)
 		}
 		return h, err
 	})

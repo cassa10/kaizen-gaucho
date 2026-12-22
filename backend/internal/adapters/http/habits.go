@@ -42,6 +42,7 @@ func registerHabits(mux chi.Router, logger *slog.Logger, svc *habitapp.Service, 
 				CompletedToday bool                 `json:"completed_today"`
 				CompletedDays  int                  `json:"completed_days"`
 				NextGoal       *habitGoalChangeBody `json:"next_goal,omitempty"`
+				Suggestion     *habitSuggestionBody `json:"suggestion,omitempty"`
 			}
 			list := make([]trackingBody, len(today.Habits))
 			for i, h := range today.Habits {
@@ -49,7 +50,11 @@ func registerHabits(mux chi.Router, logger *slog.Logger, svc *habitapp.Service, 
 				if h.NextGoal != nil {
 					nextGoal = &habitGoalChangeBody{h.NextGoal.StartsOn, h.NextGoal.Frequency, h.NextGoal.GoalDays}
 				}
-				list[i] = trackingBody{habitBody(h.Habit), h.CompletedToday, h.CompletedDays, nextGoal}
+				var suggestion *habitSuggestionBody
+				if h.Suggestion != nil {
+					suggestion = &habitSuggestionBody{h.Suggestion.CompletedDays, h.Suggestion.ExpectedDays}
+				}
+				list[i] = trackingBody{habitBody(h.Habit), h.CompletedToday, h.CompletedDays, nextGoal, suggestion}
 			}
 			writeJSON(w, http.StatusOK, struct {
 				Date   string         `json:"date"`
@@ -202,6 +207,11 @@ type habitGoalChangeBody struct {
 	StartsOn  string          `json:"starts_on"`
 	Frequency habit.Frequency `json:"frequency"`
 	GoalDays  int             `json:"goal_days"`
+}
+
+type habitSuggestionBody struct {
+	CompletedDays int `json:"completed_days"`
+	ExpectedDays  int `json:"expected_days"`
 }
 
 type habitPeriodBody struct {

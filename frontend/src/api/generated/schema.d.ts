@@ -927,6 +927,13 @@ export interface components {
                 completed_today: boolean;
                 /** @description Días cumplidos desde el lunes (semanal) o desde el primer día del mes (mensual), hasta hoy inclusive. */
                 completed_days: number;
+                /** @description Cumplimiento menor al 50 % en los últimos 28 días, para sugerir ajustar el objetivo (RN-61). Se omite si no corresponde sugerir. */
+                suggestion?: {
+                    /** @description Días cumplidos en la ventana de 28 días, no en el período en curso. */
+                    completed_days: number;
+                    /** @description Cuatro veces el objetivo si es semanal, o el objetivo si es mensual. */
+                    expected_days: number;
+                };
                 /** @description Próximo cambio de frecuencia y objetivo. Se omite si no hay un cambio pendiente. */
                 next_goal?: {
                     /** Format: date */
