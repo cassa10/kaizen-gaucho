@@ -2164,6 +2164,39 @@ func TestRemindersError(t *testing.T) {
 	}
 }
 
+// Cuenta solo los vencidos y los próximos abiertos y propios; el resto, el hecho y el ajeno no suman (RN-62).
+func TestReminderCountsOverdueAndUpcomingOwnOpen(t *testing.T) {
+	t.Parallel()
+	svc, _ := newService(remindersFixture())
+	got, err := svc.ReminderCounts(context.Background(), userA)
+	if err != nil {
+		t.Fatalf("ReminderCounts: %v", err)
+	}
+	if want := (kanban.ReminderCounts{Overdue: 1, Upcoming: 1}); got != want {
+		t.Fatalf("ReminderCounts = %+v, want %+v", got, want)
+	}
+}
+
+// Sin recordatorios, los dos conteos van en cero, sin error.
+func TestReminderCountsEmpty(t *testing.T) {
+	t.Parallel()
+	svc, _ := newService(fixture())
+	got, err := svc.ReminderCounts(context.Background(), userA)
+	if err != nil || got != (kanban.ReminderCounts{}) {
+		t.Fatalf("ReminderCounts = %+v, %v; want cero", got, err)
+	}
+}
+
+func TestReminderCountsError(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["OpenReminders"] = errBoom
+	svc, _ := newService(f)
+	if _, err := svc.ReminderCounts(context.Background(), userA); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
+	}
+}
+
 // Reprogramar manda el nuevo instante y las horas al repo, sin mover ni fijar fecha. Un instante pasado se acepta (RN-36).
 func TestUpdateNextActionReschedulesReminder(t *testing.T) {
 	t.Parallel()

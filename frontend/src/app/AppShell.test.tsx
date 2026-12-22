@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createMemoryRouter,
@@ -11,6 +11,7 @@ import {
 } from "react-router";
 import { api } from "../api/client";
 import { InboxPage } from "../features/inbox/InboxPage";
+import { REMINDERS_KEY, type ReminderCounts } from "../features/reminders/queries";
 import { strings } from "../shared/lib/i18n";
 import { ErrorDialogProvider } from "../shared/ui/ErrorDialog";
 import { queryClient as appQueryClient } from "../state/queryClient";
@@ -28,8 +29,19 @@ const post = vi.mocked(api.POST);
 
 const routerAt = (path: string) => createMemoryRouter(appRoutes, { initialEntries: [path] });
 
-function renderShell(notebooklmUrl: string | null = null) {
+interface ShellOptions {
+  /** Respuesta de GET /reminders/counts; sin ella, todo en cero. */
+  counts?: () => Promise<{ data: ReminderCounts; response: Response }>;
+  client?: QueryClient;
+}
+
+function renderShell(notebooklmUrl: string | null = null, { counts, client }: ShellOptions = {}) {
   get.mockImplementation((path) => {
+    if (path === "/reminders/counts") {
+      return counts
+        ? counts()
+        : Promise.resolve({ data: { overdue: 0, upcoming: 0 }, response: new Response() });
+    }
     if (path === "/inbox-items") {
       const item = {
         id: "11111111-1111-4111-8111-111111111111",
@@ -57,7 +69,7 @@ function renderShell(notebooklmUrl: string | null = null) {
     return Promise.resolve({ data: { items: [] }, response: new Response() });
   });
 
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <ErrorDialogProvider>
@@ -72,6 +84,11 @@ function renderShell(notebooklmUrl: string | null = null) {
     </QueryClientProvider>,
   );
 }
+
+const countsKey = [...REMINDERS_KEY, "counts"];
+const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const resolvedCounts = (overdue: number, upcoming: number) => () =>
+  Promise.resolve({ data: { overdue, upcoming }, response: new Response() });
 
 describe("AppShell", () => {
   beforeEach(() => {
@@ -90,6 +107,123 @@ describe("AppShell", () => {
     expect(inbox.getAttribute("href")).toBe("/");
     const today = screen.getByRole("link", { name: strings.shell.today });
     expect(today.getAttribute("href")).toBe("/hoy");
+  });
+
+  describe("badges de Recordatorios (RN-62)", () => {
+    it("en el escritorio, el badge suma vencidos y próximos, es rojo si hay vencidos y el nombre desglosa; no pide la lista", async () => {
+      renderShell(null, { counts: resolvedCounts(2, 3) });
+      const link = await screen.findByRole("link", {
+        name: "Recordatorios: 2 vencidos, 3 próximos",
+      });
+      const badge = link.querySelector(".app-reminders-badge");
+      expect(badge?.textContent).toBe("5");
+      expect(badge?.classList.contains("app-reminders-badge-overdue")).toBe(true);
+      // En el escritorio la pastilla va después del texto, no en las esquinas del ícono.
+      expect(link.querySelector(".app-reminders-icon")).toBeNull();
+      expect(get).not.toHaveBeenCalledWith("/reminders", expect.anything());
+    });
+
+    it("en el escritorio, el tope es 99+ y el nombre dice el número exacto", async () => {
+      renderShell(null, { counts: resolvedCounts(100, 100) });
+      const link = await screen.findByRole("link", {
+        name: "Recordatorios: 100 vencidos, 100 próximos",
+      });
+      expect(link.querySelector(".app-reminders-badge")?.textContent).toBe("99+");
+    });
+
+    it.each([
+      ["Recordatorios: 1 vencido", 1, 0],
+      ["Recordatorios: 1 próximo", 0, 1],
+      ["Recordatorios: 1 vencido, 1 próximo", 1, 1],
+    ])("en singular el nombre dice %s", async (name, overdue, upcoming) => {
+      renderShell(null, { counts: resolvedCounts(overdue, upcoming) });
+      await screen.findByRole("link", { name });
+    });
+
+    it("sin vencidos, el badge es amarillo con el total de próximos; un cero no se nombra", async () => {
+      renderShell(null, { counts: resolvedCounts(0, 4) });
+      const link = await screen.findByRole("link", { name: "Recordatorios: 4 próximos" });
+      const badge = link.querySelector(".app-reminders-badge");
+      expect(badge?.textContent).toBe("4");
+      expect(badge?.classList.contains("app-reminders-badge-upcoming")).toBe(true);
+      expect(badge?.classList.contains("app-reminders-badge-overdue")).toBe(false);
+    });
+
+    it("con los dos en cero no hay badges y el enlace no lleva aria-label", async () => {
+      const client = newClient();
+      renderShell(null, { client, counts: resolvedCounts(0, 0) });
+      await waitFor(() => {
+        expect(client.getQueryData(countsKey)).toEqual({ overdue: 0, upcoming: 0 });
+      });
+      const link = screen.getByRole("link", { name: strings.shell.reminders });
+      expect(link.querySelector(".app-reminders-badge")).toBeNull();
+      expect(link.hasAttribute("aria-label")).toBe(false);
+    });
+
+    it("si falla el conteo, no muestra badges ni totales y el marco sigue con el Inbox", async () => {
+      const client = newClient();
+      renderShell(null, { client, counts: () => Promise.reject(new Error("sin red")) });
+      await screen.findByRole("link", { name: "Inbox 1" });
+      await waitFor(() => {
+        expect(client.getQueryState(countsKey)?.status).toBe("error");
+      });
+      const link = screen.getByRole("link", { name: strings.shell.reminders });
+      expect(link.querySelector(".app-reminders-badge")).toBeNull();
+      expect(link.hasAttribute("aria-label")).toBe(false);
+    });
+
+    it("una mutación de recordatorios (invalidar REMINDERS_KEY) vuelve a pedir los conteos", async () => {
+      let overdue = 1;
+      const client = newClient();
+      renderShell(null, {
+        client,
+        counts: () => Promise.resolve({ data: { overdue, upcoming: 0 }, response: new Response() }),
+      });
+      await screen.findByRole("link", { name: "Recordatorios: 1 vencido" });
+      overdue = 2;
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: REMINDERS_KEY });
+      });
+      await screen.findByRole("link", { name: "Recordatorios: 2 vencidos" });
+    });
+
+    describe("móvil", () => {
+      beforeEach(() => {
+        const media = window.matchMedia("(min-width: 48rem)");
+        Object.defineProperty(media, "matches", { value: false });
+        vi.spyOn(window, "matchMedia").mockReturnValue(media);
+      });
+
+      it("el badge va en la esquina superior derecha del ícono, en la barra, y suma vencidos y próximos", async () => {
+        renderShell(null, { counts: resolvedCounts(2, 3) });
+        const bar = screen.getByRole("navigation", { name: strings.shell.nav });
+        // En la barra el nombre incluye "avisos", el texto visible en los anchos angostos (WCAG 2.5.3).
+        const link = await within(bar).findByRole("link", {
+          name: "Recordatorios (avisos): 2 vencidos, 3 próximos",
+        });
+        const badge = link.querySelector(".app-reminders-icon .app-reminders-badge");
+        expect(badge?.textContent).toBe("5");
+        expect(badge?.classList.contains("app-reminders-badge-overdue")).toBe(true);
+      });
+
+      it("sin vencidos, el badge del móvil es amarillo", async () => {
+        renderShell(null, { counts: resolvedCounts(0, 3) });
+        const link = await screen.findByRole("link", {
+          name: "Recordatorios (avisos): 3 próximos",
+        });
+        const badge = link.querySelector(".app-reminders-icon .app-reminders-badge");
+        expect(badge?.textContent).toBe("3");
+        expect(badge?.classList.contains("app-reminders-badge-upcoming")).toBe(true);
+      });
+
+      it("con 100 y 100 el badge topa en 99+ y el nombre dice el número exacto", async () => {
+        renderShell(null, { counts: resolvedCounts(100, 100) });
+        const link = await screen.findByRole("link", {
+          name: "Recordatorios (avisos): 100 vencidos, 100 próximos",
+        });
+        expect(link.querySelector(".app-reminders-badge")?.textContent).toBe("99+");
+      });
+    });
   });
 
   describe("navegación móvil", () => {

@@ -1701,6 +1701,41 @@ func TestKanbanOpenReminders(t *testing.T) {
 	})
 }
 
+// Los conteos del ícono de Recordatorios salen de la cuenta: solo los vencidos y próximos propios y abiertos. Lo hecho, lo de Algún día y lo ajeno no suman (RN-19, RN-62).
+func TestKanbanReminderCountsIsolatedPerAccount(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	other := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	otherRepo, otherSegs := seededKanban(t, e, other.ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	otherComputer := e.contextID(t, otherRepo, other.ID, "computer")
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: now})
+	otherSvc := kanbansvc.NewService(otherRepo, ids.Generator{}, clock.Fake{T: now})
+
+	newReminder(t, e, u.ID, "Vencido", computer, segs[0].ID, nil, now.Add(-time.Hour), 24)
+	newReminder(t, e, u.ID, "Próximo", computer, segs[0].ID, nil, now.Add(5*time.Hour), 24)
+	newReminder(t, e, u.ID, "Lejos", computer, segs[0].ID, nil, now.Add(48*time.Hour), 24)
+	setDone(t, e, newReminder(t, e, u.ID, "Hecho", computer, segs[0].ID, nil, now.Add(-time.Hour), 24))
+	algunDia := newReminder(t, e, u.ID, "Algún día", computer, segs[0].ID, nil, now.Add(-time.Hour), 24)
+	if _, err := e.pool.Exec(ctx, `UPDATE next_actions SET someday = true WHERE id = $1`, algunDia); err != nil {
+		t.Fatalf("marcar Algún día: %v", err)
+	}
+	newReminder(t, e, other.ID, "Ajeno uno", otherComputer, otherSegs[0].ID, nil, now.Add(-time.Hour), 24)
+	newReminder(t, e, other.ID, "Ajeno dos", otherComputer, otherSegs[0].ID, nil, now.Add(-2*time.Hour), 24)
+
+	got, err := svc.ReminderCounts(ctx, u.ID)
+	if err != nil || got != (kanban.ReminderCounts{Overdue: 1, Upcoming: 1}) {
+		t.Fatalf("ReminderCounts(u) = %+v, %v; want {Overdue:1 Upcoming:1}", got, err)
+	}
+	gotOther, err := otherSvc.ReminderCounts(ctx, other.ID)
+	if err != nil || gotOther != (kanban.ReminderCounts{Overdue: 2}) {
+		t.Fatalf("ReminderCounts(other) = %+v, %v; want {Overdue:2}", gotOther, err)
+	}
+}
+
 // La descripción sale en las lecturas que arman una Acción Siguiente o un recordatorio: el texto si lo tiene, nil si no.
 func TestKanbanDescriptionRead(t *testing.T) {
 	e := newTestEnv(t)

@@ -48,6 +48,7 @@ type fakeKanban struct {
 	postponement inbox.Postponement
 
 	reminders []kanban.ReminderView
+	counts    kanban.ReminderCounts
 	someday   []inbox.NextAction
 
 	calls        int
@@ -165,6 +166,12 @@ func (f *fakeKanban) Reminders(_ context.Context, userID string) ([]kanban.Remin
 	f.calls++
 	f.gotUser = userID
 	return f.reminders, f.err
+}
+
+func (f *fakeKanban) ReminderCounts(_ context.Context, userID string) (kanban.ReminderCounts, error) {
+	f.calls++
+	f.gotUser = userID
+	return f.counts, f.err
 }
 
 func (f *fakeKanban) Someday(_ context.Context, userID string) ([]inbox.NextAction, error) {
@@ -560,6 +567,28 @@ func checkRemindersBody(t *testing.T, f *fakeKanban, body string) {
 	}
 }
 
+// checkReminderCountsBody exige exactamente las claves overdue y upcoming, con los números del fake, para el usuario de la sesión.
+func checkReminderCountsBody(t *testing.T, f *fakeKanban, body string) {
+	t.Helper()
+	if f.gotUser != "user-1" {
+		t.Fatalf("user = %q; want user-1", f.gotUser)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("body no decodifica: %v", err)
+	}
+	// Se compara el literal crudo: un null no puede pasar por 0.
+	want := map[string]string{"overdue": fmt.Sprint(f.counts.Overdue), "upcoming": fmt.Sprint(f.counts.Upcoming)}
+	if len(got) != len(want) {
+		t.Fatalf("claves = %d, want %d", len(got), len(want))
+	}
+	for key, literal := range want {
+		if string(got[key]) != literal {
+			t.Fatalf("%s = %s, want %s", key, got[key], literal)
+		}
+	}
+}
+
 // checkSomedayBody compara la lista de la respuesta con la del fake. Un null en items falla: el spec exige array.
 func checkSomedayBody(t *testing.T, f *fakeKanban, body string) {
 	t.Helper()
@@ -794,6 +823,10 @@ func TestContractKanban(t *testing.T) {
 		{name: "recordatorios 200", method: http.MethodGet, path: "/api/v1/reminders", fake: &fakeKanban{reminders: reminders}, wantStatus: 200, check: checkRemindersBody},
 		// Sin recordatorios, items va en []: el spec no admite null.
 		{name: "recordatorios 200 vacío", method: http.MethodGet, path: "/api/v1/reminders", fake: &fakeKanban{}, wantStatus: 200, check: checkRemindersBody},
+		{name: "contadores de recordatorios 200", method: http.MethodGet, path: "/api/v1/reminders/counts", fake: &fakeKanban{counts: kanban.ReminderCounts{Overdue: 2, Upcoming: 3}}, wantStatus: 200, check: checkReminderCountsBody},
+		// Sin recordatorios, los dos van en 0: el spec los exige enteros.
+		{name: "contadores de recordatorios 200 en cero", method: http.MethodGet, path: "/api/v1/reminders/counts", fake: &fakeKanban{}, wantStatus: 200, check: checkReminderCountsBody},
+		{name: "contadores de recordatorios 500", method: http.MethodGet, path: "/api/v1/reminders/counts", fake: &fakeKanban{err: errBoom}, wantProb: "internal-error", wantStatus: 500},
 		{name: "algún día 200", method: http.MethodGet, path: "/api/v1/someday", fake: &fakeKanban{someday: []inbox.NextAction{{ID: nextActionID, Title: "Aprender a tocar el piano", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Personal", ProjectID: &proj, Someday: true}}}, wantStatus: 200, check: checkSomedayBody},
 		// Sin acciones en Algún día, items va en []: el spec no admite null.
 		{name: "algún día 200 vacío", method: http.MethodGet, path: "/api/v1/someday", fake: &fakeKanban{}, wantStatus: 200, check: checkSomedayBody},
@@ -1190,6 +1223,7 @@ func TestKanbanRequiresAuth(t *testing.T) {
 		{http.MethodGet, "/api/v1/kanban/filters", ""},
 		{http.MethodGet, "/api/v1/today", ""},
 		{http.MethodGet, "/api/v1/reminders", ""},
+		{http.MethodGet, "/api/v1/reminders/counts", ""},
 		{http.MethodGet, "/api/v1/someday", ""},
 		{http.MethodPut, "/api/v1/kanban/filters", `{"segment_id":null,"project_id":null,"show_paused":false}`},
 		{http.MethodPatch, "/api/v1/next-actions/" + nextActionID, `{"context_id":"` + contextID + `"}`},

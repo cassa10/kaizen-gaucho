@@ -47,6 +47,7 @@ func registerKanban(mux chi.Router, logger *slog.Logger, svc inbound.Kanban, cre
 	mux.Put("/api/v1/next-actions/{id}", h.editNextAction)
 	mux.Get("/api/v1/today", h.today)
 	mux.Get("/api/v1/reminders", h.reminders)
+	mux.Get("/api/v1/reminders/counts", h.reminderCounts)
 	mux.Get("/api/v1/someday", h.someday)
 	mux.Post("/api/v1/next-actions/batch-done", h.batchDone)
 }
@@ -171,6 +172,12 @@ type reminderBody struct {
 	ReminderAt      time.Time `json:"reminder_at"`
 	WarnBeforeHours int       `json:"warn_before_hours"`
 	DueStatus       string    `json:"due_status"`
+}
+
+// reminderCountsBody son los recordatorios abiertos vencidos y próximos del usuario (RN-62). Siempre enteros, nunca null.
+type reminderCountsBody struct {
+	Overdue  int `json:"overdue"`
+	Upcoming int `json:"upcoming"`
 }
 
 // todayBody es la vista "Para hoy": la fecha local del usuario, sus acciones y En Espera.
@@ -532,6 +539,16 @@ func (h *kanbanHandler) reminders(w http.ResponseWriter, r *http.Request) {
 		body.Items = append(body.Items, reminderBody{ID: rm.ID, Title: rm.Title, Description: rm.Description, ContextID: rm.ContextID, SegmentID: rm.SegmentID, ProjectID: rm.ProjectID, ReminderAt: rm.ReminderAt.UTC(), WarnBeforeHours: rm.WarnBeforeHours, DueStatus: rm.DueStatus})
 	}
 	writeJSON(w, http.StatusOK, body)
+}
+
+// reminderCounts devuelve cuántos recordatorios abiertos están vencidos y cuántos próximos (RN-62). Solo los números: el marco no pide la lista.
+func (h *kanbanHandler) reminderCounts(w http.ResponseWriter, r *http.Request) {
+	c, err := h.kanban.ReminderCounts(r.Context(), userIDFrom(r.Context()))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, reminderCountsBody{Overdue: c.Overdue, Upcoming: c.Upcoming})
 }
 
 // someday devuelve las acciones abiertas en Algún día (RN-45), en el orden que dio el caso de uso. Sin acciones, items va en [] (el spec no admite null).

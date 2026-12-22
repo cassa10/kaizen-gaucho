@@ -87,6 +87,8 @@ type Kanban interface {
 	Today(ctx context.Context, userID string) (kanban.TodayView, error)
 	// Reminders devuelve los recordatorios abiertos del usuario con su vencimiento: vencidos, próximos y el resto; dentro de cada grupo, por reminder_at.
 	Reminders(ctx context.Context, userID string) ([]kanban.ReminderView, error)
+	// ReminderCounts cuenta los recordatorios abiertos del usuario vencidos y próximos (RN-62), sin traer la lista.
+	ReminderCounts(ctx context.Context, userID string) (kanban.ReminderCounts, error)
 	// Someday devuelve las acciones abiertas del usuario en Algún día (RN-45), por created_at e id.
 	Someday(ctx context.Context, userID string) ([]inbox.NextAction, error)
 	BatchDone(ctx context.Context, userID string, ids []string) error

@@ -353,6 +353,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/reminders/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Cuántos recordatorios abiertos del usuario están vencidos y cuántos próximos (RN-62). Sin la lista: lo usa el marco para los badges. */
+        get: operations["getReminderCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/someday": {
         parameters: {
             query?: never;
@@ -1457,6 +1474,12 @@ export interface components {
         ReminderList: {
             /** @description Recordatorios abiertos: vencidos, próximos y el resto; dentro de cada grupo, por reminder_at. Sin recordatorios, []. */
             items: components["schemas"]["ReminderView"][];
+        };
+        ReminderCounts: {
+            /** @description Recordatorios abiertos con due_status overdue (RN-62). */
+            overdue: number;
+            /** @description Recordatorios abiertos con due_status upcoming (RN-62): en su ventana de aviso y todavía no vencidos. */
+            upcoming: number;
         };
         SomedayList: {
             /** @description Acciones abiertas en Algún día, por created_at e id. Sin acciones, []. */
@@ -2791,6 +2814,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReminderList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getReminderCounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Conteos de recordatorios abiertos vencidos y próximos. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderCounts"];
                 };
             };
             401: components["responses"]["Problem"];

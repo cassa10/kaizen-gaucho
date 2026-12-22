@@ -24,6 +24,12 @@ type ReminderView struct {
 	DueStatus       string
 }
 
+// ReminderCounts son los recordatorios abiertos vencidos y próximos del usuario: lo que muestra el ícono de Recordatorios (RN-62).
+type ReminderCounts struct {
+	Overdue  int
+	Upcoming int
+}
+
 // ReminderDueStatus: vencido si reminderAt ya pasó; próximo si now llegó a reminderAt menos warnHours horas; si no, none.
 func ReminderDueStatus(now, reminderAt time.Time, warnHours int) string {
 	switch {
