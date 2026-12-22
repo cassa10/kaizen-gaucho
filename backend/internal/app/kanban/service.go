@@ -373,7 +373,10 @@ func (s *Service) EditNextAction(ctx context.Context, userID, actionID string, i
 	if action.Done {
 		return kanban.ErrAlreadyDone
 	}
-	e := outbound.ActionEdit{Title: title, Description: desc}
+	if !action.UpdatedAt.Equal(in.UpdatedAt) {
+		return kanban.ErrActionChanged
+	}
+	e := outbound.ActionEdit{Title: title, Description: desc, UpdatedAt: in.UpdatedAt}
 	if action.IsReminder {
 		if in.ActionDate != nil {
 			return kanban.ErrActionDateNotAllowed

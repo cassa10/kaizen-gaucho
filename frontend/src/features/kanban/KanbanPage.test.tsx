@@ -35,8 +35,8 @@ vi.mock("@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter", () => ({
 }));
 
 type Context = components["schemas"]["Context"];
-type Action = components["schemas"]["NextAction"];
 type Group = components["schemas"]["KanbanBoard"]["groups"][number];
+type Action = Group["actions"][number];
 
 // openapi-fetch tipa GET genérico: con /projects/{id} en el spec, mock.calls quedaba never. La forma de la llamada se tipa a mano.
 const get = vi.mocked(api.GET) as unknown as Mock<
@@ -73,6 +73,7 @@ function action(n: number, title: string, context: Context = BATCH): Action {
   return {
     id: `a0000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
     title,
+    updated_at: "2026-12-08T12:34:56.123456Z",
     context_id: context.id,
     segment_id: SEGMENT_ID,
     done: false,
@@ -1880,6 +1881,7 @@ describe("KanbanPage: editar tarea", () => {
       body: {
         title: "Llamar al contador de la casa",
         description: "Preguntar por el balance",
+        updated_at: CALL.updated_at,
         action_date: "2026-12-15",
       },
     });
@@ -1910,6 +1912,7 @@ describe("KanbanPage: editar tarea", () => {
       body: {
         title: DELEGATED.title,
         description: "",
+        updated_at: DELEGATED.updated_at,
         delegated_to: "Ana",
         follow_up_date: "2026-12-20",
       },
@@ -1937,7 +1940,7 @@ describe("KanbanPage: editar tarea", () => {
     });
     expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
       params: { path: { id: CALL.id } },
-      body: { title: CALL.title, description: "", action_date: null },
+      body: { title: CALL.title, description: "", updated_at: CALL.updated_at, action_date: null },
     });
   });
 
@@ -2002,7 +2005,12 @@ describe("KanbanPage: editar tarea", () => {
     });
     expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
       params: { path: { id: CALL.id } },
-      body: { title: CALL.title, description: "", action_date: "2026-12-10" },
+      body: {
+        title: CALL.title,
+        description: "",
+        updated_at: CALL.updated_at,
+        action_date: "2026-12-10",
+      },
     });
   });
 

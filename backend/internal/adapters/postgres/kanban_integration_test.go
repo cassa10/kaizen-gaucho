@@ -233,7 +233,7 @@ func TestKanbanFindAction(t *testing.T) {
 		if err != nil {
 			t.Fatalf("FindAction: %v", err)
 		}
-		if want := (kanban.ActionSnapshot{ID: a, Done: false, ContextCode: "computer"}); got != want {
+		if want := (kanban.ActionSnapshot{ID: a, Done: false, ContextCode: "computer", UpdatedAt: readUpdatedAt(t, e, a)}); got != want {
 			t.Fatalf("snapshot = %+v, want %+v", got, want)
 		}
 	})
@@ -1474,7 +1474,7 @@ func TestKanbanEditAction(t *testing.T) {
 		a := q.action(t, "vieja")
 		before := readUpdatedAt(t, e, a)
 		desc := "nota"
-		if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{Title: "nueva", Description: &desc}); err != nil {
+		if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{UpdatedAt: readUpdatedAt(t, e, a), Title: "nueva", Description: &desc}); err != nil {
 			t.Fatalf("EditAction: %v", err)
 		}
 		if title, got := readText(a); title != "nueva" || got == nil || *got != "nota" {
@@ -1483,7 +1483,7 @@ func TestKanbanEditAction(t *testing.T) {
 		if !readUpdatedAt(t, e, a).After(before) {
 			t.Fatalf("updated_at no avanzó")
 		}
-		if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{Title: "nueva"}); err != nil {
+		if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{UpdatedAt: readUpdatedAt(t, e, a), Title: "nueva"}); err != nil {
 			t.Fatalf("quitar la descripción: %v", err)
 		}
 		if _, got := readText(a); got != nil {
@@ -1496,7 +1496,7 @@ func TestKanbanEditAction(t *testing.T) {
 		a := q.action(t, "para hoy")
 		q.save(t, dailyplan.Plan{ID: e.newID(), Date: planDate2, SecondaryIDs: []string{a}})
 		day := outbound.DayChange{Date: &todayStart, Add: &today, Remove: []string{planDate2}, NewPlanID: e.newID()}
-		if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{Title: "para hoy", Day: &day}); err != nil {
+		if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{UpdatedAt: readUpdatedAt(t, e, a), Title: "para hoy", Day: &day}); err != nil {
 			t.Fatalf("EditAction: %v", err)
 		}
 		if d := readActionDate(t, e, a); d == nil || !d.Equal(todayStart) {
@@ -1510,13 +1510,44 @@ func TestKanbanEditAction(t *testing.T) {
 		}
 	})
 
+	t.Run("una versión anterior no cambia el título, la fecha ni sus planes", func(t *testing.T) {
+		q := newPlanEnv(t, e)
+		a := q.action(t, "vigente")
+		stale := readUpdatedAt(t, e, a)
+		if err := repo.SetActionDay(ctx, q.user.ID, a, &todayStart, &today, nil, e.newID()); err != nil {
+			t.Fatalf("fijar para hoy: %v", err)
+		}
+		before := readUpdatedAt(t, e, a)
+		removeDay := outbound.DayChange{Remove: []string{today, planDate2}}
+		for _, day := range []*outbound.DayChange{nil, &removeDay} {
+			err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{
+				Title: "vieja", UpdatedAt: stale, Day: day,
+			})
+			if !errors.Is(err, kanban.ErrActionChanged) {
+				t.Fatalf("EditAction con Day %v: %v, want ErrActionChanged", day, err)
+			}
+		}
+		if title, _ := readText(a); title != "vigente" {
+			t.Fatalf("título = %q, want vigente", title)
+		}
+		if d := readActionDate(t, e, a); d == nil || !d.Equal(todayStart) {
+			t.Fatalf("action_date = %v, want %v", d, todayStart)
+		}
+		if plan := q.get(t, today); !slices.Contains(plan.ActionIDs(), a) {
+			t.Fatalf("plan de hoy = %s, want la acción", describePlan(plan))
+		}
+		if after := readUpdatedAt(t, e, a); !after.Equal(before) {
+			t.Fatalf("updated_at cambió: %v → %v", before, after)
+		}
+	})
+
 	t.Run("fecha futura sale de los dos planes", func(t *testing.T) {
 		q := newPlanEnv(t, e)
 		a := q.action(t, "futura")
 		q.save(t, dailyplan.Plan{ID: e.newID(), Date: planDate, SecondaryIDs: []string{a}})
 		q.save(t, dailyplan.Plan{ID: e.newID(), Date: planDate2, SecondaryIDs: []string{a}})
 		day := outbound.DayChange{Date: &futureStart, Remove: []string{planDate, planDate2}, NewPlanID: e.newID()}
-		if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{Title: "futura", Day: &day}); err != nil {
+		if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{UpdatedAt: readUpdatedAt(t, e, a), Title: "futura", Day: &day}); err != nil {
 			t.Fatalf("EditAction: %v", err)
 		}
 		if d := readActionDate(t, e, a); d == nil || !d.Equal(futureStart) {
@@ -1534,7 +1565,7 @@ func TestKanbanEditAction(t *testing.T) {
 		setMaxSecondaries(t, q, 0)
 		a := q.action(t, "sin lugar")
 		day := outbound.DayChange{Date: &todayStart, Add: &today, NewPlanID: e.newID()}
-		if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{Title: "con fecha", Day: &day}); !errors.Is(err, dailyplan.ErrPlanFull) {
+		if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{UpdatedAt: readUpdatedAt(t, e, a), Title: "con fecha", Day: &day}); !errors.Is(err, dailyplan.ErrPlanFull) {
 			t.Fatalf("err = %v, want ErrPlanFull", err)
 		}
 		if title, _ := readText(a); title != "sin lugar" {
@@ -1560,10 +1591,10 @@ func TestKanbanEditAction(t *testing.T) {
 			id     string
 			action outbound.ActionEdit
 		}{
-			{name: "Delegation sobre una acción que no es delegada", id: common, action: outbound.ActionEdit{Title: "cambiada", Delegation: &takeover}},
-			{name: "sin Delegation sobre una delegada", id: deleg, action: outbound.ActionEdit{Title: "cambiada"}},
-			{name: "Reminder sobre una acción que no es recordatorio", id: common, action: outbound.ActionEdit{Title: "cambiada", Reminder: &outbound.ReminderEdit{At: at, WarnBeforeHours: 6}}},
-			{name: "sin Reminder sobre un recordatorio", id: reminder, action: outbound.ActionEdit{Title: "cambiada"}},
+			{name: "Delegation sobre una acción que no es delegada", id: common, action: outbound.ActionEdit{UpdatedAt: readUpdatedAt(t, e, common), Title: "cambiada", Delegation: &takeover}},
+			{name: "sin Delegation sobre una delegada", id: deleg, action: outbound.ActionEdit{UpdatedAt: readUpdatedAt(t, e, deleg), Title: "cambiada"}},
+			{name: "Reminder sobre una acción que no es recordatorio", id: common, action: outbound.ActionEdit{UpdatedAt: readUpdatedAt(t, e, common), Title: "cambiada", Reminder: &outbound.ReminderEdit{At: at, WarnBeforeHours: 6}}},
+			{name: "sin Reminder sobre un recordatorio", id: reminder, action: outbound.ActionEdit{UpdatedAt: readUpdatedAt(t, e, reminder), Title: "cambiada"}},
 		}
 		for _, tt := range tests {
 			if err := repo.EditAction(ctx, q.user.ID, tt.id, tt.action); !errors.Is(err, kanban.ErrInvalidUpdate) {
@@ -1585,7 +1616,7 @@ func TestKanbanEditAction(t *testing.T) {
 		q := newPlanEnv(t, e)
 		d := q.delegated(t)
 		want := inbox.Delegation{To: "Luis", FollowUp: time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC)}
-		if err := repo.EditAction(ctx, q.user.ID, d, outbound.ActionEdit{Title: "delegada", Delegation: &want}); err != nil {
+		if err := repo.EditAction(ctx, q.user.ID, d, outbound.ActionEdit{UpdatedAt: readUpdatedAt(t, e, d), Title: "delegada", Delegation: &want}); err != nil {
 			t.Fatalf("EditAction: %v", err)
 		}
 		requireDelegation(t, e, d, &want)
@@ -1598,7 +1629,7 @@ func TestKanbanEditAction(t *testing.T) {
 		q := newPlanEnv(t, e)
 		r := q.reminder(t)
 		at := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
-		if err := repo.EditAction(ctx, q.user.ID, r, outbound.ActionEdit{Title: "llamar", Reminder: &outbound.ReminderEdit{At: at, WarnBeforeHours: 6}}); err != nil {
+		if err := repo.EditAction(ctx, q.user.ID, r, outbound.ActionEdit{UpdatedAt: readUpdatedAt(t, e, r), Title: "llamar", Reminder: &outbound.ReminderEdit{At: at, WarnBeforeHours: 6}}); err != nil {
 			t.Fatalf("EditAction: %v", err)
 		}
 		if title, _ := readText(r); title != "llamar" {
@@ -1691,9 +1722,9 @@ func TestKanbanOpenReminders(t *testing.T) {
 			got[i].ReminderAt = got[i].ReminderAt.UTC()
 		}
 		want := []kanban.ReminderView{
-			{ID: rPast, Title: "Pasado", ContextID: computer, SegmentID: segs[0].ID, ReminderAt: past, WarnBeforeHours: 720},
-			{ID: rEarly, Title: "Temprano", ContextID: computer, SegmentID: segs[1].ID, ReminderAt: early, WarnBeforeHours: 0},
-			{ID: rLate, Title: "Tardío", ContextID: computer, SegmentID: segs[0].ID, ProjectID: &proj, ReminderAt: late, WarnBeforeHours: 6},
+			{ID: rPast, Title: "Pasado", ContextID: computer, SegmentID: segs[0].ID, ReminderAt: past, WarnBeforeHours: 720, UpdatedAt: readUpdatedAt(t, e, rPast)},
+			{ID: rEarly, Title: "Temprano", ContextID: computer, SegmentID: segs[1].ID, ReminderAt: early, WarnBeforeHours: 0, UpdatedAt: readUpdatedAt(t, e, rEarly)},
+			{ID: rLate, Title: "Tardío", ContextID: computer, SegmentID: segs[0].ID, ProjectID: &proj, ReminderAt: late, WarnBeforeHours: 6, UpdatedAt: readUpdatedAt(t, e, rLate)},
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %+v\nwant %+v", got, want)

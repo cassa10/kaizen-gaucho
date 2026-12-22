@@ -197,3 +197,63 @@ test("Edición: cambiar título y fecha de una tarea desde el Kanban y el títul
   await page.reload();
   await expect(page.getByText(reminderEdited, { exact: true })).toBeVisible();
 });
+
+test("Edición: una pestaña desactualizada no quita la fecha guardada desde otra", async ({
+  page,
+  context,
+}) => {
+  test.skip(!process.env.CI && (!email || !password), "Faltan credenciales de E2E.");
+  const title = `Coordinar entrega ${String(Date.now())}`;
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Contraseña").fill(password);
+  await page.getByRole("button", { name: "Entrar" }).click();
+
+  const capture = page.getByPlaceholder("¿Qué tenés en la cabeza?");
+  await capture.fill(title);
+  await capture.press("Enter");
+  const row = page.getByRole("button", { name: new RegExp(title) });
+  await row.click();
+  const decision = page.getByRole("region", { name: "¿Qué hacemos con esto?" });
+  await decision.getByRole("button", { name: "Próxima acción" }).click();
+  await decision.getByLabel("Contexto").selectOption({ label: "Roca" });
+  await decision.getByLabel("Segmento").selectOption({ index: 1 });
+  await decision.getByRole("button", { name: "Guardar" }).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole("link", { name: "Kanban" }).click();
+  await page.getByRole("button", { name: `Acciones de "${title}"` }).click();
+  await page.getByRole("button", { name: `Editar "${title}"` }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Título").fill(`${title} editada`);
+
+  const other = await context.newPage();
+  await other.goto("/kanban");
+  const more = other.getByRole("button", { name: `Acciones de "${title}"` });
+  await more.click();
+  await other.getByRole("button", { name: `Para hoy "${title}"` }).click();
+  const card = other.getByRole("listitem").filter({ has: more });
+  await expect(card.locator(".kanban-day")).toHaveText("Para hoy");
+
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" && /\/next-actions\/[^/]+$/.test(response.url()),
+  );
+  await dialog.getByRole("button", { name: "Guardar" }).click();
+  const response = await saved;
+  expect(response.status(), await response.text()).toBe(409);
+  await expect(dialog.getByRole("alert")).toHaveText(/Cerrá el panel y volvé a abrirlo/);
+  await expect(dialog.getByLabel("Título")).toHaveValue(`${title} editada`);
+  await expect(dialog.getByRole("button", { name: "Guardar" })).toBeDisabled();
+  await other.reload();
+  await expect(card.locator(".kanban-day")).toHaveText("Para hoy");
+  await dialog.getByRole("button", { name: "Cancelar" }).click();
+  await page.getByRole("button", { name: `Acciones de "${title}"` }).click();
+  await page.getByRole("button", { name: `Editar "${title}"` }).click();
+  await expect(dialog.getByLabel("Fecha")).not.toHaveValue("");
+  await dialog.getByLabel("Fecha").fill("");
+  await dialog.getByRole("button", { name: "Guardar" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    page.getByRole("listitem").filter({ hasText: title }).locator(".kanban-day"),
+  ).toHaveCount(0);
+});

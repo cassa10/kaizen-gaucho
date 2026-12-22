@@ -86,6 +86,8 @@ func (h errorWriter) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeProblem(w, r, http.StatusNotFound, "not-found", "El recurso no existe.")
 	case errors.Is(err, kanban.ErrAlreadyDone):
 		writeProblem(w, r, http.StatusConflict, "already-done", "La acción ya está hecha.")
+	case errors.Is(err, kanban.ErrActionChanged):
+		writeProblem(w, r, http.StatusConflict, "action-changed", "La acción cambió desde que la abriste. Volvé a abrirla para editarla.")
 	case errors.Is(err, kanban.ErrNoTargetDate):
 		writeProblem(w, r, http.StatusConflict, "no-target-date", "El proyecto no tiene fecha objetivo: no hay nada que postergar.")
 	case errors.Is(err, kanban.ErrSegmentInUse):

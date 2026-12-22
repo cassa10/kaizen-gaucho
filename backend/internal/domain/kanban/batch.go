@@ -16,6 +16,7 @@ type ActionSnapshot struct {
 	ContextCode string
 	IsReminder  bool
 	ActionDate  *time.Time // inicio del día de action_date; nil sin fecha
+	UpdatedAt   time.Time
 }
 
 // ValidateBatchIDs exige entre 2 y 10 ids, sin repetir.

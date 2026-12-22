@@ -2842,6 +2842,7 @@ func TestEditNextActionRejectsWithoutWriting(t *testing.T) {
 		{name: "descripción de 5001 puntos de código", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", Description: strings.Repeat("ñ", 5001)}, wantErr: kanban.ErrInvalidActionDescription},
 		{name: "fecha que no existe", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", ActionDate: strPtr("2026-02-30")}, wantErr: kanban.ErrInvalidActionDate},
 		{name: "acción hecha (409)", actionID: "act-2", in: inbound.EditInput{Title: "Revisar"}, wantErr: kanban.ErrAlreadyDone},
+		{name: "versión desactualizada (409)", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", UpdatedAt: now}, wantErr: kanban.ErrActionChanged},
 		{name: "acción ajena responde no encontrado (RN-19)", actionID: "act-ajena", in: inbound.EditInput{Title: "Revisar"}, wantErr: kanban.ErrNotFound},
 		{name: "acción inexistente", actionID: "nope", in: inbound.EditInput{Title: "Revisar"}, wantErr: kanban.ErrNotFound},
 		{name: "aviso de 721 horas", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", ReminderAt: &later, WarnBeforeHours: intPtr(721)}, wantErr: kanban.ErrInvalidWarnBeforeHours},
