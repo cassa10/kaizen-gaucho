@@ -5,11 +5,16 @@ import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { HttpError } from "../inbox/queries";
 import { problemError, TODAY_KEY } from "../kanban/queries";
+import type { OptionalQuery } from "../../state/optionalQuery";
 
 export type Reminder = components["schemas"]["ReminderView"];
+export type ReminderCounts = components["schemas"]["ReminderCounts"];
 type ReminderSchedule = components["schemas"]["ReminderSchedule"];
 
 export const REMINDERS_KEY = ["reminders"];
+
+// El vencimiento depende del reloj: sin volver a pedir, un recordatorio no pasa a vencido ni a próximo con la app abierta.
+const REMINDER_REFRESH_MS = 60_000;
 
 /** Recordatorios abiertos, en el orden y con el vencimiento que calcula el servidor (ADR-0011). */
 export function useReminders() {
@@ -20,6 +25,21 @@ export function useReminders() {
       if (!data) throw new HttpError(response.status);
       return data.items;
     }),
+    refetchInterval: REMINDER_REFRESH_MS,
+  });
+}
+
+/** Cuántos recordatorios abiertos están vencidos y cuántos próximos (RN-62), para el ícono del marco. Va bajo REMINDERS_KEY: las mutaciones que cambian recordatorios ya lo invalidan. */
+export function useReminderCounts(options: OptionalQuery = {}) {
+  return useQuery({
+    ...options,
+    queryKey: [...REMINDERS_KEY, "counts"],
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/reminders/counts", { signal });
+      if (!data) throw new HttpError(response.status);
+      return data;
+    }),
+    refetchInterval: REMINDER_REFRESH_MS,
   });
 }
 

@@ -880,6 +880,23 @@ paths:
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /reminders/counts:
+    get:
+      operationId: getReminderCounts
+      summary: "Cuántos recordatorios abiertos del usuario están vencidos y cuántos próximos (RN-62). Sin la lista: lo usa el marco para los badges."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Conteos de recordatorios abiertos vencidos y próximos.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReminderCounts"
+        "401":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /someday:
     get:
       operationId: listSomeday
@@ -3005,6 +3022,18 @@ components:
           description: "Recordatorios abiertos: vencidos, próximos y el resto; dentro de cada grupo, por reminder_at. Sin recordatorios, []."
           items:
             $ref: "#/components/schemas/ReminderView"
+    ReminderCounts:
+      type: object
+      required: [overdue, upcoming]
+      properties:
+        overdue:
+          type: integer
+          minimum: 0
+          description: "Recordatorios abiertos con due_status overdue (RN-62)."
+        upcoming:
+          type: integer
+          minimum: 0
+          description: "Recordatorios abiertos con due_status upcoming (RN-62): en su ventana de aviso y todavía no vencidos."
     SomedayList:
       type: object
       required: [items]

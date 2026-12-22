@@ -559,6 +559,24 @@ func (s *Service) Reminders(ctx context.Context, userID string) ([]kanban.Remind
 	return rs, nil
 }
 
+// ReminderCounts cuenta los recordatorios abiertos vencidos y próximos del usuario (RN-62). Reusa Reminders, que ya pone el vencimiento respecto del reloj.
+func (s *Service) ReminderCounts(ctx context.Context, userID string) (kanban.ReminderCounts, error) {
+	rs, err := s.Reminders(ctx, userID)
+	if err != nil {
+		return kanban.ReminderCounts{}, err
+	}
+	var c kanban.ReminderCounts
+	for _, r := range rs {
+		switch r.DueStatus {
+		case kanban.DueOverdue:
+			c.Overdue++
+		case kanban.DueUpcoming:
+			c.Upcoming++
+		}
+	}
+	return c, nil
+}
+
 // Someday lista las acciones abiertas del usuario en Algún día (RN-45), por created_at e id.
 func (s *Service) Someday(ctx context.Context, userID string) ([]inbox.NextAction, error) {
 	as, err := s.repo.OpenSomeday(ctx, userID)

@@ -158,6 +158,41 @@
   background: var(--color-green);
 }
 
+/* Badge de Recordatorios (RN-62): un número; rojo si hay vencidos, amarillo si no. Con su propia regla de color: el override de escritorio de .app-nav-count lo dejaría transparente. */
+.app-reminders-icon {
+  position: relative;
+  display: flex;
+}
+
+/* Sin box-sizing de borde, min-width es solo el contenido: el círculo de un dígito queda chico y "99+" crece hacia la izquierda. */
+.app-reminders-badge {
+  min-width: 0.75rem;
+  padding: 0 0.2rem;
+  border-radius: 1rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.app-reminders-badge-overdue {
+  color: #fff;
+  background: var(--color-destructive);
+}
+
+.app-reminders-badge-upcoming {
+  color: #172622;
+  background: #f5c757;
+}
+
+/* En el móvil, en la esquina superior derecha del ícono, como el contador del Inbox. */
+.app-reminders-icon .app-reminders-badge {
+  position: absolute;
+  top: -0.625rem;
+  right: -0.625rem;
+}
+
 .app-capture,
 .app-fab {
   background: var(--color-primary);
@@ -293,6 +328,14 @@
     padding: 0;
     background: transparent;
     color: inherit;
+  }
+
+  /* En el escritorio, la pastilla va a la derecha del texto, en su misma línea, como el contador del Inbox. */
+  .app-nav .app-nav-item > .app-reminders-badge {
+    margin-left: auto;
+    min-width: 0;
+    padding: 0 0.4rem;
+    font-size: 0.75rem;
   }
 
   .app-nav-guide {

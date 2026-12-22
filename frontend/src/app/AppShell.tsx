@@ -10,6 +10,7 @@ import { LogoutButton } from "../features/auth/LogoutButton";
 import { CaptureDialog } from "../features/inbox/CaptureDialog";
 import { CAPTURE_INPUT_ID } from "../features/inbox/CaptureForm";
 import { useInboxItems } from "../features/inbox/queries";
+import { useReminderCounts, type ReminderCounts } from "../features/reminders/queries";
 import { useSettings } from "../features/settings/queries";
 import { strings } from "../shared/lib/i18n";
 import { OfflineNotice } from "./OfflineNotice";
@@ -37,6 +38,37 @@ const secondary = [
 
 const mobileSecondary = secondary.filter(([name]) => name !== "habits" && name !== "reminders");
 
+/** Nombre accesible de Recordatorios con los totales exactos (RN-62). Sin nada que mostrar, no hay nombre aparte: queda el texto del enlace. */
+function remindersLabel(counts: ReminderCounts | undefined, name: string): string | undefined {
+  const parts: string[] = [];
+  if (counts && counts.overdue > 0) parts.push(strings.shell.remindersOverdue(counts.overdue));
+  if (counts && counts.upcoming > 0) parts.push(strings.shell.remindersUpcoming(counts.upcoming));
+  return parts.length > 0 ? `${name}: ${parts.join(", ")}` : undefined;
+}
+
+/** Badge de Recordatorios (RN-62): un solo número, vencidos más próximos. Rojo si hay algún vencido y amarillo si no; un total en cero no se muestra. Topa en "99+". */
+function ReminderBadge({ counts }: { counts: ReminderCounts | undefined }) {
+  const overdue = counts?.overdue ?? 0;
+  const total = overdue + (counts?.upcoming ?? 0);
+  if (total === 0) return null;
+  const tone = overdue > 0 ? "overdue" : "upcoming";
+  return (
+    <span aria-hidden="true" className={`app-reminders-badge app-reminders-badge-${tone}`}>
+      {total > 99 ? "99+" : String(total)}
+    </span>
+  );
+}
+
+/** Ícono de Recordatorios con su badge en la esquina superior derecha: así va en la barra móvil. */
+function RemindersIcon({ counts }: { counts: ReminderCounts | undefined }) {
+  return (
+    <span className="app-reminders-icon">
+      <Icon name="reminders" />
+      <ReminderBadge counts={counts} />
+    </span>
+  );
+}
+
 function Brand() {
   return (
     <div className="app-brand">
@@ -51,6 +83,12 @@ export function AppShell() {
   // El marco no se cae por sus propias consultas: sin conteo o sin enlace a la guía, el menú queda igual.
   const inbox = useInboxItems(OPTIONAL);
   const settings = useSettings(OPTIONAL);
+  const reminderCounts = useReminderCounts(OPTIONAL);
+  // Con la última consulta fallida no se muestra un número que no se pudo confirmar.
+  const counts = reminderCounts.isError ? undefined : reminderCounts.data;
+  const remindersName = remindersLabel(counts, strings.shell.reminders);
+  // En la barra del móvil el texto visible es "Avisos" en los anchos angostos: el nombre accesible lo incluye (WCAG 2.5.3).
+  const remindersBarName = remindersLabel(counts, strings.shell.remindersBarName);
   const { pathname, key } = useLocation();
   const desktop = useIsDesktop();
   const [moreFrom, setMoreFrom] = useState<string | null>(null);
@@ -101,9 +139,15 @@ export function AppShell() {
   const sections = (
     <>
       {menu.map(([name, to]) => (
-        <NavLink key={name} to={to} className="app-nav-item">
+        <NavLink
+          key={name}
+          to={to}
+          className="app-nav-item"
+          aria-label={name === "reminders" ? remindersName : undefined}
+        >
           <Icon name={name} />
           {strings.shell[name]}
+          {name === "reminders" && <ReminderBadge counts={counts} />}
           {!desktop && <Icon name="next" />}
         </NavLink>
       ))}
@@ -151,8 +195,8 @@ export function AppShell() {
             {strings.shell.today}
           </NavLink>
           {!desktop && (
-            <NavLink to="/recordatorios" className="app-nav-item">
-              <Icon name="reminders" />
+            <NavLink to="/recordatorios" className="app-nav-item" aria-label={remindersBarName}>
+              <RemindersIcon counts={counts} />
               <span className="app-reminders-label">{strings.shell.reminders}</span>
               <span className="app-reminders-short">{strings.shell.remindersShort}</span>
             </NavLink>
