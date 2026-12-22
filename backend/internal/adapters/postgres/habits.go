@@ -121,7 +121,60 @@ func (r HabitRepository) Progress(ctx context.Context, userID, id, date string) 
 	if len(progress.Weekly) == 0 {
 		return habit.Progress{}, habit.ErrNotFound
 	}
-	return progress, nil
+	progress.Streak, err = r.streak(ctx, userID, id, date)
+	return progress, err
+}
+
+// streak arma los períodos desde el primer registro: los anteriores no cambian la racha (RN-59). Cada meta rige un tramo y cada día cae en un
+// solo período: si cambia la frecuencia, el último período del tramo anterior termina donde empieza el nuevo.
+func (r HabitRepository) streak(ctx context.Context, userID, id, date string) (habit.Streak, error) {
+	rows, err := r.pool.Query(ctx, `WITH owned AS (
+			SELECT h.id, h.frequency, h.goal_days, coalesce(h.archived_on, $3::date) AS day,
+				-- Sin registros arranca en el corte: con NULL la serie empezaría en -infinity y no terminaría.
+				coalesce(
+					(SELECT min(completed_on) FROM habit_completions WHERE habit_id = h.id), h.archived_on, $3::date
+				) AS first_day
+			FROM habits h
+			WHERE h.user_id = $1 AND h.id = $2 AND h.deleted_at IS NULL
+		), goals AS (
+			SELECT frequency, goal_days, starts_on,
+				coalesce(lead(starts_on) OVER (ORDER BY starts_on), 'infinity') AS ends_on
+			FROM (
+				SELECT frequency, goal_days, date '-infinity' AS starts_on FROM owned
+				UNION ALL
+				SELECT c.frequency, c.goal_days, c.starts_on
+				FROM habit_goal_changes c JOIN owned o ON o.id = c.habit_id
+				WHERE c.starts_on <= o.day
+			) g
+		)
+		SELECT c.completed_days >= g.goal_days,
+			p.ends_on > g.ends_on OR p.ends_on > o.day OR EXISTS (
+				SELECT 1 FROM habit_archive_periods a
+				WHERE a.habit_id = o.id AND a.archived_on < p.ends_on AND a.unarchived_on > p.starts_on
+			)
+		FROM owned o
+		CROSS JOIN goals g
+		JOIN (VALUES ('weekly', 'week', interval '1 week'), ('monthly', 'month', interval '1 month'))
+			AS f(frequency, unit, step) ON f.frequency = g.frequency
+		CROSS JOIN LATERAL generate_series(
+			date_trunc(f.unit, GREATEST(g.starts_on, o.first_day)::timestamp), LEAST(g.ends_on - 1, o.day)::timestamp, f.step
+		) AS s(starts_at)
+		CROSS JOIN LATERAL (SELECT s.starts_at::date AS starts_on, (s.starts_at + f.step)::date AS ends_on) p
+		CROSS JOIN LATERAL (
+			SELECT count(*) AS completed_days
+			FROM habit_completions c
+			WHERE c.habit_id = o.id AND c.completed_on >= p.starts_on
+				AND c.completed_on < LEAST(p.ends_on, g.ends_on, o.day + 1)
+		) c
+		ORDER BY p.starts_on`, userID, id, date)
+	if err != nil {
+		return habit.Streak{}, fmt.Errorf("consultar racha del hábito: %w", err)
+	}
+	periods, err := pgx.CollectRows(rows, pgx.RowToStructByPos[habit.StreakPeriod])
+	if err != nil {
+		return habit.Streak{}, fmt.Errorf("leer racha del hábito: %w", err)
+	}
+	return habit.StreakOf(periods), nil
 }
 
 func (r HabitRepository) Update(ctx context.Context, userID, date string, h habit.Habit) error {
@@ -182,9 +235,18 @@ func (r HabitRepository) Archive(ctx context.Context, userID, id, date string) e
 	return nil
 }
 
-func (r HabitRepository) Unarchive(ctx context.Context, userID, id string) error {
-	tag, err := r.pool.Exec(ctx, `UPDATE habits SET archived_on = NULL
-		WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL`, userID, id)
+func (r HabitRepository) Unarchive(ctx context.Context, userID, id, date string) error {
+	// Archivar y desarchivar el mismo día no deja tramo. Un reintento no encuentra archived_on y no agrega otro.
+	tag, err := r.pool.Exec(ctx, `WITH owned AS (
+			SELECT id, archived_on FROM habits
+			WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL
+			FOR UPDATE
+		), archived AS (
+			INSERT INTO habit_archive_periods (habit_id, archived_on, unarchived_on)
+			SELECT id, archived_on, $3::date FROM owned WHERE archived_on < $3::date
+			ON CONFLICT (habit_id, archived_on) DO UPDATE SET unarchived_on = EXCLUDED.unarchived_on
+		)
+		UPDATE habits h SET archived_on = NULL FROM owned o WHERE h.id = o.id`, userID, id, date)
 	if err != nil {
 		return fmt.Errorf("desarchivar hábito: %w", err)
 	}

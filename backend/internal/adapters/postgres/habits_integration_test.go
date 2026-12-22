@@ -78,11 +78,11 @@ func TestHabitLifecyclePreservesRecordsAndOwnership(t *testing.T) {
 		t.Fatal(progress, err)
 	}
 
-	if err := repo.Unarchive(ctx, b.ID, tracked.ID); !errors.Is(err, habit.ErrNotFound) {
+	if err := repo.Unarchive(ctx, b.ID, tracked.ID, later); !errors.Is(err, habit.ErrNotFound) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := repo.Unarchive(ctx, a.ID, tracked.ID); err != nil {
+		if err := repo.Unarchive(ctx, a.ID, tracked.ID, later); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -124,7 +124,7 @@ func TestHabitLifecyclePreservesRecordsAndOwnership(t *testing.T) {
 	if err := repo.Archive(ctx, a.ID, tracked.ID, later); !errors.Is(err, habit.ErrNotFound) {
 		t.Fatal(err)
 	}
-	if err := repo.Unarchive(ctx, a.ID, tracked.ID); !errors.Is(err, habit.ErrNotFound) {
+	if err := repo.Unarchive(ctx, a.ID, tracked.ID, later); !errors.Is(err, habit.ErrNotFound) {
 		t.Fatal(err)
 	}
 	var deleted, stillArchived bool
@@ -403,4 +403,190 @@ func TestHabitRepositoryIsolation(t *testing.T) {
 	stretch := save(a.ID, habit.Habit{Name: "Estirar", Frequency: habit.Weekly, GoalDays: 7})
 	check(a.ID, walk, stretch)
 	check(b.ID, read)
+}
+
+func TestHabitStreak(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	a, b := e.newUser(identidad.RoleMember), e.newUser(identidad.RoleMember)
+	repo := NewHabitRepository(e.pool)
+
+	type fixture struct {
+		create func(habit.Frequency, int) habit.Habit
+		mark   func(string, ...string)
+		unmark func(string, string)
+		edit   func(habit.Habit, string)
+		want   func(string, string, int, int, bool)
+	}
+	setup := func(t *testing.T) fixture {
+		ok := func(err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		return fixture{
+			create: func(frequency habit.Frequency, goal int) habit.Habit {
+				t.Helper()
+				h, err := repo.Create(ctx, a.ID, habit.Habit{Name: "Caminar", Frequency: frequency, GoalDays: goal})
+				ok(err)
+				return h
+			},
+			mark: func(id string, dates ...string) {
+				t.Helper()
+				for _, date := range dates {
+					ok(repo.SetCompletion(ctx, a.ID, id, date, true))
+				}
+			},
+			unmark: func(id, date string) {
+				t.Helper()
+				ok(repo.SetCompletion(ctx, a.ID, id, date, false))
+			},
+			edit: func(h habit.Habit, date string) {
+				t.Helper()
+				ok(repo.Update(ctx, a.ID, date, h))
+			},
+			want: func(id, date string, current, best int, paused bool) {
+				t.Helper()
+				got, err := repo.Progress(ctx, a.ID, id, date)
+				ok(err)
+				if want := (habit.Streak{Current: current, Best: best, Paused: paused}); got.Streak != want {
+					t.Fatalf("racha al %s = %+v; se esperaba %+v", date, got.Streak, want)
+				}
+			},
+		}
+	}
+
+	t.Run("semanas, pausa, recuperación y reinicio", func(t *testing.T) {
+		f := setup(t)
+		id := f.create(habit.Weekly, 2).ID
+		f.want(id, "2028-01-03", 0, 0, false)
+		// El 3 de enero de 2028 es lunes. Cuatro semanas cumplidas.
+		f.mark(id, "2028-01-08", "2028-01-09", "2028-01-10", "2028-01-11", "2028-01-17", "2028-01-18", "2028-01-24", "2028-01-30")
+		f.want(id, "2028-01-30", 4, 4, false)
+		f.mark(id, "2028-01-31")
+		f.want(id, "2028-01-31", 4, 4, false)
+		f.mark(id, "2028-02-01")
+		f.want(id, "2028-02-01", 5, 5, false)
+		f.unmark(id, "2028-02-01")
+		f.want(id, "2028-02-06", 4, 4, false)
+		f.want(id, "2028-02-07", 4, 4, true)
+		f.want(id, "2028-02-13", 4, 4, true)
+		f.want(id, "2028-02-14", 0, 4, false)
+		f.mark(id, "2028-02-12", "2028-02-13")
+		f.want(id, "2028-02-13", 5, 5, false)
+		f.want(id, "2030-01-01", 0, 5, false) // la mejor queda fuera de las seis barras
+	})
+
+	t.Run("historia más larga que el gráfico", func(t *testing.T) {
+		f := setup(t)
+		id := f.create(habit.Monthly, 1).ID
+		f.mark(id, "2027-01-31", "2027-02-28", "2027-03-01", "2027-04-01", "2027-05-01", "2027-06-01",
+			"2027-07-01", "2027-08-01", "2027-09-01", "2027-10-01")
+		f.want(id, "2027-11-30", 10, 10, false)
+		f.want(id, "2027-12-01", 10, 10, true)
+	})
+
+	t.Run("metas históricas", func(t *testing.T) {
+		f := setup(t)
+		h := f.create(habit.Weekly, 1)
+		f.mark(h.ID, "2028-01-03", "2028-01-10")
+		h.GoalDays = 3
+		f.edit(h, "2028-01-12")
+		f.want(h.ID, "2028-01-16", 2, 2, false)
+		f.mark(h.ID, "2028-01-17")
+		f.want(h.ID, "2028-01-17", 2, 2, false)
+		f.want(h.ID, "2028-01-24", 2, 2, true)
+		// Un primer registro posterior al cambio usa la meta vigente en su período.
+		late := f.create(habit.Weekly, 1)
+		late.GoalDays = 2
+		f.edit(late, "2028-01-05")
+		f.mark(late.ID, "2028-01-19")
+		f.want(late.ID, "2028-01-19", 0, 0, false)
+	})
+
+	t.Run("cambio de frecuencia", func(t *testing.T) {
+		f := setup(t)
+		// El 1 de febrero de 2028 es martes: corta la semana del 31 de enero.
+		for _, cut := range []struct {
+			goal int
+			want int
+		}{{2, 1}, {1, 2}} {
+			h := f.create(habit.Weekly, cut.goal)
+			f.mark(h.ID, "2028-01-24", "2028-01-25", "2028-01-31")
+			h.Frequency, h.GoalDays = habit.Monthly, 2
+			f.edit(h, "2028-01-31")
+			f.mark(h.ID, "2028-02-01")
+			f.want(h.ID, "2028-02-01", cut.want, cut.want, false) // el 1 cuenta solo para febrero
+			f.mark(h.ID, "2028-02-02")
+			f.want(h.ID, "2028-02-02", cut.want+1, cut.want+1, false)
+			// El 6 de marzo es lunes: marzo queda cortado y es neutral.
+			h.Frequency, h.GoalDays = habit.Weekly, 1
+			f.edit(h, "2028-03-01")
+			f.want(h.ID, "2028-03-06", cut.want+1, cut.want+1, false)
+			f.want(h.ID, "2028-03-13", cut.want+1, cut.want+1, true)
+		}
+	})
+
+	t.Run("archivado", func(t *testing.T) {
+		f := setup(t)
+		id := f.create(habit.Weekly, 1).ID
+		archive := func(date string) {
+			t.Helper()
+			if err := repo.Archive(ctx, a.ID, id, date); err != nil {
+				t.Fatal(err)
+			}
+		}
+		unarchive := func(date string) {
+			t.Helper()
+			if err := repo.Unarchive(ctx, a.ID, id, date); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.mark(id, "2028-01-03", "2028-01-10")
+		archive("2028-01-19")
+		f.want(id, "2028-06-01", 2, 2, false) // congelada al archivar
+		unarchive("2028-03-08")
+		unarchive("2028-03-10") // un reintento no extiende el tramo
+		f.want(id, "2028-03-13", 2, 2, false)
+		f.want(id, "2028-03-20", 2, 2, true)
+		archive("2028-03-21")
+		unarchive("2028-03-21") // el mismo día no deja tramo
+		f.want(id, "2028-03-27", 0, 2, false)
+		var spans int
+		if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM habit_archive_periods WHERE habit_id = $1`, id).Scan(&spans); err != nil || spans != 1 {
+			t.Fatal(spans, err)
+		}
+	})
+
+	t.Run("un período archivado en parte suma si llegó al objetivo", func(t *testing.T) {
+		f := setup(t)
+		id := f.create(habit.Weekly, 1).ID
+		f.mark(id, "2028-01-03")
+		if err := errors.Join(repo.Archive(ctx, a.ID, id, "2028-01-04"), repo.Unarchive(ctx, a.ID, id, "2028-01-12")); err != nil {
+			t.Fatal(err)
+		}
+		f.mark(id, "2028-01-13")
+		f.want(id, "2028-01-17", 2, 2, false)
+	})
+
+	t.Run("aislamiento", func(t *testing.T) {
+		f := setup(t)
+		mine := f.create(habit.Weekly, 1).ID
+		f.mark(mine, "2028-01-03")
+		other, err := repo.Create(ctx, b.ID, habit.Habit{Name: "Caminar", Frequency: habit.Weekly, GoalDays: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.SetCompletion(ctx, b.ID, other.ID, "2028-01-10", true); err != nil {
+			t.Fatal(err)
+		}
+		f.want(mine, "2028-01-10", 1, 1, false)
+		if got, err := repo.Progress(ctx, b.ID, mine, "2028-01-10"); !errors.Is(err, habit.ErrNotFound) || got.Streak != (habit.Streak{}) {
+			t.Fatal(got, err)
+		}
+		if err := repo.Unarchive(ctx, b.ID, mine, "2028-01-10"); !errors.Is(err, habit.ErrNotFound) {
+			t.Fatal(err)
+		}
+	})
 }

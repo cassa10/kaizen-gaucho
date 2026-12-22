@@ -21,6 +21,12 @@ type habitBody struct {
 	GoalDays  int             `json:"goal_days"`
 }
 
+type habitStreakBody struct {
+	Current int  `json:"current"`
+	Best    int  `json:"best"`
+	Paused  bool `json:"paused"`
+}
+
 func registerHabits(mux chi.Router, logger *slog.Logger, svc *habitapp.Service, creations Creations) {
 	const path = "/api/v1/habits"
 	errs := errorWriter{logger: logger}
@@ -70,9 +76,10 @@ func registerHabits(mux chi.Router, logger *slog.Logger, svc *habitapp.Service, 
 		}
 		writeJSON(w, http.StatusOK, struct {
 			HasRecords bool              `json:"has_records"`
+			Streak     habitStreakBody   `json:"streak"`
 			Weekly     []habitPeriodBody `json:"weekly"`
 			Monthly    []habitPeriodBody `json:"monthly"`
-		}{progress.HasRecords, habitPeriods(progress.Weekly), habitPeriods(progress.Monthly)})
+		}{progress.HasRecords, habitStreakBody(progress.Streak), habitPeriods(progress.Weekly), habitPeriods(progress.Monthly)})
 	})
 	mux.Put(path+"/{id}/today", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := canonicalUUID(chi.URLParam(r, "id"))

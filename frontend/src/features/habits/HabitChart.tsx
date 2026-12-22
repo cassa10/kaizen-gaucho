@@ -109,6 +109,7 @@ export function HabitChart({ habit, desktop }: { habit: TrackedHabit; desktop: b
   const progress = useHabitProgress(habit.id);
   const data = progress.data;
   const online = useOnline();
+  const onStreak = !!data && data.streak.current > 0 && !data.streak.paused;
 
   return (
     <section className="habit-tracking" aria-label={t.tracking}>
@@ -135,6 +136,25 @@ export function HabitChart({ habit, desktop }: { habit: TrackedHabit; desktop: b
       {data &&
         (data.has_records ? (
           <>
+            <dl className="habit-streak">
+              <div>
+                <dt>{t.bestStreak}</dt>
+                <dd>
+                  {t.streakPeriods(data.streak.best)}
+                  {onStreak && data.streak.current === data.streak.best && (
+                    <span aria-hidden="true"> 🎉</span>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>{t.currentStreak}</dt>
+                <dd>
+                  {t.streakPeriods(data.streak.current)}
+                  {onStreak && <span aria-hidden="true"> 🔥</span>}
+                </dd>
+                {data.streak.paused && <dd className="habit-streak-paused">{t.streakPaused}</dd>}
+              </div>
+            </dl>
             <div className="habit-chart-views" role="group" aria-label={t.periodPicker}>
               {views.map((period) => (
                 <button

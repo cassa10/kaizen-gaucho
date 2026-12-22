@@ -9,6 +9,29 @@
   color: var(--color-heading);
 }
 
+.habit-streak {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  margin: 0 0 1rem;
+}
+
+.habit-streak dt {
+  color: var(--color-muted);
+  font-size: 0.875rem;
+}
+
+.habit-streak dd {
+  margin: 0;
+  font-weight: 700;
+  color: var(--color-heading);
+}
+
+.habit-streak .habit-streak-paused {
+  color: var(--color-ocre);
+  font-size: 0.875rem;
+}
+
 .habit-chart-views {
   display: inline-grid;
   grid-template-columns: 1fr 1fr;
