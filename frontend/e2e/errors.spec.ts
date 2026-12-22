@@ -391,6 +391,7 @@ test.describe("con sesión", () => {
     await signIn(page);
     const notice = page.getByText("Sin conexión a internet.");
 
+    await expect(page.getByRole("heading", { name: "Inbox", level: 1 })).toBeVisible();
     await context.setOffline(true);
     await expect(notice).toBeVisible();
     await expect(
