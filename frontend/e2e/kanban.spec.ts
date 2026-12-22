@@ -75,6 +75,9 @@ test("Kanban: arrastrar con touch, mover con teclado, delegar a futuro y reactiv
   const move = page.getByRole("button", { name: /Mover a columna/ });
   await more.press("Enter");
   await page.keyboard.press("Tab");
+  // "Editar" es el primer botón del menú; "Mover a columna" es el segundo.
+  await expect(page.getByRole("button", { name: `Editar "${title}"` })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(move).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(more).toBeFocused();
