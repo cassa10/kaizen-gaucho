@@ -391,3 +391,16 @@ func TestHabitRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestHabitListSuggestion(t *testing.T) {
+	repo := &fakeHabits{items: []habit.Tracking{
+		{Habit: habit.Habit{ID: "10000000-0000-4000-8000-000000000001", Name: "Caminar", Frequency: habit.Weekly, GoalDays: 3}, Suggestion: &habit.Suggestion{CompletedDays: 4, ExpectedDays: 12}},
+		{Habit: habit.Habit{ID: "10000000-0000-4000-8000-000000000002", Name: "Leer", Frequency: habit.Monthly, GoalDays: 5}},
+	}}
+	h := NewRouter(testDeps(RouterDeps{Habits: habitapp.NewService(repo, monthlyClock{time.Date(2028, 5, 1, 2, 59, 0, 0, time.UTC)})}))
+	rec := do(h, http.MethodGet, "/api/v1/habits", validJSON, "", nil, map[string]string{"Authorization": bearerGood})
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.Contains(body, `"suggestion":{"completed_days":4,"expected_days":12}`) || strings.Count(body, `"suggestion"`) != 1 {
+		t.Fatal(rec.Code, body)
+	}
+}

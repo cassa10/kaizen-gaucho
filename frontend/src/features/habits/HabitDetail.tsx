@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { Link } from "react-router";
 import { strings } from "../../shared/lib/i18n";
 import { ActionError } from "../../shared/ui/ActionError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
@@ -20,6 +21,7 @@ export function HabitDetail({
   archived,
   onArchiveChange,
   onEdit,
+  onSuggestion,
   onRemove,
 }: {
   habit: TrackedHabit;
@@ -28,6 +30,7 @@ export function HabitDetail({
   archived: boolean;
   onArchiveChange: () => void;
   onEdit: (button: HTMLButtonElement) => void;
+  onSuggestion: (link: HTMLElement) => void;
   onRemove: (button: HTMLButtonElement) => void;
 }) {
   const archive = useChangeHabitLifecycle(habit.id, archived ? "unarchive" : "archive");
@@ -125,6 +128,21 @@ export function HabitDetail({
             new Date(habit.next_goal.starts_on),
           )}
         </Notice>
+      )}
+      {habit.suggestion && (
+        <p>
+          {t.suggestionDetail(habit.suggestion.completed_days, habit.suggestion.expected_days)}{" "}
+          <Link
+            to={`/habitos/${habit.id}/editar`}
+            state={{ from: "habits", focus: "goal" }}
+            className="habit-suggestion-link"
+            onClick={(event) => {
+              onSuggestion(event.currentTarget);
+            }}
+          >
+            {t.suggestion}
+          </Link>
+        </p>
       )}
       <HabitChart key={frequency} habit={habit} desktop={desktop} />
     </section>

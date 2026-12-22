@@ -18,7 +18,10 @@ export function HabitsPage() {
   const archived = !!useMatch("/habitos/archivados/*");
   const list = useHabits(archived);
   const navigate = useNavigate();
-  const fromHabits = useLocation().state === "habits";
+  // Desde dónde se abrió el editor y si arranca en la meta (aviso de sugerencia).
+  const navigation = useLocation().state as { from?: string; focus?: string } | null;
+  const fromHabits = navigation?.from === "habits";
+  const focusGoal = navigation?.focus === "goal";
   const desktop = useIsDesktop();
   const creating = !!useMatch("/habitos/nuevo");
   const editId = useMatch("/habitos/:id/editar")?.params.id;
@@ -34,12 +37,16 @@ export function HabitsPage() {
     : desktop
       ? today?.habits[0]
       : undefined;
-  const opener = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLElement>(null);
   const [announcement, setAnnouncement] = useState("");
   const [removing, setRemoving] = useState<TrackedHabit>();
   const close = () => {
     if (fromHabits) void navigate(-1);
     else void navigate(editId ? `/habitos/${editId}` : "/habitos", { replace: true });
+  };
+  const rememberOpener = (element: HTMLElement) => {
+    opener.current = element;
+    setAnnouncement("");
   };
 
   const heading = useRef<HTMLHeadingElement>(null);
@@ -64,6 +71,7 @@ export function HabitsPage() {
       key={editId ?? "new"}
       editing={editId && selected && today ? { habit: selected, date: today.date } : undefined}
       desktop={desktop}
+      focusGoal={focusGoal}
       onClose={close}
       onSaved={saved}
       returnFocusTo={opener}
@@ -96,10 +104,10 @@ export function HabitsPage() {
         returnToList(archived ? t.unarchived : t.archived);
       }}
       onEdit={(button) => {
-        opener.current = button;
-        setAnnouncement("");
-        void navigate(`/habitos/${selected.id}/editar`, { state: "habits" });
+        rememberOpener(button);
+        void navigate(`/habitos/${selected.id}/editar`, { state: { from: "habits" } });
       }}
+      onSuggestion={rememberOpener}
       onRemove={(button) => {
         opener.current = button;
         setAnnouncement("");
@@ -133,7 +141,7 @@ export function HabitsPage() {
       onClick={(event) => {
         opener.current = event.currentTarget;
         setAnnouncement("");
-        void navigate("/habitos/nuevo", { state: "habits" });
+        void navigate("/habitos/nuevo", { state: { from: "habits" } });
       }}
     >
       <Icon name="plus" />
@@ -181,6 +189,7 @@ export function HabitsPage() {
                     date={today.date}
                     selected={habit.id === selected?.id}
                     archived={archived}
+                    onSuggestion={rememberOpener}
                   />
                 ))}
               </ul>

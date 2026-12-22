@@ -22,13 +22,15 @@ export function HabitCard({
   date,
   selected,
   archived,
+  onSuggestion,
 }: {
   habit: TrackedHabit;
   date: string;
   selected: boolean;
   archived: boolean;
+  onSuggestion: (link: HTMLElement) => void;
 }) {
-  const { id, name, frequency, goal_days: goal, completed_days: days } = habit;
+  const { id, name, frequency, goal_days: goal, completed_days: days, suggestion } = habit;
 
   return (
     <li className="habit-card" data-selected={selected}>
@@ -44,6 +46,22 @@ export function HabitCard({
         <p>
           {goal} {t.goalUnits(frequency, goal)}
         </p>
+        {suggestion && (
+          <p>
+            {/* Va por encima del enlace de la tarjeta (::after lo cubre entero). */}
+            <Link
+              to={`/habitos/${id}/editar`}
+              state={{ from: "habits", focus: "goal" }}
+              className="habit-suggestion-link"
+              aria-label={t.suggestionFor(name)}
+              onClick={(event) => {
+                onSuggestion(event.currentTarget);
+              }}
+            >
+              {t.suggestion}
+            </Link>
+          </p>
+        )}
       </div>
       {!archived && <HabitToday habit={habit} date={date} />}
       <div className="habit-card-progress">
