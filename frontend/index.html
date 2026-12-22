@@ -10,7 +10,26 @@
     <title>Kaizen Gaucho</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Usa los estilos de Skeleton hasta que React monte la app. -->
+      <main>
+        <p role="status">Cargando Kaizen Gaucho…</p>
+        <div class="skeleton-list" aria-hidden="true">
+          <div class="skeleton-row">
+            <span class="skeleton skeleton-title"></span>
+            <span class="skeleton skeleton-meta"></span>
+          </div>
+          <div class="skeleton-row">
+            <span class="skeleton skeleton-title"></span>
+            <span class="skeleton skeleton-meta"></span>
+          </div>
+          <div class="skeleton-row">
+            <span class="skeleton skeleton-title"></span>
+            <span class="skeleton skeleton-meta"></span>
+          </div>
+        </div>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
