@@ -2226,6 +2226,8 @@ func TestUpdateNextActionRescheduleError(t *testing.T) {
 // strPtr devuelve un puntero al texto, para los campos opcionales del pedido.
 func strPtr(s string) *string { return &s }
 
+func intPtr(n int) *int { return &n }
+
 // delegarFixture suma a fixture el contexto Delegar del usuario, una acción abierta en él y un recordatorio en él (RN-37).
 func delegarFixture() *fakeRepo {
 	f := fixture()
@@ -2777,7 +2779,7 @@ func TestEditNextActionSavesReminder(t *testing.T) {
 	f := editFixture()
 	svc, _ := newService(f)
 	later := now.Add(72 * time.Hour)
-	in := inbound.EditInput{Title: "Llamar al banco", Reminder: &inbound.ReminderInput{ReminderAt: later, WarnBeforeHours: 6}}
+	in := inbound.EditInput{Title: "Llamar al banco", ReminderAt: &later, WarnBeforeHours: intPtr(6)}
 	if err := svc.EditNextAction(context.Background(), userA, "rec-proximo", in); err != nil {
 		t.Fatalf("EditNextAction: %v", err)
 	}
@@ -2797,7 +2799,6 @@ func TestEditNextActionSavesReminder(t *testing.T) {
 func TestEditNextActionRejectsWithoutWriting(t *testing.T) {
 	t.Parallel()
 	later := now.Add(72 * time.Hour)
-	reminder := &inbound.ReminderInput{ReminderAt: later, WarnBeforeHours: 6}
 	tests := []struct {
 		name     string
 		actionID string
@@ -2810,12 +2811,17 @@ func TestEditNextActionRejectsWithoutWriting(t *testing.T) {
 		{name: "acción hecha (409)", actionID: "act-2", in: inbound.EditInput{Title: "Revisar"}, wantErr: kanban.ErrAlreadyDone},
 		{name: "acción ajena responde no encontrado (RN-19)", actionID: "act-ajena", in: inbound.EditInput{Title: "Revisar"}, wantErr: kanban.ErrNotFound},
 		{name: "acción inexistente", actionID: "nope", in: inbound.EditInput{Title: "Revisar"}, wantErr: kanban.ErrNotFound},
-		{name: "aviso de 721 horas", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", Reminder: &inbound.ReminderInput{ReminderAt: later, WarnBeforeHours: 721}}, wantErr: kanban.ErrInvalidWarnBeforeHours},
-		{name: "recordatorio sin reminder", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar"}, wantErr: kanban.ErrInvalidUpdate},
-		{name: "recordatorio con fecha", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", ActionDate: strPtr("2026-12-08"), Reminder: reminder}, wantErr: kanban.ErrInvalidUpdate},
-		{name: "recordatorio con persona", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", DelegatedTo: strPtr("Ana"), Reminder: reminder}, wantErr: kanban.ErrInvalidUpdate},
-		{name: "acción común con reminder (422)", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", Reminder: reminder}, wantErr: kanban.ErrNotAReminder},
-		{name: "delegada con fecha", actionID: "act-delegada", in: inbound.EditInput{Title: "Pedir", ActionDate: strPtr("2026-12-08"), DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-20")}, wantErr: kanban.ErrInvalidUpdate},
+		{name: "aviso de 721 horas", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", ReminderAt: &later, WarnBeforeHours: intPtr(721)}, wantErr: kanban.ErrInvalidWarnBeforeHours},
+		{name: "recordatorio sin reminder_at", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", WarnBeforeHours: intPtr(6)}, wantErr: inbox.ErrInvalidReminder},
+		{name: "recordatorio sin aviso", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", ReminderAt: &later}, wantErr: kanban.ErrInvalidWarnBeforeHours},
+		{name: "recordatorio sin hora ni aviso", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar"}, wantErr: inbox.ErrInvalidReminder},
+		{name: "recordatorio con fecha", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", ActionDate: strPtr("2026-12-08"), ReminderAt: &later, WarnBeforeHours: intPtr(6)}, wantErr: kanban.ErrActionDateNotAllowed},
+		{name: "recordatorio con persona", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", DelegatedTo: strPtr("Ana"), ReminderAt: &later, WarnBeforeHours: intPtr(6)}, wantErr: inbox.ErrReminderNotDelegable},
+		{name: "recordatorio con seguimiento", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", FollowUpDate: strPtr("2026-12-20"), ReminderAt: &later, WarnBeforeHours: intPtr(6)}, wantErr: inbox.ErrReminderNotDelegable},
+		{name: "acción común con reminder (422)", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", ReminderAt: &later, WarnBeforeHours: intPtr(6)}, wantErr: kanban.ErrNotAReminder},
+		{name: "acción común solo con aviso (422)", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", WarnBeforeHours: intPtr(6)}, wantErr: kanban.ErrNotAReminder},
+		{name: "acción común solo con reminder_at (422)", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", ReminderAt: &later}, wantErr: kanban.ErrNotAReminder},
+		{name: "delegada con fecha", actionID: "act-delegada", in: inbound.EditInput{Title: "Pedir", ActionDate: strPtr("2026-12-08"), DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-20")}, wantErr: kanban.ErrActionDateNotAllowed},
 		{name: "delegada sin persona", actionID: "act-delegada", in: inbound.EditInput{Title: "Pedir", FollowUpDate: strPtr("2026-12-20")}, wantErr: inbox.ErrDelegatedToRequired},
 		{name: "fuera de Delegar con persona", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-20")}, wantErr: inbox.ErrDelegationNotAllowed},
 	}

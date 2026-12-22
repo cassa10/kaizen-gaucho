@@ -375,15 +375,24 @@ func (s *Service) EditNextAction(ctx context.Context, userID, actionID string, i
 	}
 	e := outbound.ActionEdit{Title: title, Description: desc}
 	if action.IsReminder {
-		if in.Reminder == nil || in.ActionDate != nil || in.DelegatedTo != nil || in.FollowUpDate != nil {
-			return kanban.ErrInvalidUpdate
+		if in.ActionDate != nil {
+			return kanban.ErrActionDateNotAllowed
 		}
-		if err := kanban.ValidateWarnBeforeHours(in.Reminder.WarnBeforeHours); err != nil {
+		if in.DelegatedTo != nil || in.FollowUpDate != nil {
+			return inbox.ErrReminderNotDelegable
+		}
+		if in.ReminderAt == nil {
+			return inbox.ErrInvalidReminder
+		}
+		if in.WarnBeforeHours == nil {
+			return kanban.ErrInvalidWarnBeforeHours
+		}
+		if err := kanban.ValidateWarnBeforeHours(*in.WarnBeforeHours); err != nil {
 			return err
 		}
-		e.Reminder = &outbound.ReminderEdit{At: in.Reminder.ReminderAt, WarnBeforeHours: in.Reminder.WarnBeforeHours}
+		e.Reminder = &outbound.ReminderEdit{At: *in.ReminderAt, WarnBeforeHours: *in.WarnBeforeHours}
 	} else {
-		if in.Reminder != nil {
+		if in.ReminderAt != nil || in.WarnBeforeHours != nil {
 			return kanban.ErrNotAReminder
 		}
 		d, err := inbox.NewDelegation(action.ContextCode, false, in.DelegatedTo, in.FollowUpDate)
@@ -396,7 +405,7 @@ func (s *Service) EditNextAction(ctx context.Context, userID, actionID string, i
 		e.Delegation = d
 		// Una delegada no lleva fecha de Para hoy ni de Para mañana (RN-37).
 		if d != nil && in.ActionDate != nil {
-			return kanban.ErrInvalidUpdate
+			return kanban.ErrActionDateNotAllowed
 		}
 		if d == nil {
 			if e.Day, err = s.editDay(ctx, userID, action.ActionDate, in.ActionDate); err != nil {

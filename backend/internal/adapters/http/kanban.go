@@ -596,7 +596,7 @@ func (h *kanbanHandler) updateNextAction(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// editNextAction reemplaza título, descripción y fechas de una acción o de un recordatorio (RN-60). Un id mal formado responde 422 antes del caso de uso; description ausente y un recordatorio sin hora o sin aviso también responden 422 acá. Lo demás lo decide el caso de uso.
+// editNextAction reemplaza título, descripción y fechas de una acción o de un recordatorio (RN-60). Un id mal formado, description ausente y un reminder_at mal formado responden 422 antes del caso de uso. Lo demás lo decide el caso de uso, también qué campo de recordatorio falta; su aviso de horas va en warn_before_hours, porque el cuerpo es plano.
 func (h *kanbanHandler) editNextAction(w http.ResponseWriter, r *http.Request) {
 	var body editNextActionRequest
 	if !readJSONBody(w, r, &body) {
@@ -607,25 +607,17 @@ func (h *kanbanHandler) editNextAction(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		errs = append(errs, uuidFieldError("id"))
 	}
-	in := inbound.EditInput{Title: body.Title, ActionDate: body.ActionDate, DelegatedTo: body.DelegatedTo, FollowUpDate: body.FollowUpDate}
+	in := inbound.EditInput{Title: body.Title, ActionDate: body.ActionDate, DelegatedTo: body.DelegatedTo, FollowUpDate: body.FollowUpDate, WarnBeforeHours: body.WarnBeforeHours}
 	if body.Description == nil {
 		errs = append(errs, fieldError{Field: "description", Message: "Mandá description, aunque sea vacía para borrarla."})
 	} else {
 		in.Description = *body.Description
 	}
-	if body.ReminderAt != nil || body.WarnBeforeHours != nil {
-		in.Reminder = &inbound.ReminderInput{}
-		if body.ReminderAt == nil {
-			errs = append(errs, fieldError{Field: "reminder_at", Message: reminderAtMessage})
-		} else if at, err := time.Parse(time.RFC3339, *body.ReminderAt); err != nil {
+	if body.ReminderAt != nil {
+		if at, err := time.Parse(time.RFC3339, *body.ReminderAt); err != nil {
 			errs = append(errs, fieldError{Field: "reminder_at", Message: reminderAtMessage})
 		} else {
-			in.Reminder.ReminderAt = at
-		}
-		if body.WarnBeforeHours == nil {
-			errs = append(errs, fieldError{Field: "warn_before_hours", Message: warnBeforeHoursMessage})
-		} else {
-			in.Reminder.WarnBeforeHours = *body.WarnBeforeHours
+			in.ReminderAt = &at
 		}
 	}
 	if len(errs) > 0 {
@@ -633,6 +625,11 @@ func (h *kanbanHandler) editNextAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.kanban.EditNextAction(r.Context(), userIDFrom(r.Context()), id, in); err != nil {
+		// El 422 de warn_before_hours va en el campo plano del PUT; kanbanFieldError lo nombra reminder.warn_before_hours para PATCH.
+		if errors.Is(err, kanban.ErrInvalidWarnBeforeHours) {
+			writeValidation(w, r, []fieldError{{Field: "warn_before_hours", Message: warnBeforeHoursMessage}})
+			return
+		}
 		h.fail(w, r, err)
 		return
 	}
@@ -863,6 +860,8 @@ func kanbanFieldError(err error) (fieldError, bool) {
 		return fieldError{Field: "description", Message: "La descripción admite hasta 5000 caracteres, sin caracteres NUL."}, true
 	case errors.Is(err, kanban.ErrInvalidActionDate):
 		return fieldError{Field: "action_date", Message: "La fecha tiene que ser AAAA-MM-DD, por ejemplo 2026-12-15."}, true
+	case errors.Is(err, kanban.ErrActionDateNotAllowed):
+		return fieldError{Field: "action_date", Message: "Solo una acción común puede ir a Para hoy o a Para mañana."}, true
 	case errors.Is(err, kanban.ErrInvalidTargetDate):
 		return fieldError{Field: "target_date", Message: "La fecha tiene que ser AAAA-MM-DD, por ejemplo 2026-12-15."}, true
 	case errors.Is(err, kanban.ErrInvalidNewDate):
