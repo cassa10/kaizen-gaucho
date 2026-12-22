@@ -212,6 +212,15 @@
   }
 }
 
+/* Posicionado: queda por encima del ::after que cubre la tarjeta entera. */
+.habit-suggestion-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
+  font-weight: 600;
+}
+
 .habit-today {
   min-width: 4.5rem;
   padding-inline: 0.6rem;

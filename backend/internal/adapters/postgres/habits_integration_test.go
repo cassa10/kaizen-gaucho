@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/habit"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
@@ -161,6 +162,10 @@ func TestHabitCompletions(t *testing.T) {
 		t.Helper()
 		weekly.Habit, monthly.Habit = walk, read
 		got, err := repo.List(ctx, a.ID, date, false)
+		// Los hábitos reciben la fecha real de creación, anterior a estas fechas de prueba: la sugerencia se prueba en TestHabitSuggestion.
+		for i := range got {
+			got[i].Suggestion = nil
+		}
 		if err != nil || !slices.Equal(got, []habit.Tracking{weekly, monthly}) {
 			t.Fatal(date, got, err)
 		}
@@ -589,4 +594,211 @@ func TestHabitStreak(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// habitCreatedAt crea un hábito cuyo id uuidv7 tiene el instante dado: así la fecha de creación de la cuenta queda fija.
+func (e *testEnv) habitCreatedAt(t *testing.T, userID string, at time.Time, frequency habit.Frequency, goal int) string {
+	t.Helper()
+	var id string
+	err := e.pool.QueryRow(context.Background(), `INSERT INTO habits (id, user_id, name, frequency, goal_days)
+		VALUES (uuidv7($1::timestamptz - now()), $2, 'Caminar', $3, $4) RETURNING id::text`, at, userID, frequency, goal).Scan(&id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestHabitSuggestion(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	a, b := e.newUser(identidad.RoleMember), e.newUser(identidad.RoleMember)
+	repo := NewHabitRepository(e.pool)
+	// Con hoy pendiente la ventana va del 2028-04-02 al 04-29; con hoy cumplido, del 04-03 al 04-30.
+	const date = "2028-04-30"
+	none := habit.Suggestion{}
+	// A las 09:00 UTC el día local es el mismo en Buenos Aires y en Tokyo.
+	at := func(day string) time.Time {
+		d, err := time.Parse(time.DateOnly, day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Add(9 * time.Hour)
+	}
+	fresh := func(user, created string, frequency habit.Frequency, goal int, days ...string) string {
+		t.Helper()
+		id := e.habitCreatedAt(t, user, at(created), frequency, goal)
+		for _, day := range days {
+			if err := repo.SetCompletion(ctx, user, id, day, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	expect := func(user, id string, want habit.Suggestion) {
+		t.Helper()
+		list, err := repo.List(ctx, user, date, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range list {
+			if h.ID != id {
+				continue
+			}
+			got := habit.Suggestion{}
+			if h.Suggestion != nil {
+				got = *h.Suggestion
+			}
+			if got != want {
+				t.Fatal(id, got, want)
+			}
+			return
+		}
+		t.Fatal("falta el hábito", id)
+	}
+	today := func(user, id string) {
+		t.Helper()
+		if err := repo.SetCompletion(ctx, user, id, date, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goalChange := func(id, startsOn string) {
+		t.Helper()
+		if _, err := e.pool.Exec(ctx, `INSERT INTO habit_goal_changes (habit_id, starts_on, frequency, goal_days)
+			VALUES ($1, $2, 'weekly', 3)`, id, startsOn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	days := []string{"2028-04-05", "2028-04-10", "2028-04-15", "2028-04-20"}
+
+	for _, tt := range []struct {
+		name      string
+		frequency habit.Frequency
+		goal      int
+		days      []string
+		want      habit.Suggestion
+	}{
+		{"semanal 3 con 4 sugiere", habit.Weekly, 3, days, habit.Suggestion{4, 12}},
+		{"semanal 3 con 6 no sugiere (50 % exacto)", habit.Weekly, 3, append(slices.Clone(days), "2028-04-02", "2028-04-25"), none},
+		{"semanal 3 con 7 no sugiere", habit.Weekly, 3, append(slices.Clone(days), "2028-04-02", "2028-04-25", "2028-04-29"), none},
+		{"semanal 3 sin cumplir sugiere", habit.Weekly, 3, nil, habit.Suggestion{0, 12}},
+		{"mensual 5 con 2 sugiere", habit.Monthly, 5, days[:2], habit.Suggestion{2, 5}},
+		{"mensual 5 con 3 no sugiere", habit.Monthly, 5, days[:3], none},
+		{"mensual 4 en la mitad exacta no sugiere", habit.Monthly, 4, days[:2], none},
+		{"mensual 1 sin cumplir no sugiere", habit.Monthly, 1, nil, none},
+	} {
+		id := fresh(a.ID, "2028-03-01", tt.frequency, tt.goal, tt.days...)
+		expect(a.ID, id, tt.want)
+	}
+
+	// Un hábito creado el primer día de la ventana cuenta; uno creado un día después, no, hasta que la ventana arranca ahí.
+	started := fresh(a.ID, "2028-04-02", habit.Weekly, 3, days...)
+	expect(a.ID, started, habit.Suggestion{4, 12})
+	late := fresh(a.ID, "2028-04-03", habit.Weekly, 3, days[:3]...)
+	expect(a.ID, late, none)
+	today(a.ID, late)
+	expect(a.ID, late, habit.Suggestion{4, 12})
+
+	// Con hoy pendiente cuenta el 04-02 y no el 04-01. Al completar hoy, el 04-02 sale de la ventana y hoy entra.
+	withStart := fresh(a.ID, "2028-03-01", habit.Weekly, 3, "2028-04-01", "2028-04-02", "2028-04-05", "2028-04-10", "2028-04-15", "2028-04-20")
+	expect(a.ID, withStart, habit.Suggestion{5, 12})
+	today(a.ID, withStart)
+	expect(a.ID, withStart, habit.Suggestion{5, 12})
+	fullStart := fresh(a.ID, "2028-03-01", habit.Weekly, 3, "2028-04-02", "2028-04-05", "2028-04-10", "2028-04-15", "2028-04-20", "2028-04-25")
+	expect(a.ID, fullStart, none)
+
+	// Completar hoy suma uno: con cinco cumplidos y hoy pendiente sugiere, con hoy cumplido llega al 50 % y ya no.
+	removed := fresh(a.ID, "2028-03-01", habit.Weekly, 3, "2028-04-05", "2028-04-10", "2028-04-15", "2028-04-20", "2028-04-25")
+	expect(a.ID, removed, habit.Suggestion{5, 12})
+	today(a.ID, removed)
+	expect(a.ID, removed, none)
+
+	// Un cambio de objetivo que empieza antes o justo en el inicio de la ventana no la corta; uno dentro o pendiente, sí.
+	atStart := fresh(a.ID, "2028-03-01", habit.Weekly, 3, days...)
+	goalChange(atStart, "2028-04-02")
+	expect(a.ID, atStart, habit.Suggestion{4, 12})
+	beforeStart := fresh(a.ID, "2028-03-01", habit.Weekly, 3, days...)
+	goalChange(beforeStart, "2028-04-01")
+	expect(a.ID, beforeStart, habit.Suggestion{4, 12})
+	inside := fresh(a.ID, "2028-03-01", habit.Weekly, 3, days...)
+	goalChange(inside, "2028-04-03")
+	expect(a.ID, inside, none)
+	frequencyOnly := fresh(a.ID, "2028-03-01", habit.Monthly, 3, days[:1]...)
+	expect(a.ID, frequencyOnly, habit.Suggestion{1, 3})
+	goalChange(frequencyOnly, "2028-04-03")
+	expect(a.ID, frequencyOnly, none)
+	pending := fresh(a.ID, "2028-03-01", habit.Weekly, 3, days...)
+	goalChange(pending, "2028-05-01")
+	expect(a.ID, pending, none)
+
+	// Un tramo archivado que se desarchivó después del inicio la descarta; uno que termina justo en el inicio, no.
+	past := fresh(a.ID, "2028-03-01", habit.Weekly, 3, days...)
+	if err := repo.Archive(ctx, a.ID, past, "2028-03-15"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Unarchive(ctx, a.ID, past, "2028-04-10"); err != nil {
+		t.Fatal(err)
+	}
+	expect(a.ID, past, none)
+	ended := fresh(a.ID, "2028-03-01", habit.Weekly, 3, days...)
+	if err := repo.Archive(ctx, a.ID, ended, "2028-03-15"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Unarchive(ctx, a.ID, ended, "2028-04-02"); err != nil {
+		t.Fatal(err)
+	}
+	expect(a.ID, ended, habit.Suggestion{4, 12})
+
+	// Archivado no recibe sugerencia, y el listado de activos no lo muestra.
+	archived := fresh(a.ID, "2028-03-01", habit.Weekly, 3, days...)
+	if err := repo.Archive(ctx, a.ID, archived, date); err != nil {
+		t.Fatal(err)
+	}
+	list, err := repo.List(ctx, a.ID, date, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].ID != archived || list[0].Suggestion != nil {
+		t.Fatal("archivado", list)
+	}
+
+	// Cada cuenta ve solo sus hábitos, y lo que cumple una no cambia la sugerencia de la otra (RN-19).
+	mine := fresh(a.ID, "2028-03-01", habit.Weekly, 3)
+	theirs := fresh(b.ID, "2028-03-01", habit.Weekly, 3, days...)
+	expect(a.ID, mine, habit.Suggestion{0, 12})
+	expect(b.ID, theirs, habit.Suggestion{4, 12})
+	if list, err := repo.List(ctx, a.ID, date, false); err != nil || slices.ContainsFunc(list, func(h habit.Tracking) bool { return h.ID == theirs }) {
+		t.Fatal(list, err)
+	}
+}
+
+func TestHabitSuggestionUsesAccountTimezone(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo := NewHabitRepository(e.pool)
+	const date = "2028-04-30"
+	// 23:00 UTC del 04-02 es el 04-02 en Buenos Aires y el 04-03 en Tokyo.
+	id := e.habitCreatedAt(t, u.ID, time.Date(2028, 4, 2, 23, 0, 0, 0, time.UTC), habit.Weekly, 3)
+	for _, day := range []string{"2028-04-05", "2028-04-10", "2028-04-15", "2028-04-20"} {
+		if err := repo.SetCompletion(ctx, u.ID, id, day, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	suggested := func() *habit.Suggestion {
+		t.Helper()
+		list, err := repo.List(ctx, u.ID, date, false)
+		if err != nil || len(list) != 1 {
+			t.Fatal(list, err)
+		}
+		return list[0].Suggestion
+	}
+	if got := suggested(); got == nil || *got != (habit.Suggestion{CompletedDays: 4, ExpectedDays: 12}) {
+		t.Fatal("Buenos Aires", got)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE users SET timezone = 'Asia/Tokyo' WHERE id = $1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := suggested(); got != nil {
+		t.Fatal("Tokyo", got)
+	}
 }

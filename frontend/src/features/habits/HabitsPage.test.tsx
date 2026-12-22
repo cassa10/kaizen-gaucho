@@ -484,3 +484,82 @@ it("asocia la validación del servidor con los campos del formulario", async () 
   expect(name.getAttribute("aria-describedby")).toBe("habit-name-error");
   expect(await editor.findByText("Elegí una frecuencia semanal o mensual.")).toBeTruthy();
 });
+
+const suggested = { ...tracked, suggestion: { completed_days: 1, expected_days: 4 } };
+
+it("sugiere ajustar el objetivo solo si el hábito lo tiene", async () => {
+  show([suggested]);
+  const link = await screen.findByRole("link", { name: t.suggestionFor(saved.name) });
+  expect(link.textContent).toBe(t.suggestion);
+});
+
+it("no muestra sugerencia si el hábito no la trae", async () => {
+  show([tracked]);
+  expect(await screen.findByRole("link", { name: saved.name })).toBeTruthy();
+  expect(screen.queryByText(t.suggestion)).toBeNull();
+});
+
+it("explica el cumplimiento en el detalle con los números del servidor", async () => {
+  show([suggested]);
+  const detail = within(await screen.findByRole("region", { name: saved.name }));
+  expect(detail.getByText("En las últimas 4 semanas cumpliste 1 de 4 días.")).toBeTruthy();
+  expect(detail.getByRole("link", { name: t.suggestion })).toBeTruthy();
+});
+
+it("en escritorio, la sugerencia abre el editor con la meta enfocada y el foco vuelve al enlace al cerrar", async () => {
+  show([suggested]);
+  const link = await screen.findByRole("link", { name: t.suggestionFor(saved.name) });
+  fireEvent.click(link);
+  const editor = within(await screen.findByRole("dialog", { name: t.editTitle }));
+  expect(document.activeElement).toBe(editor.getByRole("spinbutton", { name: t.goal }));
+  fireEvent.click(editor.getByRole("button", { name: t.cancel }));
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  expect(document.activeElement).toBe(link);
+});
+
+it("en escritorio, desde el detalle también abre el editor con la meta enfocada", async () => {
+  show([suggested]);
+  const detail = within(await screen.findByRole("region", { name: saved.name }));
+  fireEvent.click(detail.getByRole("link", { name: t.suggestion }));
+  const editor = within(await screen.findByRole("dialog", { name: t.editTitle }));
+  expect(document.activeElement).toBe(editor.getByRole("spinbutton", { name: t.goal }));
+});
+
+it("en escritorio, el botón Editar no enfoca la meta", async () => {
+  show([suggested]);
+  fireEvent.click(await screen.findByRole("button", { name: t.edit }));
+  const editor = within(await screen.findByRole("dialog", { name: t.editTitle }));
+  expect(document.activeElement).not.toBe(editor.getByRole("spinbutton", { name: t.goal }));
+});
+
+it("en móvil, la sugerencia abre el editor con la meta enfocada", async () => {
+  mobile();
+  show([suggested]);
+  fireEvent.click(await screen.findByRole("link", { name: t.suggestionFor(saved.name) }));
+  await screen.findByRole("heading", { level: 1, name: t.editTitle });
+  expect(document.activeElement).toBe(screen.getByRole("spinbutton", { name: t.goal }));
+});
+
+it("en móvil, el botón Editar deja el foco en el título", async () => {
+  mobile();
+  show([suggested]);
+  fireEvent.click(await screen.findByRole("link", { name: saved.name }));
+  fireEvent.click(await screen.findByRole("button", { name: t.edit }));
+  const heading = await screen.findByRole("heading", { level: 1, name: t.editTitle });
+  expect(document.activeElement).toBe(heading);
+});
+
+it("marcar hoy no queda bloqueado por la sugerencia y la quita al refrescar", async () => {
+  show([suggested]);
+  vi.mocked(api.PUT).mockResolvedValueOnce({ response: new Response(null, { status: 204 }) });
+  getList.mockResolvedValueOnce({
+    data: { date, habits: [{ ...tracked, completed_today: true, completed_days: 2 }] },
+    response: new Response(),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: t.todayFor(saved.name) }));
+  await screen.findByRole("button", { name: t.todayFor(saved.name), pressed: true });
+  expect(api.PUT).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("link", { name: t.suggestionFor(saved.name) })).toBeNull();
+});

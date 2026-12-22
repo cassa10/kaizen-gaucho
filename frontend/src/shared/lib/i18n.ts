@@ -184,6 +184,10 @@ export const strings = {
     progressFor: (name: string) => `Avance de ${name}`,
     completionError: "No pudimos actualizar el cumplimiento.",
     dayChanged: "Cambió el día de tu cuenta. Revisá la fecha y volvé a elegir si lo cumpliste.",
+    suggestion: "¿Lo ajustamos?",
+    suggestionFor: (name: string) => `¿Lo ajustamos? Ajustar el objetivo de ${name}`,
+    suggestionDetail: (completed: number, expected: number) =>
+      `En las últimas 4 semanas cumpliste ${String(completed)} de ${String(expected)} días.`,
   },
   planning: {
     vision: "Visión anual",
