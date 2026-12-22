@@ -7,6 +7,7 @@ import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
 import { SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { keepTabInside } from "../../shared/lib/modal";
+import { EditActionDialog, type EditTarget } from "../actions/EditActionDialog";
 import { useMe } from "../auth/queries";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { addDays, formatInstantDay, wallClock } from "../inbox/time";
@@ -46,6 +47,7 @@ export function KanbanCard({
   onSomeday,
 }: KanbanCardProps) {
   const [choosing, setChoosing] = useState(false);
+  const [editing, setEditing] = useState<EditTarget | null>(null);
   const menuId = useId();
   const menuButton = useRef<HTMLButtonElement>(null);
   const cardRef = useRef<HTMLLIElement>(null);
@@ -157,6 +159,17 @@ export function KanbanCard({
             }
           }}
         >
+          {/* Sin zona de la cuenta no se sabe qué día mostrar: no se edita. */}
+          <button
+            type="button"
+            className="kanban-move"
+            disabled={moving || !timeZone}
+            onClick={() => {
+              setEditing(editTargetOf(action, inDelegate));
+            }}
+          >
+            {strings.actions.edit.open}
+          </button>
           <button
             type="button"
             className="kanban-move"
@@ -221,6 +234,16 @@ export function KanbanCard({
             }}
           />
         )}
+        {editing && timeZone && (
+          <EditActionDialog
+            target={editing}
+            timeZone={timeZone}
+            returnFocusTo={menuButton}
+            onClose={() => {
+              setEditing(null);
+            }}
+          />
+        )}
         <ActionError error={setToday.error} text={todayFailure} className="kanban-error" />
         <div className="kanban-card-feedback">
           <SlowNotice pending={moving} />
@@ -228,6 +251,19 @@ export function KanbanCard({
       </div>
     </li>
   );
+}
+
+/** Lo que el panel de edición toma de la tarjeta. Una delegada se edita con persona y seguimiento, no con fecha. */
+function editTargetOf(action: Action, delegated: boolean): EditTarget {
+  const base = { id: action.id, title: action.title, description: action.description };
+  return delegated
+    ? {
+        ...base,
+        kind: "delegated",
+        delegatedTo: action.delegated_to,
+        followUpDate: action.follow_up_date,
+      }
+    : { ...base, kind: "action", actionDate: action.action_date };
 }
 
 interface MoveDialogProps {

@@ -1789,6 +1789,258 @@ type DropPayload = Parameters<
   NonNullable<Parameters<typeof dropTargetForElements>[0]["onDrop"]>
 >[0];
 
+describe("KanbanPage: editar tarea", () => {
+  const ZONE = "America/Argentina/Buenos_Aires";
+  const DELEGAR: Context = {
+    id: "c0000000-0000-4000-8000-000000000004",
+    code: "delegate",
+    name: "Delegar",
+    color: "violet",
+    is_system: true,
+  };
+  const DELEGATED = {
+    ...action(3, "Pedir presupuesto", DELEGAR),
+    delegated_to: "Ana",
+    follow_up_date: "2026-12-20T03:00:00Z",
+  };
+  const SAVED = new Response(null, { status: 204 });
+
+  beforeEach(() => {
+    get.mockReset();
+    put.mockReset();
+    // /me solo se pide con la sesión iniciada: la zona de la cuenta habilita Editar.
+    startSession("test-token", 900);
+  });
+
+  afterEach(() => {
+    endSession();
+  });
+
+  // Espera la zona (sin ella Editar está deshabilitado) y abre el panel desde el menú de la tarjeta.
+  async function openEditor(title: string) {
+    const edit = await cardAction(title, strings.actions.edit.open);
+    await waitFor(() => {
+      expect(edit).toHaveProperty("disabled", false);
+    });
+    fireEvent.click(edit);
+    return screen.findByRole("dialog", { name: strings.actions.edit.taskTitle });
+  }
+
+  function save(dialog: HTMLElement) {
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.actions.edit.save }));
+  }
+
+  it("Editar muestra el título, la descripción y la fecha actuales", async () => {
+    const planned = {
+      ...CALL,
+      description: "Preguntar por el saldo",
+      action_date: "2026-12-09T03:00:00Z",
+    };
+    mockGets({ board: [[group(BATCH, [planned]), group(CASA)]], today: [], timezone: ZONE });
+    renderKanban();
+
+    const dialog = await openEditor(CALL.title);
+
+    expect(within(dialog).getByLabelText(strings.actions.edit.titleLabel)).toHaveProperty(
+      "value",
+      CALL.title,
+    );
+    expect(within(dialog).getByLabelText(strings.actions.edit.descriptionLabel)).toHaveProperty(
+      "value",
+      "Preguntar por el saldo",
+    );
+    expect(within(dialog).getByLabelText(strings.actions.edit.dateLabel)).toHaveProperty(
+      "value",
+      "2026-12-09",
+    );
+  });
+
+  it("Guardar llama PUT con título, descripción y fecha, y cierra el panel", async () => {
+    mockGets({ board: [[group(BATCH, [CALL]), group(CASA)]], today: [], timezone: ZONE });
+    put.mockResolvedValueOnce({ data: undefined, response: SAVED });
+    renderKanban();
+    const dialog = await openEditor(CALL.title);
+
+    fireEvent.change(within(dialog).getByLabelText(strings.actions.edit.titleLabel), {
+      target: { value: "Llamar al contador de la casa" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(strings.actions.edit.descriptionLabel), {
+      target: { value: "Preguntar por el balance" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(strings.actions.edit.dateLabel), {
+      target: { value: "2026-12-15" },
+    });
+    save(dialog);
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: strings.actions.edit.taskTitle })).toBeNull();
+    });
+    expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
+      params: { path: { id: CALL.id } },
+      body: {
+        title: "Llamar al contador de la casa",
+        description: "Preguntar por el balance",
+        action_date: "2026-12-15",
+      },
+    });
+  });
+
+  it("una delegada muestra persona y seguimiento, sin Fecha, y guardar no manda action_date", async () => {
+    mockGets({ board: [[group(BATCH), group(DELEGAR, [DELEGATED])]], today: [], timezone: ZONE });
+    put.mockResolvedValueOnce({ data: undefined, response: SAVED });
+    renderKanban();
+    const dialog = await openEditor(DELEGATED.title);
+
+    expect(within(dialog).getByLabelText(strings.delegation.delegatedToLabel)).toHaveProperty(
+      "value",
+      "Ana",
+    );
+    expect(within(dialog).getByLabelText(strings.delegation.followUpLabel)).toHaveProperty(
+      "value",
+      "2026-12-20",
+    );
+    expect(within(dialog).queryByLabelText(strings.actions.edit.dateLabel)).toBeNull();
+    save(dialog);
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(1);
+    });
+    expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
+      params: { path: { id: DELEGATED.id } },
+      body: {
+        title: DELEGATED.title,
+        description: "",
+        delegated_to: "Ana",
+        follow_up_date: "2026-12-20",
+      },
+    });
+    expect(put.mock.calls[0]?.[1]).not.toHaveProperty("body.action_date");
+  });
+
+  it("con la fecha vacía, guardar manda action_date null", async () => {
+    mockGets({
+      board: [[group(BATCH, [{ ...CALL, action_date: "2026-12-09T03:00:00Z" }]), group(CASA)]],
+      today: [],
+      timezone: ZONE,
+    });
+    put.mockResolvedValueOnce({ data: undefined, response: SAVED });
+    renderKanban();
+    const dialog = await openEditor(CALL.title);
+
+    fireEvent.change(within(dialog).getByLabelText(strings.actions.edit.dateLabel), {
+      target: { value: "" },
+    });
+    save(dialog);
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(1);
+    });
+    expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
+      params: { path: { id: CALL.id } },
+      body: { title: CALL.title, description: "", action_date: null },
+    });
+  });
+
+  it("Cancelar y Esc cierran sin llamar a PUT y devuelven el foco al botón Acciones", async () => {
+    mockGets({ board: [[group(BATCH, [CALL]), group(CASA)]], today: [], timezone: ZONE });
+    renderKanban();
+    const opener = await screen.findByRole("button", {
+      name: strings.kanban.actionsFor(CALL.title),
+    });
+
+    const dialog = await openEditor(CALL.title);
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.actions.edit.cancel }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+
+    fireEvent(await openEditor(CALL.title), new Event("cancel", { cancelable: true }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("un plan lleno deja el panel abierto con lo escrito y el aviso", async () => {
+    mockGets({ board: [[group(BATCH, [CALL]), group(CASA)]], today: [], timezone: ZONE });
+    put.mockResolvedValueOnce(fail(422, "plan-full"));
+    renderKanban();
+    const dialog = await openEditor(CALL.title);
+    fireEvent.change(within(dialog).getByLabelText(strings.actions.edit.titleLabel), {
+      target: { value: "Llamar mañana" },
+    });
+    save(dialog);
+
+    expect(await within(dialog).findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.today.errors.planFull,
+    );
+    expect(screen.getByRole("dialog", { name: strings.actions.edit.taskTitle })).toBe(dialog);
+    expect(within(dialog).getByLabelText(strings.actions.edit.titleLabel)).toHaveProperty(
+      "value",
+      "Llamar mañana",
+    );
+  });
+
+  it("con otra zona muestra el día de la cuenta, y guardar sin tocarlo manda ese mismo día", async () => {
+    // En Auckland (UTC+13 en diciembre) el 10 empieza el 9 a las 11:00 UTC: en UTC se vería el 9.
+    mockGets({
+      board: [[group(BATCH, [{ ...CALL, action_date: "2026-12-09T11:00:00Z" }]), group(CASA)]],
+      today: [],
+      timezone: "Pacific/Auckland",
+    });
+    put.mockResolvedValueOnce({ data: undefined, response: SAVED });
+    renderKanban();
+    const dialog = await openEditor(CALL.title);
+
+    expect(within(dialog).getByLabelText(strings.actions.edit.dateLabel)).toHaveProperty(
+      "value",
+      "2026-12-10",
+    );
+    save(dialog);
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(1);
+    });
+    expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
+      params: { path: { id: CALL.id } },
+      body: { title: CALL.title, description: "", action_date: "2026-12-10" },
+    });
+  });
+
+  it("un refetch del tablero no pisa lo escrito", async () => {
+    mockGets({
+      board: [
+        [group(BATCH, [CALL]), group(CASA)],
+        [group(BATCH, [{ ...CALL, title: "Llamar al contador (nuevo)" }]), group(CASA)],
+      ],
+      today: [],
+      timezone: ZONE,
+    });
+    const { queryClient } = renderKanban();
+    const dialog = await openEditor(CALL.title);
+    fireEvent.change(within(dialog).getByLabelText(strings.actions.edit.titleLabel), {
+      target: { value: "Título escrito" },
+    });
+
+    await refetchBoard(queryClient);
+
+    expect(within(dialog).getByLabelText(strings.actions.edit.titleLabel)).toHaveProperty(
+      "value",
+      "Título escrito",
+    );
+  });
+
+  it("sin la zona de la cuenta, Editar queda deshabilitado", async () => {
+    mockGets({ board: [[group(BATCH, [CALL]), group(CASA)]], today: [] });
+    renderKanban();
+    const edit = await cardAction(CALL.title, strings.actions.edit.open);
+
+    await waitFor(() => {
+      expect(get).toHaveBeenCalledWith("/me", { signal: expect.any(AbortSignal) as unknown });
+    });
+    expect(edit).toHaveProperty("disabled", true);
+  });
+});
+
 /** Suelta la tarjeta con ese título sobre la columna con ese nombre, como lo haría pdnd. */
 function dropCard(title: string, column: string, contextId: string) {
   const card = screen.getByText(title).closest("li");

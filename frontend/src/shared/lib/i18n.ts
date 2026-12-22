@@ -491,6 +491,24 @@ export const strings = {
       moveNotFound: "Esa acción o esa columna ya no existen. Actualizamos el tablero.",
     },
   },
+  actions: {
+    edit: {
+      open: "Editar",
+      taskTitle: "Editar tarea",
+      reminderTitle: "Editar recordatorio",
+      titleLabel: "Título",
+      descriptionLabel: "Descripción",
+      dateLabel: "Fecha",
+      save: "Guardar",
+      cancel: "Cancelar",
+      errors: {
+        title: "No pudimos guardar los cambios",
+        generic: "No pudimos guardar los cambios. Probá de nuevo.",
+        done: "Ya está hecho y no se puede editar. Actualizamos la pantalla.",
+        notFound: "Ya no existe lo que querías editar. Actualizamos la pantalla.",
+      },
+    },
+  },
   projects: {
     views: "Ver proyectos",
     tabs: { active: "Activos", future: "Bolsa", paused: "En Pausa" },
