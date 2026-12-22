@@ -30,6 +30,10 @@ async function refreshCookie(context: BrowserContext) {
   return cookie;
 }
 
+// Nombre del módulo en Vite dev y en el build de producción.
+const planningModule =
+  /\/(?:src\/features\/planning\/PlanningPage\.tsx|assets\/PlanningPage-[^/]+\.js)(?:\?.*)?$/;
+
 test.describe("sesión privada", () => {
   test.skip(!hasCredentials, "Faltan E2E_EMAIL o E2E_PASSWORD: se saltean los flujos de sesión.");
 
@@ -51,13 +55,20 @@ test.describe("sesión privada", () => {
   });
 
   test("Planificación requiere sesión y conserva el destino al ingresar", async ({ page }) => {
+    const requested: string[] = [];
+    page.on("request", (request) => {
+      if (planningModule.test(request.url())) requested.push(request.url());
+    });
     await page.goto("/planificacion");
     await expect(page).toHaveURL("/login");
+    await expect(page.getByLabel("Email")).toBeVisible();
+    expect(requested).toHaveLength(0);
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Contraseña").fill(password);
     await page.getByRole("button", { name: "Entrar" }).click();
     await expect(page).toHaveURL("/planificacion");
     await expect(page.getByRole("heading", { name: "Planificación" })).toBeFocused();
+    expect(requested.length).toBeGreaterThan(0);
     await expect(page.getByRole("link", { name: "Planificación" })).toHaveAttribute(
       "aria-current",
       "page",
@@ -72,6 +83,25 @@ test.describe("sesión privada", () => {
       "Objetivos",
       "Revisión mensual",
     ]);
+  });
+
+  test("si el módulo de una ruta falla, el menú queda visible y se puede recargar", async ({
+    page,
+  }) => {
+    await signIn(page);
+    await page.route(planningModule, (route) => route.abort());
+    await page.getByRole("link", { name: "Planificación" }).click();
+    const error = page.getByRole("alert").filter({
+      hasText: "No pudimos cargar esta pantalla. Recargá la página para volver a intentar.",
+    });
+    await expect(error).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Principal" })).toBeVisible();
+    await page.unroute(planningModule);
+
+    await error.getByRole("button", { name: "Recargar la página" }).click();
+    await expect(page).toHaveURL("/planificacion");
+    await expect(page.getByRole("heading", { name: "Planificación" })).toBeVisible();
+    await expect(error).toHaveCount(0);
   });
 
   test("Visión anual desde Planificación conserva la navegación mobile", async ({ page }) => {

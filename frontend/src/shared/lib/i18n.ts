@@ -38,6 +38,8 @@ export const strings = {
     view: {
       title: "Algo no salió bien",
       body: "No pudimos mostrar esta pantalla. Probá de nuevo o volvé al inicio.",
+      moduleFailed: "No pudimos cargar esta pantalla. Recargá la página para volver a intentar.",
+      reload: "Recargar la página",
       home: "Volver al inicio",
     },
   },
@@ -89,6 +91,7 @@ export const strings = {
   shell: {
     more: "Más",
     nav: "Principal",
+    loadingScreen: "Cargando la pantalla…",
     inbox: "Inbox",
     today: "Hoy",
     kanban: "Kanban",

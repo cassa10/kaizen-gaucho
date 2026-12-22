@@ -245,6 +245,7 @@ test.describe("con sesión", () => {
     const inboxLink = nav.getByRole("link", { name: /^Inbox \d+$/ });
     await expect(inboxLink).toBeVisible();
     await nav.getByRole("link", { name: "Hoy" }).click();
+    await expect(page.getByRole("heading", { name: "Hoy", level: 1 })).toBeVisible();
 
     // Volver al Inbox lo vuelve a pedir sin perder el conteo en caché del marco.
     const inbox = "**/api/v1/inbox-items";

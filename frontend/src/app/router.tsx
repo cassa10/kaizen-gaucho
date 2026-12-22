@@ -1,25 +1,56 @@
 import { createRoutesFromElements, Outlet, Route } from "react-router";
 import { LoginPage } from "../features/auth/LoginPage";
-import { InboxPage } from "../features/inbox/InboxPage";
-import { KanbanPage } from "../features/kanban/KanbanPage";
-import { AreasPage } from "../features/planning/AreasPage";
-import { AnnualVisionPage } from "../features/planning/AnnualVisionPage";
-import { GoalsPage } from "../features/planning/GoalsPage";
-import { PlanningPage } from "../features/planning/PlanningPage";
-import { ProjectDetailPage } from "../features/projects/ProjectDetailPage";
-import { ProjectsPage } from "../features/projects/ProjectsPage";
-import { RemindersPage } from "../features/reminders/RemindersPage";
-import { MonthlyReviewPage } from "../features/review/MonthlyReviewPage";
-import { ReviewDrafts, WeeklyReviewPage } from "../features/review/WeeklyReviewPage";
-import { SettingsPage } from "../features/settings/SettingsPage";
-import { HabitsPage } from "../features/habits/HabitsPage";
-import { TodayPage } from "../features/today/TodayPage";
 import { ErrorDialogProvider } from "../shared/ui/ErrorDialog";
-import { AppShell } from "./AppShell";
 import { ErrorView } from "./ErrorView";
-import { PublicLayout } from "./PublicLayout";
 import { NotFoundPage } from "./NotFoundPage";
+import { PublicLayout } from "./PublicLayout";
 import { PublicOnly, RequireAuth } from "./guards";
+import { lazyRoute } from "./lazyRoute";
+
+// Las pantallas privadas se descargan recién cuando la guarda permite renderizarlas.
+const AppShell = lazyRoute(() => import("./AppShell").then((module) => module.AppShell));
+const InboxPage = lazyRoute(() =>
+  import("../features/inbox/InboxPage").then((module) => module.InboxPage),
+);
+const TodayPage = lazyRoute(() =>
+  import("../features/today/TodayPage").then((module) => module.TodayPage),
+);
+const KanbanPage = lazyRoute(() =>
+  import("../features/kanban/KanbanPage").then((module) => module.KanbanPage),
+);
+const ProjectsPage = lazyRoute(() =>
+  import("../features/projects/ProjectsPage").then((module) => module.ProjectsPage),
+);
+const ProjectDetailPage = lazyRoute(() =>
+  import("../features/projects/ProjectDetailPage").then((module) => module.ProjectDetailPage),
+);
+const PlanningPage = lazyRoute(() =>
+  import("../features/planning/PlanningPage").then((module) => module.PlanningPage),
+);
+const AreasPage = lazyRoute(() =>
+  import("../features/planning/AreasPage").then((module) => module.AreasPage),
+);
+const GoalsPage = lazyRoute(() =>
+  import("../features/planning/GoalsPage").then((module) => module.GoalsPage),
+);
+const AnnualVisionPage = lazyRoute(() =>
+  import("../features/planning/AnnualVisionPage").then((module) => module.AnnualVisionPage),
+);
+const MonthlyReviewPage = lazyRoute(() =>
+  import("../features/review/MonthlyReviewPage").then((module) => module.MonthlyReviewPage),
+);
+const RemindersPage = lazyRoute(() =>
+  import("../features/reminders/RemindersPage").then((module) => module.RemindersPage),
+);
+const HabitsPage = lazyRoute(() =>
+  import("../features/habits/HabitsPage").then((module) => module.HabitsPage),
+);
+const WeeklyReviewPage = lazyRoute(() =>
+  import("../features/review/WeeklyReviewPage").then((module) => module.WeeklyReviewPage),
+);
+const SettingsPage = lazyRoute(() =>
+  import("../features/settings/SettingsPage").then((module) => module.SettingsPage),
+);
 
 function Root() {
   return (
@@ -53,13 +84,7 @@ export const appRoutes = createRoutesFromElements(
       />
     </Route>
     <Route element={<RequireAuth />}>
-      <Route
-        element={
-          <ReviewDrafts>
-            <AppShell />
-          </ReviewDrafts>
-        }
-      >
+      <Route element={<AppShell />}>
         <Route errorElement={<ErrorView />}>
           <Route path="/" element={<InboxPage />} />
           <Route path="/hoy" element={<TodayPage />} />

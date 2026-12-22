@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router";
 import logoUrl from "../../../assets/brand/kaizen-gaucho-logo.webp";
 import { refreshAccessToken } from "../api/client";
@@ -20,7 +20,11 @@ export function RequireAuth() {
     const from = location.pathname + location.search;
     return <Navigate to="/login" replace state={{ from }} />;
   }
-  return <Outlet />;
+  return (
+    <Suspense fallback={<SessionLoading label={strings.shell.loadingScreen} />}>
+      <Outlet />
+    </Suspense>
+  );
 }
 
 /** Login: con sesión manda a la ruta que se había pedido, o a la home. Sin servicio muestra el formulario con el aviso (LoginPage). */
@@ -34,10 +38,10 @@ export function PublicOnly() {
   return <Outlet />;
 }
 
-function SessionLoading() {
+function SessionLoading({ label = strings.session.loading }: { label?: string }) {
   return (
     <main>
-      <Skeleton label={strings.session.loading} rows={3} />
+      <Skeleton label={label} rows={3} />
     </main>
   );
 }
