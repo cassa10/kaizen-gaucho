@@ -496,6 +496,23 @@ describe("TodayPage", () => {
       expect(within(waitingSection()).queryByText(CALL_BACK.title)).toBeNull();
     });
 
+    it("se pliega y se despliega, y plegado muestra cuántos hay", async () => {
+      mockToday(todayReply([], [RENEW, CALL_BACK]));
+      renderToday();
+
+      const toggle = await screen.findByRole("button", {
+        name: `${strings.reminders.title} 2`,
+      });
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(within(reminders()).queryAllByRole("listitem")).toHaveLength(0);
+
+      fireEvent.click(toggle);
+      expect(within(reminders()).getAllByRole("listitem")).toHaveLength(2);
+    });
+
     it("sin recordatorios no muestra el bloque", async () => {
       mockToday(todayReply([], [QUOTE]));
       renderToday();

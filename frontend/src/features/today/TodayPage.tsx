@@ -87,6 +87,7 @@ export function TodayPage() {
               id={REMINDERS_ID}
               title={strings.reminders.title}
               icon={<Icon name="reminders" />}
+              collapsible
               items={reminders}
             />
           )}
@@ -211,11 +212,14 @@ interface TrackedSectionProps {
   id: string;
   title: string;
   icon?: ReactNode;
+  // Plegable como el ritual de la mañana; arranca abierto y no se recuerda entre visitas.
+  collapsible?: boolean;
   items: WaitingItem[];
 }
 
 /** Recordatorios o En Espera (delegadas, de la semana y estancadas), en el orden que manda el servidor (RN-36, RN-37, RN-38). */
-function TrackedSection({ id, title, icon, items }: TrackedSectionProps) {
+function TrackedSection({ id, title, icon, collapsible, items }: TrackedSectionProps) {
+  const [open, setOpen] = useState(true);
   const me = useMe(OPTIONAL);
   const complete = useCompleteNextAction();
   const showError = useErrorDialog();
@@ -236,105 +240,125 @@ function TrackedSection({ id, title, icon, items }: TrackedSectionProps) {
   return (
     <>
       <section aria-labelledby={id} className="today-section">
-        <h2 id={id} className="today-section-title">
-          {icon}
-          {title}
-        </h2>
-        <ul className="today-list">
-          {items.map((item) => {
-            if (isWaitingDelegation(item)) {
-              return (
-                <WaitingRow
-                  key={item.id}
-                  item={item}
-                  meta={
-                    timeZone === undefined
-                      ? null
-                      : strings.today.waiting.delegatedTo(
-                          item.delegated_to,
-                          formatInstantDay(item.follow_up_date, timeZone),
-                        )
-                  }
-                  rescheduleDisabled={timeZone === undefined}
-                  completing={completingId === item.id}
-                  onReschedule={(event) => {
-                    openerRef.current = event.currentTarget;
-                    setDelegating(item);
-                  }}
-                  onComplete={() => {
-                    completeItem(item.id);
-                  }}
-                />
-              );
-            }
-            if (isWaitingReminder(item)) {
-              return (
-                <WaitingRow
-                  key={item.id}
-                  item={item}
-                  meta={
-                    <>
-                      {item.due_status !== "none" && (
-                        <span className={`reminder-badge reminder-badge-${item.due_status}`}>
-                          <Icon name={item.due_status} />
-                          {strings.reminders[item.due_status]}
-                        </span>
-                      )}{" "}
-                      {timeZone !== undefined && (
-                        <time dateTime={item.reminder_at}>
-                          {formatWhen(item.reminder_at, timeZone)}
+        {collapsible ? (
+          <h2 className="today-section-title today-section-title-toggle">
+            <button
+              type="button"
+              className="today-section-toggle"
+              aria-expanded={open}
+              aria-controls={`${id}-content`}
+              onClick={() => {
+                setOpen(!open);
+              }}
+            >
+              {icon}
+              <span id={id}>{title}</span>{" "}
+              <span className="today-section-count">{items.length}</span>
+            </button>
+          </h2>
+        ) : (
+          <h2 id={id} className="today-section-title">
+            {icon}
+            {title}
+          </h2>
+        )}
+        <div id={`${id}-content`} hidden={!open}>
+          <ul className="today-list">
+            {items.map((item) => {
+              if (isWaitingDelegation(item)) {
+                return (
+                  <WaitingRow
+                    key={item.id}
+                    item={item}
+                    meta={
+                      timeZone === undefined
+                        ? null
+                        : strings.today.waiting.delegatedTo(
+                            item.delegated_to,
+                            formatInstantDay(item.follow_up_date, timeZone),
+                          )
+                    }
+                    rescheduleDisabled={timeZone === undefined}
+                    completing={completingId === item.id}
+                    onReschedule={(event) => {
+                      openerRef.current = event.currentTarget;
+                      setDelegating(item);
+                    }}
+                    onComplete={() => {
+                      completeItem(item.id);
+                    }}
+                  />
+                );
+              }
+              if (isWaitingReminder(item)) {
+                return (
+                  <WaitingRow
+                    key={item.id}
+                    item={item}
+                    meta={
+                      <>
+                        {item.due_status !== "none" && (
+                          <span className={`reminder-badge reminder-badge-${item.due_status}`}>
+                            <Icon name={item.due_status} />
+                            {strings.reminders[item.due_status]}
+                          </span>
+                        )}{" "}
+                        {timeZone !== undefined && (
+                          <time dateTime={item.reminder_at}>
+                            {formatWhen(item.reminder_at, timeZone)}
+                          </time>
+                        )}
+                      </>
+                    }
+                    rescheduleDisabled={timeZone === undefined}
+                    completing={completingId === item.id}
+                    onReschedule={(event) => {
+                      openerRef.current = event.currentTarget;
+                      setRescheduling(item);
+                    }}
+                    onComplete={() => {
+                      completeItem(item.id);
+                    }}
+                  />
+                );
+              }
+              // week y stale no se reprograman (RN-38): solo Completar.
+              if (isWaitingWeek(item)) {
+                return (
+                  <WaitingRow
+                    key={item.id}
+                    item={item}
+                    meta={
+                      timeZone === undefined ? null : (
+                        <time dateTime={item.action_date}>
+                          {formatInstantDay(item.action_date, timeZone)}
                         </time>
-                      )}
-                    </>
-                  }
-                  rescheduleDisabled={timeZone === undefined}
-                  completing={completingId === item.id}
-                  onReschedule={(event) => {
-                    openerRef.current = event.currentTarget;
-                    setRescheduling(item);
-                  }}
-                  onComplete={() => {
-                    completeItem(item.id);
-                  }}
-                />
-              );
-            }
-            // week y stale no se reprograman (RN-38): solo Completar.
-            if (isWaitingWeek(item)) {
-              return (
-                <WaitingRow
-                  key={item.id}
-                  item={item}
-                  meta={
-                    timeZone === undefined ? null : (
-                      <time dateTime={item.action_date}>
-                        {formatInstantDay(item.action_date, timeZone)}
-                      </time>
-                    )
-                  }
-                  completing={completingId === item.id}
-                  onComplete={() => {
-                    completeItem(item.id);
-                  }}
-                />
-              );
-            }
-            if (isWaitingStale(item)) {
-              return (
-                <WaitingRow
-                  key={item.id}
-                  item={item}
-                  meta={strings.today.waiting.pendingSince(item.days_pending)}
-                  completing={completingId === item.id}
-                  onComplete={() => {
-                    completeItem(item.id);
-                  }}
-                />
-              );
-            }
-            return null;
-          })}
-        </ul>
+                      )
+                    }
+                    completing={completingId === item.id}
+                    onComplete={() => {
+                      completeItem(item.id);
+                    }}
+                  />
+                );
+              }
+              if (isWaitingStale(item)) {
+                return (
+                  <WaitingRow
+                    key={item.id}
+                    item={item}
+                    meta={strings.today.waiting.pendingSince(item.days_pending)}
+                    completing={completingId === item.id}
+                    onComplete={() => {
+                      completeItem(item.id);
+                    }}
+                  />
+                );
+              }
+              return null;
+            })}
+          </ul>
+        </div>
         <ActionError
           error={complete.error}
           text={() => strings.today.waiting.errors.complete}
