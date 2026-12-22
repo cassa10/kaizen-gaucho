@@ -220,6 +220,8 @@ interface TrackedSectionProps {
 /** Recordatorios o En Espera (delegadas, de la semana y estancadas), en el orden que manda el servidor (RN-36, RN-37, RN-38). */
 function TrackedSection({ id, title, icon, collapsible, items }: TrackedSectionProps) {
   const [open, setOpen] = useState(true);
+  // El contador avisa lo más grave que hay: con el bloque plegado es la única señal.
+  const worst = items.some((item) => item.due_status === "overdue") ? "overdue" : "upcoming";
   const me = useMe(OPTIONAL);
   const complete = useCompleteNextAction();
   const showError = useErrorDialog();
@@ -253,7 +255,10 @@ function TrackedSection({ id, title, icon, collapsible, items }: TrackedSectionP
             >
               {icon}
               <span id={id}>{title}</span>{" "}
-              <span className="today-section-count">{items.length}</span>
+              <span className={`reminder-badge reminder-badge-${worst} today-section-count`}>
+                {items.length}
+              </span>{" "}
+              <span className="plan-visually-hidden">{strings.reminders[worst]}</span>
             </button>
           </h2>
         ) : (

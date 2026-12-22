@@ -501,7 +501,7 @@ describe("TodayPage", () => {
       renderToday();
 
       const toggle = await screen.findByRole("button", {
-        name: `${strings.reminders.title} 2`,
+        name: `${strings.reminders.title} 2 ${strings.reminders.overdue}`,
       });
       expect(toggle.getAttribute("aria-expanded")).toBe("true");
 
@@ -511,6 +511,16 @@ describe("TodayPage", () => {
 
       fireEvent.click(toggle);
       expect(within(reminders()).getAllByRole("listitem")).toHaveLength(2);
+    });
+
+    it("sin vencidos el contador avisa como próximo", async () => {
+      mockToday(todayReply([], [CALL_BACK]));
+      renderToday();
+
+      const toggle = await screen.findByRole("button", {
+        name: `${strings.reminders.title} 1 ${strings.reminders.upcoming}`,
+      });
+      expect(toggle.querySelector(".reminder-badge-upcoming")?.textContent).toBe("1");
     });
 
     it("sin recordatorios no muestra el bloque", async () => {
