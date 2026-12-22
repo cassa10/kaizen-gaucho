@@ -73,6 +73,28 @@ test("un 5xx al entrar abre el diálogo de error y Reintentar repite el envío",
   await expect(warning).toHaveClass(/notice/);
 });
 
+test("sin servidor al arrancar, /login muestra el formulario con el aviso y Reintentar recupera", async ({
+  page,
+}) => {
+  // El refresh del arranque falla con 503 y nunca llega al servidor: no gasta el límite de login.
+  const refresh = "**/api/v1/auth/refresh";
+  await page.route(refresh, (route) => route.fulfill(problem(503, "service-unavailable")));
+  await page.goto("/login");
+
+  const notice = page.getByRole("alert").filter({ hasText: "No pudimos conectar con el servidor" });
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveClass(/notice/);
+  await page.getByLabel("Email").fill("alguien@example.test");
+
+  await page.unroute(refresh);
+  await notice.getByRole("button", { name: "Reintentar" }).click();
+
+  // Sin cookie de refresh el servidor responde 401: el aviso se va, sigue el formulario y lo escrito se conserva.
+  await expect(notice).toBeHidden();
+  await expect(page.getByLabel("Email")).toHaveValue("alguien@example.test");
+  await expect(page).toHaveURL(/\/login$/);
+});
+
 test.describe("con sesión", () => {
   test.skip(!process.env.CI && (!email || !password), "Faltan credenciales de E2E.");
 

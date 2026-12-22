@@ -90,6 +90,7 @@
 }
 
 .error-view-primary:disabled,
+.error-view-primary[aria-disabled="true"],
 .error-view-secondary[aria-disabled="true"] {
   opacity: 0.6;
   cursor: default;
