@@ -2815,6 +2815,9 @@ components:
           format: uuid
         title:
           type: string
+        description:
+          type: string
+          description: "Descripción en texto plano. Omitida: la acción no tiene descripción."
         context_id:
           type: string
           format: uuid
@@ -2929,6 +2932,9 @@ components:
           format: uuid
         title:
           type: string
+        description:
+          type: string
+          description: "Descripción en texto plano. Omitida: el recordatorio no tiene descripción."
         context_id:
           type: string
           format: uuid

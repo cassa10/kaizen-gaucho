@@ -1330,6 +1330,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             title: string;
+            /** @description Descripción en texto plano. Omitida: la acción no tiene descripción. */
+            description?: string;
             /** Format: uuid */
             context_id: string;
             /** Format: uuid */
@@ -1420,6 +1422,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             title: string;
+            /** @description Descripción en texto plano. Omitida: el recordatorio no tiene descripción. */
+            description?: string;
             /** Format: uuid */
             context_id: string;
             /** Format: uuid */

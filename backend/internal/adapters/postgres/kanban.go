@@ -36,7 +36,7 @@ func NewKanbanRepository(pool *pgxpool.Pool, ids outbound.IDGenerator) KanbanRep
 // El JOIN con segments trae el nombre del segmento y exige el mismo usuario (RN-19). segment_id es NOT NULL con FK compuesta: no pierde filas.
 func (r KanbanRepository) OpenActions(ctx context.Context, userID string, f kanban.Filter) ([]inbox.NextAction, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday, na.delegated_to, na.follow_up_date FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND NOT na.someday AND ($2::uuid IS NULL OR na.segment_id = $2) AND ($3::uuid IS NULL OR na.project_id = $3) AND ($4::bool OR $3::uuid IS NOT NULL OR NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = na.project_id AND p.user_id = na.user_id AND p.status = 'paused')) ORDER BY na.created_at, na.id`,
+		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday, na.description, na.delegated_to, na.follow_up_date FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND NOT na.someday AND ($2::uuid IS NULL OR na.segment_id = $2) AND ($3::uuid IS NULL OR na.project_id = $3) AND ($4::bool OR $3::uuid IS NOT NULL OR NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = na.project_id AND p.user_id = na.user_id AND p.status = 'paused')) ORDER BY na.created_at, na.id`,
 		userID, f.SegmentID, f.ProjectID, f.ShowPaused)
 	if err != nil {
 		return nil, fmt.Errorf("listar acciones: %w", err)
@@ -105,7 +105,7 @@ func (r KanbanRepository) FindProjectDetail(ctx context.Context, userID, project
 		return inbox.ProjectDetail{}, fmt.Errorf("leer proyecto: %w", err)
 	}
 	rows, err = tx.Query(ctx,
-		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND na.project_id = $2 ORDER BY na.done, na.id`,
+		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday, na.description FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND na.project_id = $2 ORDER BY na.done, na.id`,
 		userID, cid)
 	if err != nil {
 		return inbox.ProjectDetail{}, fmt.Errorf("listar acciones del proyecto: %w", err)
@@ -291,7 +291,7 @@ func (r KanbanRepository) ReorderFutureProjects(ctx context.Context, userID stri
 }
 
 // nextActionSelect es la proyección de una Acción Siguiente con el nombre de su segmento, sin WHERE: cada consulta agrega el suyo.
-const nextActionSelect = `SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id`
+const nextActionSelect = `SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday, na.description FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id`
 
 // InsertNextAction guarda la acción en una transacción. El FOR UPDATE bloquea el proyecto y su segmento es el que hereda la acción. El chequeo explícito del contexto y la violación de su FK (un DeleteContext entre los dos) dan inbox.ErrContextNotFound: sin eso, un 500. La fila que se devuelve se lee dentro de la transacción. Guarda también la delegación (RN-37): sin ella, los dos campos quedan NULL. Si el proyecto estaba En Pausa, kanban.StatusAfterNewAction lo pasa a active en la misma transacción (RN-46). El sello (created_at y updated_at de la acción, y updated_at del proyecto si reactiva) es el mismo clock_timestamp() leído después del bloqueo, como PostponeTargetDate: now() es el inicio de la transacción, anterior a la espera del FOR UPDATE. Orden de locks: el proyecto y después el contexto y el segmento, que el INSERT toma por FK (KEY SHARE).
 func (r KanbanRepository) InsertNextAction(ctx context.Context, a inbox.NextAction) (inbox.NextAction, error) {
@@ -375,7 +375,7 @@ func (r KanbanRepository) CompleteNextAction(ctx context.Context, userID, action
 		return inbox.NextAction{}, err
 	}
 	rows, err := tx.Query(ctx,
-		`UPDATE next_actions na SET done = true, done_at = $3, updated_at = $3 FROM segments s WHERE na.user_id = $1 AND na.id = $2 AND NOT na.done AND s.id = na.segment_id AND s.user_id = na.user_id RETURNING na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday`,
+		`UPDATE next_actions na SET done = true, done_at = $3, updated_at = $3 FROM segments s WHERE na.user_id = $1 AND na.id = $2 AND NOT na.done AND s.id = na.segment_id AND s.user_id = na.user_id RETURNING na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday, na.description`,
 		userID, cid, at)
 	if err != nil {
 		return inbox.NextAction{}, fmt.Errorf("marcar acción hecha: %w", err)
@@ -643,7 +643,7 @@ func (r KanbanRepository) OpenSomeday(ctx context.Context, userID string) ([]inb
 // OpenReminders devuelve los recordatorios abiertos del usuario, sin los de Algún día (RN-45), por reminder_at e id (el índice de la migración 00008). El vencimiento lo pone el app.
 func (r KanbanRepository) OpenReminders(ctx context.Context, userID string) ([]kanban.ReminderView, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id::text, title, context_id::text, segment_id::text, project_id::text, reminder_at, warn_before_hours FROM next_actions WHERE user_id = $1 AND is_reminder AND NOT done AND NOT someday ORDER BY reminder_at, id`,
+		`SELECT id::text, title, context_id::text, segment_id::text, project_id::text, reminder_at, warn_before_hours, description FROM next_actions WHERE user_id = $1 AND is_reminder AND NOT done AND NOT someday ORDER BY reminder_at, id`,
 		userID)
 	if err != nil {
 		return nil, fmt.Errorf("listar recordatorios: %w", err)
@@ -1010,7 +1010,7 @@ func violates(err error, code string, constraints ...string) bool {
 }
 
 func actionFields(a *inbox.NextAction) []any {
-	return []any{&a.ID, &a.UserID, &a.Title, &a.ContextID, &a.SegmentID, &a.SegmentName, &a.ProjectID, &a.Done, &a.IsReminder, &a.ActionDate, &a.Someday}
+	return []any{&a.ID, &a.UserID, &a.Title, &a.ContextID, &a.SegmentID, &a.SegmentName, &a.ProjectID, &a.Done, &a.IsReminder, &a.ActionDate, &a.Someday, &a.Description}
 }
 
 func scanNextAction(row pgx.CollectableRow) (inbox.NextAction, error) {
@@ -1037,7 +1037,7 @@ func scanDelegated(row pgx.CollectableRow) (inbox.NextAction, error) {
 // scanReminder lee las columnas de OpenReminders, en el mismo orden del SELECT. El vencimiento lo pone el app.
 func scanReminder(row pgx.CollectableRow) (kanban.ReminderView, error) {
 	var r kanban.ReminderView
-	err := row.Scan(&r.ID, &r.Title, &r.ContextID, &r.SegmentID, &r.ProjectID, &r.ReminderAt, &r.WarnBeforeHours)
+	err := row.Scan(&r.ID, &r.Title, &r.ContextID, &r.SegmentID, &r.ProjectID, &r.ReminderAt, &r.WarnBeforeHours, &r.Description)
 	return r, err
 }
 

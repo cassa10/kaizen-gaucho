@@ -62,6 +62,7 @@ type kanbanGroupBody struct {
 type nextActionBody struct {
 	ID           string  `json:"id"`
 	Title        string  `json:"title"`
+	Description  *string `json:"description,omitempty"`
 	ContextID    string  `json:"context_id"`
 	SegmentID    string  `json:"segment_id"`
 	ProjectID    *string `json:"project_id"`
@@ -151,6 +152,7 @@ type reminderRequest struct {
 type reminderBody struct {
 	ID              string    `json:"id"`
 	Title           string    `json:"title"`
+	Description     *string   `json:"description,omitempty"`
 	ContextID       string    `json:"context_id"`
 	SegmentID       string    `json:"segment_id"`
 	ProjectID       *string   `json:"project_id"`
@@ -515,7 +517,7 @@ func (h *kanbanHandler) reminders(w http.ResponseWriter, r *http.Request) {
 	}
 	body := listBody[reminderBody]{Items: make([]reminderBody, 0, len(rs))}
 	for _, rm := range rs {
-		body.Items = append(body.Items, reminderBody{ID: rm.ID, Title: rm.Title, ContextID: rm.ContextID, SegmentID: rm.SegmentID, ProjectID: rm.ProjectID, ReminderAt: rm.ReminderAt.UTC(), WarnBeforeHours: rm.WarnBeforeHours, DueStatus: rm.DueStatus})
+		body.Items = append(body.Items, reminderBody{ID: rm.ID, Title: rm.Title, Description: rm.Description, ContextID: rm.ContextID, SegmentID: rm.SegmentID, ProjectID: rm.ProjectID, ReminderAt: rm.ReminderAt.UTC(), WarnBeforeHours: rm.WarnBeforeHours, DueStatus: rm.DueStatus})
 	}
 	writeJSON(w, http.StatusOK, body)
 }
@@ -750,7 +752,7 @@ func toContextBody(c inbox.Context) contextBody {
 }
 
 func toNextActionBody(a inbox.NextAction) nextActionBody {
-	body := nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done, IsReminder: a.IsReminder, ActionDate: rfc3339Ptr(a.ActionDate), Someday: a.Someday}
+	body := nextActionBody{ID: a.ID, Title: a.Title, Description: a.Description, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done, IsReminder: a.IsReminder, ActionDate: rfc3339Ptr(a.ActionDate), Someday: a.Someday}
 	if d := a.Delegation; d != nil {
 		body.DelegatedTo = d.To
 		body.FollowUpDate = rfc3339Ptr(&d.FollowUp)

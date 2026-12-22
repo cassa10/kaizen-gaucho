@@ -126,6 +126,7 @@ type NextAction struct {
 	ID              string
 	UserID          string
 	Title           string
+	Description     *string // texto plano; nil si la acción no tiene descripción
 	ContextID       string
 	SegmentID       string
 	SegmentName     string

@@ -15,6 +15,7 @@ const DueUpcoming = "upcoming"
 type ReminderView struct {
 	ID              string
 	Title           string
+	Description     *string
 	ContextID       string
 	SegmentID       string
 	ProjectID       *string
