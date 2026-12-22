@@ -1,5 +1,5 @@
 import { dragTouch } from "./dragTouch";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 
 const email = process.env.E2E_EMAIL ?? "";
 const password = process.env.E2E_PASSWORD ?? "";
@@ -11,6 +11,18 @@ const DAY_MS = 86_400_000;
 // Día de la cuenta dentro de `days` días: la zona sale de /me, no del navegador.
 function dayInZone(zone: string, days: number): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(Date.now() + days * DAY_MS);
+}
+
+// Centra el punto medio entre el asa y el destino: la barra inferior del móvil tapa el borde de abajo y ahí el tablero se desplaza solo mientras se arrastra.
+async function centerDrag(page: Page, grip: Locator, destination: Locator) {
+  const from = await grip.boundingBox();
+  const to = await destination.boundingBox();
+  if (!from || !to) throw new Error("El asa y el destino tienen que estar visibles");
+  const middle = (from.y + from.height / 2 + to.y + to.height / 2) / 2;
+  const innerHeight = await page.evaluate<number>("innerHeight");
+  await page.evaluate(
+    `window.scrollBy({ top: ${String(middle - innerHeight / 2)}, behavior: "instant" })`,
+  );
 }
 
 test("Kanban: arrastrar con touch, mover con teclado, delegar a futuro y reactivar en móvil", async ({
@@ -57,8 +69,10 @@ test("Kanban: arrastrar con touch, mover con teclado, delegar a futuro y reactiv
     "aria-expanded",
     "false",
   );
+  await centerDrag(page, card.locator(".kanban-grip"), batch.getByRole("heading"));
   await dragTouch(page, card.locator(".kanban-grip"), batch, batch.getByRole("heading"), true);
   await expect(rock.getByText(title)).toBeVisible();
+  await centerDrag(page, card.locator(".kanban-grip"), batch.getByRole("heading"));
   await dragTouch(page, card.locator(".kanban-grip"), batch, batch.getByRole("heading"));
   await expect(batch.getByText(title)).toBeVisible();
   await expect(card).toBeFocused();
@@ -69,6 +83,7 @@ test("Kanban: arrastrar con touch, mover con teclado, delegar a futuro y reactiv
     if (await prev.isEnabled()) await prev.click();
     await expect(rock.getByRole("heading")).toBeInViewport({ ratio: 1, timeout: 1_000 });
   }).toPass({ timeout: 10_000 });
+  await centerDrag(page, card.locator(".kanban-grip"), rock.getByRole("heading"));
   await dragTouch(page, card.locator(".kanban-grip"), rock, rock.getByRole("heading"));
   await expect(rock.getByText(title)).toBeVisible();
   await expect(card).toBeFocused();
