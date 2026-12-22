@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "../../api/client";
+import { api, refreshAccessToken } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
 import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
 import { statusWith } from "../../test/status";
@@ -9,7 +9,7 @@ import { getSession, setSession, startSession } from "../../state/session";
 import { LoginPage } from "./LoginPage";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
-vi.mock("../../api/client", () => ({ api: { POST: vi.fn() } }));
+vi.mock("../../api/client", () => ({ api: { POST: vi.fn() }, refreshAccessToken: vi.fn() }));
 // startSession se espía (sigue andando igual) para saber en qué orden se llamó respecto de queryClient.clear.
 vi.mock("../../state/session", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../state/session")>();
@@ -17,6 +17,7 @@ vi.mock("../../state/session", async (importOriginal) => {
 });
 
 const post = vi.mocked(api.POST);
+const refresh = vi.mocked(refreshAccessToken);
 
 const problem = {
   type: "https://kaicho.jocasforge.com.ar/problems/invalid-credentials",
@@ -38,6 +39,7 @@ describe("LoginPage", () => {
 
   beforeEach(() => {
     post.mockReset();
+    refresh.mockReset();
     setSession({ status: "anonymous" });
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
@@ -323,5 +325,115 @@ describe("LoginPage", () => {
     expect(screen.getByLabelText(strings.login.passwordLabel).getAttribute("autocomplete")).toBe(
       "current-password",
     );
+  });
+
+  it("si no hubo respuesta al arrancar, muestra el formulario con el aviso de conexión y Reintentar", () => {
+    act(() => {
+      setSession({ status: "unavailable" });
+    });
+
+    expect(
+      screen.getByText(strings.session.unavailableLogin).closest('[role="alert"]'),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: strings.session.retry })).toBeTruthy();
+    expect(screen.getByLabelText(strings.login.emailLabel)).toBeTruthy();
+    expect(screen.getByLabelText(strings.login.passwordLabel)).toBeTruthy();
+  });
+
+  it("Reintentar muestra Reintentando… mientras corre y lo escrito se conserva", async () => {
+    act(() => {
+      setSession({ status: "unavailable" });
+    });
+    fireEvent.change(screen.getByLabelText(strings.login.emailLabel), {
+      target: { value: "usuario@example.com" },
+    });
+    fireEvent.change(screen.getByLabelText(strings.login.passwordLabel), {
+      target: { value: "contraseña-de-prueba-1" },
+    });
+    let finish!: (ok: boolean) => void;
+    refresh.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: strings.session.retry }));
+
+    const retrying = screen.getByRole("button", { name: strings.errors.retrying });
+    expect(retrying.getAttribute("aria-disabled")).toBe("true");
+    expect(retrying.hasAttribute("disabled")).toBe(false);
+    act(() => {
+      finish(false);
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: strings.session.retry }).getAttribute("aria-disabled"),
+      ).toBe("false");
+    });
+    expect(screen.getByLabelText(strings.login.emailLabel)).toHaveProperty(
+      "value",
+      "usuario@example.com",
+    );
+    expect(screen.getByLabelText(strings.login.passwordLabel)).toHaveProperty(
+      "value",
+      "contraseña-de-prueba-1",
+    );
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("Reintentar conserva el foco mientras corre y un segundo clic no vuelve a pedir el refresh", async () => {
+    act(() => {
+      setSession({ status: "unavailable" });
+    });
+    let finish!: (ok: boolean) => void;
+    refresh.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const retry = screen.getByRole("button", { name: strings.session.retry });
+    retry.focus();
+
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(retry.hasAttribute("disabled")).toBe(false);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(retry);
+    act(() => {
+      finish(false);
+    });
+    await waitFor(() => {
+      expect(retry.getAttribute("aria-disabled")).toBe("false");
+    });
+    expect(document.activeElement).toBe(retry);
+  });
+
+  it("un 429 al entrar también quita el aviso de conexión: el servidor ya contestó", async () => {
+    act(() => {
+      setSession({ status: "unavailable" });
+    });
+    post.mockResolvedValueOnce({
+      error: { ...problem, status: 429, code: "rate-limited" },
+      response: new Response(null, { status: 429 }),
+    });
+
+    fillAndSubmit("usuario@example.com", "mal");
+
+    await screen.findByText(strings.login.errors.rateLimited);
+    expect(screen.queryByText(strings.session.unavailableLogin)).toBeNull();
+  });
+
+  it("un 401 al entrar quita el aviso de conexión: el servidor ya contestó", async () => {
+    act(() => {
+      setSession({ status: "unavailable" });
+    });
+    post.mockResolvedValueOnce({ error: problem, response: new Response(null, { status: 401 }) });
+
+    fillAndSubmit("usuario@example.com", "mal");
+
+    await screen.findByText(strings.login.errors.invalid);
+    expect(screen.queryByText(strings.session.unavailableLogin)).toBeNull();
   });
 });

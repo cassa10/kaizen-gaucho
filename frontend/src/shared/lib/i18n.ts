@@ -43,7 +43,10 @@ export const strings = {
   },
   session: {
     loading: "Cargando tu sesión…",
-    unavailable: "No pudimos cargar tu sesión por ahora. Volvé a intentarlo en un momento.",
+    // Sin respuesta del servidor al arrancar: el aviso de /login (LoginPage) y la pantalla de las rutas privadas (guards).
+    unavailableLogin: "No pudimos conectar con el servidor. No es un problema de tu contraseña.",
+    unavailableTitle: "No pudimos conectar con el servidor",
+    unavailableBody: "No es un problema de tu contraseña. Volvé a intentarlo en un momento.",
     expired: "Tu sesión venció. Entrá de nuevo para seguir donde estabas.",
     retry: "Reintentar",
     logout: "Cerrar sesión",

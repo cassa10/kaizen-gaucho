@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { api } from "../../api/client";
+import { api, refreshAccessToken } from "../../api/client";
 import { classifyError } from "../../shared/lib/classifyError";
 import { strings } from "../../shared/lib/i18n";
 import logoUrl from "../../../../assets/brand/kaizen-gaucho-logo.webp";
@@ -51,15 +51,28 @@ export function LoginPage() {
   const [visible, setVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<LoginFailure | null>(null);
+  // Una respuesta en línea (credenciales, 429) prueba que hay conexión: el aviso de "no pudimos conectar" ya no corresponde.
+  const [answered, setAnswered] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const showError = useErrorDialog();
   const session = useSession();
   const expired = session.status === "anonymous" && session.expired === true;
+  const unreachable = session.status === "unavailable" && !answered;
   const emailRef = useRef<HTMLInputElement>(null);
 
   // El campo está bajo el fieldset que se deshabilita mientras se envía: el foco vuelve cuando ya está habilitado.
   useEffect(() => {
     if (error) emailRef.current?.focus();
   }, [error]);
+
+  // Reintentar del aviso de conexión: el formulario sigue igual, la sesión queda en unavailable hasta que el refresh responda.
+  async function retry() {
+    // aria-disabled y no disabled: un botón deshabilitado pierde el foco mientras corre.
+    if (retrying) return;
+    setRetrying(true);
+    await refreshAccessToken();
+    setRetrying(false);
+  }
 
   async function submit() {
     setSubmitting(true);
@@ -72,6 +85,7 @@ export function LoginPage() {
         if (signal?.aborted) return;
         const inline = inlineFailure(failure);
         if (!inline) throw failure;
+        setAnswered(true);
         setError(inline);
       }
     };
@@ -105,6 +119,23 @@ export function LoginPage() {
         }}
       >
         {expired && <Notice role="status">{strings.session.expired}</Notice>}
+        {unreachable && (
+          <Notice role="alert">
+            <span>{strings.session.unavailableLogin}</span>
+            <button
+              type="button"
+              className="login-retry"
+              aria-disabled={retrying}
+              aria-busy={retrying}
+              onClick={() => {
+                void retry();
+              }}
+            >
+              {retrying && <Spinner />}
+              {retrying ? strings.errors.retrying : strings.session.retry}
+            </button>
+          </Notice>
+        )}
         <PendingFieldset pending={submitting}>
           <div className="login-field">
             <Icon name="mail" />

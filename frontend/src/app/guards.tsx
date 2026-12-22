@@ -1,9 +1,14 @@
+import { useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router";
+import logoUrl from "../../../assets/brand/kaizen-gaucho-logo.webp";
 import { refreshAccessToken } from "../api/client";
 import { strings } from "../shared/lib/i18n";
-import { Notice } from "../shared/ui/Notice";
+import { Icon } from "../shared/ui/Icon";
+import { Spinner } from "../shared/ui/Pending";
 import { Skeleton } from "../shared/ui/Skeleton";
 import { useSession } from "../state/session";
+import { PublicLayout } from "./PublicLayout";
+import "./ErrorView.css";
 
 /** Ruta privada: sin sesión manda a /login y recuerda a dónde se quería ir. */
 export function RequireAuth() {
@@ -18,12 +23,11 @@ export function RequireAuth() {
   return <Outlet />;
 }
 
-/** Login: con sesión manda a la ruta que se había pedido, o a la home. */
+/** Login: con sesión manda a la ruta que se había pedido, o a la home. Sin servicio muestra el formulario con el aviso (LoginPage). */
 export function PublicOnly() {
   const session = useSession();
   const location = useLocation();
   if (session.status === "loading") return <SessionLoading />;
-  if (session.status === "unavailable") return <SessionUnavailable />;
   if (session.status === "authenticated") {
     return <Navigate to={readFrom(location.state)} replace />;
   }
@@ -38,19 +42,51 @@ function SessionLoading() {
   );
 }
 
+/** Pantalla de reintento de las rutas privadas. Mientras reintenta la sesión sigue en unavailable: la pantalla no se desmonta ni parpadea. */
 function SessionUnavailable() {
+  const [retrying, setRetrying] = useState(false);
+  async function retry() {
+    // aria-disabled y no disabled: un botón deshabilitado pierde el foco mientras corre.
+    if (retrying) return;
+    setRetrying(true);
+    await refreshAccessToken();
+    setRetrying(false);
+  }
+
   return (
-    <main>
-      <Notice role="alert">{strings.session.unavailable}</Notice>
-      <button
-        type="button"
-        onClick={() => {
-          void refreshAccessToken();
-        }}
-      >
-        {strings.session.retry}
-      </button>
-    </main>
+    <PublicLayout>
+      <main>
+        <section className="error-view" role="alert">
+          <div className="error-view-brand">
+            <span
+              className="error-view-mark"
+              role="img"
+              aria-label={strings.appName}
+              style={{ maskImage: `url(${logoUrl})` }}
+            />
+          </div>
+          <h1>
+            <Icon name="overdue" />
+            {strings.session.unavailableTitle}
+          </h1>
+          <p>{strings.session.unavailableBody}</p>
+          <div className="error-view-actions">
+            <button
+              type="button"
+              className="error-view-primary"
+              aria-disabled={retrying}
+              aria-busy={retrying}
+              onClick={() => {
+                void retry();
+              }}
+            >
+              {retrying && <Spinner />}
+              {retrying ? strings.errors.retrying : strings.session.retry}
+            </button>
+          </div>
+        </section>
+      </main>
+    </PublicLayout>
   );
 }
 
