@@ -45,6 +45,17 @@ type ReminderInput struct {
 	WarnBeforeHours int
 }
 
+// EditInput es el pedido de editar una Acción Siguiente o un recordatorio tal como llega del cliente (RN-60). Reemplaza título, descripción y fechas: Description vacía borra la descripción y ActionDate nil es sin fecha. ReminderAt y WarnBeforeHours van juntos y solo en un recordatorio; lo que falte, o lo que sobre en una acción común, lo responde el caso de uso. DelegatedTo y FollowUpDate solo en una acción de Delegar.
+type EditInput struct {
+	Title           string
+	Description     string
+	ActionDate      *string // AAAA-MM-DD; nil: sin fecha
+	DelegatedTo     *string
+	FollowUpDate    *string
+	ReminderAt      *time.Time
+	WarnBeforeHours *int
+}
+
 // Kanban son los casos de uso del tablero por contexto (E4). Todos reciben el user_id del token.
 type Kanban interface {
 	Board(ctx context.Context, userID string, f kanban.Filter) ([]kanban.Group, error)
@@ -70,6 +81,8 @@ type Kanban interface {
 	SaveFilters(ctx context.Context, userID string, f kanban.Filter) error
 	// UpdateNextAction cambia el contexto, fija/quita la acción de hoy o de mañana, reprograma un recordatorio o marca/desmarca Algún día. Exige exactamente un campo (kanban.ErrInvalidUpdate). Lo ajeno o inexistente responde kanban.ErrNotFound; la hecha, kanban.ErrAlreadyDone; un recordatorio no va a hoy ni a mañana, kanban.ErrReminderNotTodayable; reprogramar lo que no es recordatorio, kanban.ErrNotAReminder; horas de aviso fuera de 0..720, kanban.ErrInvalidWarnBeforeHours.
 	UpdateNextAction(ctx context.Context, userID, actionID string, input UpdateInput) error
+	// EditNextAction reemplaza título, descripción y fechas de una Acción Siguiente abierta del usuario o de un recordatorio, en una transacción (RN-60). Lo ajeno o inexistente responde kanban.ErrNotFound (RN-19); la hecha, kanban.ErrAlreadyDone; un título o una descripción inválidos, inbox.ErrInvalidTitle o kanban.ErrInvalidActionDescription; una fecha mal escrita, kanban.ErrInvalidActionDate; reminder_at o warn_before_hours de un recordatorio que faltan, inbox.ErrInvalidReminder o kanban.ErrInvalidWarnBeforeHours; una fecha en un recordatorio o en una delegada, kanban.ErrActionDateNotAllowed; persona o seguimiento en un recordatorio, inbox.ErrReminderNotDelegable; reminder_at o warn_before_hours en una acción común, kanban.ErrNotAReminder; horas de aviso fuera de 0..720, kanban.ErrInvalidWarnBeforeHours; una fecha que no entra en el plan, dailyplan.ErrPlanFull. Ningún error escribe.
+	EditNextAction(ctx context.Context, userID, actionID string, in EditInput) error
 	// Today devuelve la vista "Para hoy" del usuario, con la fecha de hoy en su zona horaria.
 	Today(ctx context.Context, userID string) (kanban.TodayView, error)
 	// Reminders devuelve los recordatorios abiertos del usuario con su vencimiento: vencidos, próximos y el resto; dentro de cada grupo, por reminder_at.

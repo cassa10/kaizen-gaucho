@@ -10,13 +10,16 @@ import type { Reminder } from "./queries";
 import { RemindersPage } from "./RemindersPage";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
-vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PATCH: vi.fn(), POST: vi.fn() } }));
+vi.mock("../../api/client", () => ({
+  api: { GET: vi.fn(), PATCH: vi.fn(), PUT: vi.fn(), POST: vi.fn() },
+}));
 
 // openapi-fetch tipa GET genérico: la forma de la llamada se tipa a mano.
 const get = vi.mocked(api.GET) as unknown as Mock<
   (path: string, ...rest: unknown[]) => Promise<unknown>
 >;
 const patch = vi.mocked(api.PATCH);
+const put = vi.mocked(api.PUT);
 const post = vi.mocked(api.POST);
 
 const ZONE = "America/Argentina/Buenos_Aires";
@@ -135,6 +138,7 @@ describe("RemindersPage", () => {
   beforeEach(() => {
     get.mockReset();
     patch.mockReset();
+    put.mockReset();
     post.mockReset();
     startSession("test-token", 900);
   });
@@ -211,6 +215,7 @@ describe("RemindersPage", () => {
       const button = within(row).getByRole("button", { name: strings.reminders.helpFor(title) });
       const help = document.getElementById(button.getAttribute("popovertarget") ?? "");
       expect(row.contains(help)).toBe(true);
+      expect(help?.textContent).toContain(strings.reminders.editHelp);
       expect(help?.textContent).toContain(strings.reminders.rescheduleHelp);
       expect(help?.textContent).toContain(strings.reminders.completeHelp);
     }
@@ -513,6 +518,149 @@ describe("RemindersPage", () => {
       const failed = await screen.findByRole("alertdialog");
       expect(within(failed).getByText(strings.reminders.errors.rescheduleTitle)).toBeTruthy();
       expect(dialog.isConnected).toBe(true);
+    });
+  });
+
+  describe("Editar", () => {
+    const WITH_NOTE = reminder(5, "Renovar el seguro", "none", {
+      reminder_at: "2026-12-20T10:30:45-03:00",
+      description: "Llevar el DNI",
+    });
+
+    async function openEdit(target: Reminder = WITH_NOTE) {
+      fireEvent.click(
+        await screen.findByRole("button", { name: strings.actions.edit.openFor(target.title) }),
+      );
+      return screen.findByRole("dialog", { name: strings.actions.edit.reminderTitle });
+    }
+
+    const saveEdit = (dialog: HTMLElement) =>
+      within(dialog).getByRole("button", { name: strings.actions.edit.save });
+
+    it("el panel muestra título, descripción, fecha, hora y aviso del recordatorio", async () => {
+      mockApi(remindersReply([WITH_NOTE]));
+      renderPage();
+
+      const dialog = await openEdit();
+
+      expect(within(dialog).getByLabelText(strings.actions.edit.titleLabel)).toHaveProperty(
+        "value",
+        WITH_NOTE.title,
+      );
+      expect(within(dialog).getByLabelText(strings.actions.edit.descriptionLabel)).toHaveProperty(
+        "value",
+        "Llevar el DNI",
+      );
+      expect(within(dialog).getByLabelText(strings.actions.edit.dateLabel)).toHaveProperty(
+        "value",
+        "2026-12-20",
+      );
+      expect(within(dialog).getByLabelText(strings.inbox.timeLabel)).toHaveProperty(
+        "value",
+        "10:30",
+      );
+      expect(within(dialog).getByLabelText(strings.reminders.warnLabel)).toHaveProperty(
+        "value",
+        "24",
+      );
+    });
+
+    it("guardar solo el título manda el reminder_at original con sus segundos", async () => {
+      mockApi(remindersReply([WITH_NOTE]), remindersReply([WITH_NOTE]));
+      put.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+      renderPage();
+
+      const dialog = await openEdit();
+      fill(dialog, strings.actions.edit.titleLabel, "Renovar el seguro del auto");
+      fireEvent.click(saveEdit(dialog));
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
+        params: { path: { id: WITH_NOTE.id } },
+        body: {
+          title: "Renovar el seguro del auto",
+          description: "Llevar el DNI",
+          reminder_at: "2026-12-20T10:30:45-03:00",
+          warn_before_hours: 24,
+        },
+      });
+    });
+
+    it("cambiar la hora manda el instante nuevo en la zona de la cuenta", async () => {
+      mockApi(remindersReply([WITH_NOTE]), remindersReply([WITH_NOTE]));
+      put.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+      renderPage();
+
+      const dialog = await openEdit();
+      fill(dialog, strings.inbox.timeLabel, "11:15");
+      fireEvent.click(saveEdit(dialog));
+
+      await waitFor(() => {
+        expect(put).toHaveBeenCalledTimes(1);
+      });
+      expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
+        params: { path: { id: WITH_NOTE.id } },
+        body: {
+          title: WITH_NOTE.title,
+          description: "Llevar el DNI",
+          reminder_at: "2026-12-20T11:15:00-03:00",
+          warn_before_hours: 24,
+        },
+      });
+    });
+
+    it("un aviso de 721 horas no deja guardar", async () => {
+      mockApi(remindersReply([WITH_NOTE]));
+      renderPage();
+
+      const dialog = await openEdit();
+      fill(dialog, strings.reminders.warnLabel, "721");
+
+      expect(saveEdit(dialog)).toHaveProperty("disabled", true);
+      expect(put).not.toHaveBeenCalled();
+    });
+
+    it("Cancelar devuelve el foco al botón Editar de la fila", async () => {
+      mockApi(remindersReply([WITH_NOTE]));
+      renderPage();
+      const opener = await screen.findByRole("button", {
+        name: strings.actions.edit.openFor(WITH_NOTE.title),
+      });
+
+      fireEvent.click(opener);
+      const dialog = await screen.findByRole("dialog", {
+        name: strings.actions.edit.reminderTitle,
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: strings.actions.edit.cancel }));
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(put).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    it("con la fila ya fuera de la lista, el panel sigue abierto y Cancelar devuelve el foco al encabezado", async () => {
+      mockApi(remindersReply([WITH_NOTE]), remindersReply([]));
+      put.mockResolvedValueOnce(failure(409, "already-done"));
+      renderPage();
+
+      const dialog = await openEdit();
+      fireEvent.click(saveEdit(dialog));
+
+      expect(await within(dialog).findByRole("alert")).toHaveProperty(
+        "textContent",
+        strings.actions.edit.errors.done,
+      );
+      expect(await screen.findByText(strings.reminders.empty)).toBeTruthy();
+      expect(screen.getByRole("dialog", { name: strings.actions.edit.reminderTitle })).toBe(dialog);
+
+      fireEvent.click(within(dialog).getByRole("button", { name: strings.actions.edit.cancel }));
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { level: 1, name: strings.reminders.title }),
+      );
     });
   });
 });

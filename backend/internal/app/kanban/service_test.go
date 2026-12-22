@@ -15,6 +15,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 )
 
 func TestBoardGroupsOpenActionsByContext(t *testing.T) {
@@ -2225,6 +2226,8 @@ func TestUpdateNextActionRescheduleError(t *testing.T) {
 // strPtr devuelve un puntero al texto, para los campos opcionales del pedido.
 func strPtr(s string) *string { return &s }
 
+func intPtr(n int) *int { return &n }
+
 // delegarFixture suma a fixture el contexto Delegar del usuario, una acción abierta en él y un recordatorio en él (RN-37).
 func delegarFixture() *fakeRepo {
 	f := fixture()
@@ -2670,6 +2673,224 @@ func TestUpdateNextActionDayRejectsSomedayAndDelegated(t *testing.T) {
 				t.Fatalf("quitar la fecha no escribió: %+v", f.dateSets)
 			}
 		})
+	}
+}
+
+// editFixture suma a la de Delegar una acción con fecha, una vencida y un recordatorio: lo que usan los tests de EditNextAction (RN-60).
+func editFixture() *fakeRepo {
+	f := delegarFixture()
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-hoy", UserID: userA, Title: "De hoy", ContextID: "ctx-compu", ActionDate: datePtr("2026-12-08")}, code: "computer"})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-vencida", UserID: userA, Title: "Vencida", ContextID: "ctx-compu", ActionDate: datePtr("2026-12-05")}, code: "computer"})
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "rec-proximo", UserID: userA, Title: "Recordatorio", ContextID: "ctx-compu", IsReminder: true, ReminderAt: &now, WarnBeforeHours: 24}, code: "computer"})
+	return f
+}
+
+// sameDayChange compara dos cambios de planes; la fecha se compara por instante, no por zona.
+func sameDayChange(a, b *outbound.DayChange) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	sameDate := (a.Date == nil && b.Date == nil) || (a.Date != nil && b.Date != nil && a.Date.Equal(*b.Date))
+	return sameDate && reflect.DeepEqual(a.Add, b.Add) && slices.Equal(a.Remove, b.Remove) && a.NewPlanID == b.NewPlanID
+}
+
+// La fecha nueva arma el cambio de planes según la tabla de RN-60: hoy entra al de hoy y sale del de mañana; mañana entra al de mañana; otra fecha o ninguna salen de los dos.
+func TestEditNextActionSetsDayPlans(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		actionID string
+		day      *string
+		want     *outbound.DayChange
+	}{
+		{name: "sin fecha a hoy: entra al plan de hoy y sale del de mañana", actionID: "act-1", day: strPtr("2026-12-08"), want: &outbound.DayChange{Date: datePtr("2026-12-08"), Add: strPtr("2026-12-08"), Remove: []string{"2026-12-09"}, NewPlanID: "new-1"}},
+		{name: "sin fecha a mañana: entra al plan de mañana", actionID: "act-1", day: strPtr("2026-12-09"), want: &outbound.DayChange{Date: datePtr("2026-12-09"), Add: strPtr("2026-12-09"), NewPlanID: "new-1"}},
+		{name: "de hoy a otro día: sale de los dos planes", actionID: "act-hoy", day: strPtr("2026-12-20"), want: &outbound.DayChange{Date: datePtr("2026-12-20"), Remove: []string{"2026-12-08", "2026-12-09"}, NewPlanID: "new-1"}},
+		{name: "de hoy a sin fecha: sale de los dos planes y no lleva fecha", actionID: "act-hoy", want: &outbound.DayChange{Remove: []string{"2026-12-08", "2026-12-09"}, NewPlanID: "new-1"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := editFixture()
+			svc, _ := newService(f)
+			in := inbound.EditInput{Title: "Revisar contrato", ActionDate: tt.day}
+			if err := svc.EditNextAction(context.Background(), userA, tt.actionID, in); err != nil {
+				t.Fatalf("EditNextAction: %v", err)
+			}
+			if len(f.edits) != 1 || !sameDayChange(f.edits[0].edit.Day, tt.want) {
+				t.Fatalf("edits = %+v, want Day %+v", f.edits, tt.want)
+			}
+		})
+	}
+}
+
+// Si la fecha pedida es la guardada, no hay cambio de planes. Una vencida con su mismo día cambia solo el título y no toca el plan (Review Focus 2).
+func TestEditNextActionKeepsPlansWhenDayUnchanged(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		actionID string
+		day      *string
+	}{
+		{name: "con la fecha de hoy guardada", actionID: "act-hoy", day: strPtr("2026-12-08")},
+		{name: "vencida con su misma fecha", actionID: "act-vencida", day: strPtr("2026-12-05")},
+		{name: "sin fecha guardada ni pedida", actionID: "act-1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := editFixture()
+			svc, _ := newService(f)
+			in := inbound.EditInput{Title: "Título nuevo", ActionDate: tt.day}
+			if err := svc.EditNextAction(context.Background(), userA, tt.actionID, in); err != nil {
+				t.Fatalf("EditNextAction: %v", err)
+			}
+			if len(f.edits) != 1 || f.edits[0].edit.Day != nil || f.edits[0].edit.Title != "Título nuevo" {
+				t.Fatalf("edits = %+v, want solo el título y Day nil", f.edits)
+			}
+		})
+	}
+}
+
+// Una delegada guarda persona y seguimiento, sin planes ni recordatorio. El seguimiento sube al inicio de ese día en la zona del usuario (ADR-0014).
+func TestEditNextActionSavesDelegation(t *testing.T) {
+	t.Parallel()
+	f := editFixture()
+	svc, _ := newService(f)
+	in := inbound.EditInput{Title: "Pedir el informe", Description: "  Con plazo  ", DelegatedTo: strPtr("  Ana "), FollowUpDate: strPtr("2026-12-20")}
+	if err := svc.EditNextAction(context.Background(), userA, "act-delegada", in); err != nil {
+		t.Fatalf("EditNextAction: %v", err)
+	}
+	if len(f.edits) != 1 {
+		t.Fatalf("edits = %+v, want una llamada", f.edits)
+	}
+	edit := f.edits[0].edit
+	if d := edit.Delegation; d == nil || d.To != "Ana" || !d.FollowUp.Equal(dayStart("2026-12-20")) {
+		t.Fatalf("Delegation = %+v, want Ana con seguimiento el 2026-12-20", d)
+	}
+	if edit.Day != nil || edit.Reminder != nil || edit.Description == nil || *edit.Description != "Con plazo" {
+		t.Fatalf("edit = %+v, want Day y Reminder nil, y la descripción recortada", edit)
+	}
+}
+
+// Un recordatorio guarda su hora y sus horas de aviso, sin planes ni delegación. Sin descripción, la guarda nil.
+func TestEditNextActionSavesReminder(t *testing.T) {
+	t.Parallel()
+	f := editFixture()
+	svc, _ := newService(f)
+	later := now.Add(72 * time.Hour)
+	in := inbound.EditInput{Title: "Llamar al banco", ReminderAt: &later, WarnBeforeHours: intPtr(6)}
+	if err := svc.EditNextAction(context.Background(), userA, "rec-proximo", in); err != nil {
+		t.Fatalf("EditNextAction: %v", err)
+	}
+	if len(f.edits) != 1 {
+		t.Fatalf("edits = %+v, want una llamada", f.edits)
+	}
+	edit := f.edits[0].edit
+	if edit.Title != "Llamar al banco" || edit.Description != nil || edit.Day != nil || edit.Delegation != nil {
+		t.Fatalf("edit = %+v, want título nuevo, sin descripción, planes ni delegación", edit)
+	}
+	if r := edit.Reminder; r == nil || !r.At.Equal(later) || r.WarnBeforeHours != 6 {
+		t.Fatalf("Reminder = %+v, want %v con 6 horas de aviso", r, later)
+	}
+}
+
+// Lo que no cumple RN-60 responde su error y no llega al repo: título, descripción, fecha, aviso, hecha, ajena y los campos de otro tipo.
+func TestEditNextActionRejectsWithoutWriting(t *testing.T) {
+	t.Parallel()
+	later := now.Add(72 * time.Hour)
+	tests := []struct {
+		name     string
+		actionID string
+		in       inbound.EditInput
+		wantErr  error
+	}{
+		{name: "título vacío", actionID: "act-1", in: inbound.EditInput{Title: "  "}, wantErr: inbox.ErrInvalidTitle},
+		{name: "descripción de 5001 puntos de código", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", Description: strings.Repeat("ñ", 5001)}, wantErr: kanban.ErrInvalidActionDescription},
+		{name: "fecha que no existe", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", ActionDate: strPtr("2026-02-30")}, wantErr: kanban.ErrInvalidActionDate},
+		{name: "acción hecha (409)", actionID: "act-2", in: inbound.EditInput{Title: "Revisar"}, wantErr: kanban.ErrAlreadyDone},
+		{name: "acción ajena responde no encontrado (RN-19)", actionID: "act-ajena", in: inbound.EditInput{Title: "Revisar"}, wantErr: kanban.ErrNotFound},
+		{name: "acción inexistente", actionID: "nope", in: inbound.EditInput{Title: "Revisar"}, wantErr: kanban.ErrNotFound},
+		{name: "aviso de 721 horas", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", ReminderAt: &later, WarnBeforeHours: intPtr(721)}, wantErr: kanban.ErrInvalidWarnBeforeHours},
+		{name: "recordatorio sin reminder_at", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", WarnBeforeHours: intPtr(6)}, wantErr: inbox.ErrInvalidReminder},
+		{name: "recordatorio sin aviso", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", ReminderAt: &later}, wantErr: kanban.ErrInvalidWarnBeforeHours},
+		{name: "recordatorio sin hora ni aviso", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar"}, wantErr: inbox.ErrInvalidReminder},
+		{name: "recordatorio con fecha", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", ActionDate: strPtr("2026-12-08"), ReminderAt: &later, WarnBeforeHours: intPtr(6)}, wantErr: kanban.ErrActionDateNotAllowed},
+		{name: "recordatorio con persona", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", DelegatedTo: strPtr("Ana"), ReminderAt: &later, WarnBeforeHours: intPtr(6)}, wantErr: inbox.ErrReminderNotDelegable},
+		{name: "recordatorio con seguimiento", actionID: "rec-proximo", in: inbound.EditInput{Title: "Revisar", FollowUpDate: strPtr("2026-12-20"), ReminderAt: &later, WarnBeforeHours: intPtr(6)}, wantErr: inbox.ErrReminderNotDelegable},
+		{name: "acción común con reminder (422)", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", ReminderAt: &later, WarnBeforeHours: intPtr(6)}, wantErr: kanban.ErrNotAReminder},
+		{name: "acción común solo con aviso (422)", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", WarnBeforeHours: intPtr(6)}, wantErr: kanban.ErrNotAReminder},
+		{name: "acción común solo con reminder_at (422)", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", ReminderAt: &later}, wantErr: kanban.ErrNotAReminder},
+		{name: "delegada con fecha", actionID: "act-delegada", in: inbound.EditInput{Title: "Pedir", ActionDate: strPtr("2026-12-08"), DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-20")}, wantErr: kanban.ErrActionDateNotAllowed},
+		{name: "delegada sin persona", actionID: "act-delegada", in: inbound.EditInput{Title: "Pedir", FollowUpDate: strPtr("2026-12-20")}, wantErr: inbox.ErrDelegatedToRequired},
+		{name: "fuera de Delegar con persona", actionID: "act-1", in: inbound.EditInput{Title: "Revisar", DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-20")}, wantErr: inbox.ErrDelegationNotAllowed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := editFixture()
+			svc, _ := newService(f)
+			if err := svc.EditNextAction(context.Background(), userA, tt.actionID, tt.in); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.edits) != 0 {
+				t.Fatalf("rechazado pero escribió: %+v", f.edits)
+			}
+		})
+	}
+}
+
+// Los fallos de la base, de la zona horaria y del id del plan salen sin escribir.
+func TestEditNextActionErrors(t *testing.T) {
+	t.Parallel()
+	revisar := inbound.EditInput{Title: "Revisar"}
+	conFecha := inbound.EditInput{Title: "Revisar", ActionDate: strPtr("2026-12-08")}
+	delegada := inbound.EditInput{Title: "Pedir", DelegatedTo: strPtr("Ana"), FollowUpDate: strPtr("2026-12-20")}
+	tests := []struct {
+		name     string
+		fail     string // operación del repo que falla con errBoom
+		idsErr   bool   // el id del plan nuevo falla
+		actionID string
+		in       inbound.EditInput
+	}{
+		{name: "buscar la acción", fail: "FindAction", actionID: "act-1", in: revisar},
+		{name: "zona horaria de la fecha", fail: "UserTimezone", actionID: "act-1", in: conFecha},
+		{name: "zona horaria del seguimiento de Delegar", fail: "UserTimezone", actionID: "act-delegada", in: delegada},
+		{name: "guardar la edición", fail: "EditAction", actionID: "act-1", in: revisar},
+		{name: "id del plan nuevo", idsErr: true, actionID: "act-1", in: conFecha},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := editFixture()
+			if tt.fail != "" {
+				f.fail[tt.fail] = errBoom
+			}
+			svc, _ := newService(f)
+			if tt.idsErr {
+				svc = NewService(f, &fakeIDs{err: errBoom}, clock.Fake{T: now})
+			}
+			if err := svc.EditNextAction(context.Background(), userA, tt.actionID, tt.in); !errors.Is(err, errBoom) {
+				t.Fatalf("err = %v, want errBoom", err)
+			}
+			if len(f.edits) != 0 {
+				t.Fatalf("falló pero escribió: %+v", f.edits)
+			}
+		})
+	}
+}
+
+// Un día que la zona del usuario no tiene responde el error del inicio del día, sin escribir. No va en paralelo: el seam es global.
+func TestEditNextActionStartOfDayError(t *testing.T) {
+	failStartOfDay(t, "2026-12-08")
+	f := editFixture()
+	svc, _ := newService(f)
+	in := inbound.EditInput{Title: "Revisar", ActionDate: strPtr("2026-12-08")}
+	if err := svc.EditNextAction(context.Background(), userA, "act-1", in); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
+	}
+	if len(f.edits) != 0 {
+		t.Fatalf("falló pero escribió: %+v", f.edits)
 	}
 }
 

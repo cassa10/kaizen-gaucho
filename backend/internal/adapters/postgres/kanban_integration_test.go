@@ -11,12 +11,14 @@ import (
 	"time"
 
 	kanbansvc "github.com/cassa10/kaizen-gaucho/backend/internal/app/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -1449,6 +1451,187 @@ func TestKanbanSetActionDay(t *testing.T) {
 	})
 }
 
+// TestKanbanEditAction cubre EditAction (RN-60): título y descripción con updated_at; la fecha con sus planes; el recordatorio sin tocar planes; y los rechazos que no escriben (plan lleno, delegación o recordatorio que no coinciden con la acción, y ajena).
+func TestKanbanEditAction(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	repo := NewKanbanRepository(e.pool, ids.Generator{})
+	today := planDate
+	todayStart, futureStart := dayStart(t, today), dayStart(t, "2026-12-20")
+	// readText lee el título y la descripción de la acción, por id.
+	readText := func(id string) (string, *string) {
+		t.Helper()
+		var title string
+		var desc *string
+		if err := e.pool.QueryRow(ctx, `SELECT title, description FROM next_actions WHERE id = $1`, id).Scan(&title, &desc); err != nil {
+			t.Fatalf("leer título y descripción: %v", err)
+		}
+		return title, desc
+	}
+
+	t.Run("guarda título y descripción, y sella updated_at", func(t *testing.T) {
+		q := newPlanEnv(t, e)
+		a := q.action(t, "vieja")
+		before := readUpdatedAt(t, e, a)
+		desc := "nota"
+		if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{Title: "nueva", Description: &desc}); err != nil {
+			t.Fatalf("EditAction: %v", err)
+		}
+		if title, got := readText(a); title != "nueva" || got == nil || *got != "nota" {
+			t.Fatalf("título = %q, descripción = %v; want nueva y nota", title, got)
+		}
+		if !readUpdatedAt(t, e, a).After(before) {
+			t.Fatalf("updated_at no avanzó")
+		}
+		if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{Title: "nueva"}); err != nil {
+			t.Fatalf("quitar la descripción: %v", err)
+		}
+		if _, got := readText(a); got != nil {
+			t.Fatalf("descripción = %q, want NULL", *got)
+		}
+	})
+
+	t.Run("fecha de hoy entra al plan de hoy y sale del de mañana", func(t *testing.T) {
+		q := newPlanEnv(t, e)
+		a := q.action(t, "para hoy")
+		q.save(t, dailyplan.Plan{ID: e.newID(), Date: planDate2, SecondaryIDs: []string{a}})
+		day := outbound.DayChange{Date: &todayStart, Add: &today, Remove: []string{planDate2}, NewPlanID: e.newID()}
+		if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{Title: "para hoy", Day: &day}); err != nil {
+			t.Fatalf("EditAction: %v", err)
+		}
+		if d := readActionDate(t, e, a); d == nil || !d.Equal(todayStart) {
+			t.Fatalf("action_date = %v, want %v", d, todayStart)
+		}
+		if plan := q.get(t, planDate); !slices.Contains(plan.ActionIDs(), a) {
+			t.Fatalf("plan de hoy = %s, want la acción", describePlan(plan))
+		}
+		if plan := q.get(t, planDate2); slices.Contains(plan.ActionIDs(), a) {
+			t.Fatalf("plan de mañana = %s, want sin la acción", describePlan(plan))
+		}
+	})
+
+	t.Run("fecha futura sale de los dos planes", func(t *testing.T) {
+		q := newPlanEnv(t, e)
+		a := q.action(t, "futura")
+		q.save(t, dailyplan.Plan{ID: e.newID(), Date: planDate, SecondaryIDs: []string{a}})
+		q.save(t, dailyplan.Plan{ID: e.newID(), Date: planDate2, SecondaryIDs: []string{a}})
+		day := outbound.DayChange{Date: &futureStart, Remove: []string{planDate, planDate2}, NewPlanID: e.newID()}
+		if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{Title: "futura", Day: &day}); err != nil {
+			t.Fatalf("EditAction: %v", err)
+		}
+		if d := readActionDate(t, e, a); d == nil || !d.Equal(futureStart) {
+			t.Fatalf("action_date = %v, want %v", d, futureStart)
+		}
+		for _, date := range []string{planDate, planDate2} {
+			if plan := q.get(t, date); slices.Contains(plan.ActionIDs(), a) {
+				t.Fatalf("plan %s = %s, want sin la acción", date, describePlan(plan))
+			}
+		}
+	})
+
+	t.Run("plan lleno: ErrPlanFull y el título no cambia", func(t *testing.T) {
+		q := newPlanEnv(t, e)
+		setMaxSecondaries(t, q, 0)
+		a := q.action(t, "sin lugar")
+		day := outbound.DayChange{Date: &todayStart, Add: &today, NewPlanID: e.newID()}
+		if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{Title: "con fecha", Day: &day}); !errors.Is(err, dailyplan.ErrPlanFull) {
+			t.Fatalf("err = %v, want ErrPlanFull", err)
+		}
+		if title, _ := readText(a); title != "sin lugar" {
+			t.Fatalf("título = %q, want sin lugar: el rechazo no escribe", title)
+		}
+		if d := readActionDate(t, e, a); d != nil {
+			t.Fatalf("action_date = %v, want nil", d)
+		}
+		if n := q.count(t, "daily_plans"); n != 0 {
+			t.Fatalf("el rechazo creó %d planes, want 0", n)
+		}
+	})
+
+	t.Run("delegación o recordatorio que no coinciden con la acción: ErrInvalidUpdate sin escribir", func(t *testing.T) {
+		q := newPlanEnv(t, e)
+		common := q.action(t, "común")
+		deleg := q.delegated(t)
+		reminder := q.reminder(t)
+		takeover := inbox.Delegation{To: "Luis", FollowUp: time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC)}
+		at := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+		tests := []struct {
+			name   string
+			id     string
+			action outbound.ActionEdit
+		}{
+			{name: "Delegation sobre una acción que no es delegada", id: common, action: outbound.ActionEdit{Title: "cambiada", Delegation: &takeover}},
+			{name: "sin Delegation sobre una delegada", id: deleg, action: outbound.ActionEdit{Title: "cambiada"}},
+			{name: "Reminder sobre una acción que no es recordatorio", id: common, action: outbound.ActionEdit{Title: "cambiada", Reminder: &outbound.ReminderEdit{At: at, WarnBeforeHours: 6}}},
+			{name: "sin Reminder sobre un recordatorio", id: reminder, action: outbound.ActionEdit{Title: "cambiada"}},
+		}
+		for _, tt := range tests {
+			if err := repo.EditAction(ctx, q.user.ID, tt.id, tt.action); !errors.Is(err, kanban.ErrInvalidUpdate) {
+				t.Fatalf("%s: err = %v, want ErrInvalidUpdate", tt.name, err)
+			}
+		}
+		for id, want := range map[string]string{common: "común", deleg: "delegada", reminder: "recordatorio"} {
+			if title, _ := readText(id); title != want {
+				t.Fatalf("título = %q, want %q: el rechazo no escribe", title, want)
+			}
+		}
+		var to *string
+		if err := e.pool.QueryRow(ctx, `SELECT delegated_to FROM next_actions WHERE id = $1`, deleg).Scan(&to); err != nil || to == nil || *to != "Ana" {
+			t.Fatalf("delegated_to = %v (%v), want Ana", to, err)
+		}
+	})
+
+	t.Run("delegada: cambia persona y seguimiento sin planes", func(t *testing.T) {
+		q := newPlanEnv(t, e)
+		d := q.delegated(t)
+		want := inbox.Delegation{To: "Luis", FollowUp: time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC)}
+		if err := repo.EditAction(ctx, q.user.ID, d, outbound.ActionEdit{Title: "delegada", Delegation: &want}); err != nil {
+			t.Fatalf("EditAction: %v", err)
+		}
+		requireDelegation(t, e, d, &want)
+		if n := q.count(t, "daily_plans"); n != 0 {
+			t.Fatalf("la delegada creó %d planes, want 0", n)
+		}
+	})
+
+	t.Run("recordatorio: título, hora y aviso, sin tocar planes", func(t *testing.T) {
+		q := newPlanEnv(t, e)
+		r := q.reminder(t)
+		at := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+		if err := repo.EditAction(ctx, q.user.ID, r, outbound.ActionEdit{Title: "llamar", Reminder: &outbound.ReminderEdit{At: at, WarnBeforeHours: 6}}); err != nil {
+			t.Fatalf("EditAction: %v", err)
+		}
+		if title, _ := readText(r); title != "llamar" {
+			t.Fatalf("título = %q, want llamar", title)
+		}
+		if got, warn := readReminder(t, e, r); got == nil || !got.Equal(at) || warn != 6 {
+			t.Fatalf("recordatorio = %v, %d; want %v, 6", got, warn, at)
+		}
+		if n := q.count(t, "daily_plans"); n != 0 {
+			t.Fatalf("el recordatorio creó %d planes, want 0", n)
+		}
+	})
+
+	t.Run("acción ajena o inexistente: ErrNotFound y no escribe", func(t *testing.T) {
+		owner := newPlanEnv(t, e)
+		other := newPlanEnv(t, e)
+		ajena := owner.action(t, "ajena")
+		day := outbound.DayChange{Date: &todayStart, Add: &today, NewPlanID: e.newID()}
+		// Un id que no es uuid no existe: ErrNotFound y no un error de la base (RN-19).
+		for _, id := range []string{ajena, e.newID(), "no-es-uuid"} {
+			if err := repo.EditAction(ctx, other.user.ID, id, outbound.ActionEdit{Title: "robada", Day: &day}); !errors.Is(err, kanban.ErrNotFound) {
+				t.Fatalf("id %s: err = %v, want ErrNotFound", id, err)
+			}
+		}
+		if title, _ := readText(ajena); title != "ajena" {
+			t.Fatalf("título de la ajena = %q, want ajena", title)
+		}
+		if d := readActionDate(t, e, ajena); d != nil {
+			t.Fatalf("fecha de la ajena = %v, want nil", d)
+		}
+	})
+}
+
 // newReminder inserta un recordatorio abierto, directo en SQL, con la hora y las horas de aviso dadas.
 func newReminder(t *testing.T, e *testEnv, userID, title, contextID, segmentID string, projectID any, at time.Time, warn int) string {
 	t.Helper()
@@ -1514,6 +1697,96 @@ func TestKanbanOpenReminders(t *testing.T) {
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %+v\nwant %+v", got, want)
+		}
+	})
+}
+
+// La descripción sale en las lecturas que arman una Acción Siguiente o un recordatorio: el texto si lo tiene, nil si no.
+func TestKanbanDescriptionRead(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo, segs := seededKanban(t, e, u.ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	proj := newProject(t, e, u.ID, segs[0].ID)
+	withDesc := newAction(t, e, u.ID, "con descripción", computer, segs[0].ID, proj)
+	noDesc := newAction(t, e, u.ID, "sin descripción", computer, segs[0].ID, nil)
+	at := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	reminderWithDesc := newReminder(t, e, u.ID, "recordatorio con descripción", computer, segs[0].ID, nil, at, 24)
+	reminderNoDesc := newReminder(t, e, u.ID, "recordatorio sin descripción", computer, segs[0].ID, nil, at, 24)
+	for _, id := range []string{withDesc, reminderWithDesc} {
+		if _, err := e.pool.Exec(ctx, `UPDATE next_actions SET description = 'nota' WHERE id = $1`, id); err != nil {
+			t.Fatalf("poner descripción: %v", err)
+		}
+	}
+
+	// Se afirma la presencia antes que la descripción: un nil de una fila ausente no debe pasar.
+	t.Run("OpenActions", func(t *testing.T) {
+		got, err := repo.OpenActions(ctx, u.ID, kanban.Filter{})
+		if err != nil {
+			t.Fatalf("OpenActions: %v", err)
+		}
+		byID := map[string]inbox.NextAction{}
+		for _, a := range got {
+			byID[a.ID] = a
+		}
+		withAction, ok := byID[withDesc]
+		if !ok || withAction.Description == nil || *withAction.Description != "nota" {
+			t.Fatalf("OpenActions: %s presente %v, descripción %v; want presente con nota", withDesc, ok, withAction.Description)
+		}
+		noAction, ok := byID[noDesc]
+		if !ok || noAction.Description != nil {
+			t.Fatalf("OpenActions: %s presente %v, descripción %v; want presente sin descripción", noDesc, ok, noAction.Description)
+		}
+	})
+
+	t.Run("OpenReminders", func(t *testing.T) {
+		got, err := repo.OpenReminders(ctx, u.ID)
+		if err != nil {
+			t.Fatalf("OpenReminders: %v", err)
+		}
+		byID := map[string]kanban.ReminderView{}
+		for _, r := range got {
+			byID[r.ID] = r
+		}
+		withReminder, ok := byID[reminderWithDesc]
+		if !ok || withReminder.Description == nil || *withReminder.Description != "nota" {
+			t.Fatalf("OpenReminders: %s presente %v, descripción %v; want presente con nota", reminderWithDesc, ok, withReminder.Description)
+		}
+		noReminder, ok := byID[reminderNoDesc]
+		if !ok || noReminder.Description != nil {
+			t.Fatalf("OpenReminders: %s presente %v, descripción %v; want presente sin descripción", reminderNoDesc, ok, noReminder.Description)
+		}
+	})
+
+	t.Run("FindProjectDetail", func(t *testing.T) {
+		detail, err := repo.FindProjectDetail(ctx, u.ID, proj)
+		if err != nil {
+			t.Fatalf("FindProjectDetail: %v", err)
+		}
+		if len(detail.Actions) != 1 || detail.Actions[0].ID != withDesc {
+			t.Fatalf("acciones del proyecto = %+v, want solo %s", detail.Actions, withDesc)
+		}
+		if d := detail.Actions[0].Description; d == nil || *d != "nota" {
+			t.Fatalf("descripción = %v, want nota", d)
+		}
+	})
+
+	// Va al final: CompleteNextAction marca hecha la acción. Su err nil ya afirma que la fila existe.
+	t.Run("CompleteNextAction", func(t *testing.T) {
+		completed, err := repo.CompleteNextAction(ctx, u.ID, withDesc)
+		if err != nil {
+			t.Fatalf("CompleteNextAction: %v", err)
+		}
+		if d := completed.Description; d == nil || *d != "nota" {
+			t.Fatalf("descripción = %v, want nota", d)
+		}
+		completedNoDesc, err := repo.CompleteNextAction(ctx, u.ID, noDesc)
+		if err != nil {
+			t.Fatalf("CompleteNextAction sin descripción: %v", err)
+		}
+		if d := completedNoDesc.Description; d != nil {
+			t.Fatalf("descripción = %q, want nil", *d)
 		}
 	})
 }

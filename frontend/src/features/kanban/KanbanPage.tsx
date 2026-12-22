@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import type { components } from "../../api/generated/schema";
@@ -8,6 +15,8 @@ import { ActionError } from "../../shared/ui/ActionError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { Skeleton } from "../../shared/ui/Skeleton";
+import { EditActionDialog, type EditTarget } from "../actions/EditActionDialog";
+import { useMe } from "../auth/queries";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { useSetSomeday } from "../projects/queries";
 import { useToday } from "../today/queries";
@@ -61,6 +70,13 @@ export function KanbanPage() {
   const [creating, setCreating] = useState(false);
   // Movimiento a Delegar en espera: el diálogo pide persona y fecha antes de mandarlo.
   const [delegating, setDelegating] = useState<MoveRequest | null>(null);
+  // Edición: el panel vive acá y no en la tarjeta, porque un 409 saca la tarjeta del tablero y el panel tiene que seguir.
+  const [editing, setEditing] = useState<{
+    target: EditTarget;
+    returnFocusTo: RefObject<HTMLElement | null>;
+  } | null>(null);
+  const editCardGone = useRef(false);
+  const timeZone = useMe(OPTIONAL).data?.timezone;
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   // Tras un movimiento, el foco va a la tarjeta en su columna; la que ya no está en el tablero cede al encabezado.
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
@@ -152,6 +168,22 @@ export function KanbanPage() {
     returnFocusToNewContext.current = true;
     setCreating(false);
   }
+
+  function startEditing(target: EditTarget, returnFocusTo: RefObject<HTMLElement | null>) {
+    setEditing({ target, returnFocusTo });
+  }
+
+  function closeEditing() {
+    // React pone la referencia en null al desmontar la tarjeta: sin ella el foco no tiene a dónde volver.
+    editCardGone.current = editing?.returnFocusTo.current === null;
+    setEditing(null);
+  }
+
+  useEffect(() => {
+    if (editing !== null || !editCardGone.current) return;
+    editCardGone.current = false;
+    headingRef.current?.focus();
+  }, [editing]);
 
   // La caché ya tiene el tablero refrescado: el foco se decide ahí, sin esperar al render.
   function landFocus(actionId: string, contextId: string) {
@@ -247,6 +279,7 @@ export function KanbanPage() {
             }}
             onMove={moveAction}
             onSomeday={changeSomeday}
+            onEdit={startEditing}
           />
         ))}
       </ul>
@@ -383,6 +416,14 @@ export function KanbanPage() {
             // Sin mover, la tarjeta sigue en su columna: el foco vuelve a ella.
             landFocus(delegating.actionId, delegating.fromContextId);
           }}
+        />
+      )}
+      {editing && timeZone && (
+        <EditActionDialog
+          target={editing.target}
+          timeZone={timeZone}
+          returnFocusTo={editing.returnFocusTo}
+          onClose={closeEditing}
         />
       )}
       {batchCount > 0 && (

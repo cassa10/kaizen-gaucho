@@ -356,6 +356,113 @@ func (s *Service) setActionDay(ctx context.Context, userID, actionID string, for
 	return nil
 }
 
+// EditNextAction reemplaza título, descripción y fechas de una acción o de un recordatorio (RN-60). Valida antes de tocar el repo: título y descripción, la acción (hecha, 409) y que cada campo sea de su tipo. Un recordatorio exige hora y aviso; una acción común, fecha y delegación. Con fecha nueva, editDay arma el cambio de planes. El repo escribe todo en una transacción.
+func (s *Service) EditNextAction(ctx context.Context, userID, actionID string, in inbound.EditInput) error {
+	title, err := inbox.NormalizeTitle(in.Title)
+	if err != nil {
+		return err
+	}
+	desc, err := kanban.NormalizeActionDescription(in.Description)
+	if err != nil {
+		return err
+	}
+	action, err := s.repo.FindAction(ctx, userID, actionID)
+	if err != nil {
+		return fmt.Errorf("buscar acción: %w", err)
+	}
+	if action.Done {
+		return kanban.ErrAlreadyDone
+	}
+	e := outbound.ActionEdit{Title: title, Description: desc}
+	if action.IsReminder {
+		if in.ActionDate != nil {
+			return kanban.ErrActionDateNotAllowed
+		}
+		if in.DelegatedTo != nil || in.FollowUpDate != nil {
+			return inbox.ErrReminderNotDelegable
+		}
+		if in.ReminderAt == nil {
+			return inbox.ErrInvalidReminder
+		}
+		if in.WarnBeforeHours == nil {
+			return kanban.ErrInvalidWarnBeforeHours
+		}
+		if err := kanban.ValidateWarnBeforeHours(*in.WarnBeforeHours); err != nil {
+			return err
+		}
+		e.Reminder = &outbound.ReminderEdit{At: *in.ReminderAt, WarnBeforeHours: *in.WarnBeforeHours}
+	} else {
+		if in.ReminderAt != nil || in.WarnBeforeHours != nil {
+			return kanban.ErrNotAReminder
+		}
+		d, err := inbox.NewDelegation(action.ContextCode, false, in.DelegatedTo, in.FollowUpDate)
+		if err != nil {
+			return err
+		}
+		if err := s.followUpInUserZone(ctx, userID, d); err != nil {
+			return err
+		}
+		e.Delegation = d
+		// Una delegada no lleva fecha de Para hoy ni de Para mañana (RN-37).
+		if d != nil && in.ActionDate != nil {
+			return kanban.ErrActionDateNotAllowed
+		}
+		if d == nil {
+			if e.Day, err = s.editDay(ctx, userID, action.ActionDate, in.ActionDate); err != nil {
+				return err
+			}
+		}
+	}
+	if err := s.repo.EditAction(ctx, userID, actionID, e); err != nil {
+		return fmt.Errorf("editar acción: %w", err)
+	}
+	return nil
+}
+
+// editDay arma el cambio de planes que lleva la acción a la fecha pedida (day nil: sin fecha), según la tabla de RN-60. La fecha pedida se valida antes de mirar la guardada. Si no cambia, devuelve nil y el repo no toca los planes.
+func (s *Service) editDay(ctx context.Context, userID string, stored *time.Time, day *string) (*outbound.DayChange, error) {
+	want := ""
+	if day != nil {
+		if err := kanban.ValidateDay(*day); err != nil {
+			return nil, err
+		}
+		want = *day
+	}
+	loc, err := s.userLocation(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	have := ""
+	if stored != nil {
+		have = kanban.LocalDate(*stored, loc)
+	}
+	if want == have {
+		return nil, nil
+	}
+	now := s.clock.Now()
+	today, tomorrow := kanban.LocalDate(now, loc), kanban.Tomorrow(now, loc)
+	change := outbound.DayChange{Remove: []string{today, tomorrow}}
+	if want != "" {
+		start, err := startOfDay(want, loc)
+		if err != nil {
+			return nil, fmt.Errorf("inicio del día: %w", err)
+		}
+		change.Date = &start
+	}
+	switch want {
+	case today: // entra al plan de hoy y sale del de mañana
+		change.Add, change.Remove = &today, []string{tomorrow}
+	case tomorrow: // entra al plan de mañana; el de hoy no cambia
+		change.Add, change.Remove = &tomorrow, nil
+	}
+	id, err := s.ids.New()
+	if err != nil {
+		return nil, fmt.Errorf("generar id: %w", err)
+	}
+	change.NewPlanID = id
+	return &change, nil
+}
+
 // Today arma la vista "Para hoy": las acciones abiertas, propias y con fecha hasta hoy, cada una con su estado de vencimiento, y En Espera (RN-38).
 func (s *Service) Today(ctx context.Context, userID string) (kanban.TodayView, error) {
 	loc, err := s.userLocation(ctx, userID)

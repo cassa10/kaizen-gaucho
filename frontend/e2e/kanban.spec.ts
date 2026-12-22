@@ -6,6 +6,13 @@ const password = process.env.E2E_PASSWORD ?? "";
 
 test.use({ hasTouch: true });
 
+const DAY_MS = 86_400_000;
+
+// Día de la cuenta dentro de `days` días: la zona sale de /me, no del navegador.
+function dayInZone(zone: string, days: number): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(Date.now() + days * DAY_MS);
+}
+
 test("Kanban: arrastrar con touch, mover con teclado, delegar a futuro y reactivar en móvil", async ({
   page,
 }) => {
@@ -68,6 +75,9 @@ test("Kanban: arrastrar con touch, mover con teclado, delegar a futuro y reactiv
   const move = page.getByRole("button", { name: /Mover a columna/ });
   await more.press("Enter");
   await page.keyboard.press("Tab");
+  // "Editar" es el primer botón del menú; "Mover a columna" es el segundo.
+  await expect(page.getByRole("button", { name: `Editar "${title}"` })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(move).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(more).toBeFocused();
@@ -116,4 +126,74 @@ test("Kanban: arrastrar con touch, mover con teclado, delegar a futuro y reactiv
     "aria-expanded",
     "true",
   );
+});
+
+test("Edición: cambiar título y fecha de una tarea desde el Kanban y el título de un recordatorio", async ({
+  page,
+}) => {
+  test.skip(!process.env.CI && (!email || !password), "Faltan credenciales de E2E.");
+  // Títulos únicos por corrida: la cuenta se comparte entre tests.
+  const stamp = String(Date.now());
+  const action = `Revisar agenda ${stamp}`;
+  const actionEdited = `Revisar agenda editada ${stamp}`;
+  const reminder = `Llamar al banco ${stamp}`;
+  const reminderEdited = `Llamar al banco editado ${stamp}`;
+  const row = (title: string) => page.getByRole("button", { name: new RegExp(title) });
+  const decision = page.getByRole("region", { name: "¿Qué hacemos con esto?" });
+  const dialog = page.getByRole("dialog");
+
+  const me = page.waitForResponse((response) => response.url().endsWith("/api/v1/me"));
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Contraseña").fill(password);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  const zone = ((await (await me).json()) as { timezone: string }).timezone;
+  // Una semana adelante: no pega con el límite del plan diario.
+  const date = dayInZone(zone, 7);
+
+  // Datos propios: una próxima acción y un recordatorio, capturados y procesados en el Inbox.
+  const field = page.getByPlaceholder("¿Qué tenés en la cabeza?");
+  for (const title of [action, reminder]) {
+    await field.fill(title);
+    await field.press("Enter");
+    await expect(row(title)).toBeVisible();
+  }
+  await row(action).click();
+  await decision.getByRole("button", { name: "Próxima acción" }).click();
+  await decision.getByLabel("Contexto").selectOption({ label: "Roca" });
+  await decision.getByLabel("Segmento").selectOption({ index: 1 });
+  await decision.getByRole("button", { name: "Guardar" }).click();
+  await expect(row(action)).toHaveCount(0);
+  await row(reminder).click();
+  await decision.getByRole("button", { name: "Recordatorio" }).click();
+  await decision.getByLabel("Contexto").selectOption({ label: "Roca" });
+  await decision.getByLabel("Segmento").selectOption({ index: 1 });
+  await decision.getByLabel("Fecha").fill(date);
+  await decision.getByLabel("Hora", { exact: true }).fill("10:30");
+  await decision.getByRole("button", { name: "Guardar" }).click();
+  await expect(row(reminder)).toHaveCount(0);
+
+  // Kanban: editar título y fecha de la tarea desde su panel.
+  await page.getByRole("link", { name: "Kanban" }).click();
+  await page.getByRole("button", { name: `Acciones de "${action}"` }).click();
+  await page.getByRole("button", { name: `Editar "${action}"` }).click();
+  await dialog.getByLabel("Título").fill(actionEdited);
+  await dialog.getByLabel("Fecha").fill(date);
+  await dialog.getByRole("button", { name: "Guardar" }).click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await page.getByRole("button", { name: `Acciones de "${actionEdited}"` }).click();
+  await page.getByRole("button", { name: `Editar "${actionEdited}"` }).click();
+  await expect(dialog.getByLabel("Título")).toHaveValue(actionEdited);
+  await expect(dialog.getByLabel("Fecha")).toHaveValue(date);
+  await dialog.getByRole("button", { name: "Cancelar" }).click();
+
+  // Recordatorios: editar el título desde su pantalla.
+  await page.goto("/recordatorios");
+  await page.getByRole("button", { name: `Editar "${reminder}"` }).click();
+  await dialog.getByLabel("Título").fill(reminderEdited);
+  await dialog.getByRole("button", { name: "Guardar" }).click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await expect(page.getByText(reminderEdited, { exact: true })).toBeVisible();
 });

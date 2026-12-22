@@ -1,9 +1,10 @@
-import { useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { strings } from "../../shared/lib/i18n";
 import { ActionError } from "../../shared/ui/ActionError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
 import { Skeleton } from "../../shared/ui/Skeleton";
+import { EditActionDialog, type EditTarget } from "../actions/EditActionDialog";
 import { useMe } from "../auth/queries";
 import { wallClock } from "../inbox/time";
 import { useCompleteNextAction } from "../projects/queries";
@@ -33,7 +34,12 @@ export function RemindersPage() {
   const complete = useCompleteNextAction();
   const showError = useErrorDialog();
   const [editing, setEditing] = useState<Reminder | null>(null);
+  // El panel de edición guarda su objetivo acá, no en la fila: un refetch que saca el recordatorio no lo cierra.
+  const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  // La fila ya desmontada no recibe el foco: al cerrar el panel, el foco va al encabezado.
+  const rowGone = useRef(false);
   const timeZone = me.data?.timezone;
   // Sin la zona de la cuenta no se muestra ni se reprograma nada: no se usa la del navegador.
   const loading = reminders.isPending || me.isPending;
@@ -51,10 +57,35 @@ export function RemindersPage() {
     setEditing(reminder);
   }
 
+  function edit(event: MouseEvent<HTMLElement>, reminder: Reminder) {
+    openerRef.current = event.currentTarget;
+    setEditTarget({
+      id: reminder.id,
+      title: reminder.title,
+      description: reminder.description,
+      kind: "reminder",
+      reminderAt: reminder.reminder_at,
+      warnBeforeHours: reminder.warn_before_hours,
+    });
+  }
+
+  function closeEditing() {
+    rowGone.current = !openerRef.current?.isConnected;
+    setEditTarget(null);
+  }
+
+  useEffect(() => {
+    if (editTarget !== null || !rowGone.current) return;
+    rowGone.current = false;
+    headingRef.current?.focus();
+  }, [editTarget]);
+
   return (
     <div className="reminders">
       <header className="reminders-heading">
-        <h1>{strings.reminders.title}</h1>
+        <h1 ref={headingRef} tabIndex={-1}>
+          {strings.reminders.title}
+        </h1>
         {timeZone && (
           <p>{new Intl.DateTimeFormat("es-AR", { dateStyle: "full", timeZone }).format()}</p>
         )}
@@ -88,6 +119,17 @@ export function RemindersPage() {
                 <button
                   type="button"
                   className="reminder-button"
+                  title={strings.actions.edit.open}
+                  aria-label={strings.actions.edit.openFor(reminder.title)}
+                  onClick={(event) => {
+                    edit(event, reminder);
+                  }}
+                >
+                  <Icon name="pencil" />
+                </button>
+                <button
+                  type="button"
+                  className="reminder-button"
                   title={strings.reminders.reschedule}
                   aria-label={strings.reminders.rescheduleFor(reminder.title)}
                   onClick={(event) => {
@@ -118,6 +160,12 @@ export function RemindersPage() {
                 </button>
                 <div id={`reminder-help-${reminder.id}`} popover="auto" className="reminder-help">
                   <p>
+                    <Icon name="pencil" />
+                    <span>
+                      <strong>{strings.actions.edit.open}</strong> {strings.reminders.editHelp}
+                    </span>
+                  </p>
+                  <p>
                     <Icon name="today" />
                     <span>
                       <strong>{strings.reminders.reschedule}</strong>{" "}
@@ -146,6 +194,14 @@ export function RemindersPage() {
           onClose={() => {
             setEditing(null);
           }}
+        />
+      )}
+      {editTarget && timeZone !== undefined && (
+        <EditActionDialog
+          target={editTarget}
+          timeZone={timeZone}
+          returnFocusTo={openerRef}
+          onClose={closeEditing}
         />
       )}
     </div>

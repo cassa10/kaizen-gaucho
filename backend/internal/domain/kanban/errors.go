@@ -26,6 +26,9 @@ var (
 	ErrReminderNotTodayable      = errors.New("kanban: un recordatorio no va a hoy")      // 422
 	ErrNotAReminder              = errors.New("kanban: la acción no es un recordatorio")  // 422 not-a-reminder
 	ErrInvalidWarnBeforeHours    = errors.New("kanban: horas de aviso inválidas")         // 422 validation-error
+	ErrInvalidActionDescription  = errors.New("kanban: descripción de acción inválida")   // 422 description
+	ErrInvalidActionDate         = errors.New("kanban: fecha de acción inválida")         // 422 action_date
+	ErrActionDateNotAllowed      = errors.New("kanban: esta acción no lleva fecha")       // 422 action_date
 
 	ErrInvalidNewDate            = errors.New("kanban: nueva fecha objetivo inválida")              // 422 new_date
 	ErrInvalidPostponementDate   = errors.New("kanban: la nueva fecha no es posterior a la actual") // 422 new_date
