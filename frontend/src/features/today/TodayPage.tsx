@@ -87,7 +87,6 @@ export function TodayPage() {
               id={REMINDERS_ID}
               title={strings.reminders.title}
               icon={<Icon name="reminders" />}
-              collapsible
               items={reminders}
             />
           )}
@@ -124,7 +123,12 @@ export function TodayPage() {
         <div className="today-tracking">
           {wide && <div ref={setRitualSlot} className="today-ritual-slot" />}
           {inWaiting.length > 0 && (
-            <TrackedSection id={WAITING_ID} title={strings.today.waiting.title} items={inWaiting} />
+            <TrackedSection
+              id={WAITING_ID}
+              title={strings.today.waiting.title}
+              icon={<Icon name="clock" />}
+              items={inWaiting}
+            />
           )}
           {today.data && <GoalsSection />}
         </div>
@@ -211,15 +215,15 @@ function TodaySection({ id, title, actions, removingId, onRemove }: TodaySection
 interface TrackedSectionProps {
   id: string;
   title: string;
-  icon?: ReactNode;
-  // Plegable como el ritual de la mañana; arranca abierto y no se recuerda entre visitas.
-  collapsible?: boolean;
+  icon: ReactNode;
   items: WaitingItem[];
 }
 
-/** Recordatorios o En Espera (delegadas, de la semana y estancadas), en el orden que manda el servidor (RN-36, RN-37, RN-38). */
-function TrackedSection({ id, title, icon, collapsible, items }: TrackedSectionProps) {
+/** Recordatorios o En Espera (delegadas, de la semana y estancadas), en el orden que manda el servidor (RN-36, RN-37, RN-38). Se pliega como el ritual de la mañana: arranca abierto y no se recuerda entre visitas. */
+function TrackedSection({ id, title, icon, items }: TrackedSectionProps) {
   const [open, setOpen] = useState(true);
+  // El contador avisa lo más grave que hay: con el bloque plegado es la única señal.
+  const worst = items.some((item) => item.due_status === "overdue") ? "overdue" : "upcoming";
   const me = useMe(OPTIONAL);
   const complete = useCompleteNextAction();
   const showError = useErrorDialog();
@@ -240,28 +244,24 @@ function TrackedSection({ id, title, icon, collapsible, items }: TrackedSectionP
   return (
     <>
       <section aria-labelledby={id} className="today-section">
-        {collapsible ? (
-          <h2 className="today-section-title today-section-title-toggle">
-            <button
-              type="button"
-              className="today-section-toggle"
-              aria-expanded={open}
-              aria-controls={`${id}-content`}
-              onClick={() => {
-                setOpen(!open);
-              }}
-            >
-              {icon}
-              <span id={id}>{title}</span>{" "}
-              <span className="today-section-count">{items.length}</span>
-            </button>
-          </h2>
-        ) : (
-          <h2 id={id} className="today-section-title">
+        <h2 className="today-section-title today-section-title-toggle">
+          <button
+            type="button"
+            className="today-section-toggle"
+            aria-expanded={open}
+            aria-controls={`${id}-content`}
+            onClick={() => {
+              setOpen(!open);
+            }}
+          >
             {icon}
-            {title}
-          </h2>
-        )}
+            <span id={id}>{title}</span>{" "}
+            <span className={`reminder-badge reminder-badge-${worst} today-section-count`}>
+              {items.length}
+            </span>{" "}
+            <span className="plan-visually-hidden">{strings.reminders[worst]}</span>
+          </button>
+        </h2>
         <div id={`${id}-content`} hidden={!open}>
           <ul className="today-list">
             {items.map((item) => {
@@ -296,19 +296,11 @@ function TrackedSection({ id, title, icon, collapsible, items }: TrackedSectionP
                     key={item.id}
                     item={item}
                     meta={
-                      <>
-                        {item.due_status !== "none" && (
-                          <span className={`reminder-badge reminder-badge-${item.due_status}`}>
-                            <Icon name={item.due_status} />
-                            {strings.reminders[item.due_status]}
-                          </span>
-                        )}{" "}
-                        {timeZone !== undefined && (
-                          <time dateTime={item.reminder_at}>
-                            {formatWhen(item.reminder_at, timeZone)}
-                          </time>
-                        )}
-                      </>
+                      timeZone === undefined ? null : (
+                        <time dateTime={item.reminder_at}>
+                          {formatWhen(item.reminder_at, timeZone)}
+                        </time>
+                      )
                     }
                     rescheduleDisabled={timeZone === undefined}
                     completing={completingId === item.id}
@@ -409,11 +401,20 @@ function WaitingRow({
   onReschedule,
   onComplete,
 }: WaitingRowProps) {
+  // Lo que no está vencido (hoy, esta semana o con aviso activo) está próximo a vencer (RN-38).
+  const status = item.due_status === "overdue" ? "overdue" : "upcoming";
+
   return (
     <li className="today-row today-waiting-row">
       <div className="today-row-body">
         <p className="today-row-title">{item.title}</p>
-        <span className="today-row-meta">{meta}</span>
+        <span className="today-row-meta">
+          <span className={`reminder-badge reminder-badge-${status}`}>
+            <Icon name={status} />
+            {strings.reminders[status]}
+          </span>{" "}
+          {meta}
+        </span>
       </div>
       <div className="today-waiting-actions">
         {onReschedule && (
@@ -422,9 +423,10 @@ function WaitingRow({
             className="today-button"
             disabled={rescheduleDisabled}
             aria-label={strings.today.waiting.rescheduleFor(item.title)}
+            title={strings.today.waiting.reschedule}
             onClick={onReschedule}
           >
-            {strings.today.waiting.reschedule}
+            <Icon name="today" />
           </button>
         )}
         <button
@@ -434,6 +436,7 @@ function WaitingRow({
           aria-label={strings.today.waiting.completeFor(item.title)}
           onClick={onComplete}
         >
+          <Icon name="check" />
           {strings.today.waiting.complete}
         </button>
       </div>

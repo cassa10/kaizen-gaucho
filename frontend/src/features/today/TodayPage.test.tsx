@@ -501,7 +501,7 @@ describe("TodayPage", () => {
       renderToday();
 
       const toggle = await screen.findByRole("button", {
-        name: `${strings.reminders.title} 2`,
+        name: `${strings.reminders.title} 2 ${strings.reminders.overdue}`,
       });
       expect(toggle.getAttribute("aria-expanded")).toBe("true");
 
@@ -511,6 +511,16 @@ describe("TodayPage", () => {
 
       fireEvent.click(toggle);
       expect(within(reminders()).getAllByRole("listitem")).toHaveLength(2);
+    });
+
+    it("sin vencidos el contador avisa como próximo", async () => {
+      mockToday(todayReply([], [CALL_BACK]));
+      renderToday();
+
+      const toggle = await screen.findByRole("button", {
+        name: `${strings.reminders.title} 1 ${strings.reminders.upcoming}`,
+      });
+      expect(toggle.querySelector(".reminder-badge-upcoming")?.textContent).toBe("1");
     });
 
     it("sin recordatorios no muestra el bloque", async () => {
@@ -580,12 +590,27 @@ describe("TodayPage", () => {
       expect(rows[0].textContent).toContain(WEEKLY.title);
     });
 
-    it("una delegada vencida no lleva badge ni la palabra Vencido", async () => {
-      mockToday(todayReply([], [REPORT]));
+    it("rotula cada fila: Vencido la atrasada y Próximo a vencer el resto", async () => {
+      mockToday(todayReply([], [REPORT, QUOTE]));
       renderToday();
 
       await screen.findByRole("region", { name: strings.today.waiting.title });
-      expect(screen.queryByText(/vencid/i)).toBeNull();
+      expect(within(rowOf(REPORT.title)).getByText(strings.reminders.overdue)).toBeTruthy();
+      expect(within(rowOf(QUOTE.title)).getByText(strings.reminders.upcoming)).toBeTruthy();
+    });
+
+    it("se pliega, y el contador muestra el total con el color de lo más grave", async () => {
+      mockToday(todayReply([], [REPORT, QUOTE]));
+      renderToday();
+
+      const toggle = await screen.findByRole("button", {
+        name: `${strings.today.waiting.title} 2 ${strings.reminders.overdue}`,
+      });
+      expect(toggle.querySelector(".reminder-badge-overdue")?.textContent).toBe("2");
+
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(within(waitingSection()).queryAllByRole("listitem")).toHaveLength(0);
     });
 
     it("una delegada muestra la persona y la fecha de seguimiento", async () => {
