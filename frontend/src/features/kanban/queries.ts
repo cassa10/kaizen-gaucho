@@ -129,6 +129,7 @@ export function useSegments(options: OptionalQuery = {}) {
   return useQuery({
     ...options,
     queryKey: SEGMENTS_KEY,
+    staleTime: 30_000,
     queryFn: read(async (signal) => {
       const { data, response } = await api.GET("/segments", { signal });
       if (!data) throw new HttpError(response.status);
