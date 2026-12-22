@@ -98,6 +98,8 @@ test.describe("sesión privada", () => {
     const more = page.getByRole("button", { name: "Más" });
     const capture = page.getByRole("button", { name: "Capturar", exact: true });
     await expect(capture).toBeVisible();
+    // Al achicar la ventana, el CSS móvil aplica antes que React cambie a la barra móvil: medir antes lee la de escritorio. Más solo existe en la móvil.
+    await expect(more).toBeVisible();
     const position = await capture.boundingBox();
     await more.press("Enter");
     await expect(page.getByRole("heading", { name: "Más" })).toBeFocused();
