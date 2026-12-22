@@ -1,5 +1,5 @@
 # Web image: compiled SPA served by Caddy (ADR-0005). Build context: repo root (excludes: web.Dockerfile.dockerignore).
-FROM node:26.15.0-alpine AS build
+FROM node:26.15.1-alpine AS build
 WORKDIR /src/frontend
 COPY frontend/ ./
 # LoginPage imports the logo from ../../../../assets/brand: keep the repo layout.
