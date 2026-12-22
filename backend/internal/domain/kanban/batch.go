@@ -1,6 +1,10 @@
 package kanban
 
-import "time"
+import (
+	"time"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+)
 
 // Lote de hechas: entre 2 y 10 acciones distintas, todas del contexto "Menos de 10 min" (código de inbox.DefaultContexts).
 const (
@@ -9,7 +13,7 @@ const (
 	codeUnder10Min = "under_10_min"
 )
 
-// ActionSnapshot es lo que el repo lee de una acción para decidir sobre el lote o un movimiento.
+// ActionSnapshot es lo que el repo lee de una acción para decidir sobre el lote, un movimiento o si una edición ya quedó guardada (RN-60).
 type ActionSnapshot struct {
 	ID          string
 	Done        bool
@@ -17,6 +21,12 @@ type ActionSnapshot struct {
 	IsReminder  bool
 	ActionDate  *time.Time // inicio del día de action_date; nil sin fecha
 	UpdatedAt   time.Time
+	Title       string
+	Description *string           // nil sin descripción
+	Delegation  *inbox.Delegation // nil fuera de Delegar
+	ReminderAt  *time.Time        // nil si no es recordatorio
+	// WarnBeforeHours solo vale en un recordatorio; el resto guarda el defecto.
+	WarnBeforeHours int
 }
 
 // ValidateBatchIDs exige entre 2 y 10 ids, sin repetir.

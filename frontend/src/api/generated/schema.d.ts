@@ -3966,7 +3966,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Acción editada. */
+            /** @description Acción editada. Si cambió la versión pero lo guardado ya es lo pedido (un reintento de un guardado que llegó), también responde 204 y no escribe. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -3982,7 +3982,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description La acción ya está hecha (code already-done) o cambió desde la versión enviada en updated_at (code action-changed). En ambos casos se conserva lo guardado. */
+            /** @description La acción ya está hecha (code already-done) o cambió desde la versión enviada en updated_at y lo guardado no es lo pedido (code action-changed). En ambos casos se conserva lo guardado. */
             409: {
                 headers: {
                     [name: string]: unknown;

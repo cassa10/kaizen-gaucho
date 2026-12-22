@@ -418,17 +418,22 @@ func (r KanbanRepository) CheckFilter(ctx context.Context, userID string, f kanb
 	return nil
 }
 
-// FindAction devuelve kanban.ErrNotFound si la acción no existe o es de otro usuario. El join con contexts exige el mismo usuario (RN-19).
+// FindAction devuelve kanban.ErrNotFound si la acción no existe o es de otro usuario. El join con contexts exige el mismo usuario (RN-19). Trae también lo que compara una edición (RN-60): título, descripción, delegación y recordatorio.
 func (r KanbanRepository) FindAction(ctx context.Context, userID, id string) (kanban.ActionSnapshot, error) {
 	var s kanban.ActionSnapshot
+	var to *string
+	var followUp *time.Time
 	err := r.pool.QueryRow(ctx,
-		`SELECT na.id::text, na.done, c.code, na.is_reminder, na.action_date, na.updated_at FROM next_actions na JOIN contexts c ON c.id = na.context_id AND c.user_id = na.user_id WHERE na.id = $2 AND na.user_id = $1`,
-		userID, id).Scan(&s.ID, &s.Done, &s.ContextCode, &s.IsReminder, &s.ActionDate, &s.UpdatedAt)
+		`SELECT na.id::text, na.done, c.code, na.is_reminder, na.action_date, na.updated_at, na.title, na.description, na.delegated_to, na.follow_up_date, na.reminder_at, na.warn_before_hours FROM next_actions na JOIN contexts c ON c.id = na.context_id AND c.user_id = na.user_id WHERE na.id = $2 AND na.user_id = $1`,
+		userID, id).Scan(&s.ID, &s.Done, &s.ContextCode, &s.IsReminder, &s.ActionDate, &s.UpdatedAt, &s.Title, &s.Description, &to, &followUp, &s.ReminderAt, &s.WarnBeforeHours)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return kanban.ActionSnapshot{}, kanban.ErrNotFound
 	}
 	if err != nil {
 		return kanban.ActionSnapshot{}, fmt.Errorf("buscar acción: %w", err)
+	}
+	if to != nil && followUp != nil {
+		s.Delegation = &inbox.Delegation{To: *to, FollowUp: *followUp}
 	}
 	return s, nil
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -217,7 +218,7 @@ func TestKanbanOpenActions(t *testing.T) {
 	})
 }
 
-// FindAction resuelve la acción con el código de su contexto. Lo ajeno y lo inexistente son kanban.ErrNotFound (RN-19).
+// FindAction resuelve la acción con el código de su contexto y lo que compara una edición (RN-60): título, descripción, delegación y recordatorio. Lo ajeno y lo inexistente son kanban.ErrNotFound (RN-19).
 func TestKanbanFindAction(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -233,14 +234,153 @@ func TestKanbanFindAction(t *testing.T) {
 		if err != nil {
 			t.Fatalf("FindAction: %v", err)
 		}
-		if want := (kanban.ActionSnapshot{ID: a, Done: false, ContextCode: "computer", UpdatedAt: readUpdatedAt(t, e, a)}); got != want {
+		if want := (kanban.ActionSnapshot{ID: a, Done: false, ContextCode: "computer", UpdatedAt: readUpdatedAt(t, e, a), Title: "a", WarnBeforeHours: 24}); got != want {
 			t.Fatalf("snapshot = %+v, want %+v", got, want)
+		}
+	})
+	// Cada tipo trae lo suyo: la fecha y la descripción de una común, la persona y el seguimiento de una delegada, y la hora y las horas de aviso de un recordatorio.
+	t.Run("común con fecha y descripción", func(t *testing.T) {
+		id := newAction(t, e, u.ID, "con fecha", e.contextID(t, repo, u.ID, "computer"), segs[0].ID, nil)
+		day := time.Date(2026, 12, 8, 3, 0, 0, 0, time.UTC)
+		if _, err := e.pool.Exec(ctx, `UPDATE next_actions SET description = 'Nota' WHERE id = $1`, id); err != nil {
+			t.Fatalf("descripción: %v", err)
+		}
+		if err := repo.SetActionDay(ctx, u.ID, id, &day, nil, nil, ""); err != nil {
+			t.Fatalf("SetActionDay: %v", err)
+		}
+		got, err := repo.FindAction(ctx, u.ID, id)
+		if err != nil {
+			t.Fatalf("FindAction: %v", err)
+		}
+		if got.Title != "con fecha" || got.Description == nil || *got.Description != "Nota" || got.ActionDate == nil || !got.ActionDate.Equal(day) || got.Delegation != nil || got.ReminderAt != nil || got.IsReminder {
+			t.Fatalf("snapshot = %+v, want título, descripción y fecha, sin delegación ni recordatorio", got)
+		}
+	})
+	t.Run("delegada", func(t *testing.T) {
+		id := newAction(t, e, u.ID, "Pedir el informe", e.contextID(t, repo, u.ID, "computer"), segs[0].ID, nil)
+		follow := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
+		if err := repo.MoveAction(ctx, u.ID, id, e.contextID(t, repo, u.ID, "delegate"), &inbox.Delegation{To: "Ana", FollowUp: follow}); err != nil {
+			t.Fatalf("MoveAction: %v", err)
+		}
+		if _, err := e.pool.Exec(ctx, `UPDATE next_actions SET description = 'Con plazo' WHERE id = $1`, id); err != nil {
+			t.Fatalf("descripción: %v", err)
+		}
+		got, err := repo.FindAction(ctx, u.ID, id)
+		if err != nil {
+			t.Fatalf("FindAction: %v", err)
+		}
+		if got.ContextCode != "delegate" || got.Title != "Pedir el informe" || got.Description == nil || *got.Description != "Con plazo" {
+			t.Fatalf("snapshot = %+v, want contexto Delegar con título y descripción", got)
+		}
+		if got.Delegation == nil || got.Delegation.To != "Ana" || !got.Delegation.FollowUp.Equal(follow) {
+			t.Fatalf("Delegation = %+v, want Ana con seguimiento %v", got.Delegation, follow)
+		}
+	})
+	t.Run("recordatorio", func(t *testing.T) {
+		id := newAction(t, e, u.ID, "Llamar al banco", e.contextID(t, repo, u.ID, "computer"), segs[0].ID, nil)
+		setReminder(t, e, id)
+		at := time.Date(2027, 1, 5, 15, 30, 0, 123456000, time.UTC)
+		if err := repo.RescheduleReminder(ctx, u.ID, id, at, 6); err != nil {
+			t.Fatalf("RescheduleReminder: %v", err)
+		}
+		got, err := repo.FindAction(ctx, u.ID, id)
+		if err != nil {
+			t.Fatalf("FindAction: %v", err)
+		}
+		if !got.IsReminder || got.ReminderAt == nil || !got.ReminderAt.Equal(at) || got.WarnBeforeHours != 6 || got.Description != nil || got.Delegation != nil {
+			t.Fatalf("snapshot = %+v, want recordatorio a %v con 6 horas de aviso", got, at)
 		}
 	})
 	for _, tt := range []struct{ name, id string }{{"ajena", ajena}, {"inexistente", e.newID()}} {
 		t.Run(tt.name, func(t *testing.T) {
 			if _, err := repo.FindAction(ctx, u.ID, tt.id); !errors.Is(err, kanban.ErrNotFound) {
 				t.Fatalf("err = %v, want ErrNotFound", err)
+			}
+		})
+	}
+}
+
+// TestKanbanEditRetry corre la edición (RN-60) con el servicio real sobre la base real. Un reintento con la versión vieja y el mismo pedido responde nil y no escribe; otro título con esa versión responde kanban.ErrActionChanged y no cambia nada. Los campos vienen con espacios de sobra, y el recordatorio con nanosegundos, que la base guarda en microsegundos.
+func TestKanbanEditRetry(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	if _, err := e.pool.Exec(ctx, `UPDATE users SET timezone = 'America/Argentina/Buenos_Aires' WHERE id = $1`, u.ID); err != nil {
+		t.Fatalf("zona horaria: %v", err)
+	}
+	repo, segs := seededKanban(t, e, u.ID)
+	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC)})
+	proj := newProject(t, e, u.ID, segs[0].ID)
+	computer := e.contextID(t, repo, u.ID, "computer")
+	delegate := e.contextID(t, repo, u.ID, "delegate")
+	day, persona, follow, warn := "2026-12-09", "  Ana  ", "2026-12-20", 6
+	rem := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC).Add(789 * time.Nanosecond)
+
+	tests := []struct {
+		name  string
+		setup func(t *testing.T) string // crea la acción y devuelve su id
+		body  inbound.EditInput         // el pedido que se reenvía; UpdatedAt se fija en el test
+	}{
+		{
+			name:  "común con fecha",
+			setup: func(t *testing.T) string { return newAction(t, e, u.ID, "Revisar", computer, segs[0].ID, nil) },
+			body:  inbound.EditInput{Title: "  Revisar contrato  ", Description: "  Nota  ", ActionDate: &day},
+		},
+		{
+			name: "delegada",
+			setup: func(t *testing.T) string {
+				a, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "Pedir", ContextID: delegate, ProjectID: proj, DelegatedTo: &persona, FollowUpDate: &follow})
+				if err != nil {
+					t.Fatalf("CreateNextAction: %v", err)
+				}
+				return a.ID
+			},
+			body: inbound.EditInput{Title: "  Pedir el informe  ", Description: "  Con plazo  ", DelegatedTo: &persona, FollowUpDate: &follow},
+		},
+		{
+			name: "recordatorio con nanosegundos",
+			setup: func(t *testing.T) string {
+				id := newAction(t, e, u.ID, "Llamar", computer, segs[0].ID, nil)
+				setReminder(t, e, id)
+				return id
+			},
+			body: inbound.EditInput{Title: "  Llamar al banco  ", ReminderAt: &rem, WarnBeforeHours: &warn},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			id := tt.setup(t)
+			storedTitle := func() string {
+				t.Helper()
+				a, err := repo.FindAction(ctx, u.ID, id)
+				if err != nil {
+					t.Fatalf("FindAction: %v", err)
+				}
+				return a.Title
+			}
+			v0 := readUpdatedAt(t, e, id) // la versión que vio el cliente
+			body := tt.body
+			body.UpdatedAt = v0
+			if err := svc.EditNextAction(ctx, u.ID, id, body); err != nil {
+				t.Fatalf("primer guardado: %v", err)
+			}
+			v1 := readUpdatedAt(t, e, id)
+			if v1.Equal(v0) || storedTitle() != strings.TrimSpace(body.Title) {
+				t.Fatalf("el primer guardado no quedó: updated_at %v, título %q", v1, storedTitle())
+			}
+			if err := svc.EditNextAction(ctx, u.ID, id, body); err != nil {
+				t.Fatalf("reintento con la versión vieja: %v, want nil", err)
+			}
+			if v := readUpdatedAt(t, e, id); !v.Equal(v1) {
+				t.Fatalf("el reintento escribió: updated_at = %v, want %v", v, v1)
+			}
+			other := body
+			other.Title = "Otro título"
+			if err := svc.EditNextAction(ctx, u.ID, id, other); !errors.Is(err, kanban.ErrActionChanged) {
+				t.Fatalf("título distinto: err = %v, want ErrActionChanged", err)
+			}
+			if v := readUpdatedAt(t, e, id); !v.Equal(v1) || storedTitle() != strings.TrimSpace(body.Title) {
+				t.Fatalf("el conflicto cambió la acción: updated_at = %v, título %q", v, storedTitle())
 			}
 		})
 	}

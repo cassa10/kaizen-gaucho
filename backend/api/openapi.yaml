@@ -1896,7 +1896,7 @@ paths:
               $ref: "#/components/schemas/EditNextActionRequest"
       responses:
         "204":
-          description: Acción editada.
+          description: "Acción editada. Si cambió la versión pero lo guardado ya es lo pedido (un reintento de un guardado que llegó), también responde 204 y no escribe."
         "404":
           description: "Acción ajena o inexistente (RN-19): code not-found."
           content:
@@ -1904,7 +1904,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: "La acción ya está hecha (code already-done) o cambió desde la versión enviada en updated_at (code action-changed). En ambos casos se conserva lo guardado."
+          description: "La acción ya está hecha (code already-done) o cambió desde la versión enviada en updated_at y lo guardado no es lo pedido (code action-changed). En ambos casos se conserva lo guardado."
           content:
             application/problem+json:
               schema:

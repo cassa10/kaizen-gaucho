@@ -106,7 +106,10 @@ type fakeRepo struct {
 	reschedules []rescheduleCall
 	somedaySets []somedayCall
 	todayCalls  int
+	findCalls   int
 	edits       []editCall
+	// raceSave, si no es nil, corre antes de responder EditAction: deja la acción como la dejó el guardado que ganó la carrera.
+	raceSave func()
 }
 
 // editCall es lo que el servicio le pide al repo para editar una acción (RN-60).
@@ -115,8 +118,11 @@ type editCall struct {
 	edit             outbound.ActionEdit
 }
 
-// EditAction guarda la llamada. El fake no modela la base: solo responde el error inyectado.
+// EditAction guarda la llamada. El fake no modela la base: responde el error inyectado (con raceSave, antes deja la acción como la dejó el otro guardado).
 func (f *fakeRepo) EditAction(_ context.Context, userID, actionID string, e outbound.ActionEdit) error {
+	if f.raceSave != nil {
+		f.raceSave()
+	}
 	if err := f.err("EditAction"); err != nil {
 		return err
 	}
@@ -368,13 +374,18 @@ func (f *fakeRepo) OpenActions(_ context.Context, userID string, flt kanban.Filt
 	return out, nil
 }
 
+// FindAction devuelve lo que la edición compara. Falla "FindAction#n" solo en la n-ésima lectura: la edición relee al perder la carrera.
 func (f *fakeRepo) FindAction(_ context.Context, userID, id string) (kanban.ActionSnapshot, error) {
+	f.findCalls++
+	if err := f.err(fmt.Sprintf("FindAction#%d", f.findCalls)); err != nil {
+		return kanban.ActionSnapshot{}, err
+	}
 	if err := f.err("FindAction"); err != nil {
 		return kanban.ActionSnapshot{}, err
 	}
 	for _, a := range f.actions {
 		if a.na.ID == id && a.na.UserID == userID {
-			return kanban.ActionSnapshot{ID: id, Done: a.done, ContextCode: a.code, IsReminder: a.na.IsReminder, ActionDate: a.na.ActionDate}, nil
+			return kanban.ActionSnapshot{ID: id, Done: a.done, ContextCode: a.code, IsReminder: a.na.IsReminder, ActionDate: a.na.ActionDate, UpdatedAt: a.na.UpdatedAt, Title: a.na.Title, Description: a.na.Description, Delegation: a.na.Delegation, ReminderAt: a.na.ReminderAt, WarnBeforeHours: a.na.WarnBeforeHours}, nil
 		}
 	}
 	return kanban.ActionSnapshot{}, kanban.ErrNotFound
