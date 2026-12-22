@@ -494,6 +494,7 @@ export const strings = {
   actions: {
     edit: {
       open: "Editar",
+      openFor: (title: string) => `Editar "${title}"`,
       taskTitle: "Editar tarea",
       reminderTitle: "Editar recordatorio",
       titleLabel: "Título",
@@ -504,6 +505,8 @@ export const strings = {
       errors: {
         title: "No pudimos guardar los cambios",
         generic: "No pudimos guardar los cambios. Probá de nuevo.",
+        unprocessable: (reason: string) => `No se pudo guardar: ${reason}`,
+        incomplete: "La fecha o la hora está incompleta. Completala o borrala antes de guardar.",
         done: "Ya está hecho y no se puede editar. Actualizamos la pantalla.",
         notFound: "Ya no existe lo que querías editar. Actualizamos la pantalla.",
       },

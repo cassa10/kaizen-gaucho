@@ -1,4 +1,4 @@
-import { useId, useState, type RefObject } from "react";
+import { useId, useState, type RefObject, type SyntheticEvent } from "react";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
 import { ActionError } from "../../shared/ui/ActionError";
@@ -90,6 +90,13 @@ function bodyOf(target: EditTarget, form: Form, timeZone: string): EditNextActio
   };
 }
 
+/** Una fecha u hora a medio escribir da value "" y se leería como vacía: el navegador la marca con badInput. */
+function hasIncompleteDate(element: HTMLFormElement): boolean {
+  return Array.from(
+    element.querySelectorAll<HTMLInputElement>('input[type="date"], input[type="time"]'),
+  ).some((input) => input.validity.badInput);
+}
+
 /** Panel lateral para editar una acción, una delegada o un recordatorio. Al cerrarse devuelve el foco al botón que lo abrió. */
 export function EditActionDialog({
   target,
@@ -99,6 +106,7 @@ export function EditActionDialog({
 }: EditActionDialogProps) {
   const id = useId();
   const [form, setForm] = useState(() => initialForm(target, timeZone));
+  const [dateIncomplete, setDateIncomplete] = useState(false);
   const edit = useEditNextAction();
   const showError = useErrorDialog();
   const pending = edit.isPending;
@@ -110,8 +118,18 @@ export function EditActionDialog({
     (target.kind === "reminder" &&
       (form.date === "" || form.time === "" || warnBeforeHours === null));
 
-  function submit() {
-    if (incomplete || pending) return;
+  // Mientras la fecha o la hora queden a medio escribir, el aviso sigue a la vista.
+  const syncDateWarning = (event: SyntheticEvent<HTMLFormElement>) => {
+    setDateIncomplete(hasIncompleteDate(event.currentTarget));
+  };
+
+  function submit(element: HTMLFormElement) {
+    if (pending) return;
+    if (hasIncompleteDate(element)) {
+      setDateIncomplete(true);
+      return;
+    }
+    if (incomplete) return;
     // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
     const run = () =>
       edit.mutateAsync({ id: target.id, body: bodyOf(target, form, timeZone) }).then(onClose);
@@ -125,8 +143,10 @@ export function EditActionDialog({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          submit();
+          submit(event.currentTarget);
         }}
+        onInput={syncDateWarning}
+        onChange={syncDateWarning}
       >
         <h2 id={`${id}-heading`}>
           {target.kind === "reminder"
@@ -140,6 +160,7 @@ export function EditActionDialog({
               id={`${id}-title`}
               type="text"
               required
+              maxLength={200}
               value={form.title}
               onChange={(event) => {
                 setForm({ ...form, title: event.target.value });
@@ -151,6 +172,7 @@ export function EditActionDialog({
             <textarea
               id={`${id}-description`}
               rows={4}
+              maxLength={5000}
               value={form.description}
               onChange={(event) => {
                 setForm({ ...form, description: event.target.value });
@@ -221,6 +243,11 @@ export function EditActionDialog({
             </>
           )}
         </PendingFieldset>
+        {dateIncomplete && (
+          <p role="alert" className="action-edit-error">
+            {strings.actions.edit.errors.incomplete}
+          </p>
+        )}
         <ActionError error={edit.error} text={editFailure} className="action-edit-error" />
         <div className="action-edit-actions">
           <button type="submit" className="action-edit-primary" disabled={incomplete || pending}>

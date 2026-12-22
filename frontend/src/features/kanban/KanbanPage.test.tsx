@@ -1818,7 +1818,7 @@ describe("KanbanPage: editar tarea", () => {
 
   // Espera la zona (sin ella Editar está deshabilitado) y abre el panel desde el menú de la tarjeta.
   async function openEditor(title: string) {
-    const edit = await cardAction(title, strings.actions.edit.open);
+    const edit = await cardAction(title, strings.actions.edit.openFor(title));
     await waitFor(() => {
       expect(edit).toHaveProperty("disabled", false);
     });
@@ -2032,12 +2032,137 @@ describe("KanbanPage: editar tarea", () => {
   it("sin la zona de la cuenta, Editar queda deshabilitado", async () => {
     mockGets({ board: [[group(BATCH, [CALL]), group(CASA)]], today: [] });
     renderKanban();
-    const edit = await cardAction(CALL.title, strings.actions.edit.open);
+    const edit = await cardAction(CALL.title, strings.actions.edit.openFor(CALL.title));
 
     await waitFor(() => {
       expect(get).toHaveBeenCalledWith("/me", { signal: expect.any(AbortSignal) as unknown });
     });
     expect(edit).toHaveProperty("disabled", true);
+  });
+
+  // Un 409 al guardar: la acción ya está hecha, así que el refresco la saca del tablero.
+  function boardLosesCardOn409() {
+    mockGets({
+      board: [
+        [group(BATCH, [CALL]), group(CASA)],
+        [group(BATCH), group(CASA)],
+      ],
+      today: [],
+      timezone: ZONE,
+    });
+    put.mockResolvedValueOnce(fail(409, "already-done"));
+    renderKanban();
+  }
+
+  async function cardIsGone() {
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("button", { name: strings.kanban.actionsFor(CALL.title) }),
+      ).toBeNull();
+    });
+  }
+
+  it("si un 409 saca la tarjeta del tablero, el panel sigue abierto con lo escrito y el aviso", async () => {
+    boardLosesCardOn409();
+    const dialog = await openEditor(CALL.title);
+    fireEvent.change(within(dialog).getByLabelText(strings.actions.edit.titleLabel), {
+      target: { value: "Título escrito" },
+    });
+    save(dialog);
+
+    expect(await within(dialog).findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.actions.edit.errors.done,
+    );
+    await cardIsGone();
+    expect(screen.getByRole("dialog", { name: strings.actions.edit.taskTitle })).toBe(dialog);
+    expect(within(dialog).getByLabelText(strings.actions.edit.titleLabel)).toHaveProperty(
+      "value",
+      "Título escrito",
+    );
+  });
+
+  it("con la tarjeta ya fuera del tablero, Cancelar devuelve el foco al encabezado", async () => {
+    boardLosesCardOn409();
+    const dialog = await openEditor(CALL.title);
+    save(dialog);
+    await within(dialog).findByRole("alert");
+    await cardIsGone();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.actions.edit.cancel }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { level: 1, name: strings.kanban.title }),
+    );
+  });
+
+  it("el panel no se monta dentro de la tarjeta arrastrable", async () => {
+    mockGets({ board: [[group(BATCH, [CALL]), group(CASA)]], today: [], timezone: ZONE });
+    renderKanban();
+
+    const dialog = await openEditor(CALL.title);
+
+    // Dentro de la tarjeta, Firefox corta la selección de texto al arrastrar.
+    expect(dialog.closest("li, [draggable]")).toBeNull();
+  });
+
+  it("título y descripción tienen el largo máximo del servidor", async () => {
+    mockGets({ board: [[group(BATCH, [CALL]), group(CASA)]], today: [], timezone: ZONE });
+    renderKanban();
+
+    const dialog = await openEditor(CALL.title);
+
+    expect(within(dialog).getByLabelText(strings.actions.edit.titleLabel)).toHaveProperty(
+      "maxLength",
+      200,
+    );
+    expect(within(dialog).getByLabelText(strings.actions.edit.descriptionLabel)).toHaveProperty(
+      "maxLength",
+      5000,
+    );
+  });
+
+  it("un 422 muestra el motivo del servidor y deja el panel abierto", async () => {
+    mockGets({ board: [[group(BATCH, [CALL]), group(CASA)]], today: [], timezone: ZONE });
+    put.mockResolvedValueOnce({
+      error: {
+        ...problem("validation-error", 422),
+        errors: [{ field: "title", message: "El título es muy largo." }],
+      },
+      response: new Response(null, { status: 422 }),
+    });
+    renderKanban();
+    const dialog = await openEditor(CALL.title);
+
+    save(dialog);
+
+    expect(await within(dialog).findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.actions.edit.errors.unprocessable("El título es muy largo."),
+    );
+    expect(screen.getByRole("dialog", { name: strings.actions.edit.taskTitle })).toBe(dialog);
+  });
+
+  it("una fecha a medio escribir no se guarda: pide completarla o borrarla", async () => {
+    mockGets({ board: [[group(BATCH, [CALL]), group(CASA)]], today: [], timezone: ZONE });
+    renderKanban();
+    const dialog = await openEditor(CALL.title);
+    const date = within(dialog).getByLabelText(strings.actions.edit.dateLabel);
+    // jsdom no marca badInput: el navegador lo hace cuando la fecha queda a medio escribir.
+    Object.defineProperty(date, "validity", { value: { badInput: true }, configurable: true });
+
+    save(dialog);
+
+    expect(await within(dialog).findByRole("alert")).toHaveProperty(
+      "textContent",
+      strings.actions.edit.errors.incomplete,
+    );
+    expect(put).not.toHaveBeenCalled();
+    // Al completarla el navegador deja de marcar badInput: el aviso se va.
+    Object.defineProperty(date, "validity", { value: { badInput: false }, configurable: true });
+    fireEvent.change(date, { target: { value: "2026-12-15" } });
+    expect(within(dialog).queryByRole("alert")).toBeNull();
   });
 });
 

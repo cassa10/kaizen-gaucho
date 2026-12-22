@@ -7,7 +7,7 @@ import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
 import { SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { keepTabInside } from "../../shared/lib/modal";
-import { EditActionDialog, type EditTarget } from "../actions/EditActionDialog";
+import type { EditTarget } from "../actions/EditActionDialog";
 import { useMe } from "../auth/queries";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
 import { addDays, formatInstantDay, wallClock } from "../inbox/time";
@@ -32,6 +32,8 @@ interface KanbanCardProps {
   onFocused: () => void;
   onMove: (request: MoveRequest) => void;
   onSomeday: (id: string, someday: true) => void;
+  // El panel de edición lo monta el tablero: sobrevive a que la tarjeta salga de pantalla.
+  onEdit: (target: EditTarget, returnFocusTo: RefObject<HTMLElement | null>) => void;
 }
 
 /** Tarjeta de una acción. Se arrastra desde su asa; el menú "Mover a columna…" es la vía de teclado. */
@@ -45,9 +47,9 @@ export function KanbanCard({
   onFocused,
   onMove,
   onSomeday,
+  onEdit,
 }: KanbanCardProps) {
   const [choosing, setChoosing] = useState(false);
-  const [editing, setEditing] = useState<EditTarget | null>(null);
   const menuId = useId();
   const menuButton = useRef<HTMLButtonElement>(null);
   const cardRef = useRef<HTMLLIElement>(null);
@@ -164,8 +166,9 @@ export function KanbanCard({
             type="button"
             className="kanban-move"
             disabled={moving || !timeZone}
+            aria-label={strings.actions.edit.openFor(action.title)}
             onClick={() => {
-              setEditing(editTargetOf(action, inDelegate));
+              onEdit(editTargetOf(action, inDelegate), menuButton);
             }}
           >
             {strings.actions.edit.open}
@@ -231,16 +234,6 @@ export function KanbanCard({
             }}
             onCancel={() => {
               setChoosing(false);
-            }}
-          />
-        )}
-        {editing && timeZone && (
-          <EditActionDialog
-            target={editing}
-            timeZone={timeZone}
-            returnFocusTo={menuButton}
-            onClose={() => {
-              setEditing(null);
             }}
           />
         )}

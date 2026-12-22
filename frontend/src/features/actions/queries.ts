@@ -48,7 +48,11 @@ export function editFailure(error: unknown): string {
     if (error.code === NOT_PLANNABLE_CODE) return strings.today.errors.notPlannable;
     if (error.status === 409) return messages.done;
     if (error.status === 404) return messages.notFound;
-    if (error.status === 422) return strings.errors.validation;
+    if (error.status === 422) {
+      return error.reason === undefined
+        ? strings.errors.validation
+        : messages.unprocessable(error.reason);
+    }
   }
   return messages.generic;
 }
