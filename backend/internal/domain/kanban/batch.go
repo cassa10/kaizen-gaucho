@@ -1,5 +1,7 @@
 package kanban
 
+import "time"
+
 // Lote de hechas: entre 2 y 10 acciones distintas, todas del contexto "Menos de 10 min" (código de inbox.DefaultContexts).
 const (
 	minBatchSize   = 2
@@ -13,6 +15,7 @@ type ActionSnapshot struct {
 	Done        bool
 	ContextCode string
 	IsReminder  bool
+	ActionDate  *time.Time // inicio del día de action_date; nil sin fecha
 }
 
 // ValidateBatchIDs exige entre 2 y 10 ids, sin repetir.

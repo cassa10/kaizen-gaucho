@@ -44,6 +44,7 @@ func registerKanban(mux chi.Router, logger *slog.Logger, svc inbound.Kanban, cre
 	mux.With(idempotent(creations)).Post("/api/v1/next-actions", h.createNextAction)
 	mux.Post("/api/v1/next-actions/{id}/done", h.completeNextAction)
 	mux.Patch("/api/v1/next-actions/{id}", h.updateNextAction)
+	mux.Put("/api/v1/next-actions/{id}", h.editNextAction)
 	mux.Get("/api/v1/today", h.today)
 	mux.Get("/api/v1/reminders", h.reminders)
 	mux.Get("/api/v1/someday", h.someday)
@@ -146,6 +147,17 @@ type updateNextActionRequest struct {
 type reminderRequest struct {
 	ReminderAt      string `json:"reminder_at"`
 	WarnBeforeHours *int   `json:"warn_before_hours"`
+}
+
+// editNextActionRequest: title y description son obligatorios; description "" borra la descripción. action_date ausente o null es sin fecha. delegated_to y follow_up_date van solo en Delegar; reminder_at y warn_before_hours, solo en un recordatorio, y los dos juntos (RN-60).
+type editNextActionRequest struct {
+	Title           string  `json:"title"`
+	Description     *string `json:"description"`
+	ActionDate      *string `json:"action_date"`
+	DelegatedTo     *string `json:"delegated_to"`
+	FollowUpDate    *string `json:"follow_up_date"`
+	ReminderAt      *string `json:"reminder_at"`
+	WarnBeforeHours *int    `json:"warn_before_hours"`
 }
 
 // reminderBody es un recordatorio abierto de la lista, con su vencimiento.
@@ -584,6 +596,49 @@ func (h *kanbanHandler) updateNextAction(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// editNextAction reemplaza título, descripción y fechas de una acción o de un recordatorio (RN-60). Un id mal formado responde 422 antes del caso de uso; description ausente y un recordatorio sin hora o sin aviso también responden 422 acá. Lo demás lo decide el caso de uso.
+func (h *kanbanHandler) editNextAction(w http.ResponseWriter, r *http.Request) {
+	var body editNextActionRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	var errs []fieldError
+	id, ok := canonicalUUID(routeParam(r, "id"))
+	if !ok {
+		errs = append(errs, uuidFieldError("id"))
+	}
+	in := inbound.EditInput{Title: body.Title, ActionDate: body.ActionDate, DelegatedTo: body.DelegatedTo, FollowUpDate: body.FollowUpDate}
+	if body.Description == nil {
+		errs = append(errs, fieldError{Field: "description", Message: "Mandá description, aunque sea vacía para borrarla."})
+	} else {
+		in.Description = *body.Description
+	}
+	if body.ReminderAt != nil || body.WarnBeforeHours != nil {
+		in.Reminder = &inbound.ReminderInput{}
+		if body.ReminderAt == nil {
+			errs = append(errs, fieldError{Field: "reminder_at", Message: reminderAtMessage})
+		} else if at, err := time.Parse(time.RFC3339, *body.ReminderAt); err != nil {
+			errs = append(errs, fieldError{Field: "reminder_at", Message: reminderAtMessage})
+		} else {
+			in.Reminder.ReminderAt = at
+		}
+		if body.WarnBeforeHours == nil {
+			errs = append(errs, fieldError{Field: "warn_before_hours", Message: warnBeforeHoursMessage})
+		} else {
+			in.Reminder.WarnBeforeHours = *body.WarnBeforeHours
+		}
+	}
+	if len(errs) > 0 {
+		writeValidation(w, r, errs)
+		return
+	}
+	if err := h.kanban.EditNextAction(r.Context(), userIDFrom(r.Context()), id, in); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // writeReminderNotTodayable responde el 422 de un recordatorio que se quiso fijar para hoy o para mañana: código propio y el campo (today o tomorrow) en errors[], como la validación. label es el nombre de la columna, "Para hoy" o "Para mañana".
 func writeReminderNotTodayable(w http.ResponseWriter, r *http.Request, field, label string) {
 	msg := "Un recordatorio no va a " + label + "."
@@ -804,6 +859,10 @@ func kanbanFieldError(err error) (fieldError, bool) {
 		return fieldError{Field: "status", Message: "El estado del proyecto no es válido."}, true
 	case errors.Is(err, kanban.ErrInvalidProjectDescription):
 		return fieldError{Field: "description", Message: "La descripción admite hasta 5000 caracteres, sin caracteres NUL."}, true
+	case errors.Is(err, kanban.ErrInvalidActionDescription):
+		return fieldError{Field: "description", Message: "La descripción admite hasta 5000 caracteres, sin caracteres NUL."}, true
+	case errors.Is(err, kanban.ErrInvalidActionDate):
+		return fieldError{Field: "action_date", Message: "La fecha tiene que ser AAAA-MM-DD, por ejemplo 2026-12-15."}, true
 	case errors.Is(err, kanban.ErrInvalidTargetDate):
 		return fieldError{Field: "target_date", Message: "La fecha tiene que ser AAAA-MM-DD, por ejemplo 2026-12-15."}, true
 	case errors.Is(err, kanban.ErrInvalidNewDate):

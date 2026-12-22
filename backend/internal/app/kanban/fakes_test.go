@@ -106,6 +106,22 @@ type fakeRepo struct {
 	reschedules []rescheduleCall
 	somedaySets []somedayCall
 	todayCalls  int
+	edits       []editCall
+}
+
+// editCall es lo que el servicio le pide al repo para editar una acción (RN-60).
+type editCall struct {
+	userID, actionID string
+	edit             outbound.ActionEdit
+}
+
+// EditAction guarda la llamada. El fake no modela la base: solo responde el error inyectado.
+func (f *fakeRepo) EditAction(_ context.Context, userID, actionID string, e outbound.ActionEdit) error {
+	if err := f.err("EditAction"); err != nil {
+		return err
+	}
+	f.edits = append(f.edits, editCall{userID: userID, actionID: actionID, edit: e})
+	return nil
 }
 
 // rescheduleCall es lo que el servicio le pide al repo para reprogramar un recordatorio.
@@ -358,7 +374,7 @@ func (f *fakeRepo) FindAction(_ context.Context, userID, id string) (kanban.Acti
 	}
 	for _, a := range f.actions {
 		if a.na.ID == id && a.na.UserID == userID {
-			return kanban.ActionSnapshot{ID: id, Done: a.done, ContextCode: a.code, IsReminder: a.na.IsReminder}, nil
+			return kanban.ActionSnapshot{ID: id, Done: a.done, ContextCode: a.code, IsReminder: a.na.IsReminder, ActionDate: a.na.ActionDate}, nil
 		}
 	}
 	return kanban.ActionSnapshot{}, kanban.ErrNotFound

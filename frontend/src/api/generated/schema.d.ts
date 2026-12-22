@@ -815,7 +815,8 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /** Reemplaza el título, la descripción y las fechas de una Acción Siguiente abierta o de un recordatorio, en una transacción (RN-60). Exige Content-Type application/json. */
+        put: operations["editNextAction"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1615,6 +1616,32 @@ export interface components {
              * @description Solo con context_id en el contexto Delegar, donde es obligatoria junto con delegated_to (RN-37): fecha de seguimiento en AAAA-MM-DD. Una fecha pasada se acepta.
              */
             follow_up_date?: string;
+        };
+        /** @description Reemplaza los campos editables de una Acción Siguiente o de un recordatorio (RN-60). action_date ausente o null es sin fecha. delegated_to y follow_up_date van solo en una acción del contexto Delegar, que no lleva action_date. reminder_at y warn_before_hours van solo en un recordatorio, y los dos juntos. */
+        EditNextActionRequest: {
+            /** @description Mismas reglas que el título de una Acción Siguiente: el límite de 200 caracteres se aplica antes de recortar; tras recortar no puede quedar vacío ni tener caracteres NUL. */
+            title: string;
+            /** @description Texto plano. La cadena vacía borra la descripción. Se recortan los espacios de los extremos; hasta 5000 caracteres, sin caracteres NUL. */
+            description: string;
+            /**
+             * Format: date
+             * @description Para hoy o para mañana, en AAAA-MM-DD. Ausente o null quita la fecha. Si la fecha cambia, la acción entra o sale de los planes de hoy y de mañana (RN-54).
+             */
+            action_date?: string | null;
+            /** @description Solo en una acción del contexto Delegar, donde es obligatoria junto con follow_up_date (RN-37). */
+            delegated_to?: string;
+            /**
+             * Format: date
+             * @description Solo en una acción del contexto Delegar, donde es obligatoria junto con delegated_to. Fecha de seguimiento en AAAA-MM-DD.
+             */
+            follow_up_date?: string;
+            /**
+             * Format: date-time
+             * @description Solo en un recordatorio, donde es obligatoria junto con warn_before_hours. Fecha y hora en RFC 3339 con offset.
+             */
+            reminder_at?: string;
+            /** @description Solo en un recordatorio, donde es obligatoria junto con reminder_at. Horas de aviso de 0 a 720. */
+            warn_before_hours?: number;
         };
         /** @description Reprograma un recordatorio abierto. Una acción que no es recordatorio responde 422 (not-a-reminder); una hecha, 409. */
         ReminderSchedule: {
@@ -3844,6 +3871,60 @@ export interface operations {
             };
             413: components["responses"]["Problem"];
             /** @description Alguna acción no está en el contexto under_10_min o ya está hecha. La lista no tiene de 2 a 10 ids, tiene duplicados o algún id no es uuid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    editNextAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id de la Acción Siguiente. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["NextActionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditNextActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Acción editada. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Acción ajena o inexistente (RN-19): code not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description La Acción Siguiente ya está hecha: code already-done. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["Problem"];
+            /** @description code validation-error con errors[]: el id de la ruta no es uuid; falta description; un título vacío o inválido va en title; una descripción inválida, en description; una fecha que no es AAAA-MM-DD o no existe, en action_date; reminder_at sin RFC 3339 con offset, en reminder_at; un recordatorio sin reminder_at o sin warn_before_hours, en el campo que falta; warn_before_hours fuera de 0..720, en reminder.warn_before_hours. Una delegada o un recordatorio con action_date, y una delegación o un recordatorio que no coinciden con la acción, también son validation-error. code not-a-reminder: reminder_at o warn_before_hours en una acción que no es recordatorio. code plan-full: la fecha nueva no entra en el plan de hoy o de mañana. code action-not-plannable: una acción en Algún día con fecha nueva. Ante cualquier 422 no cambia nada. */
             422: {
                 headers: {
                     [name: string]: unknown;

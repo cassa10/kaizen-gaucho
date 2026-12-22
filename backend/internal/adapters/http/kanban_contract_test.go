@@ -66,6 +66,7 @@ type fakeKanban struct {
 	gotCloseOpen bool
 	gotCreate    inbound.CreateNextActionCommand
 	gotInput     inbound.UpdateInput
+	gotEdit      inbound.EditInput
 	gotSegmentID string
 	gotNewDate   string
 	gotReason    string
@@ -145,6 +146,12 @@ func (f *fakeKanban) UpdateNextAction(_ context.Context, userID, actionID string
 	if in.ContextID != nil {
 		f.gotContext = *in.ContextID
 	}
+	return f.err
+}
+
+func (f *fakeKanban) EditNextAction(_ context.Context, userID, actionID string, in inbound.EditInput) error {
+	f.calls++
+	f.gotUser, f.gotAction, f.gotEdit = userID, actionID, in
 	return f.err
 }
 
@@ -597,6 +604,22 @@ func wantsReminderInput(at time.Time, warn int) func(*testing.T, *fakeKanban, st
 }
 
 // wantsFieldError exige un 422 con un solo error, en ese campo, y que el caso de uso se haya llamado wantCalls veces (0: lo rechazó el adaptador).
+// strPtr devuelve un puntero al texto, para los campos opcionales del pedido.
+func strPtr(s string) *string { return &s }
+
+// wantsEditInput compara lo que llegó al caso de uso con el pedido esperado; el recordatorio se compara por instante.
+func wantsEditInput(want inbound.EditInput) func(*testing.T, *fakeKanban, string) {
+	return func(t *testing.T, f *fakeKanban, _ string) {
+		t.Helper()
+		got := f.gotEdit
+		sameReminder := (got.Reminder == nil) == (want.Reminder == nil) &&
+			(want.Reminder == nil || (got.Reminder.ReminderAt.Equal(want.Reminder.ReminderAt) && got.Reminder.WarnBeforeHours == want.Reminder.WarnBeforeHours))
+		if got.Title != want.Title || got.Description != want.Description || !reflect.DeepEqual(got.ActionDate, want.ActionDate) || !reflect.DeepEqual(got.DelegatedTo, want.DelegatedTo) || !reflect.DeepEqual(got.FollowUpDate, want.FollowUpDate) || !sameReminder {
+			t.Fatalf("input = %+v, want %+v", got, want)
+		}
+	}
+}
+
 func wantsFieldError(field string, wantCalls int) func(*testing.T, *fakeKanban, string) {
 	return func(t *testing.T, f *fakeKanban, body string) {
 		t.Helper()
@@ -998,6 +1021,18 @@ func TestContractKanban(t *testing.T) {
 		{name: "crear acción 400 JSON malformado", method: http.MethodPost, path: "/api/v1/next-actions", ctype: validJSON, body: `{"title":`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
 		{name: "hecha 200", method: http.MethodPost, path: actionPath + "/done", fake: &fakeKanban{action: inbox.NextAction{ID: nextActionID, Title: "Llamar al banco", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo", Done: true}}, wantStatus: 200},
 		{name: "hecha 404 acción ajena o inexistente", method: http.MethodPost, path: actionPath + "/done", fake: &fakeKanban{err: inbox.ErrNextActionNotFound}, wantProb: "next-action-not-found", wantStatus: 404},
+		{name: "editar 204 acción común con fecha y descripción", method: http.MethodPut, path: actionPath, ctype: validJSON, body: `{"title":"Llamar al banco","description":"Nota","action_date":"2026-12-08"}`, fake: &fakeKanban{}, wantStatus: 204, check: wantsEditInput(inbound.EditInput{Title: "Llamar al banco", Description: "Nota", ActionDate: strPtr("2026-12-08")})},
+		{name: "editar 204 recordatorio sin descripción", method: http.MethodPut, path: actionPath, ctype: validJSON, body: `{"title":"Llamar al banco","description":"","action_date":null,"reminder_at":"2026-12-15T10:30:00-03:00","warn_before_hours":6}`, fake: &fakeKanban{}, wantStatus: 204, check: wantsEditInput(inbound.EditInput{Title: "Llamar al banco", Reminder: &inbound.ReminderInput{ReminderAt: time.Date(2026, 12, 15, 13, 30, 0, 0, time.UTC), WarnBeforeHours: 6}})},
+		{name: "editar 422 sin title", method: http.MethodPut, path: actionPath, ctype: validJSON, body: `{"description":"Nota"}`, fake: &fakeKanban{err: inbox.ErrInvalidTitle}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
+		{name: "editar 422 sin description", method: http.MethodPut, path: actionPath, ctype: validJSON, body: `{"title":"Llamar al banco"}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("description", 0)},
+		{name: "editar 422 campo description", method: http.MethodPut, path: actionPath, ctype: validJSON, body: `{"title":"Llamar al banco","description":"Nota"}`, fake: &fakeKanban{err: kanban.ErrInvalidActionDescription}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("description", 1)},
+		{name: "editar 422 campo action_date", method: http.MethodPut, path: actionPath, ctype: validJSON, body: `{"title":"Llamar al banco","description":"","action_date":"20/12/2026"}`, fake: &fakeKanban{err: kanban.ErrInvalidActionDate}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("action_date", 1)},
+		{name: "editar 422 not-a-reminder", method: http.MethodPut, path: actionPath, ctype: validJSON, body: `{"title":"Llamar al banco","description":"","reminder_at":"2026-12-15T10:30:00-03:00","warn_before_hours":6}`, fake: &fakeKanban{err: kanban.ErrNotAReminder}, wantProb: "not-a-reminder", wantStatus: 422},
+		{name: "editar 422 recordatorio sin warn_before_hours", method: http.MethodPut, path: actionPath, ctype: validJSON, body: `{"title":"Llamar al banco","description":"","reminder_at":"2026-12-15T10:30:00-03:00"}`, fake: &fakeKanban{}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("warn_before_hours", 0)},
+		{name: "editar 422 reminder_at sin offset", method: http.MethodPut, path: actionPath, ctype: validJSON, body: `{"title":"Llamar al banco","description":"","reminder_at":"2026-12-15T10:30:00","warn_before_hours":6}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("reminder_at", 0)},
+		{name: "editar 409 ya hecha", method: http.MethodPut, path: actionPath, ctype: validJSON, body: `{"title":"Llamar al banco","description":""}`, fake: &fakeKanban{err: kanban.ErrAlreadyDone}, wantProb: "already-done", wantStatus: 409},
+		{name: "editar 404 acción ajena o inexistente", method: http.MethodPut, path: actionPath, ctype: validJSON, body: `{"title":"Llamar al banco","description":""}`, fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
+		{name: "editar 422 id no es uuid", method: http.MethodPut, path: "/api/v1/next-actions/abc", ctype: validJSON, body: `{"title":"Llamar al banco","description":""}`, fake: &fakeKanban{}, wantProb: "validation-error", wantStatus: 422},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1150,6 +1185,7 @@ func TestKanbanRequiresAuth(t *testing.T) {
 		{http.MethodGet, "/api/v1/someday", ""},
 		{http.MethodPut, "/api/v1/kanban/filters", `{"segment_id":null,"project_id":null,"show_paused":false}`},
 		{http.MethodPatch, "/api/v1/next-actions/" + nextActionID, `{"context_id":"` + contextID + `"}`},
+		{http.MethodPut, "/api/v1/next-actions/" + nextActionID, `{"title":"Llamar al banco","description":""}`},
 		{http.MethodPost, "/api/v1/next-actions/batch-done", `{"ids":["` + nextActionID + `","` + otherActionID + `"]}`},
 		{http.MethodPost, "/api/v1/contexts", `{"name":"Taller"}`},
 		{http.MethodPatch, "/api/v1/contexts/" + contextID, `{"name":"Taller"}`},

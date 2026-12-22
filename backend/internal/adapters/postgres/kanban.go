@@ -422,8 +422,8 @@ func (r KanbanRepository) CheckFilter(ctx context.Context, userID string, f kanb
 func (r KanbanRepository) FindAction(ctx context.Context, userID, id string) (kanban.ActionSnapshot, error) {
 	var s kanban.ActionSnapshot
 	err := r.pool.QueryRow(ctx,
-		`SELECT na.id::text, na.done, c.code, na.is_reminder FROM next_actions na JOIN contexts c ON c.id = na.context_id AND c.user_id = na.user_id WHERE na.id = $2 AND na.user_id = $1`,
-		userID, id).Scan(&s.ID, &s.Done, &s.ContextCode, &s.IsReminder)
+		`SELECT na.id::text, na.done, c.code, na.is_reminder, na.action_date FROM next_actions na JOIN contexts c ON c.id = na.context_id AND c.user_id = na.user_id WHERE na.id = $2 AND na.user_id = $1`,
+		userID, id).Scan(&s.ID, &s.Done, &s.ContextCode, &s.IsReminder, &s.ActionDate)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return kanban.ActionSnapshot{}, kanban.ErrNotFound
 	}
@@ -496,6 +496,18 @@ func (r KanbanRepository) SetActionDay(ctx context.Context, userID, actionID str
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
+	if err := applyActionDay(ctx, tx, userID, cid, outbound.DayChange{Date: date, Add: add, Remove: remove, NewPlanID: newPlanID}); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("confirmar fecha: %w", err)
+	}
+	return nil
+}
+
+// applyActionDay es el cuerpo transaccional de SetActionDay, sin confirmar: lo usan SetActionDay y EditAction. Toma los locks en el orden de SetActionDay (cuenta, planes, acciones) y no escribe si devuelve error.
+func applyActionDay(ctx context.Context, tx pgx.Tx, userID, cid string, day outbound.DayChange) error {
+	date, add, remove, newPlanID := day.Date, day.Add, day.Remove, day.NewPlanID
 	limit, err := lockedMaxSecondaries(ctx, tx, userID)
 	if err != nil {
 		return err
@@ -584,15 +596,66 @@ func (r KanbanRepository) SetActionDay(ctx context.Context, userID, actionID str
 			return fmt.Errorf("sellar plan: %w", err)
 		}
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("confirmar fecha: %w", err)
-	}
 	return nil
 }
 
 // sameItems dice si dos planes tienen la misma Roca y las mismas secundarias, en el mismo orden.
 func sameItems(a, b dailyplan.Plan) bool {
 	return reflect.DeepEqual(a.RockID, b.RockID) && slices.Equal(a.SecondaryIDs, b.SecondaryIDs)
+}
+
+// EditAction reemplaza título y descripción de la acción en una transacción (RN-60). Si hay Day, applyActionDay va primero para que los locks sigan el orden de SetActionDay. Después bloquea la acción (FOR UPDATE), exige que Delegation y Reminder coincidan con lo guardado (kanban.ErrInvalidUpdate si no) y escribe. Sin Delegation no toca delegated_to ni follow_up_date, y sin Reminder no toca reminder_at ni warn_before_hours: el COALESCE deja lo guardado. updated_at es clock_timestamp(), leído después del bloqueo. Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+func (r KanbanRepository) EditAction(ctx context.Context, userID, actionID string, e outbound.ActionEdit) error {
+	cid, ok := canonicalID(actionID)
+	if !ok {
+		return kanban.ErrNotFound
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	if e.Day != nil {
+		if err := applyActionDay(ctx, tx, userID, cid, *e.Day); err != nil {
+			return err
+		}
+	}
+	var done, reminder, delegated bool
+	err = tx.QueryRow(ctx,
+		`SELECT done, is_reminder, delegated_to IS NOT NULL FROM next_actions WHERE id = $2 AND user_id = $1 FOR UPDATE`,
+		userID, cid).Scan(&done, &reminder, &delegated)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return kanban.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("bloquear acción: %w", err)
+	}
+	if done {
+		return kanban.ErrAlreadyDone
+	}
+	if (e.Delegation != nil) != delegated || (e.Reminder != nil) != reminder {
+		return kanban.ErrInvalidUpdate
+	}
+	var to *string
+	var followUp *time.Time
+	if e.Delegation != nil {
+		to, followUp = &e.Delegation.To, &e.Delegation.FollowUp
+	}
+	var at *time.Time
+	var warn *int
+	if e.Reminder != nil {
+		at, warn = &e.Reminder.At, &e.Reminder.WarnBeforeHours
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE next_actions SET title = $3, description = $4, delegated_to = COALESCE($5, delegated_to), follow_up_date = COALESCE($6, follow_up_date), reminder_at = COALESCE($7, reminder_at), warn_before_hours = COALESCE($8, warn_before_hours), updated_at = clock_timestamp() WHERE user_id = $1 AND id = $2`,
+		userID, cid, e.Title, e.Description, to, followUp, at, warn); err != nil {
+		return fmt.Errorf("editar acción: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("confirmar edición: %w", err)
+	}
+	return nil
 }
 
 // SetSomeday marca o reactiva la acción como Algún día (RN-45) en una transacción. El FOR UPDATE bloquea la acción: lo ajeno o inexistente es kanban.ErrNotFound (RN-19) y la hecha kanban.ErrAlreadyDone. Solo cambia la marca: action_date, contexto y recordatorio quedan como estaban. updated_at es clock_timestamp(), leído después del bloqueo.
