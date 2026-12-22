@@ -1526,17 +1526,18 @@ func TestKanbanDescriptionRead(t *testing.T) {
 	repo, segs := seededKanban(t, e, u.ID)
 	computer := e.contextID(t, repo, u.ID, "computer")
 	proj := newProject(t, e, u.ID, segs[0].ID)
-	con := newAction(t, e, u.ID, "con descripción", computer, segs[0].ID, proj)
-	sin := newAction(t, e, u.ID, "sin descripción", computer, segs[0].ID, nil)
+	withDesc := newAction(t, e, u.ID, "con descripción", computer, segs[0].ID, proj)
+	noDesc := newAction(t, e, u.ID, "sin descripción", computer, segs[0].ID, nil)
 	at := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
-	rCon := newReminder(t, e, u.ID, "recordatorio con descripción", computer, segs[0].ID, nil, at, 24)
-	rSin := newReminder(t, e, u.ID, "recordatorio sin descripción", computer, segs[0].ID, nil, at, 24)
-	for _, id := range []string{con, rCon} {
+	reminderWithDesc := newReminder(t, e, u.ID, "recordatorio con descripción", computer, segs[0].ID, nil, at, 24)
+	reminderNoDesc := newReminder(t, e, u.ID, "recordatorio sin descripción", computer, segs[0].ID, nil, at, 24)
+	for _, id := range []string{withDesc, reminderWithDesc} {
 		if _, err := e.pool.Exec(ctx, `UPDATE next_actions SET description = 'nota' WHERE id = $1`, id); err != nil {
 			t.Fatalf("poner descripción: %v", err)
 		}
 	}
 
+	// Se afirma la presencia antes que la descripción: un nil de una fila ausente no debe pasar.
 	t.Run("OpenActions", func(t *testing.T) {
 		got, err := repo.OpenActions(ctx, u.ID, kanban.Filter{})
 		if err != nil {
@@ -1546,11 +1547,13 @@ func TestKanbanDescriptionRead(t *testing.T) {
 		for _, a := range got {
 			byID[a.ID] = a
 		}
-		if d := byID[con].Description; d == nil || *d != "nota" {
-			t.Fatalf("descripción con nota = %v, want nota", d)
+		withAction, ok := byID[withDesc]
+		if !ok || withAction.Description == nil || *withAction.Description != "nota" {
+			t.Fatalf("OpenActions: %s presente %v, descripción %v; want presente con nota", withDesc, ok, withAction.Description)
 		}
-		if d := byID[sin].Description; d != nil {
-			t.Fatalf("descripción sin nota = %q, want nil", *d)
+		noAction, ok := byID[noDesc]
+		if !ok || noAction.Description != nil {
+			t.Fatalf("OpenActions: %s presente %v, descripción %v; want presente sin descripción", noDesc, ok, noAction.Description)
 		}
 	})
 
@@ -1563,11 +1566,13 @@ func TestKanbanDescriptionRead(t *testing.T) {
 		for _, r := range got {
 			byID[r.ID] = r
 		}
-		if d := byID[rCon].Description; d == nil || *d != "nota" {
-			t.Fatalf("descripción con nota = %v, want nota", d)
+		withReminder, ok := byID[reminderWithDesc]
+		if !ok || withReminder.Description == nil || *withReminder.Description != "nota" {
+			t.Fatalf("OpenReminders: %s presente %v, descripción %v; want presente con nota", reminderWithDesc, ok, withReminder.Description)
 		}
-		if d := byID[rSin].Description; d != nil {
-			t.Fatalf("descripción sin nota = %q, want nil", *d)
+		noReminder, ok := byID[reminderNoDesc]
+		if !ok || noReminder.Description != nil {
+			t.Fatalf("OpenReminders: %s presente %v, descripción %v; want presente sin descripción", reminderNoDesc, ok, noReminder.Description)
 		}
 	})
 
@@ -1576,29 +1581,29 @@ func TestKanbanDescriptionRead(t *testing.T) {
 		if err != nil {
 			t.Fatalf("FindProjectDetail: %v", err)
 		}
-		if len(detail.Actions) != 1 {
-			t.Fatalf("acciones del proyecto = %d, want 1", len(detail.Actions))
+		if len(detail.Actions) != 1 || detail.Actions[0].ID != withDesc {
+			t.Fatalf("acciones del proyecto = %+v, want solo %s", detail.Actions, withDesc)
 		}
 		if d := detail.Actions[0].Description; d == nil || *d != "nota" {
-			t.Fatalf("descripción con nota = %v, want nota", d)
+			t.Fatalf("descripción = %v, want nota", d)
 		}
 	})
 
-	// Va al final: CompleteNextAction marca hecha la acción.
+	// Va al final: CompleteNextAction marca hecha la acción. Su err nil ya afirma que la fila existe.
 	t.Run("CompleteNextAction", func(t *testing.T) {
-		hecha, err := repo.CompleteNextAction(ctx, u.ID, con)
+		completed, err := repo.CompleteNextAction(ctx, u.ID, withDesc)
 		if err != nil {
 			t.Fatalf("CompleteNextAction: %v", err)
 		}
-		if d := hecha.Description; d == nil || *d != "nota" {
-			t.Fatalf("descripción con nota = %v, want nota", d)
+		if d := completed.Description; d == nil || *d != "nota" {
+			t.Fatalf("descripción = %v, want nota", d)
 		}
-		sinHecha, err := repo.CompleteNextAction(ctx, u.ID, sin)
+		completedNoDesc, err := repo.CompleteNextAction(ctx, u.ID, noDesc)
 		if err != nil {
 			t.Fatalf("CompleteNextAction sin descripción: %v", err)
 		}
-		if d := sinHecha.Description; d != nil {
-			t.Fatalf("descripción sin nota = %q, want nil", *d)
+		if d := completedNoDesc.Description; d != nil {
+			t.Fatalf("descripción = %q, want nil", *d)
 		}
 	})
 }

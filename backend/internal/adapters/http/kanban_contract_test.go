@@ -1243,6 +1243,53 @@ func TestKanbanProjectFields(t *testing.T) {
 	}
 }
 
+// description va en la respuesta solo si la tiene: con texto sale la clave; sin texto no aparece (omitempty), en acciones y en recordatorios.
+func TestKanbanDescriptionKey(t *testing.T) {
+	t.Parallel()
+	note := "Llamar antes de las 10"
+	board := func(a inbox.NextAction) []kanban.Group {
+		return []kanban.Group{{Context: inbox.Context{ID: contextID, Code: "rock", Name: "Roca", Color: inbox.ColorRed, IsSystem: true}, Actions: []inbox.NextAction{a}}}
+	}
+	action := inbox.NextAction{ID: nextActionID, Title: "Llamar", ContextID: contextID, SegmentID: kanbanSegmentID, SegmentName: "Trabajo"}
+	withAction := action
+	withAction.Description = &note
+	reminder := kanban.ReminderView{ID: nextActionID, Title: "Pagar el alquiler", ReminderAt: time.Date(2026, 12, 15, 13, 30, 0, 0, time.UTC), WarnBeforeHours: 48}
+	withReminder := reminder
+	withReminder.Description = &note
+	want := `"description":"` + note + `"`
+	tests := []struct {
+		name string
+		fake *fakeKanban
+		path string
+		want string // "" si la respuesta no debe traer la clave description
+	}{
+		{name: "acción con descripción", fake: &fakeKanban{groups: board(withAction)}, path: "/api/v1/kanban", want: want},
+		{name: "acción sin descripción no trae la clave", fake: &fakeKanban{groups: board(action)}, path: "/api/v1/kanban"},
+		{name: "recordatorio con descripción", fake: &fakeKanban{reminders: []kanban.ReminderView{withReminder}}, path: "/api/v1/reminders", want: want},
+		{name: "recordatorio sin descripción no trae la clave", fake: &fakeKanban{reminders: []kanban.ReminderView{reminder}}, path: "/api/v1/reminders"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := NewRouter(testDeps(RouterDeps{Kanban: tt.fake}))
+			rec := do(h, http.MethodGet, tt.path, "", "", nil, map[string]string{"Authorization": bearerGood})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
+			}
+			body := rec.Body.String()
+			if tt.want == "" {
+				if strings.Contains(body, `"description"`) {
+					t.Fatalf("body = %s, want sin la clave description", body)
+				}
+				return
+			}
+			if !strings.Contains(body, tt.want) {
+				t.Fatalf("body = %s, want %s", body, tt.want)
+			}
+		})
+	}
+}
+
 // reminder_at sale en UTC aunque el instante guardado esté en otra zona (ADR-0014): el frontend lo lleva a la zona del usuario.
 func TestKanbanReminderAtIsUTC(t *testing.T) {
 	t.Parallel()
