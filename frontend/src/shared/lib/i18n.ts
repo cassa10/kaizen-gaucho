@@ -119,6 +119,10 @@ export const strings = {
     list: "Mis hábitos",
     empty: "Todavía no tenés hábitos",
     emptyDetail: "Elegí algo que quieras sostener y definí cuántos días hacerlo.",
+    // Nombre accesible del círculo: a la vista queda solo el porcentaje.
+    dayProgress: (done: number, total: number, percent: number) =>
+      `Hoy: ${String(done)} de ${String(total)} ${total === 1 ? "hábito" : "hábitos"} (${String(percent)} %)`,
+    dayPercent: (percent: number) => `${String(percent)} %`,
     loading: "Cargando hábitos…",
     listError: "No pudimos cargar los hábitos.",
     add: "Nuevo hábito",
