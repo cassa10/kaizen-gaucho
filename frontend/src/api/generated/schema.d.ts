@@ -484,8 +484,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Edita el nombre y el objetivo de un hábito activo propio.
-         * @description El nombre cambia al guardar. La frecuencia y el objetivo rigen desde el próximo lunes o el primer día del próximo mes, según la nueva frecuencia y la fecha de la cuenta. Un cambio pendiente se reemplaza al editarlo. Guardar los valores vigentes cancela ese cambio. Se conservan los cumplimientos y los objetivos históricos.
+         * Edita el nombre, el peso y el objetivo de un hábito activo propio.
+         * @description El nombre y el peso se reemplazan al guardar; por ser un PUT completo, un peso ausente o nulo lo quita. La frecuencia y el objetivo rigen desde el próximo lunes o el primer día del próximo mes, según la nueva frecuencia y la fecha de la cuenta. Un cambio pendiente se reemplaza al editarlo. Guardar los valores vigentes cancela ese cambio. Se conservan los cumplimientos y los objetivos históricos.
          */
         put: operations["updateHabit"];
         post?: never;
@@ -942,6 +942,8 @@ export interface components {
             frequency: "weekly" | "monthly";
             /** @description Días por período. Hasta 7 si la frecuencia es semanal, hasta 31 si es mensual. */
             goal_days: number;
+            /** @description Peso del hábito para el cumplimiento del día (RN-64). Nulo o ausente significa sin peso. */
+            weight?: number | null;
         };
         Habit: {
             /** Format: uuid */
@@ -950,6 +952,8 @@ export interface components {
             /** @enum {string} */
             frequency: "weekly" | "monthly";
             goal_days: number;
+            /** @description Peso del hábito (RN-64). Nulo si no tiene peso. */
+            weight: number | null;
         };
         HabitList: {
             /**

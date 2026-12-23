@@ -1108,8 +1108,8 @@ paths:
   /habits/{id}:
     put:
       operationId: updateHabit
-      summary: Edita el nombre y el objetivo de un hábito activo propio.
-      description: El nombre cambia al guardar. La frecuencia y el objetivo rigen desde el próximo lunes o el primer día del próximo mes, según la nueva frecuencia y la fecha de la cuenta. Un cambio pendiente se reemplaza al editarlo. Guardar los valores vigentes cancela ese cambio. Se conservan los cumplimientos y los objetivos históricos.
+      summary: Edita el nombre, el peso y el objetivo de un hábito activo propio.
+      description: El nombre y el peso se reemplazan al guardar; por ser un PUT completo, un peso ausente o nulo lo quita. La frecuencia y el objetivo rigen desde el próximo lunes o el primer día del próximo mes, según la nueva frecuencia y la fecha de la cuenta. Un cambio pendiente se reemplaza al editarlo. Guardar los valores vigentes cancela ese cambio. Se conservan los cumplimientos y los objetivos históricos.
       security:
         - bearerAuth: []
       parameters:
@@ -2180,9 +2180,14 @@ components:
           type: integer
           minimum: 1
           maximum: 31
+        weight:
+          description: Peso del hábito para el cumplimiento del día (RN-64). Nulo o ausente significa sin peso.
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 100
     Habit:
       type: object
-      required: [id, name, frequency, goal_days]
+      required: [id, name, frequency, goal_days, weight]
       properties:
         id:
           type: string
@@ -2196,6 +2201,11 @@ components:
           type: integer
           minimum: 1
           maximum: 31
+        weight:
+          description: Peso del hábito (RN-64). Nulo si no tiene peso.
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 100
     HabitList:
       type: object
       required: [date, habits]

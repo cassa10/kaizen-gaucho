@@ -19,7 +19,7 @@ func (r HabitRepository) UserTimezone(ctx context.Context, userID string) (strin
 }
 
 func (r HabitRepository) List(ctx context.Context, userID, date string, archived bool) ([]habit.Tracking, error) {
-	rows, err := r.pool.Query(ctx, `SELECT h.id, h.name, active.frequency, active.goal_days,
+	rows, err := r.pool.Query(ctx, `SELECT h.id, h.name, active.frequency, active.goal_days, h.weight,
 			p.completed_today, p.completed_days, next.starts_on::text, next.frequency, next.goal_days,
 			w.completed_days, s.steady
 		FROM habits h
@@ -76,7 +76,7 @@ func (r HabitRepository) List(ctx context.Context, userID, date string, archived
 		var goalDays *int
 		var windowDays int
 		var steady bool
-		err := row.Scan(&h.ID, &h.Name, &h.Frequency, &h.GoalDays, &h.CompletedToday, &h.CompletedDays,
+		err := row.Scan(&h.ID, &h.Name, &h.Frequency, &h.GoalDays, &h.Weight, &h.CompletedToday, &h.CompletedDays,
 			&startsOn, &frequency, &goalDays, &windowDays, &steady)
 		if err == nil && startsOn != nil {
 			h.NextGoal = &habit.GoalChange{StartsOn: *startsOn, Frequency: habit.Frequency(*frequency), GoalDays: *goalDays}
@@ -211,8 +211,8 @@ func (r HabitRepository) Update(ctx context.Context, userID, date string, h habi
 	// El UPDATE bloquea el hábito para serializar ediciones de la misma cuenta.
 	var originalFrequency habit.Frequency
 	var originalGoal int
-	err = tx.QueryRow(ctx, `UPDATE habits SET name = $3 WHERE user_id = $1 AND id = $2 AND archived_on IS NULL
-		RETURNING frequency, goal_days`, userID, h.ID, h.Name).Scan(&originalFrequency, &originalGoal)
+	err = tx.QueryRow(ctx, `UPDATE habits SET name = $3, weight = $4 WHERE user_id = $1 AND id = $2 AND archived_on IS NULL
+		RETURNING frequency, goal_days`, userID, h.ID, h.Name, h.Weight).Scan(&originalFrequency, &originalGoal)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return habit.ErrNotFound
 	}
@@ -316,8 +316,8 @@ func (r HabitRepository) SetCompletion(ctx context.Context, userID, id, date str
 }
 
 func (r HabitRepository) Create(ctx context.Context, userID string, h habit.Habit) (habit.Habit, error) {
-	err := creationDBFor(ctx, r.pool).QueryRow(ctx, `INSERT INTO habits (user_id, name, frequency, goal_days)
-		VALUES ($1, $2, $3, $4) RETURNING id`, userID, h.Name, h.Frequency, h.GoalDays).Scan(&h.ID)
+	err := creationDBFor(ctx, r.pool).QueryRow(ctx, `INSERT INTO habits (user_id, name, frequency, goal_days, weight)
+		VALUES ($1, $2, $3, $4, $5) RETURNING id`, userID, h.Name, h.Frequency, h.GoalDays, h.Weight).Scan(&h.ID)
 	if err != nil {
 		return habit.Habit{}, fmt.Errorf("crear hábito: %w", err)
 	}

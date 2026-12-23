@@ -40,3 +40,24 @@ func TestHabitValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestHabitWeightValidation(t *testing.T) {
+	intPtr := func(n int) *int { return &n }
+	for _, tt := range []struct {
+		name   string
+		weight *int
+		want   error
+	}{
+		{"sin peso", nil, nil},
+		{"peso mínimo", intPtr(1), nil},
+		{"peso máximo", intPtr(100), nil},
+		{"cero", intPtr(0), ErrWeight},
+		{"negativo", intPtr(-1), ErrWeight},
+		{"sobre el máximo", intPtr(101), ErrWeight},
+	} {
+		_, err := (Habit{Name: "Caminar", Frequency: Weekly, GoalDays: 1, Weight: tt.weight}).Validate()
+		if !errors.Is(err, tt.want) {
+			t.Errorf("%s: Validate() = %v; se esperaba %v", tt.name, err, tt.want)
+		}
+	}
+}

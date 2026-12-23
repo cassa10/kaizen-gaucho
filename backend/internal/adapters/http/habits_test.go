@@ -236,6 +236,42 @@ func TestUpdateHabitRoute(t *testing.T) {
 	}
 }
 
+// El cuerpo del PUT reemplaza el peso: ausente o nulo lo quita (want 0 significa sin peso).
+func TestUpdateHabitWeight(t *testing.T) {
+	const id = "10000000-0000-4000-8000-000000000001"
+	const path = "/api/v1/habits/" + id
+	const base = `{"name":"Leer","frequency":"monthly","goal_days":12`
+	repo := &fakeHabits{}
+	h := NewRouter(testDeps(RouterDeps{Habits: habitapp.NewService(repo, monthlyClock{time.Date(2028, 5, 1, 2, 59, 0, 0, time.UTC)})}))
+	auth := map[string]string{"Authorization": bearerGood}
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{base + `,"weight":7}`, 7},
+		{base + `,"weight":1}`, 1},
+		{base + `,"weight":100}`, 100},
+		{base + `,"weight":null}`, 0},
+		{base + `}`, 0},
+	} {
+		repo.user, repo.edited = "", habit.Habit{}
+		if rec := do(h, http.MethodPut, path, validJSON, tc.body, nil, auth); rec.Code != 204 {
+			t.Fatal(tc.body, rec.Code, rec.Body.String())
+		}
+		if got := repo.edited.Weight; (got == nil) != (tc.want == 0) || got != nil && *got != tc.want {
+			t.Fatal(tc.body, got)
+		}
+	}
+	for _, weight := range []string{`0`, `101`, `-3`, `1.5`, `"mucho"`} {
+		repo.user, repo.edited = "", habit.Habit{}
+		body := base + `,"weight":` + weight + `}`
+		rec := do(h, http.MethodPut, path, validJSON, body, nil, auth)
+		if rec.Code != 422 || !strings.Contains(rec.Body.String(), `"field":"weight"`) || repo.user != "" {
+			t.Fatal(body, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestHabitProgressRoute(t *testing.T) {
 	const path = "/api/v1/habits/10000000-0000-4000-8000-000000000001/progress"
 	_, spec := loadSpec(t)
@@ -360,7 +396,12 @@ func TestHabitRoutes(t *testing.T) {
 		{"POST", `{"name":"Leer","frequency":"monthly","goal_days":2.5}`, 422, []string{`"field":"goal_days"`}},
 		{"POST", `{"name":"  ","frequency":"daily"}`, 422, []string{`"field":"name"`, `"field":"frequency"`, `"field":"goal_days"`}},
 		{"POST", `{"name":"Ajeno","frequency":"weekly","goal_days":1,"user_id":"otro"}`, 400, nil},
-		{"GET", "", 200, []string{`"name":"Caminar"`, `"name":"Leer"`, `"completed_today":false`, `"completed_days":0`, `"next_goal":{"starts_on":"2028-05-01","frequency":"weekly","goal_days":4}`}},
+		{"POST", `{"name":"Pesado","frequency":"weekly","goal_days":2,"weight":50}`, 201, []string{`"weight":50`}},
+		{"POST", `{"name":"Liviano","frequency":"weekly","goal_days":2,"weight":null}`, 201, []string{`"weight":null`}},
+		{"POST", `{"name":"Liviano","frequency":"weekly","goal_days":2,"weight":0}`, 422, []string{`"field":"weight"`, "1 a 100"}},
+		{"POST", `{"name":"Liviano","frequency":"weekly","goal_days":2,"weight":101}`, 422, []string{`"field":"weight"`}},
+		{"POST", `{"name":"Liviano","frequency":"weekly","goal_days":2,"weight":1.5}`, 422, []string{`"field":"weight"`}},
+		{"GET", "", 200, []string{`"name":"Caminar"`, `"name":"Leer"`, `"completed_today":false`, `"completed_days":0`, `"next_goal":{"starts_on":"2028-05-01","frequency":"weekly","goal_days":4}`, `"weight":50`}},
 	} {
 		repo.user = ""
 		if tc.method == http.MethodGet && len(repo.items) > 0 {

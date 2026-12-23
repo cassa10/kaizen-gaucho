@@ -17,6 +17,7 @@ const (
 var (
 	ErrFrequency = errors.New("frecuencia inválida")
 	ErrGoalDays  = errors.New("objetivo inválido")
+	ErrWeight    = errors.New("peso inválido")
 	ErrNotFound  = errors.New("hábito inexistente")
 )
 
@@ -25,6 +26,8 @@ type Habit struct {
 	Name      string
 	Frequency Frequency
 	GoalDays  int
+	// Weight es nil si el hábito no tiene peso (RN-64).
+	Weight *int
 }
 
 type Tracking struct {
@@ -57,14 +60,17 @@ type Progress struct {
 
 func (h Habit) Validate() (Habit, error) {
 	name, nameErr := inbox.NormalizeTitle(h.Name)
-	var frequencyErr, goalErr error
+	var frequencyErr, goalErr, weightErr error
 	if h.Frequency != Weekly && h.Frequency != Monthly {
 		frequencyErr = ErrFrequency
 	}
 	if h.GoalDays < 1 || h.GoalDays > 31 || (h.Frequency == Weekly && h.GoalDays > 7) {
 		goalErr = ErrGoalDays
 	}
-	if err := errors.Join(nameErr, frequencyErr, goalErr); err != nil {
+	if h.Weight != nil && (*h.Weight < 1 || *h.Weight > 100) {
+		weightErr = ErrWeight
+	}
+	if err := errors.Join(nameErr, frequencyErr, goalErr, weightErr); err != nil {
 		return Habit{}, err
 	}
 	h.Name = name
