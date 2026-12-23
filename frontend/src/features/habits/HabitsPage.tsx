@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link, useLocation, useMatch, useNavigate } from "react-router";
 import { strings } from "../../shared/lib/i18n";
 import { useIsDesktop } from "../../shared/lib/useIsDesktop";
@@ -33,6 +33,8 @@ export function HabitsPage() {
   const mobileDetail = !!detailId && !desktop;
   const today = list.data;
   const done = today?.habits.filter((habit) => habit.completed_today).length ?? 0;
+  // Hacia abajo: 100 % solo con todos hechos (RN-63).
+  const percent = Math.floor((done * 100) / (today?.habits.length || 1));
   const selected = detailId
     ? today?.habits.find((habit) => habit.id === detailId)
     : desktop
@@ -152,7 +154,20 @@ export function HabitsPage() {
 
   const listHeader = (
     <header className="habit-list-header">
-      <h2 id="habit-list-title">{archived ? t.archivedList : t.list}</h2>
+      <div className="habit-list-title">
+        <h2 id="habit-list-title">{archived ? t.archivedList : t.list}</h2>
+        {!archived && !!today?.habits.length && (
+          <span
+            className="habits-day-ring"
+            role="img"
+            aria-label={t.dayProgress(done, today.habits.length, percent)}
+            // Con foco, el valor también se ve con teclado y al tocar.
+            tabIndex={0}
+            data-tip={t.dayPercent(percent)}
+            style={{ "--percent": percent } as CSSProperties}
+          />
+        )}
+      </div>
       <Link className="habit-button" to={archived ? "/habitos" : "/habitos/archivados"}>
         <Icon name={archived ? "habits" : "archive"} />
         {archived ? t.list : t.archivedList}
@@ -170,9 +185,6 @@ export function HabitsPage() {
           <time className="habits-date" dateTime={today.date}>
             {formatDate.format(new Date(today.date))}
           </time>
-        )}
-        {!archived && !!today?.habits.length && (
-          <p className="habits-day-progress">{t.dayProgress(done, today.habits.length)}</p>
         )}
       </header>
       <p role="status" className="visually-hidden">

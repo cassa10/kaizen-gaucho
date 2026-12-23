@@ -566,27 +566,31 @@ it("marcar hoy no queda bloqueado por la sugerencia y la quita al refrescar", as
 
 it("muestra el cumplimiento del día sobre todos los activos, redondeado hacia abajo", async () => {
   show(["a", "b", "c"].map((id) => ({ ...tracked, id, name: id, completed_today: id !== "c" })));
-  expect(await screen.findByText("Hoy: 2 de 3 hábitos (66 %)")).toBeTruthy();
+  const ring = await screen.findByRole("img", { name: "Hoy: 2 de 3 hábitos (66 %)" });
+  expect(ring.textContent).toBe("");
+  expect(ring.dataset.tip).toBe("66 %");
+  expect(ring.tabIndex).toBe(0);
+  expect(ring.style.getPropertyValue("--percent")).toBe("66");
 });
 
 it("actualiza el cumplimiento al marcar hoy", async () => {
   show([tracked]);
-  expect(await screen.findByText("Hoy: 0 de 1 hábito (0 %)")).toBeTruthy();
+  expect(await screen.findByRole("img", { name: "Hoy: 0 de 1 hábito (0 %)" })).toBeTruthy();
   vi.mocked(api.PUT).mockResolvedValue({ response: new Response(null, { status: 204 }) });
   getList.mockResolvedValueOnce({
     data: { date, habits: [{ ...tracked, completed_today: true, completed_days: 1 }] },
     response: new Response(),
   });
   fireEvent.click(screen.getByRole("button", { name: t.todayFor(saved.name), pressed: false }));
-  expect(await screen.findByText("Hoy: 1 de 1 hábito (100 %)")).toBeTruthy();
+  expect(await screen.findByRole("img", { name: "Hoy: 1 de 1 hábito (100 %)" })).toBeTruthy();
 });
 
 it("no muestra el cumplimiento sin hábitos activos ni en Archivados", async () => {
   show();
   await screen.findByRole("heading", { name: t.empty });
-  expect(screen.queryByText(/^Hoy: /)).toBeNull();
+  expect(screen.queryByRole("img", { name: /^Hoy: / })).toBeNull();
   cleanup();
   show([tracked], "/habitos/archivados");
   await screen.findByRole("link", { name: saved.name });
-  expect(screen.queryByText(/^Hoy: /)).toBeNull();
+  expect(screen.queryByRole("img", { name: /^Hoy: / })).toBeNull();
 });
