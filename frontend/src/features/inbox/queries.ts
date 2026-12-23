@@ -94,7 +94,7 @@ export function useInboxItems(options: OptionalQuery = {}) {
   });
 }
 
-export function useContexts(options: OptionalQuery = {}) {
+export function useContexts(options: OptionalQuery & { enabled?: boolean } = {}) {
   return useQuery({
     ...options,
     queryKey: CONTEXTS_KEY,

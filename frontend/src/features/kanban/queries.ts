@@ -125,7 +125,7 @@ export function useSaveKanbanFilters() {
   });
 }
 
-export function useSegments(options: OptionalQuery = {}) {
+export function useSegments(options: OptionalQuery & { enabled?: boolean } = {}) {
   return useQuery({
     ...options,
     queryKey: SEGMENTS_KEY,

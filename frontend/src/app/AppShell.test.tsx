@@ -129,6 +129,11 @@ describe("AppShell", () => {
     try {
       renderShell();
       const inbox = await screen.findByRole("link", { name: "Inbox 1" });
+      const row = await screen.findByRole("button", { name: /Llamar al contador/ });
+      await act(() => Promise.resolve());
+      expect(sharedPaths.map(reads)).toEqual([1, 1, 0, 0]);
+
+      fireEvent.click(row);
       await waitFor(() => {
         expect(sharedPaths.map(reads)).toEqual([1, 1, 1, 1]);
       });
@@ -143,7 +148,11 @@ describe("AppShell", () => {
 
       clock.mockReturnValue(now + 30_000);
       await refocus();
-      expect(sharedPaths.map(reads)).toEqual([2, 2, 2, 2]);
+      expect(sharedPaths.map(reads)).toEqual([2, 2, 1, 1]);
+      fireEvent.click(screen.getByRole("button", { name: /Llamar al contador/ }));
+      await waitFor(() => {
+        expect(sharedPaths.map(reads)).toEqual([2, 2, 2, 2]);
+      });
     } finally {
       focusManager.setFocused(undefined);
     }

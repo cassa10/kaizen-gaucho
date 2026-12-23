@@ -140,8 +140,9 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
   const desktop = useIsDesktop();
   // Las cuatro son opciones del formulario: si una falla, su aviso en línea lo dice y Guardar queda a la espera.
   const me = useMe(OPTIONAL);
-  const contexts = useContexts(OPTIONAL);
-  const segments = useSegments(OPTIONAL);
+  // El marco del panel se monta sin un ítem. Los catálogos se piden al abrir una decisión.
+  const contexts = useContexts({ ...OPTIONAL, enabled: item !== null });
+  const segments = useSegments({ ...OPTIONAL, enabled: item !== null });
   const settings = useSettings(OPTIONAL);
   const queryClient = useQueryClient();
   const decision = useProcessInboxItem();
@@ -155,6 +156,9 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
   const timeZone = me.data?.timezone;
   const needsContext = outcome === "next_action" || outcome === "reminder";
   const needsSegment = needsContext || outcome === "project";
+  const contextPlaceholder = contexts.isPending
+    ? strings.settings.contexts.loading
+    : strings.inbox.contextPlaceholder;
   // Delegar (RN-37) se reconoce por el código del contexto elegido. Un recordatorio no pide persona ni fecha.
   const selectedContext = contexts.data?.find((context) => context.id === fields.contextId);
   const delegate = selectedContext?.code === DELEGATE_CONTEXT_CODE;
@@ -296,13 +300,16 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
                 <select
                   id="inbox-segment"
                   value={resolved.segmentId}
+                  disabled={segments.isPending}
                   onChange={(event) => {
                     const segmentId = event.target.value;
                     setFields((prev) => ({ ...prev, segmentId }));
                   }}
                 >
                   <option value="" disabled>
-                    {strings.inbox.segmentPlaceholder}
+                    {segments.isPending
+                      ? strings.settings.segments.loading
+                      : strings.inbox.segmentPlaceholder}
                   </option>
                   {segments.data?.map((segment) => (
                     <option key={segment.id} value={segment.id}>
@@ -323,6 +330,7 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
                 <select
                   id="inbox-context"
                   value={fields.contextId}
+                  disabled={contexts.isPending}
                   onChange={(event) => {
                     const contextId = event.target.value;
                     setFields((prev) => ({ ...prev, contextId }));
@@ -332,11 +340,11 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
                     {selectedContext ? (
                       <ContextBadge name={selectedContext.name} color={selectedContext.color} />
                     ) : (
-                      strings.inbox.contextPlaceholder
+                      contextPlaceholder
                     )}
                   </button>
                   <option value="" disabled>
-                    {strings.inbox.contextPlaceholder}
+                    {contextPlaceholder}
                   </option>
                   {contexts.data?.map((context) => (
                     <option
