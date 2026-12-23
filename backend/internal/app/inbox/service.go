@@ -37,6 +37,15 @@ func (s *Service) List(ctx context.Context, userID string) ([]inbox.Item, error)
 	return items, nil
 }
 
+// Count devuelve cuántos ítems pendientes tiene el usuario. No siembra: no usa segmentos ni contextos.
+func (s *Service) Count(ctx context.Context, userID string) (int, error) {
+	n, err := s.repo.CountPending(ctx, userID)
+	if err != nil {
+		return 0, fmt.Errorf("contar pendientes: %w", err)
+	}
+	return n, nil
+}
+
 func (s *Service) Capture(ctx context.Context, userID, rawTitle string) (inbox.Item, error) {
 	title, err := inbox.NormalizeTitle(rawTitle)
 	if err != nil {

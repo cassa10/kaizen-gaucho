@@ -177,6 +177,23 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /inbox-items/count:
+    get:
+      operationId: getInboxCount
+      summary: "Cuántos ítems pendientes tiene el Inbox del usuario. Sin la lista: lo usa el menú fuera del Inbox."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Cantidad de ítems pendientes del usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InboxCount"
+        "401":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /inbox-items:
     get:
       operationId: listInboxItems
@@ -2574,6 +2591,13 @@ components:
             $ref: "#/components/schemas/InboxItem"
         count:
           type: integer
+    InboxCount:
+      type: object
+      required: [count]
+      properties:
+        count:
+          type: integer
+          minimum: 0
     CaptureInboxItemRequest:
       type: object
       additionalProperties: false

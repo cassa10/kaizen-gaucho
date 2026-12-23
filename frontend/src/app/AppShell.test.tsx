@@ -33,14 +33,23 @@ interface ShellOptions {
   /** Respuesta de GET /reminders/counts; sin ella, todo en cero. */
   counts?: () => Promise<{ data: ReminderCounts; response: Response }>;
   client?: QueryClient;
+  path?: string;
+  /** Respuesta de GET /inbox-items/count; sin ella, 1. */
+  inboxCount?: () => number;
 }
 
-function renderShell(notebooklmUrl: string | null = null, { counts, client }: ShellOptions = {}) {
+function renderShell(
+  notebooklmUrl: string | null = null,
+  { counts, client, path: entry = "/", inboxCount = () => 1 }: ShellOptions = {},
+) {
   get.mockImplementation((path) => {
     if (path === "/reminders/counts") {
       return counts
         ? counts()
         : Promise.resolve({ data: { overdue: 0, upcoming: 0 }, response: new Response() });
+    }
+    if (path === "/inbox-items/count") {
+      return Promise.resolve({ data: { count: inboxCount() }, response: new Response() });
     }
     if (path === "/inbox-items") {
       const item = {
@@ -73,7 +82,7 @@ function renderShell(notebooklmUrl: string | null = null, { counts, client }: Sh
   render(
     <QueryClientProvider client={queryClient}>
       <ErrorDialogProvider>
-        <MemoryRouter initialEntries={["/"]}>
+        <MemoryRouter initialEntries={[entry]}>
           <Routes>
             <Route element={<AppShell />}>
               <Route path="/" element={<InboxPage />} />
@@ -132,6 +141,8 @@ describe("AppShell", () => {
       const row = await screen.findByRole("button", { name: /Llamar al contador/ });
       await act(() => Promise.resolve());
       expect(sharedPaths.map(reads)).toEqual([1, 1, 0, 0]);
+      // En el Inbox la cantidad sale de la lista: no hay un contador aparte.
+      expect(reads("/inbox-items/count")).toBe(0);
 
       fireEvent.click(row);
       await waitFor(() => {
@@ -156,6 +167,50 @@ describe("AppShell", () => {
     } finally {
       focusManager.setFocused(undefined);
     }
+  });
+
+  describe("contador del Inbox", () => {
+    const reads = (path: string) =>
+      (get.mock.calls as unknown as [string][]).filter(([requested]) => requested === path).length;
+
+    it("fuera del Inbox pide solo la cantidad; al volver reusa la de la lista", async () => {
+      renderShell(null, { path: "/hoy", inboxCount: () => 5 });
+
+      const inbox = await screen.findByRole("link", { name: "Inbox 5" });
+      expect([reads("/inbox-items"), reads("/inbox-items/count")]).toEqual([0, 1]);
+
+      fireEvent.click(inbox);
+      // Mientras llega la lista, el menú no se queda sin número.
+      expect(screen.getByRole("link", { name: "Inbox 5" })).toBeTruthy();
+      expect(await screen.findByRole("link", { name: "Inbox 1" })).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("link", { name: strings.shell.today }));
+      await screen.findByRole("heading", { name: strings.shell.today });
+      expect(screen.getByRole("link", { name: "Inbox 1" })).toBeTruthy();
+      expect([reads("/inbox-items"), reads("/inbox-items/count")]).toEqual([1, 1]);
+    });
+
+    it("muestra cero y lo actualiza al capturar desde «+» fuera del Inbox", async () => {
+      let pending = 0;
+      post.mockImplementation(() => {
+        pending += 1;
+        return Promise.resolve({ data: { id: "1" }, response: new Response() });
+      });
+      renderShell(null, { path: "/hoy", inboxCount: () => pending });
+      await screen.findByRole("link", { name: "Inbox 0" });
+
+      fireEvent.click(screen.getByRole("button", { name: strings.shell.capture }));
+      fireEvent.change(screen.getByLabelText(strings.shell.captureDialogLabel), {
+        target: { value: "Comprar yerba" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: strings.shell.captureDialogSave }));
+
+      // Con el diálogo abierto, el resto de la pantalla queda fuera del árbol accesible.
+      await waitFor(() => {
+        expect(document.querySelector(".app-nav-count")?.textContent).toBe("1");
+      });
+      expect(reads("/inbox-items")).toBe(0);
+    });
   });
 
   describe("badges de Recordatorios (RN-62)", () => {
@@ -921,6 +976,9 @@ describe("AppShell: sus consultas con las reglas reales de queryClient", () => {
           response: new Response(null, { status: 500 }),
         } as never);
       }
+      if (requested === "/inbox-items/count") {
+        return Promise.resolve({ data: { count: 3 }, response: new Response() });
+      }
       if (requested === "/inbox-items") {
         return Promise.resolve({ data: { items: [], count: 3 }, response: new Response() });
       }
@@ -968,13 +1026,13 @@ describe("AppShell: sus consultas con las reglas reales de queryClient", () => {
   });
 
   it("si falla el conteo del Inbox, el menú queda sin número y la pantalla sigue", async () => {
-    renderApp("/inbox-items");
+    renderApp("/inbox-items/count");
 
     expect(await screen.findByText("otra pantalla")).toBeTruthy();
     expect(await screen.findByText(/Hola, Ana Pérez/)).toBeTruthy();
     // Las tres consultas del marco ya terminaron de fallar o de cargar: el menú sigue entero.
     await waitFor(() => {
-      expect(callsTo("/inbox-items")).toHaveLength(3);
+      expect(callsTo("/inbox-items/count")).toHaveLength(3);
     });
     expect(screen.getByRole("link", { name: strings.shell.inbox })).toBeTruthy();
     expect(screen.getByRole("link", { name: strings.shell.today })).toBeTruthy();

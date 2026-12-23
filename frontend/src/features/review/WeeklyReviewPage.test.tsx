@@ -79,7 +79,7 @@ function mockApi({ reviews = [], current = CURRENT, next = NEXT }: Server = {}) 
     if (path === "/weekly-reviews") {
       return Promise.resolve(ok({ current_week_start: current, next_week_start: next, reviews }));
     }
-    if (path === "/inbox-items") return Promise.resolve(ok({ items: [], count: 3 }));
+    if (path === "/inbox-items/count") return Promise.resolve(ok({ count: 3 }));
     if (path === "/projects") {
       const { status } = (rest[0] as { params: { query: { status: string } } }).params.query;
       // Activos: uno con próxima acción, uno sin acciones y uno con todas hechas.
@@ -347,7 +347,7 @@ describe("WeeklyReviewPage", () => {
     mockApi();
     const withHints = get.getMockImplementation();
     get.mockImplementation((path, ...rest) => {
-      if (path === "/inbox-items" || path === "/projects" || path === "/today") {
+      if (path === "/inbox-items/count" || path === "/projects" || path === "/today") {
         return Promise.resolve({ error: undefined, response: new Response(null, { status: 500 }) });
       }
       return withHints?.(path, ...rest) ?? Promise.reject(new Error("sin mock"));
@@ -391,7 +391,7 @@ describe("WeeklyReviewPage", () => {
   }
 
   const ONCE_EACH = {
-    "/inbox-items": 1,
+    "/inbox-items/count": 1,
     "/projects?active": 1,
     "/projects?paused": 1,
     "/today": 1,

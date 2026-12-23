@@ -366,6 +366,15 @@ func TestListPendingNewestFirstAndOnlyPending(t *testing.T) {
 	if len(items) != 2 || items[0].ID != newer.ID || items[1].ID != older.ID {
 		t.Fatalf("pendientes = %+v, want nuevo y viejo, sin el procesado", items)
 	}
+
+	if n, err := repo.CountPending(ctx, u.ID); err != nil || n != 2 {
+		t.Fatalf("CountPending = %d, %v; want 2", n, err)
+	}
+	// RN-19: otro usuario no ve los pendientes ajenos.
+	other := e.newUser(identidad.RoleMember)
+	if n, err := repo.CountPending(ctx, other.ID); err != nil || n != 0 {
+		t.Fatalf("CountPending ajeno = %d, %v; want 0", n, err)
+	}
 }
 
 // El destino con recordatorio deja la Acción Siguiente con el instante exacto (timestamptz).
