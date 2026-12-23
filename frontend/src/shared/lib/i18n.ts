@@ -160,6 +160,7 @@ export const strings = {
     saving: "Guardando…",
     name: "Nombre",
     nameError: "Escribí entre 1 y 200 caracteres.",
+    emoji: "Emoji (opcional)",
     frequency: "Frecuencia",
     frequencies: { weekly: "Semanal", monthly: "Mensual" },
     goal: "Objetivo",

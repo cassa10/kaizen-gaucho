@@ -133,6 +133,7 @@ function HabitForm({ create, update, editing, goalRef, onClose, onSaved }: FormP
   );
   const [goal, setGoal] = useState(initial ? String(initial.goal_days) : "");
   const [weight, setWeight] = useState(String(habit?.weight ?? ""));
+  const [emoji, setEmoji] = useState(habit?.emoji ?? "");
   const save = habit ? update : create;
   const saveError = habit ? t.editError : t.saveError;
   const [submitted, setSubmitted] = useState(false);
@@ -153,6 +154,9 @@ function HabitForm({ create, update, editing, goalRef, onClose, onSaved }: FormP
   const nameError = fields.name ?? (submitted && invalidName ? t.nameError : undefined);
   const goalError = fields.goal_days ?? (submitted && invalidGoal ? t.goalError(max) : undefined);
   const weightError = fields.weight ?? (submitted && invalidWeight ? t.weightError : undefined);
+  // El emoji lo valida el servidor (RN-65): acá solo se recortan los espacios. Vacío significa sin emoji (null).
+  const emojiText = emoji.trim();
+  const emojiError = fields.emoji;
 
   function resetError() {
     attempt.current = null;
@@ -177,7 +181,13 @@ function HabitForm({ create, update, editing, goalRef, onClose, onSaved }: FormP
           return;
         }
 
-        const body = { name, frequency, goal_days: days, weight: weightValue };
+        const body = {
+          name,
+          frequency,
+          goal_days: days,
+          weight: weightValue,
+          emoji: emojiText || null,
+        };
         const sessionId = getSessionId();
         const run = async () => {
           if (habit) {
@@ -209,6 +219,22 @@ function HabitForm({ create, update, editing, goalRef, onClose, onSaved }: FormP
         {nameError && (
           <p id="habit-name-error" role="alert">
             {nameError}
+          </p>
+        )}
+        <label htmlFor="habit-emoji">{t.emoji}</label>
+        <input
+          id="habit-emoji"
+          value={emoji}
+          aria-invalid={!!emojiError}
+          aria-describedby={emojiError ? "habit-emoji-error" : undefined}
+          onChange={(event) => {
+            setEmoji(event.target.value);
+            resetError();
+          }}
+        />
+        {emojiError && (
+          <p id="habit-emoji-error" role="alert">
+            {emojiError}
           </p>
         )}
         <fieldset
@@ -301,7 +327,7 @@ function HabitForm({ create, update, editing, goalRef, onClose, onSaved }: FormP
           </p>
         )}
       </PendingFieldset>
-      {!nameError && !fields.frequency && !goalError && !weightError && (
+      {!nameError && !fields.frequency && !goalError && !weightError && !emojiError && (
         <ActionError error={save.error} text={() => saveError} />
       )}
       <div className="habit-actions">

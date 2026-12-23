@@ -54,12 +54,24 @@ export function HabitDetail({
     });
   }
 
-  const { name, frequency, goal_days: goal, completed_days: days } = habit;
+  const { name, emoji, frequency, goal_days: goal, completed_days: days } = habit;
+  // El emoji va fuera del nombre accesible, igual que en la tarjeta.
+  const nameWithEmoji = (
+    <>
+      {emoji && (
+        <span aria-hidden="true">
+          {emoji}
+          {"\u00a0"}
+        </span>
+      )}
+      {name}
+    </>
+  );
   const title = desktop ? (
-    <h2 id="habit-detail-title">{name}</h2>
+    <h2 id="habit-detail-title">{nameWithEmoji}</h2>
   ) : (
     <h1 id="habit-detail-title" ref={heading} tabIndex={-1}>
-      {name}
+      {nameWithEmoji}
     </h1>
   );
 

@@ -272,6 +272,43 @@ func TestUpdateHabitWeight(t *testing.T) {
 	}
 }
 
+// El cuerpo del PUT reemplaza el emoji: ausente, nulo o vacío lo quita.
+func TestUpdateHabitEmoji(t *testing.T) {
+	const id = "10000000-0000-4000-8000-000000000001"
+	const path = "/api/v1/habits/" + id
+	const base = `{"name":"Leer","frequency":"monthly","goal_days":12`
+	repo := &fakeHabits{}
+	h := NewRouter(testDeps(RouterDeps{Habits: habitapp.NewService(repo, monthlyClock{time.Date(2028, 5, 1, 2, 59, 0, 0, time.UTC)})}))
+	auth := map[string]string{"Authorization": bearerGood}
+	for _, tc := range []struct {
+		body string
+		want *string
+	}{
+		{base + `,"emoji":"📚"}`, strPtr("📚")},
+		{base + `,"emoji":" 📚 "}`, strPtr("📚")},
+		{base + `,"emoji":"\u2764"}`, strPtr("\u2764\ufe0f")},
+		{base + `,"emoji":null}`, nil},
+		{base + `,"emoji":""}`, nil},
+		{base + `}`, nil},
+	} {
+		repo.user, repo.edited = "", habit.Habit{}
+		if rec := do(h, http.MethodPut, path, validJSON, tc.body, nil, auth); rec.Code != 204 {
+			t.Fatal(tc.body, rec.Code, rec.Body.String())
+		}
+		if got := repo.edited.Emoji; (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
+			t.Fatal(tc.body, got)
+		}
+	}
+	for _, emoji := range []string{`"🏃🏃"`, `"ab"`, `"✓"`, `5`, `["🏃"]`} {
+		repo.user, repo.edited = "", habit.Habit{}
+		body := base + `,"emoji":` + emoji + `}`
+		rec := do(h, http.MethodPut, path, validJSON, body, nil, auth)
+		if rec.Code != 422 || !strings.Contains(rec.Body.String(), `"field":"emoji"`) || repo.user != "" {
+			t.Fatal(body, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestHabitProgressRoute(t *testing.T) {
 	const path = "/api/v1/habits/10000000-0000-4000-8000-000000000001/progress"
 	_, spec := loadSpec(t)
@@ -401,7 +438,15 @@ func TestHabitRoutes(t *testing.T) {
 		{"POST", `{"name":"Liviano","frequency":"weekly","goal_days":2,"weight":0}`, 422, []string{`"field":"weight"`, "1 a 100"}},
 		{"POST", `{"name":"Liviano","frequency":"weekly","goal_days":2,"weight":101}`, 422, []string{`"field":"weight"`}},
 		{"POST", `{"name":"Liviano","frequency":"weekly","goal_days":2,"weight":1.5}`, 422, []string{`"field":"weight"`}},
-		{"GET", "", 200, []string{`"name":"Caminar"`, `"name":"Leer"`, `"completed_today":false`, `"completed_days":0`, `"next_goal":{"starts_on":"2028-05-01","frequency":"weekly","goal_days":4}`, `"weight":50`}},
+		{"POST", `{"name":"Con emoji","frequency":"weekly","goal_days":2,"emoji":"🏃"}`, 201, []string{`"emoji":"🏃"`}},
+		{"POST", `{"name":"Sin emoji","frequency":"weekly","goal_days":2,"emoji":null}`, 201, []string{`"emoji":null`}},
+		{"POST", `{"name":"Vacío","frequency":"weekly","goal_days":2,"emoji":""}`, 201, []string{`"emoji":null`}},
+		{"POST", `{"name":"Dos","frequency":"weekly","goal_days":2,"emoji":"🏃🏃"}`, 422, []string{`"field":"emoji"`, "un solo emoji"}},
+		{"POST", `{"name":"Texto","frequency":"weekly","goal_days":2,"emoji":"ab"}`, 422, []string{`"field":"emoji"`}},
+		{"POST", `{"name":"Símbolo","frequency":"weekly","goal_days":2,"emoji":"✓"}`, 422, []string{`"field":"emoji"`}},
+		{"POST", `{"name":"Canónico","frequency":"weekly","goal_days":2,"emoji":"\u2764"}`, 201, []string{"\"emoji\":\"\u2764\ufe0f\""}},
+		{"POST", `{"name":"Número","frequency":"weekly","goal_days":2,"emoji":5}`, 422, []string{`"field":"emoji"`}},
+		{"GET", "", 200, []string{`"name":"Caminar"`, `"name":"Leer"`, `"completed_today":false`, `"completed_days":0`, `"next_goal":{"starts_on":"2028-05-01","frequency":"weekly","goal_days":4}`, `"weight":50`, `"emoji":"🏃"`}},
 	} {
 		repo.user = ""
 		if tc.method == http.MethodGet && len(repo.items) > 0 {

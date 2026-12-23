@@ -20,6 +20,7 @@ type habitBody struct {
 	Frequency habit.Frequency `json:"frequency"`
 	GoalDays  int             `json:"goal_days"`
 	Weight    *int            `json:"weight"`
+	Emoji     *string         `json:"emoji"`
 }
 
 type habitStreakBody struct {
@@ -181,6 +182,7 @@ func readHabit(w http.ResponseWriter, r *http.Request) (habit.Habit, bool) {
 		Frequency habit.Frequency `json:"frequency"`
 		GoalDays  json.RawMessage `json:"goal_days"`
 		Weight    json.RawMessage `json:"weight"`
+		Emoji     json.RawMessage `json:"emoji"`
 	}
 	if !readJSONBody(w, r, &in) {
 		return habit.Habit{}, false
@@ -190,7 +192,19 @@ func readHabit(w http.ResponseWriter, r *http.Request) (habit.Habit, bool) {
 	if err := json.Unmarshal(in.GoalDays, &days); err != nil {
 		days = 0
 	}
-	return habit.Habit{Name: in.Name, Frequency: in.Frequency, GoalDays: days, Weight: weightOf(in.Weight)}, true
+	return habit.Habit{Name: in.Name, Frequency: in.Frequency, GoalDays: days, Weight: weightOf(in.Weight), Emoji: emojiOf(in.Emoji)}, true
+}
+
+// Un emoji ausente o nulo es "sin emoji". Uno que no es texto queda como su JSON, que nunca es un emoji, y se informa como inválido.
+func emojiOf(raw json.RawMessage) *string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var emoji string
+	if err := json.Unmarshal(raw, &emoji); err != nil {
+		emoji = string(raw)
+	}
+	return &emoji
 }
 
 // Un peso ausente o nulo es "sin peso". Uno que no es entero queda en 0 y se informa como inválido, igual que el objetivo.
@@ -260,6 +274,9 @@ func habitFieldErrors(err error, frequency habit.Frequency) []fieldError {
 	}
 	if errors.Is(err, habit.ErrWeight) {
 		fields = append(fields, fieldError{Field: "weight", Message: "Ingresá un peso entero de 1 a 100."})
+	}
+	if errors.Is(err, habit.ErrEmoji) {
+		fields = append(fields, fieldError{Field: "emoji", Message: "Ingresá un solo emoji."})
 	}
 	return fields
 }
