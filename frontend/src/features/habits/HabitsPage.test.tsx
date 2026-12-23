@@ -20,6 +20,7 @@ const saved = {
   goal_days: 10,
   weight: null,
   emoji: null,
+  reminder_time: null,
 } as const;
 const date = "2028-04-30";
 const tracked = { ...saved, completed_today: false, completed_days: 0 };
@@ -108,7 +109,14 @@ it("valida el rango semanal y refleja el alta con objetivo mensual", async () =>
     expect(screen.queryByRole("dialog")).toBeNull();
   });
   expect(api.POST).toHaveBeenCalledWith("/habits", {
-    body: { name: "Leer", frequency: "monthly", goal_days: 10, weight: null, emoji: null },
+    body: {
+      name: "Leer",
+      frequency: "monthly",
+      goal_days: 10,
+      weight: null,
+      emoji: null,
+      reminder_time: null,
+    },
     headers: { "Idempotency-Key": expect.any(String) as unknown },
   });
 });
@@ -284,7 +292,14 @@ it("guarda desde el formulario móvil y distingue la meta vigente de la programa
   expect(screen.getByText(/12 días por mes empieza el 1 de mayo de 2028/)).toBeTruthy();
   expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
     params: { path: { id: saved.id } },
-    body: { name: "Leer ficción", frequency: "monthly", goal_days: 12, weight: null, emoji: null },
+    body: {
+      name: "Leer ficción",
+      frequency: "monthly",
+      goal_days: 12,
+      weight: null,
+      emoji: null,
+      reminder_time: null,
+    },
   });
   fireEvent.click(screen.getByRole("button", { name: t.edit }));
   expect((await screen.findByRole<HTMLInputElement>("spinbutton", { name: t.goal })).value).toBe(
@@ -675,7 +690,14 @@ it("el alta con peso lo manda; sin peso manda null", async () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
   expect(api.POST).toHaveBeenCalledWith("/habits", {
-    body: { name: "Leer", frequency: "weekly", goal_days: 2, weight: 40, emoji: null },
+    body: {
+      name: "Leer",
+      frequency: "weekly",
+      goal_days: 2,
+      weight: 40,
+      emoji: null,
+      reminder_time: null,
+    },
     headers: { "Idempotency-Key": expect.any(String) as unknown },
   });
 });
@@ -693,7 +715,14 @@ it("al editar carga el peso actual y dejarlo vacío lo quita al guardar", async 
   await waitFor(() => {
     expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
       params: { path: { id: saved.id } },
-      body: { name: "Leer", frequency: "monthly", goal_days: 10, weight: null, emoji: null },
+      body: {
+        name: "Leer",
+        frequency: "monthly",
+        goal_days: 10,
+        weight: null,
+        emoji: null,
+        reminder_time: null,
+      },
     });
   });
 });
@@ -713,7 +742,14 @@ it("el ajuste sugerido guarda con el peso actual del hábito", async () => {
   await waitFor(() => {
     expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
       params: { path: { id: saved.id } },
-      body: { name: "Leer", frequency: "monthly", goal_days: 4, weight: 25, emoji: null },
+      body: {
+        name: "Leer",
+        frequency: "monthly",
+        goal_days: 4,
+        weight: 25,
+        emoji: null,
+        reminder_time: null,
+      },
     });
   });
 });
@@ -759,7 +795,14 @@ it("el alta con emoji lo manda recortado; un emoji vacío manda null", async () 
     expect(screen.queryByRole("dialog")).toBeNull();
   });
   expect(api.POST).toHaveBeenCalledWith("/habits", {
-    body: { name: "Leer", frequency: "weekly", goal_days: 2, weight: null, emoji: "📚" },
+    body: {
+      name: "Leer",
+      frequency: "weekly",
+      goal_days: 2,
+      weight: null,
+      emoji: "📚",
+      reminder_time: null,
+    },
     headers: { "Idempotency-Key": expect.any(String) as unknown },
   });
 });
@@ -779,7 +822,14 @@ it("al editar conserva el emoji si no se toca", async () => {
   await waitFor(() => {
     expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
       params: { path: { id: saved.id } },
-      body: { name: "Leer", frequency: "monthly", goal_days: 10, weight: null, emoji: "📚" },
+      body: {
+        name: "Leer",
+        frequency: "monthly",
+        goal_days: 10,
+        weight: null,
+        emoji: "📚",
+        reminder_time: null,
+      },
     });
   });
 });
@@ -797,7 +847,14 @@ it("al editar, dejar el emoji vacío lo quita al guardar", async () => {
   await waitFor(() => {
     expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
       params: { path: { id: saved.id } },
-      body: { name: "Leer", frequency: "monthly", goal_days: 10, weight: null, emoji: null },
+      body: {
+        name: "Leer",
+        frequency: "monthly",
+        goal_days: 10,
+        weight: null,
+        emoji: null,
+        reminder_time: null,
+      },
     });
   });
 });
@@ -826,22 +883,132 @@ it("muestra el error del servidor del emoji junto a su campo", async () => {
   expect(emoji.getAttribute("aria-describedby")).toBe("habit-emoji-error");
 });
 
-it("el ajuste sugerido conserva el emoji del hábito", async () => {
-  show([{ ...suggested, emoji: "📚" }]);
+it("el ajuste sugerido conserva el emoji y la hora de aviso del hábito", async () => {
+  show([{ ...suggested, emoji: "📚", reminder_time: "07:30" }]);
   fireEvent.click(await screen.findByRole("link", { name: t.suggestionFor(saved.name) }));
   const goal = await screen.findByRole("spinbutton", { name: t.goal });
   fireEvent.change(goal, { target: { value: "4" } });
 
   vi.mocked(api.PUT).mockResolvedValue({ response: new Response(null, { status: 204 }) });
   getList.mockResolvedValue({
-    data: { date, habits: [{ ...suggested, emoji: "📚" }] },
+    data: { date, habits: [{ ...suggested, emoji: "📚", reminder_time: "07:30" }] },
     response: new Response(),
   });
   fireEvent.click(screen.getByRole("button", { name: t.saveChanges }));
   await waitFor(() => {
     expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
       params: { path: { id: saved.id } },
-      body: { name: "Leer", frequency: "monthly", goal_days: 4, weight: null, emoji: "📚" },
+      body: {
+        name: "Leer",
+        frequency: "monthly",
+        goal_days: 4,
+        weight: null,
+        emoji: "📚",
+        reminder_time: "07:30",
+      },
     });
   });
+});
+
+it("el alta con hora de aviso la manda y aclara que no se envían avisos", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: t.create }));
+  const editor = within(await screen.findByRole("dialog", { name: t.add }));
+  const time = editor.getByLabelText<HTMLInputElement>(t.reminderTime);
+  expect(time.type).toBe("time");
+  expect(time.getAttribute("aria-describedby")).toBe("habit-reminder-hint");
+  expect(editor.getByText(t.reminderHint).id).toBe("habit-reminder-hint");
+  fireEvent.change(editor.getByRole("textbox", { name: t.name }), { target: { value: "Leer" } });
+  fireEvent.change(editor.getByRole("spinbutton", { name: t.goal }), { target: { value: "2" } });
+  fireEvent.change(time, { target: { value: "07:30" } });
+  vi.mocked(api.POST).mockResolvedValueOnce({
+    data: { ...saved, reminder_time: "07:30" },
+    response: new Response(),
+  });
+  getList.mockResolvedValueOnce({ data: { date, habits: [] }, response: new Response() });
+  fireEvent.click(editor.getByRole("button", { name: t.create }));
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  expect(api.POST).toHaveBeenCalledWith("/habits", {
+    body: {
+      name: "Leer",
+      frequency: "weekly",
+      goal_days: 2,
+      weight: null,
+      emoji: null,
+      reminder_time: "07:30",
+    },
+    headers: { "Idempotency-Key": expect.any(String) as unknown },
+  });
+});
+
+it("muestra la hora de aviso en el detalle con la aclaración", async () => {
+  show([{ ...tracked, reminder_time: "21:05" }]);
+  const detail = within(await screen.findByRole("region", { name: saved.name }));
+  expect(detail.getByText(`${t.reminderDetail("21:05")} ${t.reminderHint}`)).toBeTruthy();
+});
+
+it.each([
+  ["conserva la hora al editar otro campo", undefined, "21:05"],
+  ["cambia la hora", "06:00", "06:00"],
+  ["quita la hora al dejarla vacía", "", null],
+])("al editar %s", async (_, typed, sent) => {
+  show([{ ...tracked, reminder_time: "21:05" }]);
+  fireEvent.click(await screen.findByRole("button", { name: t.edit }));
+  const time = await screen.findByLabelText<HTMLInputElement>(t.reminderTime);
+  expect(time.value).toBe("21:05");
+  fireEvent.change(screen.getByRole("textbox", { name: t.name }), {
+    target: { value: "Leer más" },
+  });
+  if (typed !== undefined) fireEvent.change(time, { target: { value: typed } });
+
+  vi.mocked(api.PUT).mockResolvedValue({ response: new Response(null, { status: 204 }) });
+  getList.mockResolvedValue({ data: { date, habits: [tracked] }, response: new Response() });
+  fireEvent.click(screen.getByRole("button", { name: t.saveChanges }));
+  await waitFor(() => {
+    expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
+      params: { path: { id: saved.id } },
+      body: {
+        name: "Leer más",
+        frequency: "monthly",
+        goal_days: 10,
+        weight: null,
+        emoji: null,
+        reminder_time: sent,
+      },
+    });
+  });
+});
+
+it("una hora a medio escribir no se guarda como sin hora", async () => {
+  show([tracked]);
+  fireEvent.click(await screen.findByRole("button", { name: t.edit }));
+  const time = await screen.findByLabelText<HTMLInputElement>(t.reminderTime);
+  // jsdom no marca badInput: el navegador lo hace cuando la hora queda a medio escribir.
+  Object.defineProperty(time, "validity", { value: { badInput: true }, configurable: true });
+  fireEvent.click(screen.getByRole("button", { name: t.saveChanges }));
+  expect(await screen.findByText(t.reminderError)).toBeTruthy();
+  expect(time.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(time);
+  expect(api.PUT).not.toHaveBeenCalled();
+});
+
+it("muestra el error del servidor de la hora junto a su campo", async () => {
+  show([tracked]);
+  fireEvent.click(await screen.findByRole("button", { name: t.edit }));
+  const time = await screen.findByLabelText<HTMLInputElement>(t.reminderTime);
+  vi.mocked(api.PUT).mockResolvedValueOnce({
+    response: new Response(null, { status: 422 }),
+    error: {
+      status: 422,
+      title: "Datos inválidos",
+      type: "https://example.test/validation-error",
+      code: "validation-error",
+      errors: [{ field: "reminder_time", message: "Ingresá una hora de 00:00 a 23:59." }],
+    },
+  });
+  fireEvent.click(screen.getByRole("button", { name: t.saveChanges }));
+  expect(await screen.findByText("Ingresá una hora de 00:00 a 23:59.")).toBeTruthy();
+  expect(time.getAttribute("aria-describedby")).toBe("habit-reminder-hint habit-reminder-error");
 });

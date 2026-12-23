@@ -309,6 +309,40 @@ func TestUpdateHabitEmoji(t *testing.T) {
 	}
 }
 
+// El cuerpo del PUT reemplaza la hora de aviso: ausente, nula o vacía la quita.
+func TestUpdateHabitReminderTime(t *testing.T) {
+	const path = "/api/v1/habits/10000000-0000-4000-8000-000000000001"
+	const base = `{"name":"Leer","frequency":"monthly","goal_days":12`
+	repo := &fakeHabits{}
+	h := NewRouter(testDeps(RouterDeps{Habits: habitapp.NewService(repo, monthlyClock{time.Date(2028, 5, 1, 2, 59, 0, 0, time.UTC)})}))
+	auth := map[string]string{"Authorization": bearerGood}
+	for _, tc := range []struct {
+		body string
+		want *string
+	}{
+		{base + `,"reminder_time":"07:30"}`, strPtr("07:30")},
+		{base + `,"reminder_time":null}`, nil},
+		{base + `,"reminder_time":""}`, nil},
+		{base + `}`, nil},
+	} {
+		repo.user, repo.edited = "", habit.Habit{}
+		if rec := do(h, http.MethodPut, path, validJSON, tc.body, nil, auth); rec.Code != 204 {
+			t.Fatal(tc.body, rec.Code, rec.Body.String())
+		}
+		if got := repo.edited.ReminderTime; (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
+			t.Fatal(tc.body, got)
+		}
+	}
+	for _, at := range []string{`"24:00"`, `"9:05"`, `"09:05:00"`, `"ab"`, `930`, `["09:00"]`} {
+		repo.user, repo.edited = "", habit.Habit{}
+		body := base + `,"reminder_time":` + at + `}`
+		rec := do(h, http.MethodPut, path, validJSON, body, nil, auth)
+		if rec.Code != 422 || !strings.Contains(rec.Body.String(), `"field":"reminder_time"`) || repo.user != "" {
+			t.Fatal(body, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestHabitProgressRoute(t *testing.T) {
 	const path = "/api/v1/habits/10000000-0000-4000-8000-000000000001/progress"
 	_, spec := loadSpec(t)
@@ -446,7 +480,10 @@ func TestHabitRoutes(t *testing.T) {
 		{"POST", `{"name":"Símbolo","frequency":"weekly","goal_days":2,"emoji":"✓"}`, 422, []string{`"field":"emoji"`}},
 		{"POST", `{"name":"Canónico","frequency":"weekly","goal_days":2,"emoji":"\u2764"}`, 201, []string{"\"emoji\":\"\u2764\ufe0f\""}},
 		{"POST", `{"name":"Número","frequency":"weekly","goal_days":2,"emoji":5}`, 422, []string{`"field":"emoji"`}},
-		{"GET", "", 200, []string{`"name":"Caminar"`, `"name":"Leer"`, `"completed_today":false`, `"completed_days":0`, `"next_goal":{"starts_on":"2028-05-01","frequency":"weekly","goal_days":4}`, `"weight":50`, `"emoji":"🏃"`}},
+		{"POST", `{"name":"Con hora","frequency":"weekly","goal_days":2,"reminder_time":"21:05"}`, 201, []string{`"reminder_time":"21:05"`}},
+		{"POST", `{"name":"Sin hora","frequency":"weekly","goal_days":2}`, 201, []string{`"reminder_time":null`}},
+		{"POST", `{"name":"Mala hora","frequency":"weekly","goal_days":2,"reminder_time":"25:00"}`, 422, []string{`"field":"reminder_time"`, "00:00 a 23:59"}},
+		{"GET", "", 200, []string{`"name":"Caminar"`, `"name":"Leer"`, `"completed_today":false`, `"completed_days":0`, `"next_goal":{"starts_on":"2028-05-01","frequency":"weekly","goal_days":4}`, `"weight":50`, `"emoji":"🏃"`, `"reminder_time":"21:05"`}},
 	} {
 		repo.user = ""
 		if tc.method == http.MethodGet && len(repo.items) > 0 {

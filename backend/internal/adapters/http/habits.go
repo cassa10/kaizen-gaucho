@@ -15,12 +15,13 @@ import (
 )
 
 type habitBody struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Frequency habit.Frequency `json:"frequency"`
-	GoalDays  int             `json:"goal_days"`
-	Weight    *int            `json:"weight"`
-	Emoji     *string         `json:"emoji"`
+	ID           string          `json:"id"`
+	Name         string          `json:"name"`
+	Frequency    habit.Frequency `json:"frequency"`
+	GoalDays     int             `json:"goal_days"`
+	Weight       *int            `json:"weight"`
+	Emoji        *string         `json:"emoji"`
+	ReminderTime *string         `json:"reminder_time"`
 }
 
 type habitStreakBody struct {
@@ -178,11 +179,12 @@ func registerHabits(mux chi.Router, logger *slog.Logger, svc *habitapp.Service, 
 
 func readHabit(w http.ResponseWriter, r *http.Request) (habit.Habit, bool) {
 	var in struct {
-		Name      string          `json:"name"`
-		Frequency habit.Frequency `json:"frequency"`
-		GoalDays  json.RawMessage `json:"goal_days"`
-		Weight    json.RawMessage `json:"weight"`
-		Emoji     json.RawMessage `json:"emoji"`
+		Name         string          `json:"name"`
+		Frequency    habit.Frequency `json:"frequency"`
+		GoalDays     json.RawMessage `json:"goal_days"`
+		Weight       json.RawMessage `json:"weight"`
+		Emoji        json.RawMessage `json:"emoji"`
+		ReminderTime json.RawMessage `json:"reminder_time"`
 	}
 	if !readJSONBody(w, r, &in) {
 		return habit.Habit{}, false
@@ -192,19 +194,19 @@ func readHabit(w http.ResponseWriter, r *http.Request) (habit.Habit, bool) {
 	if err := json.Unmarshal(in.GoalDays, &days); err != nil {
 		days = 0
 	}
-	return habit.Habit{Name: in.Name, Frequency: in.Frequency, GoalDays: days, Weight: weightOf(in.Weight), Emoji: emojiOf(in.Emoji)}, true
+	return habit.Habit{Name: in.Name, Frequency: in.Frequency, GoalDays: days, Weight: weightOf(in.Weight), Emoji: textOf(in.Emoji), ReminderTime: textOf(in.ReminderTime)}, true
 }
 
-// Un emoji ausente o nulo es "sin emoji". Uno que no es texto queda como su JSON, que nunca es un emoji, y se informa como inválido.
-func emojiOf(raw json.RawMessage) *string {
+// Un emoji o una hora de aviso ausente o nula es "sin valor". Uno que no es texto queda como su JSON, que nunca es válido, y se informa como inválido.
+func textOf(raw json.RawMessage) *string {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
-	var emoji string
-	if err := json.Unmarshal(raw, &emoji); err != nil {
-		emoji = string(raw)
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		text = string(raw)
 	}
-	return &emoji
+	return &text
 }
 
 // Un peso ausente o nulo es "sin peso". Uno que no es entero queda en 0 y se informa como inválido, igual que el objetivo.
@@ -277,6 +279,9 @@ func habitFieldErrors(err error, frequency habit.Frequency) []fieldError {
 	}
 	if errors.Is(err, habit.ErrEmoji) {
 		fields = append(fields, fieldError{Field: "emoji", Message: "Ingresá un solo emoji."})
+	}
+	if errors.Is(err, habit.ErrReminderTime) {
+		fields = append(fields, fieldError{Field: "reminder_time", Message: "Ingresá una hora de 00:00 a 23:59."})
 	}
 	return fields
 }

@@ -48,14 +48,14 @@ func (w WeeklyReview) Validate() error {
 	if w.Weekday < time.Sunday || w.Weekday > time.Saturday {
 		return ErrInvalidWeekday
 	}
-	if !validReviewTime(w.Time) {
+	if !ValidTime(w.Time) {
 		return ErrInvalidReviewTime
 	}
 	return nil
 }
 
-// validReviewTime dice si s es una hora HH:MM de 24 horas. time.Parse acepta "9:05": el largo fija los dos dígitos de la hora.
-func validReviewTime(s string) bool {
+// ValidTime dice si s es una hora HH:MM de 24 horas. time.Parse acepta "9:05": el largo fija los dos dígitos de la hora.
+func ValidTime(s string) bool {
 	if len(s) != 5 {
 		return false
 	}
@@ -104,7 +104,7 @@ func (m MonthlyReview) Validate() error {
 	default:
 		return ErrInvalidMonthlyKind
 	}
-	if !validReviewTime(m.Time) {
+	if !ValidTime(m.Time) {
 		return ErrInvalidMonthlyTime
 	}
 	return nil
