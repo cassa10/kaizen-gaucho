@@ -32,6 +32,7 @@ export function HabitsPage() {
   const editing = creating || !!editId;
   const mobileDetail = !!detailId && !desktop;
   const today = list.data;
+  const done = today?.habits.filter((habit) => habit.completed_today).length ?? 0;
   const selected = detailId
     ? today?.habits.find((habit) => habit.id === detailId)
     : desktop
@@ -169,6 +170,9 @@ export function HabitsPage() {
           <time className="habits-date" dateTime={today.date}>
             {formatDate.format(new Date(today.date))}
           </time>
+        )}
+        {!archived && !!today?.habits.length && (
+          <p className="habits-day-progress">{t.dayProgress(done, today.habits.length)}</p>
         )}
       </header>
       <p role="status" className="visually-hidden">

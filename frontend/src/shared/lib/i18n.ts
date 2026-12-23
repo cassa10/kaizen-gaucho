@@ -119,6 +119,9 @@ export const strings = {
     list: "Mis hábitos",
     empty: "Todavía no tenés hábitos",
     emptyDetail: "Elegí algo que quieras sostener y definí cuántos días hacerlo.",
+    // Hacia abajo: 100 % solo con todos hechos (RN-63).
+    dayProgress: (done: number, total: number) =>
+      `Hoy: ${String(done)} de ${String(total)} ${total === 1 ? "hábito" : "hábitos"} (${String(Math.floor((done * 100) / total))} %)`,
     loading: "Cargando hábitos…",
     listError: "No pudimos cargar los hábitos.",
     add: "Nuevo hábito",
