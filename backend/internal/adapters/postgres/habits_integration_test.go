@@ -933,3 +933,54 @@ func TestHabitEmojiPersistence(t *testing.T) {
 		}
 	}
 }
+
+func TestHabitReminderTimePersistence(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	const date = "2028-04-30"
+	a := e.newUser(identidad.RoleMember)
+	repo := NewHabitRepository(e.pool)
+	timeInList := func(id string) *string {
+		t.Helper()
+		list, err := repo.List(ctx, a.ID, date, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(list, func(h habit.Tracking) bool { return h.ID == id })
+		if i < 0 {
+			t.Fatal("no está el hábito", id)
+		}
+		return list[i].ReminderTime
+	}
+	h, err := repo.Create(ctx, a.ID, habit.Habit{Name: "Caminar", Frequency: habit.Weekly, GoalDays: 2, ReminderTime: ptr("00:00")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at := timeInList(h.ID); at == nil || *at != "00:00" {
+		t.Fatal("al crear, hora", at)
+	}
+	plain, err := repo.Create(ctx, a.ID, habit.Habit{Name: "Leer", Frequency: habit.Monthly, GoalDays: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at := timeInList(plain.ID); at != nil {
+		t.Fatal("sin hora al crear, hora", *at)
+	}
+
+	for _, want := range []*string{ptr("23:59"), nil} {
+		h.ReminderTime = want
+		if err := repo.Update(ctx, a.ID, date, h); err != nil {
+			t.Fatal(err)
+		}
+		if at := timeInList(h.ID); (at == nil) != (want == nil) || at != nil && *at != *want {
+			t.Fatal("al editar, hora", at, want)
+		}
+	}
+
+	// La base rechaza segundos y las 24:00 aunque no pase por la app.
+	for _, at := range []string{"09:05:30", "24:00"} {
+		if _, err := e.pool.Exec(ctx, `UPDATE habits SET reminder_time = $2::time WHERE id = $1`, plain.ID, at); err == nil {
+			t.Fatal("la base aceptó la hora", at)
+		}
+	}
+}

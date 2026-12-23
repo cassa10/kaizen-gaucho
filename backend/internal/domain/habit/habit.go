@@ -6,6 +6,7 @@ import (
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/area"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/settings"
 )
 
 type Frequency string
@@ -21,6 +22,8 @@ var (
 	ErrWeight    = errors.New("peso inválido")
 	ErrEmoji     = errors.New("emoji inválido")
 	ErrNotFound  = errors.New("hábito inexistente")
+
+	ErrReminderTime = errors.New("hora de aviso inválida")
 )
 
 type Habit struct {
@@ -32,6 +35,8 @@ type Habit struct {
 	Weight *int
 	// Emoji es nil si el hábito no tiene emoji (RN-65).
 	Emoji *string
+	// ReminderTime es la hora local de aviso HH:MM, o nil si no tiene (RN-66).
+	ReminderTime *string
 }
 
 type Tracking struct {
@@ -86,7 +91,14 @@ func (h Habit) Validate() (Habit, error) {
 			emojiErr = ErrEmoji
 		}
 	}
-	if err := errors.Join(nameErr, frequencyErr, goalErr, weightErr, emojiErr); err != nil {
+	var reminderErr error
+	if h.ReminderTime != nil && *h.ReminderTime == "" {
+		h.ReminderTime = nil
+	}
+	if h.ReminderTime != nil && !settings.ValidTime(*h.ReminderTime) {
+		reminderErr = ErrReminderTime
+	}
+	if err := errors.Join(nameErr, frequencyErr, goalErr, weightErr, emojiErr, reminderErr); err != nil {
 		return Habit{}, err
 	}
 	h.Name = name

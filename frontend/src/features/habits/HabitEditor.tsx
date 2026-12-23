@@ -134,6 +134,9 @@ function HabitForm({ create, update, editing, goalRef, onClose, onSaved }: FormP
   const [goal, setGoal] = useState(initial ? String(initial.goal_days) : "");
   const [weight, setWeight] = useState(String(habit?.weight ?? ""));
   const [emoji, setEmoji] = useState(habit?.emoji ?? "");
+  const [reminderTime, setReminderTime] = useState(habit?.reminder_time ?? "");
+  // Una hora a medio escribir da value "" y se leería como sin hora: el navegador la marca con badInput.
+  const [timeIncomplete, setTimeIncomplete] = useState(false);
   const save = habit ? update : create;
   const saveError = habit ? t.editError : t.saveError;
   const [submitted, setSubmitted] = useState(false);
@@ -157,6 +160,7 @@ function HabitForm({ create, update, editing, goalRef, onClose, onSaved }: FormP
   // El emoji lo valida el servidor (RN-65): acá solo se recortan los espacios. Vacío significa sin emoji (null).
   const emojiText = emoji.trim();
   const emojiError = fields.emoji;
+  const reminderError = fields.reminder_time ?? (timeIncomplete ? t.reminderError : undefined);
 
   function resetError() {
     attempt.current = null;
@@ -172,10 +176,19 @@ function HabitForm({ create, update, editing, goalRef, onClose, onSaved }: FormP
         event.preventDefault();
         if (pending) return;
         setSubmitted(true);
-        if (invalidName || invalidGoal || invalidWeight) {
+        const time = event.currentTarget.querySelector<HTMLInputElement>("#habit-reminder-time");
+        const badTime = !!time?.validity.badInput;
+        setTimeIncomplete(badTime);
+        if (invalidName || invalidGoal || invalidWeight || badTime) {
           event.currentTarget
             .querySelector<HTMLInputElement>(
-              invalidName ? "#habit-name" : invalidGoal ? "#habit-goal" : "#habit-weight",
+              invalidName
+                ? "#habit-name"
+                : invalidGoal
+                  ? "#habit-goal"
+                  : invalidWeight
+                    ? "#habit-weight"
+                    : "#habit-reminder-time",
             )
             ?.focus();
           return;
@@ -187,6 +200,7 @@ function HabitForm({ create, update, editing, goalRef, onClose, onSaved }: FormP
           goal_days: days,
           weight: weightValue,
           emoji: emojiText || null,
+          reminder_time: reminderTime || null,
         };
         const sessionId = getSessionId();
         const run = async () => {
@@ -326,10 +340,34 @@ function HabitForm({ create, update, editing, goalRef, onClose, onSaved }: FormP
             {weightError}
           </p>
         )}
+        <label htmlFor="habit-reminder-time">{t.reminderTime}</label>
+        <input
+          id="habit-reminder-time"
+          type="time"
+          value={reminderTime}
+          aria-invalid={!!reminderError}
+          aria-describedby={
+            reminderError ? "habit-reminder-hint habit-reminder-error" : "habit-reminder-hint"
+          }
+          onChange={(event) => {
+            setReminderTime(event.target.value);
+            setTimeIncomplete(false);
+            resetError();
+          }}
+        />
+        <p id="habit-reminder-hint">{t.reminderHint}</p>
+        {reminderError && (
+          <p id="habit-reminder-error" role="alert">
+            {reminderError}
+          </p>
+        )}
       </PendingFieldset>
-      {!nameError && !fields.frequency && !goalError && !weightError && !emojiError && (
-        <ActionError error={save.error} text={() => saveError} />
-      )}
+      {!nameError &&
+        !fields.frequency &&
+        !goalError &&
+        !weightError &&
+        !emojiError &&
+        !reminderError && <ActionError error={save.error} text={() => saveError} />}
       <div className="habit-actions">
         <button type="button" className="habit-button" disabled={pending} onClick={onClose}>
           {t.cancel}

@@ -484,8 +484,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Edita el nombre, el peso, el emoji y el objetivo de un hábito activo propio.
-         * @description El nombre, el peso y el emoji se reemplazan al guardar; por ser un PUT completo, un peso ausente o nulo lo quita, y un emoji ausente, nulo o vacío también. La frecuencia y el objetivo rigen desde el próximo lunes o el primer día del próximo mes, según la nueva frecuencia y la fecha de la cuenta. Un cambio pendiente se reemplaza al editarlo. Guardar los valores vigentes cancela ese cambio. Se conservan los cumplimientos y los objetivos históricos.
+         * Edita el nombre, el peso, el emoji, la hora de aviso y el objetivo de un hábito activo propio.
+         * @description El nombre, el peso, el emoji y la hora de aviso se reemplazan al guardar; por ser un PUT completo, un peso ausente o nulo lo quita, y un emoji o una hora de aviso ausente, nula o vacía también. La frecuencia y el objetivo rigen desde el próximo lunes o el primer día del próximo mes, según la nueva frecuencia y la fecha de la cuenta. Un cambio pendiente se reemplaza al editarlo. Guardar los valores vigentes cancela ese cambio. Se conservan los cumplimientos y los objetivos históricos.
          */
         put: operations["updateHabit"];
         post?: never;
@@ -946,6 +946,8 @@ export interface components {
             weight?: number | null;
             /** @description Emoji del hábito (RN-65). Nulo, ausente o vacío significa sin emoji. */
             emoji?: string | null;
+            /** @description Hora local de aviso HH:MM, de 00:00 a 23:59 (RN-66). Se guarda y se muestra; no se envían avisos. Nulo, ausente o vacío significa sin hora. */
+            reminder_time?: string | null;
         };
         Habit: {
             /** Format: uuid */
@@ -958,6 +960,8 @@ export interface components {
             weight: number | null;
             /** @description Emoji del hábito (RN-65). Nulo si no tiene emoji. */
             emoji: string | null;
+            /** @description Hora local de aviso HH:MM (RN-66). Nulo si no tiene hora. No se envían avisos. */
+            reminder_time: string | null;
         };
         HabitList: {
             /**

@@ -116,3 +116,30 @@ func TestHabitEmptyEmojiBecomesNil(t *testing.T) {
 		t.Fatalf("Validate() = %+v, %v; se esperaba sin emoji", got, err)
 	}
 }
+
+func TestHabitReminderTimeValidation(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+	for _, tt := range []struct {
+		name string
+		at   *string
+		want error
+	}{
+		{"sin hora", nil, nil},
+		{"vacía es sin hora", strPtr(""), nil},
+		{"medianoche", strPtr("00:00"), nil},
+		{"último minuto", strPtr("23:59"), nil},
+		{"24:00", strPtr("24:00"), ErrReminderTime},
+		{"minutos 60", strPtr("09:60"), ErrReminderTime},
+		{"hora sin cero", strPtr("9:05"), ErrReminderTime},
+		{"con segundos", strPtr("09:05:00"), ErrReminderTime},
+		{"solo espacio", strPtr(" "), ErrReminderTime},
+	} {
+		got, err := (Habit{Name: "Caminar", Frequency: Weekly, GoalDays: 1, ReminderTime: tt.at}).Validate()
+		if !errors.Is(err, tt.want) {
+			t.Errorf("%s: Validate() = %v; se esperaba %v", tt.name, err, tt.want)
+		}
+		if tt.at != nil && *tt.at == "" && got.ReminderTime != nil {
+			t.Errorf("%s: se esperaba sin hora", tt.name)
+		}
+	}
+}

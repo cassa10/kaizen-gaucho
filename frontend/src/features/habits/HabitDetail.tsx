@@ -124,6 +124,11 @@ export function HabitDetail({
       <p className="habit-detail-frequency">
         {goal} {t.goalUnits(frequency, goal)}
       </p>
+      {habit.reminder_time && (
+        <p>
+          {t.reminderDetail(habit.reminder_time)} {t.reminderHint}
+        </p>
+      )}
       <div className="habit-detail-summary">
         <div>
           <strong>{t.progress(days, goal)}</strong>
