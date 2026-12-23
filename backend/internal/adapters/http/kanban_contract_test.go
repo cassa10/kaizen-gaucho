@@ -73,6 +73,8 @@ type fakeKanban struct {
 	gotReason    string
 	gotLinkArea  *string
 	gotLinkGoal  *string
+
+	gotEditProject inbound.EditProjectCommand
 }
 
 func (f *fakeKanban) CreateNextAction(_ context.Context, userID string, cmd inbound.CreateNextActionCommand) (inbox.NextAction, error) {
@@ -121,6 +123,18 @@ func (f *fakeKanban) UpdateProjectStatus(_ context.Context, userID, projectID st
 	f.calls++
 	f.gotUser, f.gotProjectID, f.gotTarget, f.gotCloseOpen = userID, projectID, status, closeOpen
 	return f.project, f.err
+}
+
+func (f *fakeKanban) EditProject(_ context.Context, userID, projectID string, cmd inbound.EditProjectCommand) (inbox.Project, error) {
+	f.calls++
+	f.gotUser, f.gotProjectID, f.gotEditProject = userID, projectID, cmd
+	return f.project, f.err
+}
+
+func (f *fakeKanban) DeleteProject(_ context.Context, userID, projectID string) error {
+	f.calls++
+	f.gotUser, f.gotProjectID = userID, projectID
+	return f.err
 }
 
 func (f *fakeKanban) PostponeTargetDate(_ context.Context, userID, projectID, newDate, reason string) (inbox.Postponement, error) {
@@ -665,6 +679,26 @@ func wantsFieldError(field string, wantCalls int) func(*testing.T, *fakeKanban, 
 	}
 }
 
+// wantsFieldErrors exige que el 422 liste esos campos, en ese orden, y que el caso de uso se llame una vez.
+func wantsFieldErrors(fields ...string) func(*testing.T, *fakeKanban, string) {
+	return func(t *testing.T, f *fakeKanban, body string) {
+		t.Helper()
+		var got struct {
+			Errors []fieldError `json:"errors"`
+		}
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("body no decodifica: %v", err)
+		}
+		var names []string
+		for _, e := range got.Errors {
+			names = append(names, e.Field)
+		}
+		if !reflect.DeepEqual(names, fields) || f.calls != 1 {
+			t.Fatalf("errors = %v, llamadas = %d; want %v y 1 llamada", names, f.calls, fields)
+		}
+	}
+}
+
 // wantsFiltersBody compara los tres campos de los filtros guardados que salen en la respuesta: un show_paused mal mapeado falla.
 func wantsFiltersBody(want kanbanFiltersBody) func(*testing.T, *fakeKanban, string) {
 	return func(t *testing.T, _ *fakeKanban, body string) {
@@ -930,6 +964,20 @@ func TestContractKanban(t *testing.T) {
 		// En Pausa (RN-46): paused es un estado válido para filtrar y para cambiar.
 		{name: "proyectos 200 con status paused", method: http.MethodGet, path: "/api/v1/projects?status=paused", fake: &fakeKanban{projs: []inbox.Project{{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Viaje a Mendoza", Status: inbox.ProjectPaused}}}, wantStatus: 200, check: checkProjectsBody},
 		{name: "actualizar proyecto 200 pausar", method: http.MethodPatch, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"status":"paused"}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Viaje a Mendoza", Status: inbox.ProjectPaused, ActionsTotal: 1}}, wantStatus: 200, check: checkUpdatedProjectBody},
+		{name: "editar proyecto 200", method: http.MethodPut, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"title":"Renovar la licencia","description":"Llamar a sistemas"}`, fake: &fakeKanban{project: fullProject}, wantStatus: 200, check: checkUpdatedProjectBody},
+		{name: "editar proyecto 200 con description null", method: http.MethodPut, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"title":"Renovar la licencia","description":null}`, fake: &fakeKanban{project: inbox.Project{ID: kanbanProjectID, SegmentID: kanbanSegmentID, Title: "Renovar la licencia", Status: inbox.ProjectFuture, ActionsTotal: 4, ActionsDone: 2}}, wantStatus: 200, check: checkUpdatedProjectBody},
+		{name: "editar proyecto 422 sin title", method: http.MethodPut, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"description":"Llamar a sistemas"}`, fake: &fakeKanban{err: kanban.ErrInvalidProjectTitle}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("title", 1)},
+		{name: "editar proyecto 422 sin description", method: http.MethodPut, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"title":"Renovar la licencia"}`, fake: &fakeKanban{err: kanban.ErrInvalidProjectDescription}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldError("description", 1)},
+		{name: "editar proyecto 422 título y descripción inválidos", method: http.MethodPut, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"title":"","description":"a\u0000"}`, fake: &fakeKanban{err: errors.Join(kanban.ErrInvalidProjectTitle, kanban.ErrInvalidProjectDescription)}, wantProb: "validation-error", wantStatus: 422, check: wantsFieldErrors("title", "description")},
+		{name: "editar proyecto 422 sin title ni description", method: http.MethodPut, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{}`, fake: &fakeKanban{err: errors.Join(kanban.ErrInvalidProjectTitle, kanban.ErrInvalidProjectDescription)}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: wantsFieldErrors("title", "description")},
+		{name: "editar proyecto 400 campo desconocido", method: http.MethodPut, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"title":"Renovar la licencia","description":null,"status":"active"}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
+		{name: "editar proyecto 400 description no es texto", method: http.MethodPut, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"title":"Renovar la licencia","description":5}`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
+		{name: "editar proyecto 400 JSON malformado", method: http.MethodPut, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"title":`, fake: &fakeKanban{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400},
+		{name: "editar proyecto 404 ajeno o inexistente", method: http.MethodPut, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"title":"Renovar la licencia","description":null}`, fake: &fakeKanban{err: inbox.ErrProjectNotFound}, wantProb: "project-not-found", wantStatus: 404},
+		{name: "editar proyecto 404 id no es uuid", method: http.MethodPut, path: "/api/v1/projects/abc", ctype: validJSON, body: `{"title":"Renovar la licencia","description":null}`, fake: &fakeKanban{err: inbox.ErrProjectNotFound}, wantProb: "project-not-found", wantStatus: 404},
+		{name: "borrar proyecto 204", method: http.MethodDelete, path: "/api/v1/projects/" + kanbanProjectID, fake: &fakeKanban{}, wantStatus: 204},
+		{name: "borrar proyecto 404 ajeno o inexistente", method: http.MethodDelete, path: "/api/v1/projects/" + kanbanProjectID, fake: &fakeKanban{err: inbox.ErrProjectNotFound}, wantProb: "project-not-found", wantStatus: 404},
+		{name: "borrar proyecto 404 id no es uuid", method: http.MethodDelete, path: "/api/v1/projects/abc", fake: &fakeKanban{err: inbox.ErrProjectNotFound}, wantProb: "project-not-found", wantStatus: 404},
 		{name: "proyecto 200 con postergaciones", method: http.MethodGet, path: "/api/v1/projects/" + kanbanProjectID, fake: &fakeKanban{detail: inbox.ProjectDetail{Project: fullProject, Postponements: []inbox.Postponement{firstPostponement, secondPostponement}}}, wantStatus: 200, check: checkProjectDetailBody},
 		{name: "postergar 201", method: http.MethodPost, path: postponePath, ctype: validJSON, body: postponeBody, fake: &fakeKanban{postponement: firstPostponement}, wantStatus: 201, check: checkPostponementBody},
 		{name: "postergar 404 proyecto ajeno o inexistente", method: http.MethodPost, path: postponePath, ctype: validJSON, body: postponeBody, fake: &fakeKanban{err: inbox.ErrProjectNotFound}, wantProb: "project-not-found", wantStatus: 404},
@@ -1221,6 +1269,8 @@ func TestKanbanRequiresAuth(t *testing.T) {
 		{http.MethodGet, "/api/v1/projects", ""},
 		{http.MethodGet, "/api/v1/projects/" + kanbanProjectID, ""},
 		{http.MethodPatch, "/api/v1/projects/" + kanbanProjectID, `{"status":"completed"}`},
+		{http.MethodPut, "/api/v1/projects/" + kanbanProjectID, `{"title":"Renovar la licencia","description":null}`},
+		{http.MethodDelete, "/api/v1/projects/" + kanbanProjectID, ""},
 		{http.MethodPut, "/api/v1/projects/future-order", `{"ids":["` + kanbanProjectID + `"]}`},
 		{http.MethodPost, "/api/v1/projects/" + kanbanProjectID + "/postponements", `{"new_date":"2027-03-31","reason":"Motivo"}`},
 		{http.MethodGet, "/api/v1/kanban/filters", ""},
@@ -1560,6 +1610,40 @@ func TestKanbanPassesParsedInput(t *testing.T) {
 			check: func(t *testing.T, f *fakeKanban) {
 				if f.gotStatus == nil || *f.gotStatus != inbox.ProjectArchived {
 					t.Fatalf("status = %v, want archived", f.gotStatus)
+				}
+			},
+		},
+		{
+			name: "editar proyecto pasa el id del path, el título y la descripción tal como llegaron", method: http.MethodPut, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"title":"  Renovar la licencia  ","description":"  Llamar a sistemas  "}`, wantStatus: 200,
+			check: func(t *testing.T, f *fakeKanban) {
+				want := inbound.EditProjectCommand{Title: "  Renovar la licencia  ", Description: strPtr("  Llamar a sistemas  ")}
+				if !reflect.DeepEqual(f.gotEditProject, want) || f.gotProjectID != kanbanProjectID || f.gotUser != "user-1" {
+					t.Fatalf("comando = %+v, proyecto = %q, user = %q; want %+v, el id del path y user-1", f.gotEditProject, f.gotProjectID, f.gotUser, want)
+				}
+			},
+		},
+		{
+			name: "editar proyecto con description null la pasa vacía, que la quita", method: http.MethodPut, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"title":"Renovar la licencia","description":null}`, wantStatus: 200,
+			check: func(t *testing.T, f *fakeKanban) {
+				want := inbound.EditProjectCommand{Title: "Renovar la licencia", Description: strPtr("")}
+				if !reflect.DeepEqual(f.gotEditProject, want) {
+					t.Fatalf("comando = %+v, want %+v", f.gotEditProject, want)
+				}
+			},
+		},
+		{
+			name: "editar proyecto sin description la pasa ausente, que el caso de uso rechaza", method: http.MethodPut, path: "/api/v1/projects/" + kanbanProjectID, ctype: validJSON, body: `{"title":"Renovar la licencia"}`, wantStatus: 200,
+			check: func(t *testing.T, f *fakeKanban) {
+				if want := (inbound.EditProjectCommand{Title: "Renovar la licencia"}); !reflect.DeepEqual(f.gotEditProject, want) {
+					t.Fatalf("comando = %+v, want %+v", f.gotEditProject, want)
+				}
+			},
+		},
+		{
+			name: "borrar proyecto pasa el id del path", method: http.MethodDelete, path: "/api/v1/projects/" + kanbanProjectID, wantStatus: 204,
+			check: func(t *testing.T, f *fakeKanban) {
+				if f.gotProjectID != kanbanProjectID || f.gotUser != "user-1" {
+					t.Fatalf("proyecto = %q, user = %q; want %q y user-1", f.gotProjectID, f.gotUser, kanbanProjectID)
 				}
 			},
 		},

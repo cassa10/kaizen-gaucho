@@ -678,6 +678,62 @@ paths:
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
+    put:
+      operationId: editProject
+      summary: Reemplaza el título y la descripción de un proyecto propio, en cualquier estado (RN-67). No cambia el estado, las fechas ni los vínculos. Exige Content-Type application/json.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EditProjectRequest"
+      responses:
+        "200":
+          description: Proyecto con los datos nuevos y su conteo de acciones.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          description: "Proyecto inexistente o ajeno (RN-19): code project-not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/Problem"
+        "422":
+          description: "title o description inválidos: code validation-error, con todos los campos inválidos juntos."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      operationId: deleteProject
+      summary: Elimina un proyecto propio, en cualquier estado. Sus acciones quedan sin proyecto y no cambian; su historial de postergaciones se borra (RN-67).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      responses:
+        "204":
+          description: Proyecto eliminado.
+        "404":
+          description: "Proyecto inexistente o ajeno (RN-19): code project-not-found."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /projects/{id}/postponements:
     post:
       operationId: postponeProjectTargetDate
@@ -2840,6 +2896,17 @@ components:
           type: boolean
           default: false
           description: "Solo aplica a completed y archived: con true, las acciones abiertas pasan a hechas en la misma operación (RN-31). Con active, paused o future se ignora."
+    EditProjectRequest:
+      type: object
+      additionalProperties: false
+      required: [title, description]
+      properties:
+        title:
+          type: string
+          description: "Se recortan los espacios de los extremos. Tras recortar, de 1 a 200 caracteres y sin NUL; si no, 422."
+        description:
+          type: [string, "null"]
+          description: "Se recortan los espacios de los extremos. Vacía o null: el proyecto queda sin descripción. Tras recortar admite hasta 5000 caracteres, sin NUL; si no, 422. Ausente: 422."
     PostponeProjectRequest:
       type: object
       additionalProperties: false

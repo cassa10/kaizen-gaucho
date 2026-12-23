@@ -1209,3 +1209,80 @@ func (r KanbanRepository) LinkProject(ctx context.Context, userID, projectID str
 	}
 	return p, nil
 }
+
+// EditProject reemplaza título y descripción en una transacción que bloquea la fila del proyecto (RN-67). El sello (updated_at) es clock_timestamp() leído después del bloqueo, como LinkProject. Solo esas dos columnas cambian: estado, fechas, vínculos y posición quedan como estaban. Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+func (r KanbanRepository) EditProject(ctx context.Context, userID, projectID, title string, description *string) (inbox.Project, error) {
+	cid, ok := canonicalID(projectID)
+	if !ok {
+		return inbox.Project{}, kanban.ErrNotFound
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	var locked int
+	err = tx.QueryRow(ctx, `SELECT 1 FROM projects WHERE id = $2 AND user_id = $1 FOR UPDATE`, userID, cid).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return inbox.Project{}, kanban.ErrNotFound
+	}
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("bloquear proyecto: %w", err)
+	}
+	at, err := clockAfterLock(ctx, tx)
+	if err != nil {
+		return inbox.Project{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE projects SET title = $3, description = $4, updated_at = $5 WHERE id = $2 AND user_id = $1`, userID, cid, title, description, at); err != nil {
+		return inbox.Project{}, fmt.Errorf("editar proyecto: %w", err)
+	}
+	rows, err := tx.Query(ctx, projectsSelect+` WHERE p.user_id = $1 AND p.id = $2`, userID, cid)
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("leer proyecto: %w", err)
+	}
+	p, err := pgx.CollectOneRow(rows, scanProject)
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("leer proyecto: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return inbox.Project{}, fmt.Errorf("confirmar edición: %w", err)
+	}
+	return p, nil
+}
+
+// DeleteProject borra el proyecto del usuario, en cualquier estado (RN-67). Sus acciones quedan sin proyecto (FK SET NULL) y su historial se borra (CASCADE). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+func (r KanbanRepository) DeleteProject(ctx context.Context, userID, projectID string) error {
+	cid, ok := canonicalID(projectID)
+	if !ok {
+		return kanban.ErrNotFound
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
+
+	// Orden de locks: preferencias (como SaveFilters y DeleteSegment), proyecto y acciones por id. Sin el SELECT por id, el SET NULL de la FK tomaría las acciones en orden físico y se cruzaría con BatchDone, que las toma por id (40P01).
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM user_settings WHERE user_id = $1 FOR UPDATE`, userID); err != nil {
+		return fmt.Errorf("bloquear preferencias: %w", err)
+	}
+	var locked int
+	err = tx.QueryRow(ctx, `SELECT 1 FROM projects WHERE id = $2 AND user_id = $1 FOR UPDATE`, userID, cid).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return kanban.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("bloquear proyecto: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM next_actions WHERE user_id = $1 AND project_id = $2 ORDER BY id FOR UPDATE`, userID, cid); err != nil {
+		return fmt.Errorf("bloquear acciones del proyecto: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM projects WHERE id = $2 AND user_id = $1`, userID, cid); err != nil {
+		return fmt.Errorf("borrar proyecto: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("confirmar borrado: %w", err)
+	}
+	return nil
+}

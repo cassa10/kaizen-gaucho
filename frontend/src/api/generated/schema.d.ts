@@ -258,9 +258,11 @@ export interface paths {
         };
         /** Proyecto del usuario con sus acciones, abiertas primero y luego hechas. Un id ajeno o inexistente responde 404 (RN-19). */
         get: operations["getProject"];
-        put?: never;
+        /** Reemplaza el título y la descripción de un proyecto propio, en cualquier estado (RN-67). No cambia el estado, las fechas ni los vínculos. Exige Content-Type application/json. */
+        put: operations["editProject"];
         post?: never;
-        delete?: never;
+        /** Elimina un proyecto propio, en cualquier estado. Sus acciones quedan sin proyecto y no cambian; su historial de postergaciones se borra (RN-67). */
+        delete: operations["deleteProject"];
         options?: never;
         head?: never;
         /** Cambia el estado del proyecto del usuario. Cerrar (completed o archived) con acciones abiertas exige close_open_actions true, si no responde 409 open-actions. Exige Content-Type application/json. */
@@ -1328,6 +1330,12 @@ export interface components {
              * @default false
              */
             close_open_actions: boolean;
+        };
+        EditProjectRequest: {
+            /** @description Se recortan los espacios de los extremos. Tras recortar, de 1 a 200 caracteres y sin NUL; si no, 422. */
+            title: string;
+            /** @description Se recortan los espacios de los extremos. Vacía o null: el proyecto queda sin descripción. Tras recortar admite hasta 5000 caracteres, sin NUL; si no, 422. Ausente: 422. */
+            description: string | null;
         };
         PostponeProjectRequest: {
             /**
@@ -2552,6 +2560,85 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProjectDetail"];
                 };
+            };
+            /** @description Proyecto inexistente o ajeno (RN-19): code project-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    editProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del proyecto. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description Proyecto con los datos nuevos y su conteo de acciones. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            /** @description Proyecto inexistente o ajeno (RN-19): code project-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["Problem"];
+            /** @description title o description inválidos: code validation-error, con todos los campos inválidos juntos. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del proyecto. Un id de otro usuario responde 404 (RN-19). */
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Proyecto eliminado. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Proyecto inexistente o ajeno (RN-19): code project-not-found. */
             404: {
