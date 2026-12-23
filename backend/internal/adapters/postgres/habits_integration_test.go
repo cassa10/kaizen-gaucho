@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -858,6 +859,77 @@ func TestHabitWeightPersistence(t *testing.T) {
 	for _, weight := range []int{0, 101} {
 		if _, err := e.pool.Exec(ctx, `UPDATE habits SET weight = $2 WHERE id = $1`, plain.ID, weight); err == nil {
 			t.Fatal("la base aceptó el peso", weight)
+		}
+	}
+}
+
+func TestHabitEmojiPersistence(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	const date = "2028-04-30"
+	a := e.newUser(identidad.RoleMember)
+	repo := NewHabitRepository(e.pool)
+	emojiInList := func(id string, archived bool) *string {
+		t.Helper()
+		list, err := repo.List(ctx, a.ID, date, archived)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(list, func(h habit.Tracking) bool { return h.ID == id })
+		if i < 0 {
+			t.Fatal("no está el hábito", id)
+		}
+		return list[i].Emoji
+	}
+	withEmoji, err := repo.Create(ctx, a.ID, habit.Habit{Name: "Caminar", Frequency: habit.Weekly, GoalDays: 2, Emoji: ptr("🏃🏽\u200d♀\ufe0f")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := repo.Create(ctx, a.ID, habit.Habit{Name: "Leer", Frequency: habit.Monthly, GoalDays: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if em := emojiInList(withEmoji.ID, false); em == nil || *em != "🏃🏽\u200d♀\ufe0f" {
+		t.Fatal("al crear, emoji", em)
+	}
+	if em := emojiInList(plain.ID, false); em != nil {
+		t.Fatal("sin emoji al crear, emoji", *em)
+	}
+
+	// Editar cambia el emoji y deja el resto como viene.
+	withEmoji.Emoji = ptr("📚")
+	if err := repo.Update(ctx, a.ID, date, withEmoji); err != nil {
+		t.Fatal(err)
+	}
+	if em := emojiInList(withEmoji.ID, false); em == nil || *em != "📚" {
+		t.Fatal("al editar, emoji", em)
+	}
+
+	// Un emoji ausente en el PUT lo quita.
+	withEmoji.Emoji = nil
+	if err := repo.Update(ctx, a.ID, date, withEmoji); err != nil {
+		t.Fatal(err)
+	}
+	if em := emojiInList(withEmoji.ID, false); em != nil {
+		t.Fatal("al quitar, emoji", *em)
+	}
+
+	// Archivado conserva el emoji: se ve en Archivados.
+	withEmoji.Emoji = ptr("📚")
+	if err := repo.Update(ctx, a.ID, date, withEmoji); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Archive(ctx, a.ID, withEmoji.ID, date); err != nil {
+		t.Fatal(err)
+	}
+	if em := emojiInList(withEmoji.ID, true); em == nil || *em != "📚" {
+		t.Fatal("en archivados, emoji", em)
+	}
+
+	// La base rechaza un emoji vacío o de más de 16 caracteres aunque no pase por la app.
+	for _, emoji := range []string{"", strings.Repeat("a", 17)} {
+		if _, err := e.pool.Exec(ctx, `UPDATE habits SET emoji = $2 WHERE id = $1`, plain.ID, emoji); err == nil {
+			t.Fatal("la base aceptó el emoji", emoji)
 		}
 	}
 }

@@ -484,8 +484,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Edita el nombre, el peso y el objetivo de un hábito activo propio.
-         * @description El nombre y el peso se reemplazan al guardar; por ser un PUT completo, un peso ausente o nulo lo quita. La frecuencia y el objetivo rigen desde el próximo lunes o el primer día del próximo mes, según la nueva frecuencia y la fecha de la cuenta. Un cambio pendiente se reemplaza al editarlo. Guardar los valores vigentes cancela ese cambio. Se conservan los cumplimientos y los objetivos históricos.
+         * Edita el nombre, el peso, el emoji y el objetivo de un hábito activo propio.
+         * @description El nombre, el peso y el emoji se reemplazan al guardar; por ser un PUT completo, un peso ausente o nulo lo quita, y un emoji ausente, nulo o vacío también. La frecuencia y el objetivo rigen desde el próximo lunes o el primer día del próximo mes, según la nueva frecuencia y la fecha de la cuenta. Un cambio pendiente se reemplaza al editarlo. Guardar los valores vigentes cancela ese cambio. Se conservan los cumplimientos y los objetivos históricos.
          */
         put: operations["updateHabit"];
         post?: never;
@@ -944,6 +944,8 @@ export interface components {
             goal_days: number;
             /** @description Peso del hábito para el cumplimiento del día (RN-64). Nulo o ausente significa sin peso. */
             weight?: number | null;
+            /** @description Emoji del hábito (RN-65). Nulo, ausente o vacío significa sin emoji. */
+            emoji?: string | null;
         };
         Habit: {
             /** Format: uuid */
@@ -954,6 +956,8 @@ export interface components {
             goal_days: number;
             /** @description Peso del hábito (RN-64). Nulo si no tiene peso. */
             weight: number | null;
+            /** @description Emoji del hábito (RN-65). Nulo si no tiene emoji. */
+            emoji: string | null;
         };
         HabitList: {
             /**

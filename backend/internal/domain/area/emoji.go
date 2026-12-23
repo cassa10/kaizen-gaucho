@@ -26,6 +26,12 @@ func init() {
 	}
 }
 
+// CanonicalEmoji devuelve la forma completa del emoji del catálogo, recortando los espacios de los extremos.
+func CanonicalEmoji(value string) (string, bool) {
+	emoji, ok := canonicalEmoji[emojiKey(strings.TrimSpace(value))]
+	return emoji, ok
+}
+
 // Algunos teclados omiten el selector de presentación al copiar, por ejemplo en ❤.
 func emojiKey(emoji string) string {
 	return strings.ReplaceAll(emoji, "\ufe0f", "")

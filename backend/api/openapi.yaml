@@ -1108,8 +1108,8 @@ paths:
   /habits/{id}:
     put:
       operationId: updateHabit
-      summary: Edita el nombre, el peso y el objetivo de un hábito activo propio.
-      description: El nombre y el peso se reemplazan al guardar; por ser un PUT completo, un peso ausente o nulo lo quita. La frecuencia y el objetivo rigen desde el próximo lunes o el primer día del próximo mes, según la nueva frecuencia y la fecha de la cuenta. Un cambio pendiente se reemplaza al editarlo. Guardar los valores vigentes cancela ese cambio. Se conservan los cumplimientos y los objetivos históricos.
+      summary: Edita el nombre, el peso, el emoji y el objetivo de un hábito activo propio.
+      description: El nombre, el peso y el emoji se reemplazan al guardar; por ser un PUT completo, un peso ausente o nulo lo quita, y un emoji ausente, nulo o vacío también. La frecuencia y el objetivo rigen desde el próximo lunes o el primer día del próximo mes, según la nueva frecuencia y la fecha de la cuenta. Un cambio pendiente se reemplaza al editarlo. Guardar los valores vigentes cancela ese cambio. Se conservan los cumplimientos y los objetivos históricos.
       security:
         - bearerAuth: []
       parameters:
@@ -2185,9 +2185,13 @@ components:
           type: [integer, "null"]
           minimum: 1
           maximum: 100
+        emoji:
+          description: Emoji del hábito (RN-65). Nulo, ausente o vacío significa sin emoji.
+          type: [string, "null"]
+          maxLength: 16
     Habit:
       type: object
-      required: [id, name, frequency, goal_days, weight]
+      required: [id, name, frequency, goal_days, weight, emoji]
       properties:
         id:
           type: string
@@ -2206,6 +2210,9 @@ components:
           type: [integer, "null"]
           minimum: 1
           maximum: 100
+        emoji:
+          description: Emoji del hábito (RN-65). Nulo si no tiene emoji.
+          type: [string, "null"]
     HabitList:
       type: object
       required: [date, habits]

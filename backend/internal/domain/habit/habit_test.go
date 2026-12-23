@@ -61,3 +61,58 @@ func TestHabitWeightValidation(t *testing.T) {
 		}
 	}
 }
+func TestHabitEmojiValidation(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+	for _, tt := range []struct {
+		name  string
+		emoji *string
+		want  error
+	}{
+		{"sin emoji", nil, nil},
+		{"vacío es sin emoji", strPtr(""), nil},
+		{"persona", strPtr("🏃"), nil},
+		{"persona con tono y selector", strPtr("🏃🏽\u200D♀\uFE0F"), nil},
+		{"familia", strPtr("👨\u200D👩\u200D👧"), nil},
+		{"bandera", strPtr("🇦🇷"), nil},
+		{"keycap", strPtr("1\uFE0F\u20E3"), nil},
+		{"corazón", strPtr("❤\uFE0F"), nil},
+		{"corazón sin selector", strPtr("❤"), nil},
+		{"estrella", strPtr("⭐"), nil},
+		{"bandera de etiqueta", strPtr("🏴\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"), nil},
+		{"espacios de los extremos", strPtr(" 📚 "), nil},
+		{"texto", strPtr("a"), ErrEmoji},
+		{"número sin keycap", strPtr("1"), ErrEmoji},
+		{"símbolo que no es emoji", strPtr("✓"), ErrEmoji},
+		{"dos emojis", strPtr("🏃🏃"), ErrEmoji},
+		{"emoji y texto", strPtr("🏃a"), ErrEmoji},
+		{"solo espacio", strPtr(" "), ErrEmoji},
+		{"modificador suelto", strPtr("🏽"), ErrEmoji},
+		{"selector suelto", strPtr("\uFE0F"), ErrEmoji},
+		{"unión suelta", strPtr("\u200D"), ErrEmoji},
+		{"bytes inválidos", strPtr("\xff"), ErrEmoji},
+	} {
+		_, err := (Habit{Name: "Caminar", Frequency: Weekly, GoalDays: 1, Emoji: tt.emoji}).Validate()
+		if !errors.Is(err, tt.want) {
+			t.Errorf("%s: Validate() = %v; se esperaba %v", tt.name, err, tt.want)
+		}
+	}
+}
+
+// El emoji se guarda en la forma completa del catálogo, sin espacios de los extremos.
+func TestHabitEmojiStoresCanonicalForm(t *testing.T) {
+	for in, want := range map[string]string{"❤": "❤\uFE0F", " 📚 ": "📚", "🏃": "🏃"} {
+		emoji := in
+		got, err := (Habit{Name: "Caminar", Frequency: Weekly, GoalDays: 1, Emoji: &emoji}).Validate()
+		if err != nil || got.Emoji == nil || *got.Emoji != want {
+			t.Fatalf("Validate(%q) = %+v, %v; se esperaba %q", in, got.Emoji, err, want)
+		}
+	}
+}
+
+func TestHabitEmptyEmojiBecomesNil(t *testing.T) {
+	empty := ""
+	got, err := (Habit{Name: "Caminar", Frequency: Weekly, GoalDays: 1, Emoji: &empty}).Validate()
+	if err != nil || got.Emoji != nil {
+		t.Fatalf("Validate() = %+v, %v; se esperaba sin emoji", got, err)
+	}
+}

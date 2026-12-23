@@ -30,7 +30,7 @@ export function HabitCard({
   archived: boolean;
   onSuggestion: (link: HTMLElement) => void;
 }) {
-  const { id, name, frequency, goal_days: goal, completed_days: days, suggestion } = habit;
+  const { id, name, emoji, frequency, goal_days: goal, completed_days: days, suggestion } = habit;
 
   return (
     <li className="habit-card" data-selected={selected}>
@@ -40,6 +40,13 @@ export function HabitCard({
             to={`${archived ? "/habitos/archivados" : "/habitos"}/${id}`}
             aria-current={selected ? "true" : undefined}
           >
+            {/* Fuera del nombre accesible: el enlace se llama como el hábito. */}
+            {emoji && (
+              <span aria-hidden="true">
+                {emoji}
+                {"\u00a0"}
+              </span>
+            )}
             {name}
           </Link>
         </h3>

@@ -3,7 +3,6 @@ package area
 
 import (
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
@@ -49,7 +48,7 @@ func (a Area) Validate() (Area, error) {
 		return Area{}, err
 	}
 	if a.Emoji != "" {
-		emoji, ok := canonicalEmoji[emojiKey(strings.TrimSpace(a.Emoji))]
+		emoji, ok := CanonicalEmoji(a.Emoji)
 		if !ok {
 			return Area{}, ErrEmoji
 		}

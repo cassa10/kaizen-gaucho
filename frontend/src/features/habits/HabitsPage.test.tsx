@@ -19,6 +19,7 @@ const saved = {
   frequency: "monthly",
   goal_days: 10,
   weight: null,
+  emoji: null,
 } as const;
 const date = "2028-04-30";
 const tracked = { ...saved, completed_today: false, completed_days: 0 };
@@ -107,7 +108,7 @@ it("valida el rango semanal y refleja el alta con objetivo mensual", async () =>
     expect(screen.queryByRole("dialog")).toBeNull();
   });
   expect(api.POST).toHaveBeenCalledWith("/habits", {
-    body: { name: "Leer", frequency: "monthly", goal_days: 10, weight: null },
+    body: { name: "Leer", frequency: "monthly", goal_days: 10, weight: null, emoji: null },
     headers: { "Idempotency-Key": expect.any(String) as unknown },
   });
 });
@@ -283,7 +284,7 @@ it("guarda desde el formulario móvil y distingue la meta vigente de la programa
   expect(screen.getByText(/12 días por mes empieza el 1 de mayo de 2028/)).toBeTruthy();
   expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
     params: { path: { id: saved.id } },
-    body: { name: "Leer ficción", frequency: "monthly", goal_days: 12, weight: null },
+    body: { name: "Leer ficción", frequency: "monthly", goal_days: 12, weight: null, emoji: null },
   });
   fireEvent.click(screen.getByRole("button", { name: t.edit }));
   expect((await screen.findByRole<HTMLInputElement>("spinbutton", { name: t.goal })).value).toBe(
@@ -674,7 +675,7 @@ it("el alta con peso lo manda; sin peso manda null", async () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
   expect(api.POST).toHaveBeenCalledWith("/habits", {
-    body: { name: "Leer", frequency: "weekly", goal_days: 2, weight: 40 },
+    body: { name: "Leer", frequency: "weekly", goal_days: 2, weight: 40, emoji: null },
     headers: { "Idempotency-Key": expect.any(String) as unknown },
   });
 });
@@ -692,7 +693,7 @@ it("al editar carga el peso actual y dejarlo vacío lo quita al guardar", async 
   await waitFor(() => {
     expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
       params: { path: { id: saved.id } },
-      body: { name: "Leer", frequency: "monthly", goal_days: 10, weight: null },
+      body: { name: "Leer", frequency: "monthly", goal_days: 10, weight: null, emoji: null },
     });
   });
 });
@@ -712,7 +713,7 @@ it("el ajuste sugerido guarda con el peso actual del hábito", async () => {
   await waitFor(() => {
     expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
       params: { path: { id: saved.id } },
-      body: { name: "Leer", frequency: "monthly", goal_days: 4, weight: 25 },
+      body: { name: "Leer", frequency: "monthly", goal_days: 4, weight: 25, emoji: null },
     });
   });
 });
@@ -725,4 +726,122 @@ it("un peso a medio escribir no se guarda como sin peso", async () => {
   fireEvent.click(screen.getByRole("button", { name: t.saveChanges }));
   expect(await screen.findByText(t.weightError)).toBeTruthy();
   expect(api.PUT).not.toHaveBeenCalled();
+});
+
+it("muestra el emoji en la lista, el detalle y Archivados sin cambiar el nombre accesible", async () => {
+  show([{ ...tracked, emoji: "📚" }]);
+  const link = await screen.findByRole("link", { name: saved.name });
+  expect(within(link).getByText("📚").getAttribute("aria-hidden")).toBe("true");
+  const detail = within(screen.getByRole("region", { name: saved.name }));
+  expect(detail.getByText("📚").getAttribute("aria-hidden")).toBe("true");
+});
+
+it("muestra el emoji en Archivados", async () => {
+  show([{ ...tracked, emoji: "📚" }], "/habitos/archivados");
+  const link = await screen.findByRole("link", { name: saved.name });
+  expect(within(link).getByText("📚").getAttribute("aria-hidden")).toBe("true");
+});
+
+it("el alta con emoji lo manda recortado; un emoji vacío manda null", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: t.create }));
+  const editor = within(await screen.findByRole("dialog", { name: t.add }));
+  fireEvent.change(editor.getByRole("textbox", { name: t.name }), { target: { value: "Leer" } });
+  fireEvent.change(editor.getByRole("spinbutton", { name: t.goal }), { target: { value: "2" } });
+  fireEvent.change(editor.getByRole("textbox", { name: t.emoji }), { target: { value: " 📚 " } });
+  vi.mocked(api.POST).mockResolvedValueOnce({
+    data: { ...saved, frequency: "weekly", goal_days: 2, emoji: "📚" },
+    response: new Response(),
+  });
+  getList.mockResolvedValueOnce({ data: { date, habits: [] }, response: new Response() });
+  fireEvent.click(editor.getByRole("button", { name: t.create }));
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  expect(api.POST).toHaveBeenCalledWith("/habits", {
+    body: { name: "Leer", frequency: "weekly", goal_days: 2, weight: null, emoji: "📚" },
+    headers: { "Idempotency-Key": expect.any(String) as unknown },
+  });
+});
+
+it("al editar conserva el emoji si no se toca", async () => {
+  show([{ ...tracked, emoji: "📚" }]);
+  fireEvent.click(await screen.findByRole("button", { name: t.edit }));
+  const emoji = await screen.findByRole<HTMLInputElement>("textbox", { name: t.emoji });
+  expect(emoji.value).toBe("📚");
+
+  vi.mocked(api.PUT).mockResolvedValue({ response: new Response(null, { status: 204 }) });
+  getList.mockResolvedValue({
+    data: { date, habits: [{ ...tracked, emoji: "📚" }] },
+    response: new Response(),
+  });
+  fireEvent.click(screen.getByRole("button", { name: t.saveChanges }));
+  await waitFor(() => {
+    expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
+      params: { path: { id: saved.id } },
+      body: { name: "Leer", frequency: "monthly", goal_days: 10, weight: null, emoji: "📚" },
+    });
+  });
+});
+
+it("al editar, dejar el emoji vacío lo quita al guardar", async () => {
+  show([{ ...tracked, emoji: "📚" }]);
+  fireEvent.click(await screen.findByRole("button", { name: t.edit }));
+  fireEvent.change(await screen.findByRole("textbox", { name: t.emoji }), {
+    target: { value: "" },
+  });
+
+  vi.mocked(api.PUT).mockResolvedValue({ response: new Response(null, { status: 204 }) });
+  getList.mockResolvedValue({ data: { date, habits: [tracked] }, response: new Response() });
+  fireEvent.click(screen.getByRole("button", { name: t.saveChanges }));
+  await waitFor(() => {
+    expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
+      params: { path: { id: saved.id } },
+      body: { name: "Leer", frequency: "monthly", goal_days: 10, weight: null, emoji: null },
+    });
+  });
+});
+
+it("muestra el error del servidor del emoji junto a su campo", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: t.create }));
+  const editor = within(await screen.findByRole("dialog", { name: t.add }));
+  const emoji = editor.getByRole<HTMLInputElement>("textbox", { name: t.emoji });
+  fireEvent.change(editor.getByRole("textbox", { name: t.name }), { target: { value: "Leer" } });
+  fireEvent.change(editor.getByRole("spinbutton", { name: t.goal }), { target: { value: "2" } });
+  fireEvent.change(emoji, { target: { value: "🏃🏃" } });
+  vi.mocked(api.POST).mockResolvedValueOnce({
+    response: new Response(null, { status: 422 }),
+    error: {
+      status: 422,
+      title: "Datos inválidos",
+      type: "https://example.test/validation-error",
+      code: "validation-error",
+      errors: [{ field: "emoji", message: "Ingresá un solo emoji." }],
+    },
+  });
+  fireEvent.click(editor.getByRole("button", { name: t.create }));
+  expect(await editor.findByText("Ingresá un solo emoji.")).toBeTruthy();
+  expect(emoji.getAttribute("aria-invalid")).toBe("true");
+  expect(emoji.getAttribute("aria-describedby")).toBe("habit-emoji-error");
+});
+
+it("el ajuste sugerido conserva el emoji del hábito", async () => {
+  show([{ ...suggested, emoji: "📚" }]);
+  fireEvent.click(await screen.findByRole("link", { name: t.suggestionFor(saved.name) }));
+  const goal = await screen.findByRole("spinbutton", { name: t.goal });
+  fireEvent.change(goal, { target: { value: "4" } });
+
+  vi.mocked(api.PUT).mockResolvedValue({ response: new Response(null, { status: 204 }) });
+  getList.mockResolvedValue({
+    data: { date, habits: [{ ...suggested, emoji: "📚" }] },
+    response: new Response(),
+  });
+  fireEvent.click(screen.getByRole("button", { name: t.saveChanges }));
+  await waitFor(() => {
+    expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
+      params: { path: { id: saved.id } },
+      body: { name: "Leer", frequency: "monthly", goal_days: 4, weight: null, emoji: "📚" },
+    });
+  });
 });
