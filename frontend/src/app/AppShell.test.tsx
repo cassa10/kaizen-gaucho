@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -77,6 +77,7 @@ function renderShell(notebooklmUrl: string | null = null, { counts, client }: Sh
           <Routes>
             <Route element={<AppShell />}>
               <Route path="/" element={<InboxPage />} />
+              <Route path="/hoy" element={<h1>{strings.shell.today}</h1>} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -107,6 +108,45 @@ describe("AppShell", () => {
     expect(inbox.getAttribute("href")).toBe("/");
     const today = screen.getByRole("link", { name: strings.shell.today });
     expect(today.getAttribute("href")).toBe("/hoy");
+  });
+
+  it("reusa las consultas compartidas al navegar y recuperar el foco mientras están vigentes", async () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const sharedPaths = ["/inbox-items", "/settings", "/contexts", "/segments"];
+    const reads = (path: string) => {
+      const calls: readonly (readonly [string, unknown])[] = get.mock.calls;
+      return calls.filter(([requested]) => requested === path).length;
+    };
+    async function refocus() {
+      await act(() => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+        return Promise.resolve();
+      });
+    }
+
+    try {
+      renderShell();
+      const inbox = await screen.findByRole("link", { name: "Inbox 1" });
+      await waitFor(() => {
+        expect(sharedPaths.map(reads)).toEqual([1, 1, 1, 1]);
+      });
+
+      fireEvent.click(screen.getByRole("link", { name: strings.shell.today }));
+      await screen.findByRole("heading", { name: strings.shell.today });
+      fireEvent.click(inbox);
+      await screen.findByRole("button", { name: /Llamar al contador/ });
+      await refocus();
+      expect(sharedPaths.map(reads)).toEqual([1, 1, 1, 1]);
+      expect(reads("/reminders/counts")).toBe(2);
+
+      clock.mockReturnValue(now + 30_000);
+      await refocus();
+      expect(sharedPaths.map(reads)).toEqual([2, 2, 2, 2]);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
   });
 
   describe("badges de Recordatorios (RN-62)", () => {

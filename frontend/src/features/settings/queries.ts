@@ -20,6 +20,8 @@ export function useSettings(options: OptionalQuery = {}) {
   return useQuery({
     ...options,
     queryKey: SETTINGS_KEY,
+    // El PUT de Configuración actualiza esta caché con la respuesta.
+    staleTime: 30_000,
     queryFn: read(async (signal) => {
       const { data, response } = await api.GET("/settings", { signal });
       if (!data) throw new HttpError(response.status);

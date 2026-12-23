@@ -84,6 +84,8 @@ export function useInboxItems(options: OptionalQuery = {}) {
   return useQuery({
     ...options,
     queryKey: INBOX_KEY,
+    // Las capturas y el procesamiento invalidan la lista y su contador.
+    staleTime: 30_000,
     queryFn: read(async (signal) => {
       const { data, response } = await api.GET("/inbox-items", { signal });
       if (!data) throw new HttpError(response.status);
@@ -96,6 +98,7 @@ export function useContexts(options: OptionalQuery = {}) {
   return useQuery({
     ...options,
     queryKey: CONTEXTS_KEY,
+    staleTime: 30_000,
     queryFn: read(async (signal) => {
       const { data, response } = await api.GET("/contexts", { signal });
       if (!data) throw new HttpError(response.status);

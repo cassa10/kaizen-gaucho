@@ -11,6 +11,8 @@ export function useMe(options: OptionalQuery = {}) {
   return useQuery({
     ...options,
     queryKey: ["me"],
+    // La zona se invalida al guardarla en Configuración.
+    staleTime: 30_000,
     // Sin sesión no se pide nada: al salir, la caché se limpia y esta consulta no vuelve a correr.
     enabled: session.status === "authenticated",
     queryFn: read(async (signal) => {
