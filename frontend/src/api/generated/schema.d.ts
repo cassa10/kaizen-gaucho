@@ -90,6 +90,23 @@ export interface paths {
         patch: operations["updateMe"];
         trace?: never;
     };
+    "/inbox-items/count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Cuántos ítems pendientes tiene el Inbox del usuario. Sin la lista: lo usa el menú fuera del Inbox. */
+        get: operations["getInboxCount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/inbox-items": {
         parameters: {
             query?: never;
@@ -1149,6 +1166,9 @@ export interface components {
             items: components["schemas"]["InboxItem"][];
             count: number;
         };
+        InboxCount: {
+            count: number;
+        };
         CaptureInboxItemRequest: {
             /** @description Se recortan los espacios de los extremos. El límite de 200 caracteres se aplica al texto enviado, antes de recortar. Tras recortar no puede quedar vacío ni tener caracteres NUL. */
             title: string;
@@ -1941,6 +1961,28 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getInboxCount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cantidad de ítems pendientes del usuario. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxCount"];
+                };
+            };
+            401: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

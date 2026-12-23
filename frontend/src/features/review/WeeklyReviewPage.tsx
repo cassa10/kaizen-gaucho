@@ -7,7 +7,7 @@ import { Notice } from "../../shared/ui/Notice";
 import { SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { Skeleton } from "../../shared/ui/Skeleton";
 import { strings } from "../../shared/lib/i18n";
-import { HttpError, useInboxItems } from "../inbox/queries";
+import { HttpError, useInboxCount } from "../inbox/queries";
 import { formatDay } from "../inbox/time";
 import { hasNextAction, useProjectsByStatus } from "../projects/queries";
 import { useFocusInvalid } from "../settings/useFocusInvalid";
@@ -196,7 +196,7 @@ type StepHints = Partial<Record<Step, StepHint>>;
 
 /** Qué hay por revisar en cada paso y adónde ir a hacerlo. Los datos son los de cada pantalla. goals_reviewed no lleva: las metas se editan acá mismo. Es un componente para que solo una semana editable se suscriba a esos datos. */
 function WithStepHints({ children }: { children: (hints: StepHints) => ReactNode }) {
-  const inbox = useInboxItems(OPTIONAL);
+  const inbox = useInboxCount(OPTIONAL);
   const active = useProjectsByStatus("active", OPTIONAL);
   const paused = useProjectsByStatus("paused", OPTIONAL);
   const today = useToday(OPTIONAL);

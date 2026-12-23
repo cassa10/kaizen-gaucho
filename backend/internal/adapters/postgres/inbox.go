@@ -73,6 +73,16 @@ func (r InboxRepository) EnsureDefaults(ctx context.Context, userID string) erro
 	return nil
 }
 
+// CountPending cuenta en la base: no trae las filas. Lo cubre el índice inbox_items_pending.
+func (r InboxRepository) CountPending(ctx context.Context, userID string) (int, error) {
+	var n int
+	if err := r.pool.QueryRow(ctx,
+		`SELECT count(*) FROM inbox_items WHERE user_id = $1 AND status = 'pending'`, userID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("contar ítems: %w", err)
+	}
+	return n, nil
+}
+
 func (r InboxRepository) ListPending(ctx context.Context, userID string) ([]inbox.Item, error) {
 	rows, err := r.pool.Query(ctx,
 		`SELECT `+itemColumns+` FROM inbox_items WHERE user_id = $1 AND status = 'pending' ORDER BY created_at DESC, id DESC`, userID)

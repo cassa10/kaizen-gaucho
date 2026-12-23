@@ -11,6 +11,7 @@ type InboxRepository interface {
 	// EnsureDefaults siembra los segmentos y contextos del usuario que todavía no existen. Es idempotente.
 	EnsureDefaults(ctx context.Context, userID string) error
 	ListPending(ctx context.Context, userID string) ([]inbox.Item, error)
+	CountPending(ctx context.Context, userID string) (int, error)
 	// FindItem devuelve inbox.ErrNotFound si el ítem no existe o es de otro usuario.
 	FindItem(ctx context.Context, userID, id string) (inbox.Item, error)
 	InsertItem(ctx context.Context, item inbox.Item) error

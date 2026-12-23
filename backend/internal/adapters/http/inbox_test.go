@@ -51,6 +51,12 @@ func (f *fakeInbox) List(_ context.Context, userID string) ([]inbox.Item, error)
 	return f.items, f.err
 }
 
+func (f *fakeInbox) Count(_ context.Context, userID string) (int, error) {
+	f.calls++
+	f.gotUser = userID
+	return len(f.items), f.err
+}
+
 func (f *fakeInbox) Capture(_ context.Context, userID, title string) (inbox.Item, error) {
 	f.calls++
 	f.gotUser, f.gotTitle = userID, title
@@ -72,6 +78,7 @@ func (f *fakeInbox) Contexts(_ context.Context, userID string) ([]inbox.Context,
 // inboxRoutes son las rutas del Inbox con un cuerpo válido: la prueba de auth las recorre todas.
 var inboxRoutes = []struct{ method, path, body string }{
 	{http.MethodGet, "/api/v1/inbox-items", ""},
+	{http.MethodGet, "/api/v1/inbox-items/count", ""},
 	{http.MethodPost, "/api/v1/inbox-items", `{"title":"Algo"}`},
 	{http.MethodPost, "/api/v1/inbox-items/" + itemID + "/process", `{"outcome":"done_now"}`},
 	{http.MethodGet, "/api/v1/contexts", ""},

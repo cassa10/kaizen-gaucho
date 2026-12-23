@@ -249,7 +249,8 @@ test.describe("con sesión", () => {
 
     // Al vencer la vigencia, volver al Inbox lo vuelve a pedir sin perder el conteo del marco.
     await page.clock.setFixedTime(Date.now() + 30_000);
-    const inbox = "**/api/v1/inbox-items";
+    // La lista (en el Inbox) y el contador del menú (en el resto de las pantallas).
+    const inbox = /\/api\/v1\/inbox-items(\/count)?$/;
     const projects = /\/api\/v1\/projects(\?.*)?$/;
     await page.route(inbox, (route) => route.fulfill(problem(500, "internal-error")));
     await inboxLink.click();

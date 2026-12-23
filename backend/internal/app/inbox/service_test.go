@@ -82,6 +82,23 @@ func TestListReturnsPendingOfUser(t *testing.T) {
 	}
 }
 
+// RN-19: cuenta solo los pendientes propios, y cero es una respuesta válida.
+func TestCountPendingOfUser(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	if n, err := svc.Count(context.Background(), userA); err != nil || n != 1 {
+		t.Fatalf("Count = %d, %v; want 1 (ni procesados ni ajenos)", n, err)
+	}
+	if n, err := svc.Count(context.Background(), "usuario-sin-items"); err != nil || n != 0 {
+		t.Fatalf("Count sin ítems = %d, %v; want 0", n, err)
+	}
+	f.fail["CountPending"] = errBoom
+	if _, err := svc.Count(context.Background(), userA); !errors.Is(err, errBoom) {
+		t.Fatalf("contar: err = %v", err)
+	}
+}
+
 func TestListErrors(t *testing.T) {
 	t.Parallel()
 	f := fixture()

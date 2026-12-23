@@ -10,7 +10,7 @@ import { Greeting } from "../features/auth/Greeting";
 import { LogoutButton } from "../features/auth/LogoutButton";
 import { CaptureDialog } from "../features/inbox/CaptureDialog";
 import { CAPTURE_INPUT_ID } from "../features/inbox/CaptureForm";
-import { useInboxItems } from "../features/inbox/queries";
+import { useInboxCount, useInboxItems } from "../features/inbox/queries";
 import { useReminderCounts, type ReminderCounts } from "../features/reminders/queries";
 import { ReviewDrafts } from "../features/review/ReviewDrafts";
 import { useSettings } from "../features/settings/queries";
@@ -83,7 +83,6 @@ function Brand() {
 /** Marco de la app privada: barra lateral en escritorio, barra inferior y botón "+" en móvil. */
 export function AppShell() {
   // El marco no se cae por sus propias consultas: sin conteo o sin enlace a la guía, el menú queda igual.
-  const inbox = useInboxItems(OPTIONAL);
   const settings = useSettings(OPTIONAL);
   const reminderCounts = useReminderCounts(OPTIONAL);
   // Con la última consulta fallida no se muestra un número que no se pudo confirmar.
@@ -92,6 +91,11 @@ export function AppShell() {
   // En la barra del móvil el texto visible es "Avisos" en los anchos angostos: el nombre accesible lo incluye (WCAG 2.5.3).
   const remindersBarName = remindersLabel(counts, strings.shell.remindersBarName);
   const { pathname, key } = useLocation();
+  // La lista solo se pide en su pantalla. Mientras carga, el menú sigue con el último número conocido.
+  const onInbox = pathname === "/";
+  const inboxList = useInboxItems({ ...OPTIONAL, enabled: onInbox });
+  const inboxCounter = useInboxCount({ ...OPTIONAL, enabled: !onInbox });
+  const inboxCount = ((onInbox && inboxList.data) || inboxCounter.data)?.count;
   const desktop = useIsDesktop();
   const [moreFrom, setMoreFrom] = useState<string | null>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -117,7 +121,7 @@ export function AppShell() {
       flushSync(() => {
         setMoreFrom(null);
       });
-    if (pathname === "/") {
+    if (onInbox) {
       const input = document.getElementById(CAPTURE_INPUT_ID);
       if (!input) return;
       input.focus();
@@ -185,10 +189,10 @@ export function AppShell() {
           <NavLink to="/" end className="app-nav-item">
             <Icon name="inbox" />
             {strings.shell.inbox}
-            {inbox.data && (
+            {inboxCount !== undefined && (
               <>
                 {" "}
-                <span className="app-nav-count">{inbox.data.count}</span>
+                <span className="app-nav-count">{inboxCount}</span>
               </>
             )}
           </NavLink>

@@ -22,6 +22,7 @@ type inboxHandler struct {
 func registerInbox(mux chi.Router, logger *slog.Logger, svc inbound.Inbox, creations Creations) {
 	h := &inboxHandler{errorWriter: errorWriter{logger: logger}, svc: svc}
 	mux.Get("/api/v1/inbox-items", h.list)
+	mux.Get("/api/v1/inbox-items/count", h.count)
 	mux.With(idempotent(creations)).Post("/api/v1/inbox-items", h.capture)
 	mux.Post("/api/v1/inbox-items/{id}/process", h.process)
 	mux.Get("/api/v1/contexts", h.contexts)
@@ -36,6 +37,10 @@ type inboxItemBody struct {
 type inboxListBody struct {
 	Items []inboxItemBody `json:"items"`
 	Count int             `json:"count"`
+}
+
+type inboxCountBody struct {
+	Count int `json:"count"`
 }
 
 type processedItemBody struct {
@@ -82,6 +87,15 @@ func (h *inboxHandler) list(w http.ResponseWriter, r *http.Request) {
 		body = append(body, toItemBody(it))
 	}
 	writeJSON(w, http.StatusOK, inboxListBody{Items: body, Count: len(body)})
+}
+
+func (h *inboxHandler) count(w http.ResponseWriter, r *http.Request) {
+	n, err := h.svc.Count(r.Context(), userIDFrom(r.Context()))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, inboxCountBody{Count: n})
 }
 
 func (h *inboxHandler) capture(w http.ResponseWriter, r *http.Request) {

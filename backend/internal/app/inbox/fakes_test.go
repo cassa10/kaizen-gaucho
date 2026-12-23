@@ -85,6 +85,19 @@ func (f *fakeRepo) EnsureDefaults(context.Context, string) error {
 	return nil
 }
 
+func (f *fakeRepo) CountPending(_ context.Context, userID string) (int, error) {
+	if err := f.err("CountPending"); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, it := range f.items {
+		if it.UserID == userID && it.Status == inbox.StatusPending {
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (f *fakeRepo) ListPending(_ context.Context, userID string) ([]inbox.Item, error) {
 	if err := f.err("ListPending"); err != nil {
 		return nil, err

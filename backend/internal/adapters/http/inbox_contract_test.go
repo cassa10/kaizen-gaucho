@@ -44,6 +44,9 @@ func TestContractInbox(t *testing.T) {
 
 	tests := []inboxContract{
 		{name: "listar 200", method: http.MethodGet, path: "/api/v1/inbox-items", fake: &fakeInbox{items: []inbox.Item{item}}, wantStatus: 200},
+		{name: "contar 200", method: http.MethodGet, path: "/api/v1/inbox-items/count", fake: &fakeInbox{items: []inbox.Item{item}}, wantStatus: 200},
+		{name: "contar 200 en cero", method: http.MethodGet, path: "/api/v1/inbox-items/count", fake: &fakeInbox{}, wantStatus: 200},
+		{name: "contar 500", method: http.MethodGet, path: "/api/v1/inbox-items/count", fake: &fakeInbox{err: errBoom}, wantProb: "internal-error", wantStatus: 500},
 		{name: "capturar 201", method: http.MethodPost, path: "/api/v1/inbox-items", ctype: validJSON, body: `{"title":"Pagar la luz"}`, fake: &fakeInbox{item: item}, wantStatus: 201},
 		// El spec exige minLength 1: el vacío no cumple. El servidor lo rechaza igual.
 		{name: "capturar 422 título vacío", method: http.MethodPost, path: "/api/v1/inbox-items", ctype: validJSON, body: `{"title":""}`, fake: &fakeInbox{err: inbox.ErrInvalidTitle}, invalidReq: true, wantStatus: 422},

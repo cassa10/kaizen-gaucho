@@ -10,6 +10,8 @@ import type { OptionalQuery } from "../../state/optionalQuery";
 export type InboxBody = components["schemas"]["ProcessInboxItemRequest"];
 
 const INBOX_KEY = ["inbox-items"];
+// Cuelga de INBOX_KEY: invalidar la lista invalida también el contador.
+const INBOX_COUNT_KEY = [...INBOX_KEY, "count"];
 export const CONTEXTS_KEY = ["contexts"];
 // Type exacto del problem+json del backend (problemBase + code). El 404 de ítem inexistente es "not-found".
 const CONTEXT_NOT_FOUND_TYPE = "https://kaicho.jocasforge.com.ar/problems/context-not-found";
@@ -79,8 +81,9 @@ export function processFailure(error: unknown, body?: InboxBody): string {
   return saveFailure(error);
 }
 
-/** El marco de la app lo pide con OPTIONAL (vive del conteo sin ser la pantalla); la pantalla del Inbox tiene su propio observador y sube a ErrorView. */
-export function useInboxItems(options: OptionalQuery = {}) {
+/** La pantalla del Inbox lo pide sin opciones y sube a ErrorView; el marco lo observa con OPTIONAL solo en el Inbox. */
+export function useInboxItems(options: OptionalQuery & { enabled?: boolean } = {}) {
+  const queryClient = useQueryClient();
   return useQuery({
     ...options,
     queryKey: INBOX_KEY,
@@ -88,6 +91,22 @@ export function useInboxItems(options: OptionalQuery = {}) {
     staleTime: 30_000,
     queryFn: read(async (signal) => {
       const { data, response } = await api.GET("/inbox-items", { signal });
+      if (!data) throw new HttpError(response.status);
+      // La lista ya trae la cantidad: al salir del Inbox el menú no la vuelve a pedir.
+      queryClient.setQueryData(INBOX_COUNT_KEY, { count: data.count });
+      return data;
+    }),
+  });
+}
+
+/** Cuántos pendientes hay, sin la lista: para el menú y las pistas de la revisión semanal. */
+export function useInboxCount(options: OptionalQuery & { enabled?: boolean } = {}) {
+  return useQuery({
+    ...options,
+    queryKey: INBOX_COUNT_KEY,
+    staleTime: 30_000,
+    queryFn: read(async (signal) => {
+      const { data, response } = await api.GET("/inbox-items/count", { signal });
       if (!data) throw new HttpError(response.status);
       return data;
     }),
