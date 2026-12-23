@@ -33,8 +33,13 @@ export function HabitsPage() {
   const mobileDetail = !!detailId && !desktop;
   const today = list.data;
   const done = today?.habits.filter((habit) => habit.completed_today).length ?? 0;
-  // Hacia abajo: 100 % solo con todos hechos (RN-63).
-  const percent = Math.floor((done * 100) / (today?.habits.length || 1));
+  // Hacia abajo: 100 % solo con todos hechos (RN-63). Pondera por peso; sin peso cuenta como 1 (RN-64).
+  const weightOf = (habit: TrackedHabit) => habit.weight ?? 1;
+  const totalWeight = today?.habits.reduce((sum, habit) => sum + weightOf(habit), 0) ?? 0;
+  const doneWeight =
+    today?.habits.reduce((sum, habit) => sum + (habit.completed_today ? weightOf(habit) : 0), 0) ??
+    0;
+  const percent = Math.floor((doneWeight * 100) / (totalWeight || 1));
   const selected = detailId
     ? today?.habits.find((habit) => habit.id === detailId)
     : desktop

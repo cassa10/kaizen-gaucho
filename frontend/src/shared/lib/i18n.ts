@@ -166,6 +166,9 @@ export const strings = {
     goalUnits: (frequency: "weekly" | "monthly", days?: number) =>
       `${days === 1 ? "día" : "días"} por ${frequency === "weekly" ? "semana" : "mes"}`,
     goalError: (max: number) => `Ingresá un objetivo entero de 1 a ${String(max)} días.`,
+    weight: "Peso (opcional)",
+    weightHint: "Entero de 1 a 100. Vacío: sin peso.",
+    weightError: "Ingresá un peso entero de 1 a 100.",
     saveError: "No pudimos crear el hábito.",
     today: "Hoy",
     markToday: "Marcar hoy",

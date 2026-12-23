@@ -802,3 +802,62 @@ func TestHabitSuggestionUsesAccountTimezone(t *testing.T) {
 		t.Fatal("Tokyo", got)
 	}
 }
+
+func TestHabitWeightPersistence(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	const date = "2028-04-30"
+	a := e.newUser(identidad.RoleMember)
+	repo := NewHabitRepository(e.pool)
+	weightInList := func(id string) *int {
+		t.Helper()
+		list, err := repo.List(ctx, a.ID, date, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(list, func(h habit.Tracking) bool { return h.ID == id })
+		if i < 0 {
+			t.Fatal("no está el hábito", id)
+		}
+		return list[i].Weight
+	}
+	weighted, err := repo.Create(ctx, a.ID, habit.Habit{Name: "Caminar", Frequency: habit.Weekly, GoalDays: 2, Weight: intPtr(40)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := repo.Create(ctx, a.ID, habit.Habit{Name: "Leer", Frequency: habit.Monthly, GoalDays: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := weightInList(weighted.ID); w == nil || *w != 40 {
+		t.Fatal("al crear, peso", w)
+	}
+	if w := weightInList(plain.ID); w != nil {
+		t.Fatal("sin peso al crear, peso", *w)
+	}
+
+	// Editar cambia el peso y deja el resto como viene.
+	weighted.Weight = intPtr(7)
+	if err := repo.Update(ctx, a.ID, date, weighted); err != nil {
+		t.Fatal(err)
+	}
+	if w := weightInList(weighted.ID); w == nil || *w != 7 {
+		t.Fatal("al editar, peso", w)
+	}
+
+	// El formulario vacío manda sin peso: al guardar, el peso se quita.
+	weighted.Weight = nil
+	if err := repo.Update(ctx, a.ID, date, weighted); err != nil {
+		t.Fatal(err)
+	}
+	if w := weightInList(weighted.ID); w != nil {
+		t.Fatal("al quitar, peso", *w)
+	}
+
+	// La base rechaza un peso fuera de 1 a 100 aunque no pase por la app.
+	for _, weight := range []int{0, 101} {
+		if _, err := e.pool.Exec(ctx, `UPDATE habits SET weight = $2 WHERE id = $1`, plain.ID, weight); err == nil {
+			t.Fatal("la base aceptó el peso", weight)
+		}
+	}
+}

@@ -19,6 +19,7 @@ type habitBody struct {
 	Name      string          `json:"name"`
 	Frequency habit.Frequency `json:"frequency"`
 	GoalDays  int             `json:"goal_days"`
+	Weight    *int            `json:"weight"`
 }
 
 type habitStreakBody struct {
@@ -179,6 +180,7 @@ func readHabit(w http.ResponseWriter, r *http.Request) (habit.Habit, bool) {
 		Name      string          `json:"name"`
 		Frequency habit.Frequency `json:"frequency"`
 		GoalDays  json.RawMessage `json:"goal_days"`
+		Weight    json.RawMessage `json:"weight"`
 	}
 	if !readJSONBody(w, r, &in) {
 		return habit.Habit{}, false
@@ -188,7 +190,19 @@ func readHabit(w http.ResponseWriter, r *http.Request) (habit.Habit, bool) {
 	if err := json.Unmarshal(in.GoalDays, &days); err != nil {
 		days = 0
 	}
-	return habit.Habit{Name: in.Name, Frequency: in.Frequency, GoalDays: days}, true
+	return habit.Habit{Name: in.Name, Frequency: in.Frequency, GoalDays: days, Weight: weightOf(in.Weight)}, true
+}
+
+// Un peso ausente o nulo es "sin peso". Uno que no es entero queda en 0 y se informa como inválido, igual que el objetivo.
+func weightOf(raw json.RawMessage) *int {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var weight int
+	if err := json.Unmarshal(raw, &weight); err != nil {
+		weight = 0
+	}
+	return &weight
 }
 
 func (e errorWriter) habitSave(w http.ResponseWriter, r *http.Request, err error, frequency habit.Frequency) {
@@ -243,6 +257,9 @@ func habitFieldErrors(err error, frequency habit.Frequency) []fieldError {
 			message = "Ingresá un objetivo entero de 1 a 7 días."
 		}
 		fields = append(fields, fieldError{Field: "goal_days", Message: message})
+	}
+	if errors.Is(err, habit.ErrWeight) {
+		fields = append(fields, fieldError{Field: "weight", Message: "Ingresá un peso entero de 1 a 100."})
 	}
 	return fields
 }

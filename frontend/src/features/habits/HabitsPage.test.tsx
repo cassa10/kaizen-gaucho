@@ -13,7 +13,13 @@ vi.mock("../../api/client", () => ({
 }));
 
 const t = strings.habits;
-const saved = { id: "id", name: "Leer", frequency: "monthly", goal_days: 10 } as const;
+const saved = {
+  id: "id",
+  name: "Leer",
+  frequency: "monthly",
+  goal_days: 10,
+  weight: null,
+} as const;
 const date = "2028-04-30";
 const tracked = { ...saved, completed_today: false, completed_days: 0 };
 const getList = vi.fn<() => ReturnType<typeof api.GET>>();
@@ -101,7 +107,7 @@ it("valida el rango semanal y refleja el alta con objetivo mensual", async () =>
     expect(screen.queryByRole("dialog")).toBeNull();
   });
   expect(api.POST).toHaveBeenCalledWith("/habits", {
-    body: { name: "Leer", frequency: "monthly", goal_days: 10 },
+    body: { name: "Leer", frequency: "monthly", goal_days: 10, weight: null },
     headers: { "Idempotency-Key": expect.any(String) as unknown },
   });
 });
@@ -277,7 +283,7 @@ it("guarda desde el formulario móvil y distingue la meta vigente de la programa
   expect(screen.getByText(/12 días por mes empieza el 1 de mayo de 2028/)).toBeTruthy();
   expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
     params: { path: { id: saved.id } },
-    body: { name: "Leer ficción", frequency: "monthly", goal_days: 12 },
+    body: { name: "Leer ficción", frequency: "monthly", goal_days: 12, weight: null },
   });
   fireEvent.click(screen.getByRole("button", { name: t.edit }));
   expect((await screen.findByRole<HTMLInputElement>("spinbutton", { name: t.goal })).value).toBe(
@@ -593,4 +599,130 @@ it("no muestra el cumplimiento sin hábitos activos ni en Archivados", async () 
   show([tracked], "/habitos/archivados");
   await screen.findByRole("link", { name: saved.name });
   expect(screen.queryByRole("img", { name: /^Hoy: / })).toBeNull();
+});
+
+it("pondera el cumplimiento del día: sin peso cuenta como 1 y el porcentaje se redondea hacia abajo", async () => {
+  show([
+    { ...tracked, id: "a", name: "a", weight: 3, completed_today: true },
+    { ...tracked, id: "b", name: "b", weight: 1, completed_today: false },
+    { ...tracked, id: "c", name: "c", completed_today: true },
+  ]);
+  // Hechos: 3 + 1 de 5 pesos (80 %). La cuenta sigue siendo 2 de 3.
+  expect(await screen.findByRole("img", { name: "Hoy: 2 de 3 hábitos (80 %)" })).toBeTruthy();
+  cleanup();
+  // 2 de 3 pesos iguales: 66,7 % se muestra como 66 %, no 67 %.
+  show([
+    { ...tracked, id: "a", name: "a", weight: 2, completed_today: true },
+    { ...tracked, id: "b", name: "b", weight: 2, completed_today: true },
+    { ...tracked, id: "c", name: "c", weight: 2, completed_today: false },
+  ]);
+  expect(await screen.findByRole("img", { name: "Hoy: 2 de 3 hábitos (66 %)" })).toBeTruthy();
+  cleanup();
+  // 100 hecho y 1 pendiente: 99,0 % se muestra como 99 %, no como 100 %.
+  show([
+    { ...tracked, id: "a", name: "a", weight: 100, completed_today: true },
+    { ...tracked, id: "b", name: "b", weight: 1, completed_today: false },
+  ]);
+  expect(await screen.findByRole("img", { name: "Hoy: 1 de 2 hábitos (99 %)" })).toBeTruthy();
+});
+
+it("valida el peso entre 1 y 100 y muestra el error del servidor", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: t.create }));
+  const editor = within(await screen.findByRole("dialog", { name: t.add }));
+  const weight = editor.getByRole<HTMLInputElement>("textbox", { name: t.weight });
+  fireEvent.change(editor.getByRole("textbox", { name: t.name }), { target: { value: "Leer" } });
+  fireEvent.change(editor.getByRole("spinbutton", { name: t.goal }), { target: { value: "2" } });
+  for (const value of ["0", "1.5", "-1", "101"]) {
+    fireEvent.change(weight, { target: { value } });
+    fireEvent.click(editor.getByRole("button", { name: t.create }));
+    expect(editor.getByRole("alert").textContent).toBe(t.weightError);
+    expect(weight.getAttribute("aria-describedby")).toBe("habit-weight-hint habit-weight-error");
+    expect(api.POST).not.toHaveBeenCalled();
+  }
+
+  vi.mocked(api.POST).mockResolvedValueOnce({
+    response: new Response(null, { status: 422 }),
+    error: {
+      status: 422,
+      title: "Datos inválidos",
+      type: "https://example.test/validation-error",
+      code: "validation-error",
+      errors: [{ field: "weight", message: t.weightError }],
+    },
+  });
+  fireEvent.change(weight, { target: { value: "50" } });
+  fireEvent.click(editor.getByRole("button", { name: t.create }));
+  expect(await editor.findByText(t.weightError)).toBeTruthy();
+  expect(weight.getAttribute("aria-describedby")).toBe("habit-weight-hint habit-weight-error");
+});
+
+it("el alta con peso lo manda; sin peso manda null", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: t.create }));
+  const editor = within(await screen.findByRole("dialog", { name: t.add }));
+  fireEvent.change(editor.getByRole("textbox", { name: t.name }), { target: { value: "Leer" } });
+  fireEvent.change(editor.getByRole("spinbutton", { name: t.goal }), { target: { value: "2" } });
+  fireEvent.change(editor.getByRole("textbox", { name: t.weight }), { target: { value: "40" } });
+  vi.mocked(api.POST).mockResolvedValueOnce({
+    data: { ...saved, frequency: "weekly", goal_days: 2, weight: 40 },
+    response: new Response(),
+  });
+  getList.mockResolvedValueOnce({ data: { date, habits: [] }, response: new Response() });
+  fireEvent.click(editor.getByRole("button", { name: t.create }));
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  expect(api.POST).toHaveBeenCalledWith("/habits", {
+    body: { name: "Leer", frequency: "weekly", goal_days: 2, weight: 40 },
+    headers: { "Idempotency-Key": expect.any(String) as unknown },
+  });
+});
+
+it("al editar carga el peso actual y dejarlo vacío lo quita al guardar", async () => {
+  show([{ ...tracked, weight: 25 }]);
+  fireEvent.click(await screen.findByRole("button", { name: t.edit }));
+  const weight = await screen.findByRole<HTMLInputElement>("textbox", { name: t.weight });
+  expect(weight.value).toBe("25");
+  fireEvent.change(weight, { target: { value: "" } });
+
+  vi.mocked(api.PUT).mockResolvedValue({ response: new Response(null, { status: 204 }) });
+  getList.mockResolvedValue({ data: { date, habits: [tracked] }, response: new Response() });
+  fireEvent.click(screen.getByRole("button", { name: t.saveChanges }));
+  await waitFor(() => {
+    expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
+      params: { path: { id: saved.id } },
+      body: { name: "Leer", frequency: "monthly", goal_days: 10, weight: null },
+    });
+  });
+});
+
+it("el ajuste sugerido guarda con el peso actual del hábito", async () => {
+  show([{ ...suggested, weight: 25 }]);
+  fireEvent.click(await screen.findByRole("link", { name: t.suggestionFor(saved.name) }));
+  const goal = await screen.findByRole("spinbutton", { name: t.goal });
+  fireEvent.change(goal, { target: { value: "4" } });
+
+  vi.mocked(api.PUT).mockResolvedValue({ response: new Response(null, { status: 204 }) });
+  getList.mockResolvedValue({
+    data: { date, habits: [{ ...suggested, weight: 25 }] },
+    response: new Response(),
+  });
+  fireEvent.click(screen.getByRole("button", { name: t.saveChanges }));
+  await waitFor(() => {
+    expect(api.PUT).toHaveBeenCalledWith("/habits/{id}", {
+      params: { path: { id: saved.id } },
+      body: { name: "Leer", frequency: "monthly", goal_days: 4, weight: 25 },
+    });
+  });
+});
+
+it("un peso a medio escribir no se guarda como sin peso", async () => {
+  show([{ ...tracked, weight: 25 }]);
+  fireEvent.click(await screen.findByRole("button", { name: t.edit }));
+  const weight = await screen.findByRole<HTMLInputElement>("textbox", { name: t.weight });
+  fireEvent.change(weight, { target: { value: "-" } });
+  fireEvent.click(screen.getByRole("button", { name: t.saveChanges }));
+  expect(await screen.findByText(t.weightError)).toBeTruthy();
+  expect(api.PUT).not.toHaveBeenCalled();
 });

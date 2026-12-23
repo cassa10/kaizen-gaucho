@@ -132,6 +132,7 @@ function HabitForm({ create, update, editing, goalRef, onClose, onSaved }: FormP
     initial?.frequency ?? "weekly",
   );
   const [goal, setGoal] = useState(initial ? String(initial.goal_days) : "");
+  const [weight, setWeight] = useState(String(habit?.weight ?? ""));
   const save = habit ? update : create;
   const saveError = habit ? t.editError : t.saveError;
   const [submitted, setSubmitted] = useState(false);
@@ -143,9 +144,15 @@ function HabitForm({ create, update, editing, goalRef, onClose, onSaved }: FormP
   const days = Number(goal);
   const invalidGoal = !Number.isInteger(days) || days < 1 || days > max;
   const invalidName = !name.trim() || Array.from(name).length > 200;
+  // El peso es opcional: vacío significa sin peso (null). Un texto a medio escribir ("-", "1e") es inválido, no sin peso.
+  const weightText = weight.trim();
+  const weightValue = weightText === "" ? null : Number(weightText);
+  const invalidWeight =
+    weightValue !== null && (!/^\d+$/.test(weightText) || weightValue < 1 || weightValue > 100);
   const fields = save.error instanceof HttpError ? save.error.fields : {};
   const nameError = fields.name ?? (submitted && invalidName ? t.nameError : undefined);
   const goalError = fields.goal_days ?? (submitted && invalidGoal ? t.goalError(max) : undefined);
+  const weightError = fields.weight ?? (submitted && invalidWeight ? t.weightError : undefined);
 
   function resetError() {
     attempt.current = null;
@@ -161,14 +168,16 @@ function HabitForm({ create, update, editing, goalRef, onClose, onSaved }: FormP
         event.preventDefault();
         if (pending) return;
         setSubmitted(true);
-        if (invalidName || invalidGoal) {
+        if (invalidName || invalidGoal || invalidWeight) {
           event.currentTarget
-            .querySelector<HTMLInputElement>(invalidName ? "#habit-name" : "#habit-goal")
+            .querySelector<HTMLInputElement>(
+              invalidName ? "#habit-name" : invalidGoal ? "#habit-goal" : "#habit-weight",
+            )
             ?.focus();
           return;
         }
 
-        const body = { name, frequency, goal_days: days };
+        const body = { name, frequency, goal_days: days, weight: weightValue };
         const sessionId = getSessionId();
         const run = async () => {
           if (habit) {
@@ -268,8 +277,31 @@ function HabitForm({ create, update, editing, goalRef, onClose, onSaved }: FormP
           ) : editing.habit.next_goal ? (
             <Notice role="status">{t.cancelNextGoal}</Notice>
           ) : null)}
+        <label htmlFor="habit-weight">{t.weight}</label>
+        <div className="habit-goal">
+          <input
+            id="habit-weight"
+            type="text"
+            inputMode="numeric"
+            value={weight}
+            aria-invalid={!!weightError}
+            aria-describedby={
+              weightError ? "habit-weight-hint habit-weight-error" : "habit-weight-hint"
+            }
+            onChange={(event) => {
+              setWeight(event.target.value);
+              resetError();
+            }}
+          />
+          <span id="habit-weight-hint">{t.weightHint}</span>
+        </div>
+        {weightError && (
+          <p id="habit-weight-error" role="alert">
+            {weightError}
+          </p>
+        )}
       </PendingFieldset>
-      {!nameError && !fields.frequency && !goalError && (
+      {!nameError && !fields.frequency && !goalError && !weightError && (
         <ActionError error={save.error} text={() => saveError} />
       )}
       <div className="habit-actions">
