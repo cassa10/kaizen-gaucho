@@ -577,6 +577,9 @@ describe("AppShell", () => {
           response: new Response(),
         });
       }
+      if (path === "/notes") {
+        return Promise.resolve({ data: { notes: [] }, response: new Response() });
+      }
       return Promise.resolve({ data: { items: [] }, response: new Response() });
     });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

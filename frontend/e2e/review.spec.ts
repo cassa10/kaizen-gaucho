@@ -35,6 +35,26 @@ test.describe("Revisión semanal en móvil", () => {
   test("conserva cada borrador al alternar semanas y volver desde Inbox sin guardar", async ({
     page,
   }) => {
+    // Sin notas, la pantalla de Notas no muestra los filtros: la lista simulada no depende de los datos de la cuenta.
+    await page.route("**/api/v1/notes", (route) =>
+      route.fulfill({
+        json: {
+          notes: [
+            {
+              id: "00000000-0000-7000-8000-000000000001",
+              title: "Huerta en balcón",
+              url: "",
+              author: "",
+              comment: "",
+              rating: null,
+              place: { type: "unfiled", id: null, name: null },
+              pending: false,
+            },
+          ],
+        },
+      }),
+    );
+    await page.reload();
     const writes: string[] = [];
     page.on("request", (request) => {
       if (request.method() === "PUT" && request.url().includes("/weekly-reviews/")) {
@@ -71,5 +91,12 @@ test.describe("Revisión semanal en móvil", () => {
     await expect(title).toHaveValue("Informe");
     await expect(progress).toHaveValue("");
     expect(writes).toEqual([]);
+
+    await page.getByRole("checkbox", { name: "Notas sin lugar" }).tap();
+    await page.getByRole("link", { name: "Ver notas sin clasificar" }).tap();
+    await expect(page.getByRole("button", { name: "Sin clasificar 1" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   });
 });

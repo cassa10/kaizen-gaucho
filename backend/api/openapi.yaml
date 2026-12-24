@@ -2226,7 +2226,7 @@ paths:
   /weekly-reviews/{week_start}:
     put:
       operationId: putWeeklyReview
-      summary: "Guarda la revisión completa de la semana que empieza en week_start (RN-49 y RN-50). Es idempotente: reemplaza los cinco pasos y las metas. Solo se edita la semana actual y la próxima del usuario. Exige Content-Type application/json."
+      summary: "Guarda la revisión completa de la semana que empieza en week_start (RN-49 y RN-50). Es idempotente: reemplaza los seis pasos y las metas. Solo se edita la semana actual y la próxima del usuario. Exige Content-Type application/json."
       security:
         - bearerAuth: []
       parameters:
@@ -2253,7 +2253,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "422":
-          description: "code validation-error con errors[]: week_start no es AAAA-MM-DD válida; falta checklist, alguno de sus cinco pasos o goals; una meta sin title o sin progress; hay más de tres metas, un título vacío, de más de 200 caracteres o con NUL, o un avance fuera de 0 a 100. code week-not-editable: week_start no es la semana actual ni la próxima."
+          description: "code validation-error con errors[]: week_start no es AAAA-MM-DD válida; falta checklist, alguno de sus seis pasos o goals; una meta sin title o sin progress; hay más de tres metas, un título vacío, de más de 200 caracteres o con NUL, o un avance fuera de 0 a 100. code week-not-editable: week_start no es la semana actual ni la próxima."
           content:
             application/problem+json:
               schema:
@@ -3875,8 +3875,8 @@ components:
     WeekReviewChecklist:
       type: object
       additionalProperties: false
-      required: [inbox_empty, projects_next_action, waiting_reviewed, paused_reviewed, goals_reviewed]
-      description: "Los cinco pasos de la revisión semanal (RN-49), tildados a mano. true: el paso está hecho."
+      required: [inbox_empty, projects_next_action, waiting_reviewed, paused_reviewed, notes_placed, goals_reviewed]
+      description: "Los seis pasos de la revisión semanal (RN-49), tildados a mano. true: el paso está hecho."
       properties:
         inbox_empty:
           type: boolean
@@ -3890,6 +3890,33 @@ components:
         paused_reviewed:
           type: boolean
           description: "Proyectos En Pausa revisados."
+        notes_placed:
+          type: [boolean, "null"]
+          description: "Notas sin lugar. null: la revisión se guardó antes de que existiera este paso."
+        goals_reviewed:
+          type: boolean
+          description: "Metas de la semana."
+    WeekReviewChecklistInput:
+      type: object
+      additionalProperties: false
+      required: [inbox_empty, projects_next_action, waiting_reviewed, paused_reviewed, notes_placed, goals_reviewed]
+      description: "Los seis pasos de la revisión semanal (RN-49) a guardar. true: el paso está hecho."
+      properties:
+        inbox_empty:
+          type: boolean
+          description: "Inbox vacío."
+        projects_next_action:
+          type: boolean
+          description: "Proyectos activos con próxima acción."
+        waiting_reviewed:
+          type: boolean
+          description: "En Espera revisado."
+        paused_reviewed:
+          type: boolean
+          description: "Proyectos En Pausa revisados."
+        notes_placed:
+          type: boolean
+          description: "Notas sin lugar."
         goals_reviewed:
           type: boolean
           description: "Metas de la semana."
@@ -3914,7 +3941,7 @@ components:
       required: [checklist, goals]
       properties:
         checklist:
-          $ref: "#/components/schemas/WeekReviewChecklist"
+          $ref: "#/components/schemas/WeekReviewChecklistInput"
         goals:
           type: array
           maxItems: 3

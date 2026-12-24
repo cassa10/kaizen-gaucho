@@ -48,6 +48,11 @@ function fail(status: number, code: string, errors: { field: string; message: st
   };
 }
 
+/** Nota con lo que mira isUnfiled. */
+function note(type: string, pending = false) {
+  return { place: { type }, pending };
+}
+
 function review(
   weekStart: string,
   checked: string[] = [],
@@ -89,6 +94,11 @@ function mockApi({ reviews = [], current = CURRENT, next = NEXT }: Server = {}) 
     }
     if (path === "/today") {
       return Promise.resolve(ok({ date: CURRENT, actions: [], waiting: [{}, {}] }));
+    }
+    // Cuentan la sin clasificar y la pendiente; las otras ya tienen lugar.
+    if (path === "/notes") {
+      const notes = [note("unfiled"), note("project", true), note("project"), note("archive")];
+      return Promise.resolve(ok({ notes }));
     }
     throw new Error(`GET inesperado: ${path}`);
   });
@@ -205,13 +215,13 @@ describe("WeeklyReviewPage", () => {
   it("actualiza el avance al editar y al cambiar de semana", async () => {
     mockApi({ reviews: [review(NEXT, STEP_NAMES)] });
     renderPage();
-    await screen.findByText("0 / 5");
+    await screen.findByText("0 / 6");
     fireEvent.click(step(copy.checklist.inbox_empty));
-    expect(screen.getByText("1 / 5")).toBeTruthy();
+    expect(screen.getByText("1 / 6")).toBeTruthy();
     addGoal("Terminar el informe", "65", 1);
     expect(screen.getByRole("progressbar", { hidden: true })).toHaveProperty("value", 65);
     fireEvent.click(weekButton(copy.nextWeek));
-    expect(screen.getByText("5 / 5")).toBeTruthy();
+    expect(screen.getByText("6 / 6")).toBeTruthy();
     expect(screen.queryByRole("progressbar", { hidden: true })).toBeNull();
   });
 
@@ -330,6 +340,7 @@ describe("WeeklyReviewPage", () => {
       ["projects_next_action", copy.counts.projects(2), copy.links.projects, "/proyectos"],
       ["waiting_reviewed", copy.counts.waiting(2), copy.links.waiting, "/hoy"],
       ["paused_reviewed", copy.counts.paused(1), copy.links.paused, "/proyectos"],
+      ["notes_placed", copy.counts.notes(2), copy.links.notes, "/aprendizaje/notas?filtro=unfiled"],
     ] as const;
     for (const [name, count, link, href] of rows) {
       const row = step(copy.checklist[name]).closest("div");
@@ -347,7 +358,7 @@ describe("WeeklyReviewPage", () => {
     mockApi();
     const withHints = get.getMockImplementation();
     get.mockImplementation((path, ...rest) => {
-      if (path === "/inbox-items/count" || path === "/projects" || path === "/today") {
+      if (["/inbox-items/count", "/projects", "/today", "/notes"].includes(path)) {
         return Promise.resolve({ error: undefined, response: new Response(null, { status: 500 }) });
       }
       return withHints?.(path, ...rest) ?? Promise.reject(new Error("sin mock"));
@@ -364,6 +375,7 @@ describe("WeeklyReviewPage", () => {
       ["projects_next_action", copy.links.projects],
       ["waiting_reviewed", copy.links.waiting],
       ["paused_reviewed", copy.links.paused],
+      ["notes_placed", copy.links.notes],
     ] as const) {
       const row = step(copy.checklist[name]).closest("div");
       if (!row) throw new Error(`sin fila para ${name}`);
@@ -373,7 +385,12 @@ describe("WeeklyReviewPage", () => {
       expect(get.mock.calls.filter(([path]) => path === "/today")).toHaveLength(1);
     });
     expect(screen.queryByText(copy.counts.inbox(3))).toBeNull();
+    expect(screen.queryByText(copy.counts.notes(2))).toBeNull();
     expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
+    put.mockResolvedValueOnce(ok(review(CURRENT)));
+    fireEvent.click(step(copy.checklist.notes_placed));
+    fireEvent.click(saveButton());
+    expect(await screen.findByText(copy.saved)).toBeTruthy();
   });
 
   /** Cuántas veces se pidió cada recurso de los pasos (proyectos separados por estado). */
@@ -395,6 +412,7 @@ describe("WeeklyReviewPage", () => {
     "/projects?active": 1,
     "/projects?paused": 1,
     "/today": 1,
+    "/notes": 1,
   };
 
   it("en una semana editable pide una sola vez los datos de cada paso", async () => {
@@ -441,6 +459,7 @@ describe("WeeklyReviewPage", () => {
     await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
 
     fireEvent.click(step(copy.checklist.inbox_empty));
+    fireEvent.click(step(copy.checklist.notes_placed));
     fireEvent.click(step(copy.checklist.goals_reviewed));
     addGoal("Cerrar el informe", "40", 1);
     addGoal("Ordenar el archivo", "100", 2);
@@ -455,6 +474,7 @@ describe("WeeklyReviewPage", () => {
             projects_next_action: false,
             waiting_reviewed: false,
             paused_reviewed: false,
+            notes_placed: true,
             goals_reviewed: true,
           },
           goals: [
@@ -636,8 +656,8 @@ describe("WeeklyReviewPage", () => {
     fireEvent.click(date);
     expect(date.closest("details")).toHaveProperty("open", true);
     expect(within(history).getAllByText("(" + copy.done + ")")).toHaveLength(2);
-    expect(within(history).getAllByText("(" + copy.pending + ")")).toHaveLength(3);
-    expect(within(history).getByText(new RegExp(copy.history.stepsDone(2, 5)))).toBeTruthy();
+    expect(within(history).getAllByText("(" + copy.pending + ")")).toHaveLength(4);
+    expect(within(history).getByText(new RegExp(copy.history.stepsDone(2, 6)))).toBeTruthy();
     expect(within(history).getByText(copy.history.goal("Cerrar el informe", 40))).toBeTruthy();
     // Sin campos ni botones: no hay cómo editarla. La semana actual no entra al historial.
     expect(within(history).queryByRole("textbox")).toBeNull();
@@ -647,6 +667,56 @@ describe("WeeklyReviewPage", () => {
     expect(within(history).queryByText(formatDay(CURRENT))).toBeNull();
     fireEvent.click(summary);
     expect(step(copy.checklist.inbox_empty)).toHaveProperty("checked", true);
+  });
+
+  /** Revisión guardada con el paso de notas en `value`; los otros cinco, hechos. */
+  function withNotes(weekStart: string, value: boolean | null): WeekReview {
+    const full = review(weekStart, STEP_NAMES);
+    return { ...full, checklist: { ...full.checklist, notes_placed: value } };
+  }
+
+  it.each([
+    ["en null no muestra el paso de notas", null, 5, 0],
+    ["en false lo muestra pendiente", false, 6, 1],
+  ] as const)("una semana pasada con el paso %s", async (_, value, total, pending) => {
+    mockApi({ reviews: [withNotes(PAST, value)] });
+    renderPage();
+
+    const history = await screen.findByRole("region", { name: copy.history.title });
+    expect(within(history).getByText(new RegExp(copy.history.stepsDone(5, total)))).toBeTruthy();
+    expect(within(history).queryAllByText(copy.checklist.notes_placed)).toHaveLength(pending);
+    expect(within(history).queryAllByText("(" + copy.pending + ")")).toHaveLength(pending);
+  });
+
+  it("una semana que pasa a solo lectura con el paso de notas en null cuenta sobre 5", async () => {
+    mockApi({ reviews: [withNotes(CURRENT, null)] });
+    const queryClient = renderPage();
+    await screen.findByText("5 / 6");
+
+    mockApi({ reviews: [withNotes(CURRENT, null)], current: NEXT, next: "2026-12-21" });
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: WEEKLY_REVIEWS_KEY });
+    });
+
+    expect(await screen.findByText("5 / 5")).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: copy.checklist.notes_placed })).toBeNull();
+  });
+
+  it("la semana actual guardada sin el paso de notas lo muestra sin tildar y guarda false", async () => {
+    mockApi({ reviews: [withNotes(CURRENT, null)] });
+    put.mockResolvedValueOnce(ok(withNotes(CURRENT, false)));
+    renderPage();
+
+    const notes = await screen.findByRole("checkbox", { name: copy.checklist.notes_placed });
+    expect(notes).toHaveProperty("checked", false);
+    fireEvent.click(saveButton());
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith("/weekly-reviews/{week_start}", {
+        params: { path: { week_start: CURRENT } },
+        body: { checklist: withNotes(CURRENT, false).checklist, goals: [] },
+      });
+    });
   });
 
   it("el historial solo tiene semanas anteriores a la actual", async () => {

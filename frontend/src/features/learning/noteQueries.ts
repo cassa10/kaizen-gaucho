@@ -15,6 +15,9 @@ export type Note = components["schemas"]["Note"];
 type NoteInput = components["schemas"]["NoteInput"];
 type NotePlaceInput = components["schemas"]["NotePlaceInput"];
 
+/** Lo que cuenta como sin clasificar: las pendientes (RN-72) también, aunque sigan en Proyectos. */
+export const isUnfiled = (note: Note) => note.place.type === "unfiled" || note.pending;
+
 async function listNotes(signal: AbortSignal) {
   const { data, response } = await api.GET("/notes", { signal });
   if (!data) throw new HttpError(response.status);

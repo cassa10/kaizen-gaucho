@@ -38,7 +38,7 @@ const manual: Note = {
 
 beforeEach(() => vi.resetAllMocks());
 
-function renderPage(notes: Note[]) {
+function renderPage(notes: Note[], url = "/") {
   vi.mocked(api.GET).mockResolvedValueOnce({ data: { notes }, response: new Response() });
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, throwOnError: throwOnLoadFailure } },
@@ -46,7 +46,7 @@ function renderPage(notes: Note[]) {
   render(
     <QueryClientProvider client={client}>
       <ErrorDialogProvider>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[url]}>
           <NotesPage />
         </MemoryRouter>
       </ErrorDialogProvider>
@@ -201,4 +201,24 @@ it("una nota pendiente entra en Sin clasificar, en su contador y en Proyectos, c
   expect(screen.getAllByRole("listitem")).toHaveLength(2);
   fireEvent.click(button(`${t.filters.project} 1`));
   expect(screen.getByText("Riego")).toBeTruthy();
+});
+
+it.each([
+  ["unfiled", "unfiled", ["Sin lugar", "Pendiente"]],
+  ["desconocido", "all", ["Sin lugar", "Pendiente", "Ubicada"]],
+] as const)("con ?filtro=%s arranca en el filtro %s", async (param, filter, titles) => {
+  const project = { type: "project", id: "p", name: "Huerta" } as const;
+  renderPage(
+    [
+      { ...manual, id: "1", title: "Sin lugar" },
+      { ...manual, id: "2", title: "Pendiente", place: project, pending: true },
+      { ...manual, id: "3", title: "Ubicada", place: project },
+    ],
+    `/aprendizaje/notas?filtro=${param}`,
+  );
+
+  const rows = await screen.findAllByRole("listitem");
+  expect(rows.map((row) => row.querySelector(".reading-title")?.textContent)).toEqual(titles);
+  const pressed = screen.getByRole("button", { pressed: true });
+  expect(pressed.textContent).toContain(t.filters[filter]);
 });
