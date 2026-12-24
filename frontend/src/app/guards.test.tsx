@@ -150,11 +150,20 @@ describe("guards de sesión", () => {
     expect(screen.queryByText("zona privada")).toBeNull();
   });
 
-  it("mientras se renueva la sesión muestra un estado neutro", async () => {
-    renderAt("/");
+  it("mientras se renueva la sesión muestra la marca de arranque", async () => {
+    const { container } = renderAt("/");
 
     expect(await findStatusWith(strings.session.loading)).toBeTruthy();
+    expect(container.querySelector("main.boot .brand-mark")).not.toBeNull();
     expect(screen.queryByText("zona privada")).toBeNull();
+  });
+
+  it("en /login, mientras se renueva la sesión muestra la misma marca de arranque", async () => {
+    const { container } = renderAt("/login");
+
+    expect(await findStatusWith(strings.session.loading)).toBeTruthy();
+    expect(container.querySelector("main.boot .brand-mark")).not.toBeNull();
+    expect(screen.queryByText("pantalla de acceso")).toBeNull();
   });
 
   it("después de entrar vuelve a la ruta que se había pedido", () => {

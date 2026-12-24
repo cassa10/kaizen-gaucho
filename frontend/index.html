@@ -8,26 +8,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Kaizen Gaucho</title>
+    <link rel="stylesheet" href="/src/shared/ui/tokens.css" />
+    <link rel="stylesheet" href="/src/shared/ui/brand.css" />
   </head>
   <body>
     <div id="root">
-      <!-- Usa los estilos de Skeleton hasta que React monte la app. -->
-      <main>
-        <p role="status">Cargando Kaizen Gaucho…</p>
-        <div class="skeleton-list" aria-hidden="true">
-          <div class="skeleton-row">
-            <span class="skeleton skeleton-title"></span>
-            <span class="skeleton skeleton-meta"></span>
-          </div>
-          <div class="skeleton-row">
-            <span class="skeleton skeleton-title"></span>
-            <span class="skeleton skeleton-meta"></span>
-          </div>
-          <div class="skeleton-row">
-            <span class="skeleton skeleton-title"></span>
-            <span class="skeleton skeleton-meta"></span>
-          </div>
-        </div>
+      <!-- Usa los estilos de brand.css hasta que React monte la app. -->
+      <main class="boot">
+        <p role="status" class="visually-hidden">Cargando Kaizen Gaucho…</p>
+        <span class="brand-mark" aria-hidden="true"></span>
       </main>
     </div>
     <script type="module" src="/src/main.tsx"></script>

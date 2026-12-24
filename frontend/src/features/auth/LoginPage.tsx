@@ -3,7 +3,6 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, refreshAccessToken } from "../../api/client";
 import { classifyError } from "../../shared/lib/classifyError";
 import { strings } from "../../shared/lib/i18n";
-import logoUrl from "../../../../assets/brand/kaizen-gaucho-logo.webp";
 import { startSession, useSession } from "../../state/session";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
@@ -11,6 +10,7 @@ import { Notice } from "../../shared/ui/Notice";
 import { PendingFieldset, SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { ThemePicker } from "../../shared/ui/ThemePicker";
 import { HttpError } from "../inbox/queries";
+import "../../shared/ui/brand.css";
 import "./LoginPage.css";
 
 /** Aviso de un login fallido que se resuelve en la pantalla. warning: advertencia amarilla (demasiados intentos); si no, las credenciales están mal (rojo). */
@@ -105,7 +105,7 @@ export function LoginPage() {
     <main className="login">
       <header className="login-header">
         <div className="app-brand">
-          <span aria-hidden="true" style={{ maskImage: `url(${logoUrl})` }} />
+          <span className="brand-mark" aria-hidden="true" />
           {strings.appName}
         </div>
         <ThemePicker compact />
