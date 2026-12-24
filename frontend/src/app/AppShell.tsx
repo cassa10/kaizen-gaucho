@@ -12,22 +12,11 @@ import { CAPTURE_INPUT_ID } from "../features/inbox/CaptureForm";
 import { useInboxCount, useInboxItems } from "../features/inbox/queries";
 import { useReminderCounts, type ReminderCounts } from "../features/reminders/queries";
 import { ReviewDrafts } from "../features/review/ReviewDrafts";
-import { useSettings } from "../features/settings/queries";
 import { strings } from "../shared/lib/i18n";
 import { OfflineNotice } from "./OfflineNotice";
 import "../shared/ui/brand.css";
 import "./AppShell.css";
 import { OPTIONAL } from "../state/optionalQuery";
-
-/** RN-40: el enlace propio solo vale si es una URL https absoluta; si no, queda undefined y rige la guía del build. */
-function ownGuideUrl(url: string | null | undefined): string | undefined {
-  if (!url) return undefined;
-  try {
-    return new URL(url).protocol === "https:" ? url : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 const secondary = [
   ["projects", "/proyectos"],
@@ -37,6 +26,7 @@ const secondary = [
   ["reminders", "/recordatorios"],
   ["review", "/revision"],
   ["settings", "/configuracion"],
+  ["guide", "/guia"],
 ] as const;
 
 const mobileSecondary = secondary.filter(([name]) => name !== "habits" && name !== "reminders");
@@ -83,8 +73,7 @@ function Brand() {
 
 /** Marco de la app privada: barra lateral en escritorio, barra inferior y botón "+" en móvil. */
 export function AppShell() {
-  // El marco no se cae por sus propias consultas: sin conteo o sin enlace a la guía, el menú queda igual.
-  const settings = useSettings(OPTIONAL);
+  // El marco no se cae por sus propias consultas: sin conteo, el menú queda igual.
   const reminderCounts = useReminderCounts(OPTIONAL);
   // Con la última consulta fallida no se muestra un número que no se pudo confirmar.
   const counts = reminderCounts.isError ? undefined : reminderCounts.data;
@@ -112,9 +101,6 @@ export function AppShell() {
   const [captureFrom, setCaptureFrom] = useState<string | null>(null);
   const captureOpen = captureFrom === pathname;
   const openerRef = useRef<HTMLElement | null>(null);
-  // RN-40: el enlace propio de la cuenta gana a la guía del build; sin ninguno, el acceso queda deshabilitado.
-  const guideUrl =
-    ownGuideUrl(settings.data?.notebooklm_url) ?? (import.meta.env.VITE_GUIDE_URL ?? "").trim();
 
   // En el Inbox se enfoca el campo y se lo pulsa; en el resto de las pantallas se abre el diálogo.
   function openCapture(event: MouseEvent<HTMLElement>) {
@@ -135,13 +121,6 @@ export function AppShell() {
     setCaptureFrom(pathname);
   }
 
-  const guide = (
-    <>
-      <Icon name="guide" />
-      {strings.shell.guide}
-      {!desktop && guideUrl && <Icon name="external" />}
-    </>
-  );
   const menu = desktop ? secondary : mobileSecondary;
   const sections = (
     <>
@@ -149,7 +128,7 @@ export function AppShell() {
         <NavLink
           key={name}
           to={to}
-          className="app-nav-item"
+          className={name === "guide" ? "app-nav-item app-nav-guide" : "app-nav-item"}
           aria-label={name === "reminders" ? remindersName : undefined}
         >
           <Icon name={name} />
@@ -158,20 +137,6 @@ export function AppShell() {
           {!desktop && <Icon name="next" />}
         </NavLink>
       ))}
-      {guideUrl ? (
-        <a
-          href={guideUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="app-nav-item app-nav-guide"
-        >
-          {guide}
-        </a>
-      ) : (
-        <button type="button" disabled className="app-nav-item app-nav-guide">
-          {guide}
-        </button>
-      )}
     </>
   );
   return (

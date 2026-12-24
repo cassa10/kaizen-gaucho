@@ -64,6 +64,10 @@ const SettingsPage = lazyRoute(() =>
   import("../features/settings/SettingsPage").then((module) => module.SettingsPage),
 );
 
+const GuidePage = lazyRoute(() =>
+  import("../features/guide/GuidePage").then((module) => module.GuidePage),
+);
+
 function Root() {
   return (
     <ErrorDialogProvider>
@@ -122,6 +126,7 @@ export const appRoutes = createRoutesFromElements(
           <Route path="/aprendizaje/recursos/:id" element={<ResourceDetailPage />} />
           <Route path="/revision" element={<WeeklyReviewPage />} />
           <Route path="/configuracion" element={<SettingsPage />} />
+          <Route path="/guia" element={<GuidePage />} />
         </Route>
       </Route>
     </Route>
