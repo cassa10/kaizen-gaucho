@@ -56,7 +56,9 @@ test.describe("hoy", () => {
     await expect(step).toBeEnabled();
   });
 
-  test("procesar una nota como Delegar la muestra en En Espera sin recargar", async ({ page }) => {
+  test("procesar una nota como Delegar la muestra en Recordatorios / En Espera sin recargar", async ({
+    page,
+  }) => {
     const title = `Pedir presupuesto ${String(Date.now())}`;
     await page.goto("/login");
     await page.getByLabel("Email").fill(email);
@@ -85,9 +87,9 @@ test.describe("hoy", () => {
     await decision.getByRole("button", { name: "Guardar" }).click();
     await expect(page.getByRole("button", { name: new RegExp(title) })).toHaveCount(0);
 
-    // Seguimiento vencido: En Espera lista las delegadas con fecha de hoy o anterior (RN-38). Navegación dentro de la app, sin page.goto ni reload.
+    // Seguimiento vencido: Recordatorios / En Espera lista las delegadas con fecha de hoy o anterior (RN-38). Navegación dentro de la app, sin page.goto ni reload.
     await page.getByRole("link", { name: "Hoy" }).click();
-    const waiting = page.getByRole("region", { name: "En Espera" });
+    const waiting = page.getByRole("region", { name: "Recordatorios / En Espera" });
     await expect(waiting).toContainText(title);
     await expect(waiting).toContainText("Delegado a Ana");
   });

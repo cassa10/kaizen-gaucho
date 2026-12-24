@@ -191,7 +191,7 @@ function renderPlan(today = TODAY) {
       </MemoryRouter>
     );
   }
-  return render(<PlanSection today={today} />, { wrapper });
+  return render(<PlanSection today={today} waiting={[]} waitingTomorrow={[]} />, { wrapper });
 }
 
 function button(name: string) {
@@ -468,7 +468,7 @@ describe("PlanSection", () => {
       if (path === "/settings") return Promise.resolve(ok({ max_secondaries: 5 }));
       return Promise.resolve(ok(view(pathDate(options))));
     });
-    renderLoadFailure(<PlanSection today={TODAY} />);
+    renderLoadFailure(<PlanSection today={TODAY} waiting={[]} waitingTomorrow={[]} />);
 
     fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
     const picker = await screen.findByRole("dialog", { name: plan.pickSecondary });
@@ -930,7 +930,7 @@ describe("PlanSection", () => {
     expect(await screen.findByText(CALL.title)).toBeTruthy();
 
     // La pestaña quedó abierta y "hoy" avanzó tres días: el plan que se mira ya no se puede editar.
-    rerender(<PlanSection today="2026-12-12" />);
+    rerender(<PlanSection today="2026-12-12" waiting={[]} waitingTomorrow={[]} />);
 
     expect(await screen.findByText(plan.readOnly)).toBeTruthy();
     expect(screen.getByText(CALL.title)).toBeTruthy();
@@ -966,7 +966,7 @@ describe("PlanSection", () => {
   it("si falla la carga del plan cae en ErrorView, y Reintentar lo vuelve a pedir", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     serve([], failure(500));
-    renderLoadFailure(<PlanSection today={TODAY} />);
+    renderLoadFailure(<PlanSection today={TODAY} waiting={[]} waitingTomorrow={[]} />);
 
     expect(await screen.findByRole("heading", { name: strings.errors.view.title })).toBeTruthy();
     expect(screen.queryByRole("button", { name: plan.chooseRock })).toBeNull();

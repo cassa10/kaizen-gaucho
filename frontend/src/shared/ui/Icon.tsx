@@ -40,6 +40,7 @@ const paths = {
   clock: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 7v5l4 2",
   reschedule: "M21 12a9 9 0 1 1-2.6-6.4L21 8m0-5v5h-5M12 7v5l3 2",
   undo: "M4 11h10a5 5 0 0 1 0 10h-3M9 6l-5 5 5 5",
+  list: "M9 6h12M9 12h12M9 18h12M4 6v.25M4 12v.25M4 18v.25",
   note: "M5 3h14v13l-5 5H5ZM14 21v-5h5",
   folderIn: "M2 6q0-2 2-2h6l3 3h7q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM12 10v6.5m-3-3 3 3 3-3",
   bookmark: "M6 3h12v18l-6-4-6 4Z",

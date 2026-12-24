@@ -19,11 +19,11 @@ export type WaitingDelegation = WaitingItem & {
 /** Recordatorio de En Espera con los campos que siempre trae (RN-36). */
 export type WaitingReminder = WaitingItem & { reminder_at: string; warn_before_hours: number };
 
-/** Acción de la semana en curso (RN-38): trae action_date. */
-export type WaitingWeek = WaitingItem & { action_date: string };
+/** Acción con fecha, estancada o no (RN-38): trae action_date y la versión para editarla. */
+export type WaitingScheduled = WaitingItem & { action_date: string; updated_at: string };
 
 /** Acción estancada (RN-38): trae los días de atraso. */
-export type WaitingStale = WaitingItem & { days_pending: number };
+export type WaitingStale = WaitingScheduled & { days_pending: number };
 
 /** Un ítem sin los campos de su kind no se muestra: el servidor no lo manda. */
 export function isWaitingDelegation(item: WaitingItem): item is WaitingDelegation {
@@ -34,12 +34,17 @@ export function isWaitingReminder(item: WaitingItem): item is WaitingReminder {
   return item.kind === "reminder" && item.reminder_at !== null && item.warn_before_hours !== null;
 }
 
-export function isWaitingWeek(item: WaitingItem): item is WaitingWeek {
-  return item.kind === "week" && item.action_date !== null;
+export function isWaitingWeek(item: WaitingItem): item is WaitingScheduled {
+  return item.kind === "week" && item.action_date !== null && item.updated_at !== null;
 }
 
 export function isWaitingStale(item: WaitingItem): item is WaitingStale {
-  return item.kind === "stale" && item.days_pending !== null;
+  return (
+    item.kind === "stale" &&
+    item.days_pending !== null &&
+    item.action_date !== null &&
+    item.updated_at !== null
+  );
 }
 
 /** Para hoy del usuario, con el vencimiento que calcula el servidor (ADR-0011). */
