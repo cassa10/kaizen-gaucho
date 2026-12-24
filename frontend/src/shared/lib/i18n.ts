@@ -939,12 +939,10 @@ export const strings = {
   today: {
     title: "Hoy",
     label: "Para hoy",
-    earlier: "De días anteriores",
     loading: "Cargando tu Para hoy…",
     empty: "Nada para hoy por ahora.",
     reschedule: {
       label: "Reprogramar fecha",
-      labelFor: (title: string) => `Reprogramar fecha de "${title}"`,
       hint: "Dejala vacía para que quede sin fecha.",
     },
     toggleFor: (title: string) => `Para hoy "${title}"`,

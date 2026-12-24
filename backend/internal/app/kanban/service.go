@@ -589,7 +589,7 @@ func (s *Service) Today(ctx context.Context, userID string) (kanban.TodayView, e
 	return kanban.TodayView{Date: today, Actions: actions, Waiting: waiting, WaitingTomorrow: waitingTomorrow}, nil
 }
 
-// waiting arma Recordatorios / En Espera (RN-38), por fecha local. ws es el de hoy: las delegadas con seguimiento hasta hoy, los recordatorios de hoy o vencidos y las acciones con fecha de esta semana (lunes a domingo) o estancadas (3 días o más). next es el de mañana: delegadas y recordatorios de esa fecha. La fecha clave es el inicio del día de follow_up_date, del día local de reminder_at o action_date (ADR-0014); SortWaiting ordena. beforeToday es el inicio de mañana.
+// waiting arma Recordatorios / En Espera (RN-38), por fecha local. ws es el de hoy: las delegadas con seguimiento hasta hoy, los recordatorios de hoy o vencidos y las acciones con fecha hasta el domingo de esta semana, estancadas si tienen 3 días o más. next es el de mañana: delegadas y recordatorios de esa fecha. La fecha clave es el inicio del día de follow_up_date, del día local de reminder_at o action_date (ADR-0014); SortWaiting ordena. beforeToday es el inicio de mañana.
 func (s *Service) waiting(ctx context.Context, userID string, now time.Time, loc *time.Location, beforeToday time.Time) (ws, next []kanban.WaitingItem, err error) {
 	today := kanban.LocalDate(now, loc)
 	tomorrow := kanban.Tomorrow(now, loc)
@@ -638,7 +638,7 @@ func (s *Service) waiting(ctx context.Context, userID string, now time.Time, loc
 			next = append(next, item)
 		}
 	}
-	// Las acciones con fecha de esta semana o estancadas: el corte es el inicio del próximo lunes (exclusivo). TodayActions trae todo lo anterior, incluidas las más viejas que el lunes, y ScheduledKind separa estancadas y de la semana (una estancada puede ser de esta semana) y descarta el resto.
+	// Las acciones con fecha de esta semana o estancadas: el corte es el inicio del próximo lunes (exclusivo). TodayActions trae todo lo anterior y ScheduledKind separa estancadas y de la semana.
 	weekEnd, err := startOfDay(kanban.NextWeekStart(today), loc)
 	if err != nil {
 		return nil, nil, fmt.Errorf("inicio de la semana siguiente: %w", err)
@@ -652,10 +652,7 @@ func (s *Service) waiting(ctx context.Context, userID string, now time.Time, loc
 			continue
 		}
 		kind, days := kanban.ScheduledKind(kanban.LocalDate(*a.ActionDate, loc), today)
-		if kind == "" {
-			continue
-		}
-		ws = append(ws, kanban.WaitingItem{ID: a.ID, Title: a.Title, ContextID: a.ContextID, Kind: kind, ActionDate: a.ActionDate, DaysPending: days, DateKey: *a.ActionDate, DueStatus: kanban.DueStatus(a.ActionDate, today, loc)})
+		ws = append(ws, kanban.WaitingItem{ID: a.ID, Title: a.Title, ContextID: a.ContextID, Kind: kind, ActionDate: a.ActionDate, Description: a.Description, UpdatedAt: &a.UpdatedAt, DaysPending: days, DateKey: *a.ActionDate, DueStatus: kanban.DueStatus(a.ActionDate, today, loc)})
 	}
 	kanban.SortWaiting(ws)
 	kanban.SortWaiting(next)

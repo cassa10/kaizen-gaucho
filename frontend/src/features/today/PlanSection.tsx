@@ -311,7 +311,8 @@ function PlanEditor({ date, editable, waiting, plan, ritualSlot }: PlanEditorPro
       {waiting.length > 0 && <TrackedSection items={waiting} />}
       <div className="plan-block">
         {/* tabIndex -1: al terminar un guardado el foco cae acá si el control que lo pidió desapareció. */}
-        <h3 ref={secondaryTitleRef} tabIndex={-1} className="plan-subtitle">
+        <h3 ref={secondaryTitleRef} tabIndex={-1} className="plan-subtitle plan-subtitle-ruled">
+          <Icon name="list" />
           {copy.secondary(plan.secondary.length, maxSecondary)}
         </h3>
         {plan.secondary.length === 0 ? (

@@ -280,7 +280,7 @@ func TestDaysBetweenSpringForwardMadrid(t *testing.T) {
 	}
 }
 
-// ScheduledKind con hoy martes 2026-12-08 (semana del 7 al 13): 3 días de atraso es stale; 2 días, del domingo anterior, no es de esta semana ni stale; de lunes a domingo es week; el lunes siguiente queda fuera. Estancada gana aunque sea de esta semana (hoy domingo, con acción del lunes: 6 días).
+// ScheduledKind con hoy martes 2026-12-08 (semana del 7 al 13): 3 días de atraso es stale; el resto es week, también 1 o 2 días de la semana anterior. Estancada gana aunque sea de esta semana (hoy domingo, con acción del lunes: 6 días).
 func TestScheduledKind(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -290,14 +290,13 @@ func TestScheduledKind(t *testing.T) {
 	}{
 		{name: "3 días es stale", day: "2026-12-05", today: "2026-12-08", wantKind: WaitingStale, wantDays: 3},
 		{name: "muy vieja es stale", day: "2026-11-01", today: "2026-12-08", wantKind: WaitingStale, wantDays: 37},
-		{name: "2 días del domingo anterior no entra", day: "2026-12-06", today: "2026-12-08", wantKind: ""},
+		{name: "2 días del domingo anterior es week", day: "2026-12-06", today: "2026-12-08", wantKind: WaitingWeek},
 		{name: "lunes de esta semana, vencida, es week", day: "2026-12-07", today: "2026-12-08", wantKind: WaitingWeek},
 		{name: "hoy es week", day: "2026-12-08", today: "2026-12-08", wantKind: WaitingWeek},
 		{name: "domingo de esta semana es week", day: "2026-12-13", today: "2026-12-08", wantKind: WaitingWeek},
-		{name: "lunes siguiente no entra", day: "2026-12-14", today: "2026-12-08", wantKind: ""},
 		{name: "hoy domingo, el lunes anterior de la misma semana es stale", day: "2026-12-07", today: "2026-12-13", wantKind: WaitingStale, wantDays: 6},
 		{name: "hoy domingo, el sábado es week", day: "2026-12-12", today: "2026-12-13", wantKind: WaitingWeek},
-		{name: "hoy lunes, el domingo anterior (1 día) no entra", day: "2026-12-06", today: "2026-12-07", wantKind: ""},
+		{name: "hoy lunes, el domingo anterior (1 día) es week", day: "2026-12-06", today: "2026-12-07", wantKind: WaitingWeek},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -322,7 +321,7 @@ func TestScheduledKindUsesLocalDates(t *testing.T) {
 		wantDays   int
 	}{
 		{name: "Buenos Aires, 23:00 local ya es el día siguiente en UTC", zone: "America/Argentina/Buenos_Aires", actionDate: time.Date(2026, 12, 5, 3, 0, 0, 0, time.UTC), now: time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC), wantKind: WaitingStale, wantDays: 3},
-		{name: "Buenos Aires, un día menos: 2 días no es stale ni de la semana", zone: "America/Argentina/Buenos_Aires", actionDate: time.Date(2026, 12, 6, 3, 0, 0, 0, time.UTC), now: time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC), wantKind: ""},
+		{name: "Buenos Aires, un día menos: 2 días es week", zone: "America/Argentina/Buenos_Aires", actionDate: time.Date(2026, 12, 6, 3, 0, 0, 0, time.UTC), now: time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC), wantKind: WaitingWeek},
 		{name: "Santiago, cruza el salto del 6/9", zone: "America/Santiago", actionDate: time.Date(2026, 9, 4, 4, 0, 0, 0, time.UTC), now: time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC), wantKind: WaitingStale, wantDays: 3},
 		{name: "Madrid, cruza el atraso de hora del 25/10", zone: "Europe/Madrid", actionDate: time.Date(2026, 10, 22, 22, 0, 0, 0, time.UTC), now: time.Date(2026, 10, 26, 10, 0, 0, 0, time.UTC), wantKind: WaitingStale, wantDays: 3},
 	}

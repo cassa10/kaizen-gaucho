@@ -18,7 +18,6 @@ vi.mock("../../api/client", () => ({
   api: { GET: vi.fn(), PATCH: vi.fn(), POST: vi.fn(), PUT: vi.fn() },
 }));
 
-type TodayAction = components["schemas"]["TodayAction"];
 type WaitingItem = components["schemas"]["WaitingItem"];
 
 // openapi-fetch tipa GET genérico: la forma de la llamada se tipa a mano.
@@ -31,7 +30,6 @@ const put = vi.mocked(api.PUT);
 
 const TODAY_DATE = "2026-12-09";
 const ZONE = "America/Argentina/Buenos_Aires";
-const SEGMENT_ID = "50000000-0000-4000-8000-000000000001";
 const CONTEXT_ID = "c0000000-0000-4000-8000-000000000001";
 const DELEGATE_ID = "c0000000-0000-4000-8000-0000000000d1";
 const PERSON = "Ana Pérez";
@@ -40,28 +38,6 @@ const CONTEXTS = [
   { id: CONTEXT_ID, code: "computer", name: "Compu", color: "celeste", is_system: true },
   { id: DELEGATE_ID, code: "delegate", name: "Delegar", color: "violet", is_system: true },
 ];
-
-function action(
-  n: number,
-  title: string,
-  dueStatus: TodayAction["due_status"] = "none",
-): TodayAction {
-  return {
-    id: `a0000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
-    title,
-    context_id: CONTEXT_ID,
-    segment_id: SEGMENT_ID,
-    project_id: null,
-    segment_name: "Laboral",
-    done: false,
-    is_reminder: false,
-    someday: false,
-    // Inicio del día en Buenos Aires (03:00 UTC), como lo manda la API (ADR-0014).
-    action_date: dueStatus === "overdue" ? "2026-12-07T03:00:00Z" : `${TODAY_DATE}T03:00:00Z`,
-    updated_at: VERSION,
-    due_status: dueStatus,
-  };
-}
 
 function waitingId(n: number): string {
   return `b0000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -80,6 +56,7 @@ function delegated(n: number, title: string, dueStatus: "none" | "overdue" = "no
     warn_before_hours: null,
     action_date: null,
     days_pending: null,
+    updated_at: null,
     due_status: dueStatus,
   };
 }
@@ -101,13 +78,12 @@ function reminder(
     warn_before_hours: 24,
     action_date: null,
     days_pending: null,
+    updated_at: null,
     due_status: dueStatus,
     ...overrides,
   };
 }
 
-const CALL = action(1, "Llamar al contador");
-const BILL = action(2, "Pagar expensas", "overdue");
 const REPORT = delegated(1, "Mandar el informe", "overdue");
 const QUOTE = delegated(2, "Esperar el presupuesto");
 const CALL_BACK = reminder(3, "Llamar al proveedor");
@@ -134,6 +110,7 @@ function dated(
     // Inicio del día en Buenos Aires (03:00 UTC), como lo manda la API (ADR-0014).
     action_date: "2026-12-08T03:00:00Z",
     days_pending: null,
+    updated_at: VERSION,
     due_status: "overdue",
     ...overrides,
   };
@@ -172,7 +149,7 @@ function failure(status: number) {
 }
 
 function todayReply(
-  actions: TodayAction[],
+  actions: never[],
   waiting: WaitingItem[] = [],
   waitingTomorrow: WaitingItem[] = [],
 ) {
@@ -389,32 +366,7 @@ describe("TodayPage", () => {
     });
   });
 
-  it("las de días anteriores van arriba, sin badge ni la palabra Vencido, y las de hoy abajo", async () => {
-    mockToday(todayReply([BILL, CALL]));
-    renderToday();
-
-    const overdue = await screen.findByRole("region", { name: strings.today.earlier });
-    const today = screen.getByRole("region", { name: strings.today.label });
-    expect(within(overdue).getByText(BILL.title)).toBeTruthy();
-    expect(within(today).getByText(CALL.title)).toBeTruthy();
-    expect(within(today).queryByText(BILL.title)).toBeNull();
-    expect(screen.queryByText(/vencid/i)).toBeNull();
-    expect(overdue.compareDocumentPosition(today) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
   describe("Reprogramar fecha", () => {
-    async function openDate(target: TodayAction): Promise<HTMLElement> {
-      const button = await screen.findByRole("button", {
-        name: strings.today.reschedule.labelFor(target.title),
-      });
-      // Sin la zona de la cuenta el botón está deshabilitado.
-      await waitFor(() => {
-        expect(button).toHaveProperty("disabled", false);
-      });
-      fireEvent.click(button);
-      return screen.getByRole("dialog", { name: strings.today.reschedule.label });
-    }
-
     const dateIn = (dialog: HTMLElement) =>
       within(dialog).getByLabelText<HTMLInputElement>(strings.actions.edit.dateLabel);
 
@@ -422,12 +374,12 @@ describe("TodayPage", () => {
 
     it("abre con el día de la cuenta y manda PUT con la fecha nueva, título y versión", async () => {
       // 01:00 UTC del 10 todavía es el 9 en Buenos Aires.
-      const late = { ...CALL, action_date: "2026-12-10T01:00:00Z", description: "Nota" };
-      mockToday(todayReply([late]), todayReply([]));
+      const late = { ...WEEKLY, action_date: "2026-12-10T01:00:00Z", description: "Nota" };
+      mockToday(todayReply([], [late]), todayReply([]));
       put.mockResolvedValueOnce(noContent);
       renderToday();
 
-      const dialog = await openDate(late);
+      const dialog = await openWaitingReschedule(late);
       expect(dateIn(dialog).value).toBe(TODAY_DATE);
       fill(dialog, strings.actions.edit.dateLabel, "2026-12-15");
       fireEvent.click(saveIn(dialog));
@@ -436,9 +388,9 @@ describe("TodayPage", () => {
         expect(screen.queryByRole("dialog")).toBeNull();
       });
       expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
-        params: { path: { id: CALL.id } },
+        params: { path: { id: WEEKLY.id } },
         body: {
-          title: CALL.title,
+          title: WEEKLY.title,
           description: "Nota",
           updated_at: VERSION,
           action_date: "2026-12-15",
@@ -450,28 +402,28 @@ describe("TodayPage", () => {
     });
 
     it("con la fecha vacía la deja sin fecha", async () => {
-      mockToday(todayReply([CALL]));
+      mockToday(todayReply([], [WEEKLY]));
       put.mockResolvedValueOnce(noContent);
       renderToday();
 
-      const dialog = await openDate(CALL);
+      const dialog = await openWaitingReschedule(WEEKLY);
       expect(within(dialog).getByText(strings.today.reschedule.hint)).toBeTruthy();
       fill(dialog, strings.actions.edit.dateLabel, "");
       fireEvent.click(saveIn(dialog));
 
       await waitFor(() => {
         expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
-          params: { path: { id: CALL.id } },
-          body: { title: CALL.title, description: "", updated_at: VERSION, action_date: null },
+          params: { path: { id: WEEKLY.id } },
+          body: { title: WEEKLY.title, description: "", updated_at: VERSION, action_date: null },
         });
       });
     });
 
     it("con la fecha a medio escribir avisa y no guarda", async () => {
-      mockToday(todayReply([CALL]));
+      mockToday(todayReply([], [WEEKLY]));
       renderToday();
 
-      const dialog = await openDate(CALL);
+      const dialog = await openWaitingReschedule(WEEKLY);
       // jsdom no calcula badInput: se simula lo que marca el navegador.
       Object.defineProperty(dateIn(dialog), "validity", { value: { badInput: true } });
       fireEvent.click(saveIn(dialog));
@@ -483,15 +435,15 @@ describe("TodayPage", () => {
     });
 
     it("Cancelar cierra sin guardar y devuelve el foco al botón", async () => {
-      mockToday(todayReply([CALL]));
+      mockToday(todayReply([], [WEEKLY]));
       renderToday();
 
-      const dialog = await openDate(CALL);
+      const dialog = await openWaitingReschedule(WEEKLY);
       fireEvent.click(within(dialog).getByRole("button", { name: strings.inbox.cancel }));
 
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: strings.today.reschedule.labelFor(CALL.title) }),
+        screen.getByRole("button", { name: strings.today.waiting.rescheduleFor(WEEKLY.title) }),
       );
       expect(put).not.toHaveBeenCalled();
     });
@@ -500,14 +452,14 @@ describe("TodayPage", () => {
       ["409", 409, "action-changed", strings.actions.edit.errors.changed, true],
       ["422 plan lleno", 422, "plan-full", strings.today.errors.planFull, false],
     ])("con un %s avisa y el diálogo sigue", async (_caso, status, code, message, disabled) => {
-      mockToday(todayReply([CALL]));
+      mockToday(todayReply([], [WEEKLY]));
       put.mockResolvedValueOnce({
         error: { ...problem(status), code },
         response: new Response(null, { status }),
       });
       renderToday();
 
-      const dialog = await openDate(CALL);
+      const dialog = await openWaitingReschedule(WEEKLY);
       fireEvent.click(saveIn(dialog));
 
       expect(await within(dialog).findByText(message)).toBeTruthy();
@@ -519,13 +471,13 @@ describe("TodayPage", () => {
     it("sin la zona de la cuenta el botón queda deshabilitado", async () => {
       get.mockImplementation((path) => {
         if (path === "/me") return new Promise<never>(() => undefined);
-        return Promise.resolve(path === "/today" ? todayReply([CALL]) : otherReply(path));
+        return Promise.resolve(path === "/today" ? todayReply([], [WEEKLY]) : otherReply(path));
       });
       renderToday();
 
       expect(
         await screen.findByRole("button", {
-          name: strings.today.reschedule.labelFor(CALL.title),
+          name: strings.today.waiting.rescheduleFor(WEEKLY.title),
         }),
       ).toHaveProperty("disabled", true);
     });
@@ -533,11 +485,11 @@ describe("TodayPage", () => {
 
   it("las filas muestran la píldora de su contexto y las delegadas la de Delegar", async () => {
     // El context_id de la delegada no importa: la píldora es la de Delegar.
-    mockToday(todayReply([CALL], [{ ...QUOTE, context_id: CONTEXT_ID }, CALL_BACK]));
+    mockToday(todayReply([], [WEEKLY, { ...QUOTE, context_id: CONTEXT_ID }, CALL_BACK]));
     renderToday();
 
     await waitFor(() => {
-      expect(within(rowOf(CALL.title)).getByText("Compu")).toBeTruthy();
+      expect(within(rowOf(WEEKLY.title)).getByText("Compu")).toBeTruthy();
     });
     expect(within(rowOf(QUOTE.title)).getByText("Delegar")).toBeTruthy();
     expect(within(rowOf(CALL_BACK.title)).getByText("Compu")).toBeTruthy();
@@ -550,10 +502,10 @@ describe("TodayPage", () => {
 
     expect(await screen.findByRole("heading", { name: strings.errors.view.title })).toBeTruthy();
 
-    mockToday(todayReply([CALL]));
+    mockToday(todayReply([], [WEEKLY]));
     fireEvent.click(screen.getByRole("button", { name: strings.errors.retry }));
 
-    expect(await screen.findByText(CALL.title)).toBeTruthy();
+    expect(await screen.findByText(WEEKLY.title)).toBeTruthy();
   });
 
   it("mientras llega la lista muestra el esqueleto", async () => {
@@ -574,7 +526,7 @@ describe("TodayPage", () => {
   });
 
   it("si fallan las metas de la semana (no son la pantalla), Hoy sigue sin esa sección", async () => {
-    mockToday(todayReply([CALL]));
+    mockToday(todayReply([], [WEEKLY]));
     const withToday = get.getMockImplementation();
     get.mockImplementation((path, ...rest) =>
       path === "/weekly-reviews"
@@ -583,7 +535,7 @@ describe("TodayPage", () => {
     );
     renderLoadFailure(<TodayPage />);
 
-    expect(await screen.findByText(CALL.title)).toBeTruthy();
+    expect(await screen.findByText(WEEKLY.title)).toBeTruthy();
     await waitFor(() => {
       expect(get).toHaveBeenCalledWith("/weekly-reviews", expect.anything());
     });
@@ -600,7 +552,7 @@ describe("TodayPage", () => {
       });
 
     it("es un solo bloque dentro del Plan del día, entre la Roca y las Secundarias", async () => {
-      mockToday(todayReply([CALL], [QUOTE, CALL_BACK]));
+      mockToday(todayReply([], [QUOTE, CALL_BACK]));
       renderToday();
 
       const block = await findBlock();
@@ -700,7 +652,7 @@ describe("TodayPage", () => {
       expect(toggle.querySelector(".reminder-badge-upcoming")?.textContent).toBe("1");
     });
 
-    it("con En Espera y sin Para hoy no dice que no hay nada para hoy", async () => {
+    it("con algo en el bloque no dice que no hay nada para hoy", async () => {
       mockToday(todayReply([], [QUOTE]));
       renderToday();
 
@@ -787,7 +739,7 @@ describe("TodayPage", () => {
       expect(within(rowOf(STUCK.title)).getByText("Pendiente desde hace 5 días")).toBeTruthy();
     });
 
-    it("una de la semana y una estancada se completan pero no se reprograman", async () => {
+    it("una de la semana y una estancada se completan y se reprograman", async () => {
       mockToday(todayReply([], [STUCK, WEEKLY]));
       renderToday();
 
@@ -799,8 +751,8 @@ describe("TodayPage", () => {
           }),
         ).toBeTruthy();
         expect(
-          screen.queryByRole("button", { name: strings.today.waiting.rescheduleFor(item.title) }),
-        ).toBeNull();
+          screen.getByRole("button", { name: strings.today.waiting.rescheduleFor(item.title) }),
+        ).toBeTruthy();
       }
     });
 

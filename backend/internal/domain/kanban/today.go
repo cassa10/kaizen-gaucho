@@ -104,14 +104,10 @@ func DaysBetween(from, to string) int {
 	return int(weekDay(to).Sub(weekDay(from)) / (24 * time.Hour))
 }
 
-// ScheduledKind clasifica una acción con fecha local actionDay en En Espera respecto de today: WaitingStale con 3 días o más de atraso (y los días pendientes), WaitingWeek si cae en la semana en curso y no está estancada; si no, "". Estancada gana.
+// ScheduledKind clasifica una acción con fecha local actionDay en En Espera respecto de today: WaitingStale con 3 días o más de atraso (y los días pendientes) y WaitingWeek el resto. Quien llama corta en el fin de la semana en curso.
 func ScheduledKind(actionDay, today string) (kind string, daysPending int) {
-	days := DaysBetween(actionDay, today)
-	if days >= StaleDays {
+	if days := DaysBetween(actionDay, today); days >= StaleDays {
 		return WaitingStale, days
 	}
-	if actionDay >= WeekStart(today) && actionDay < NextWeekStart(today) {
-		return WaitingWeek, 0
-	}
-	return "", 0
+	return WaitingWeek, 0
 }

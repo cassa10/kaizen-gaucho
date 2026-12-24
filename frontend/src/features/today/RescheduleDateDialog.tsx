@@ -1,5 +1,4 @@
 import { useId, useState, type RefObject } from "react";
-import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
 import { ActionError } from "../../shared/ui/ActionError";
@@ -7,15 +6,16 @@ import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { PendingFieldset, SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { editFailure, isEditConflict, useEditNextAction } from "../actions/queries";
 import { wallClock } from "../inbox/time";
+import type { WaitingScheduled } from "./queries";
 
 interface RescheduleDateDialogProps {
-  action: components["schemas"]["TodayAction"];
+  action: WaitingScheduled;
   timeZone: string;
   returnFocusTo: RefObject<HTMLElement | null>;
   onClose: () => void;
 }
 
-/** Reprograma la fecha de una acción de Para hoy (RN-60); vacía, queda sin fecha. El título y la descripción van como estaban. */
+/** Reprograma la fecha de una acción de la semana o estancada (RN-38, RN-60); vacía, queda sin fecha. El título y la descripción van como estaban. */
 export function RescheduleDateDialog({
   action,
   timeZone,
@@ -24,9 +24,7 @@ export function RescheduleDateDialog({
 }: RescheduleDateDialogProps) {
   const id = useId();
   // El día de la cuenta (no el de UTC) y AAAA-MM-DD, que es lo que pide el input date y lo que se manda.
-  const [date, setDate] = useState(() =>
-    action.action_date ? wallClock(action.action_date, timeZone).date : "",
-  );
+  const [date, setDate] = useState(() => wallClock(action.action_date, timeZone).date);
   const [incomplete, setIncomplete] = useState(false);
   const edit = useEditNextAction();
   const showError = useErrorDialog();

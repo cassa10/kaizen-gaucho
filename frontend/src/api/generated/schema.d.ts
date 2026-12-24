@@ -345,7 +345,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Para hoy del usuario: sus Acciones Siguientes abiertas, que no son recordatorios ni Algún día, con action_date hasta la fecha de hoy en su zona horaria (ADR-0011). Las de fecha anterior salen overdue. waiting suma, además de delegadas y recordatorios, las acciones con fecha de esta semana (week) y las estancadas hace 3 días o más (stale). waiting_tomorrow trae las delegadas y los recordatorios de mañana. */
+        /** Para hoy del usuario: sus Acciones Siguientes abiertas, que no son recordatorios ni Algún día, con action_date hasta la fecha de hoy en su zona horaria (ADR-0011). Las de fecha anterior salen overdue. waiting suma, además de delegadas y recordatorios, las acciones con fecha hasta el domingo de esta semana (week) y las estancadas hace 3 días o más (stale). waiting_tomorrow trae las delegadas y los recordatorios de mañana. */
         get: operations["getToday"];
         put?: never;
         post?: never;
@@ -1749,7 +1749,7 @@ export interface components {
             date: string;
             /** @description Acciones para hoy, por action_date, created_at e id. Sin acciones, []. */
             actions: components["schemas"]["TodayAction"][];
-            /** @description Recordatorios / En Espera de hoy (RN-38): delegadas con seguimiento hasta hoy, recordatorios de hoy (con o sin aviso activo) o vencidos, acciones con fecha de esta semana (lunes a domingo, en la zona del usuario) y acciones estancadas (fecha local 3 días o más antes de hoy), ya ordenada (vencidos primero). Una acción es de un solo tipo: stale gana sobre week. Las de Algún día no entran. Sin ítems, []. */
+            /** @description Recordatorios / En Espera de hoy (RN-38): delegadas con seguimiento hasta hoy, recordatorios de hoy (con o sin aviso activo) o vencidos, acciones con fecha hasta el domingo de esta semana (en la zona del usuario) y acciones estancadas (fecha local 3 días o más antes de hoy), ya ordenada (vencidos primero). Una acción es de un solo tipo: stale gana sobre week. Las de Algún día no entran. Sin ítems, []. */
             waiting: components["schemas"]["WaitingItem"][];
             /** @description Recordatorios / En Espera de mañana (RN-38): delegadas con seguimiento mañana y recordatorios con reminder_at mañana (fecha local), aunque su aviso no haya empezado. Sin week ni stale. Mismo orden que waiting. Sin ítems, []. */
             waiting_tomorrow: components["schemas"]["WaitingItem"][];
@@ -1773,7 +1773,7 @@ export interface components {
             /** Format: uuid */
             context_id: string;
             /**
-             * @description delegated: Acción Siguiente en Delegar con seguimiento hasta hoy. reminder: recordatorio próximo o vencido. week: Acción Siguiente con action_date en la semana en curso (lunes a domingo del usuario). stale: Acción Siguiente con action_date 3 días de calendario o más antes de hoy.
+             * @description delegated: Acción Siguiente en Delegar con seguimiento hasta hoy. reminder: recordatorio próximo o vencido. week: Acción Siguiente con action_date hasta el domingo de la semana en curso del usuario, que no es stale. stale: Acción Siguiente con action_date 3 días de calendario o más antes de hoy.
              * @enum {string}
              */
             kind: "delegated" | "reminder" | "week" | "stale";
@@ -1798,6 +1798,13 @@ export interface components {
             action_date: string | null;
             /** @description Días de calendario entre action_date y hoy, en la zona del usuario. Solo en stale; null en el resto. */
             days_pending: number | null;
+            /** @description Descripción en texto plano. Solo en week y stale, y omitida si la acción no tiene: al editarla se manda como vino (RN-60). */
+            description?: string;
+            /**
+             * Format: date-time
+             * @description Versión de la acción: la que se manda al editarla (RN-60). Solo en week y stale; null en el resto.
+             */
+            updated_at: string | null;
             /**
              * @description delegated: overdue si follow_up_date es anterior a hoy; none si es hoy o mañana. reminder: overdue, upcoming o, si su aviso no empezó, none (RN-36). week y stale: overdue si action_date es anterior a hoy; none si es hoy o posterior.
              * @enum {string}

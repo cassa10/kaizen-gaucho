@@ -425,7 +425,7 @@ func checkTodayBody(t *testing.T, f *fakeKanban, body string) {
 	wantBodies := func(items []kanban.WaitingItem) []waitingBody {
 		out := make([]waitingBody, 0, len(items))
 		for _, w := range items {
-			b := waitingBody{ID: w.ID, Title: w.Title, ContextID: w.ContextID, Kind: w.Kind, DelegatedTo: w.DelegatedTo, FollowUpDate: rfc3339Ptr(w.FollowUpDate), ActionDate: rfc3339Ptr(w.ActionDate), DueStatus: w.DueStatus}
+			b := waitingBody{ID: w.ID, Title: w.Title, ContextID: w.ContextID, Kind: w.Kind, DelegatedTo: w.DelegatedTo, FollowUpDate: rfc3339Ptr(w.FollowUpDate), ActionDate: rfc3339Ptr(w.ActionDate), Description: w.Description, UpdatedAt: w.UpdatedAt, DueStatus: w.DueStatus}
 			if w.Kind == kanban.WaitingReminder {
 				at, warn := w.At, w.WarnBeforeHours
 				b.ReminderAt, b.WarnBeforeHours = &at, &warn
@@ -776,11 +776,12 @@ func TestContractKanban(t *testing.T) {
 	}
 	// En Espera: una delegada vencida con persona y un recordatorio próximo; cada uno tiene en null lo que es de la otra clase.
 	delegatedTo := "Ana"
+	waitingDescription := "Preguntar por el baño"
 	waiting := []kanban.WaitingItem{
 		{ID: nextActionID, Title: "Pedir el informe", ContextID: contextID, Kind: kanban.WaitingDelegated, DelegatedTo: &delegatedTo, FollowUpDate: &overdueAt, DateKey: overdueAt, DueStatus: kanban.DueOverdue},
 		{ID: otherActionID, Title: "Pagar el alquiler", ContextID: contextID, Kind: kanban.WaitingReminder, DateKey: time.Date(2026, 12, 15, 3, 0, 0, 0, time.UTC), At: remindAt, WarnBeforeHours: 48, DueStatus: kanban.DueUpcoming},
-		{ID: nextActionID, Title: "Llamar al plomero", ContextID: contextID, Kind: kanban.WaitingWeek, ActionDate: &todayAt, DateKey: todayAt, DueStatus: kanban.DueNone},
-		{ID: otherActionID, Title: "Mandar el presupuesto", ContextID: contextID, Kind: kanban.WaitingStale, ActionDate: &overdueAt, DaysPending: 3, DateKey: overdueAt, DueStatus: kanban.DueOverdue},
+		{ID: nextActionID, Title: "Llamar al plomero", ContextID: contextID, Kind: kanban.WaitingWeek, ActionDate: &todayAt, Description: &waitingDescription, UpdatedAt: &overdueAt, DateKey: todayAt, DueStatus: kanban.DueNone},
+		{ID: otherActionID, Title: "Mandar el presupuesto", ContextID: contextID, Kind: kanban.WaitingStale, ActionDate: &overdueAt, UpdatedAt: &todayAt, DaysPending: 3, DateKey: overdueAt, DueStatus: kanban.DueOverdue},
 	}
 	const (
 		remindBody  = `{"reminder":{"reminder_at":"2026-12-15T10:30:00-03:00","warn_before_hours":48}}`

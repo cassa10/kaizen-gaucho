@@ -180,13 +180,6 @@
   cursor: not-allowed;
 }
 
-.today-icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 2.75rem;
-}
-
 .today-row:last-child {
   border-block-end: 0;
 }

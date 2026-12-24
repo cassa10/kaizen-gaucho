@@ -19,14 +19,16 @@ import {
   isWaitingWeek,
   type WaitingDelegation,
   type WaitingReminder,
+  type WaitingScheduled,
 } from "./queries";
+import { RescheduleDateDialog } from "./RescheduleDateDialog";
 import { RescheduleDelegationDialog } from "./RescheduleDelegationDialog";
 
 type WaitingItem = components["schemas"]["WaitingItem"];
 type Context = components["schemas"]["Context"];
 
 /** Píldora del contexto de una fila (RN-51). Sin contextos cargados no se muestra. */
-export function RowContext({ context }: { context: Context | undefined }) {
+function RowContext({ context }: { context: Context | undefined }) {
   return context ? <ContextBadge name={context.name} color={context.color} /> : null;
 }
 
@@ -50,6 +52,7 @@ export function TrackedSection({ items }: { items: WaitingItem[] }) {
   const showError = useErrorDialog();
   const [rescheduling, setRescheduling] = useState<WaitingReminder | null>(null);
   const [delegating, setDelegating] = useState<WaitingDelegation | null>(null);
+  const [dating, setDating] = useState<WaitingScheduled | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   // Sin la zona de la cuenta no se muestra ni se reprograma la fecha ni la hora: no se usa la del navegador.
   const timeZone = me.data?.timezone;
@@ -137,7 +140,6 @@ export function TrackedSection({ items }: { items: WaitingItem[] }) {
                   />
                 );
               }
-              // week y stale no se reprograman (RN-38): solo Completar.
               if (isWaitingWeek(item)) {
                 return (
                   <WaitingRow
@@ -151,7 +153,12 @@ export function TrackedSection({ items }: { items: WaitingItem[] }) {
                         </time>
                       )
                     }
+                    rescheduleDisabled={timeZone === undefined}
                     completing={completingId === item.id}
+                    onReschedule={(event) => {
+                      openerRef.current = event.currentTarget;
+                      setDating(item);
+                    }}
                     onComplete={() => {
                       completeItem(item.id);
                     }}
@@ -165,7 +172,12 @@ export function TrackedSection({ items }: { items: WaitingItem[] }) {
                     item={item}
                     context={contextOf(item)}
                     meta={strings.today.waiting.pendingSince(item.days_pending)}
+                    rescheduleDisabled={timeZone === undefined}
                     completing={completingId === item.id}
+                    onReschedule={(event) => {
+                      openerRef.current = event.currentTarget;
+                      setDating(item);
+                    }}
                     onComplete={() => {
                       completeItem(item.id);
                     }}
@@ -182,6 +194,17 @@ export function TrackedSection({ items }: { items: WaitingItem[] }) {
           className="today-error"
         />
       </section>
+      {dating && timeZone !== undefined && (
+        <RescheduleDateDialog
+          key={dating.id}
+          action={dating}
+          timeZone={timeZone}
+          returnFocusTo={openerRef}
+          onClose={() => {
+            setDating(null);
+          }}
+        />
+      )}
       {delegating && timeZone !== undefined && (
         <RescheduleDelegationDialog
           key={delegating.id}
@@ -212,10 +235,9 @@ interface WaitingRowProps {
   item: WaitingItem;
   context: Context | undefined;
   meta: ReactNode;
-  // Sin onReschedule no hay botón Reprogramar: week y stale solo se completan.
-  rescheduleDisabled?: boolean;
+  rescheduleDisabled: boolean;
   completing: boolean;
-  onReschedule?: (event: MouseEvent<HTMLButtonElement>) => void;
+  onReschedule: (event: MouseEvent<HTMLButtonElement>) => void;
   onComplete: () => void;
 }
 
@@ -244,18 +266,16 @@ function WaitingRow({
         </span>
       </div>
       <div className="today-waiting-actions">
-        {onReschedule && (
-          <button
-            type="button"
-            className="today-button"
-            disabled={rescheduleDisabled}
-            aria-label={strings.today.waiting.rescheduleFor(item.title)}
-            title={strings.today.waiting.reschedule}
-            onClick={onReschedule}
-          >
-            <Icon name="reschedule" />
-          </button>
-        )}
+        <button
+          type="button"
+          className="today-button"
+          disabled={rescheduleDisabled}
+          aria-label={strings.today.waiting.rescheduleFor(item.title)}
+          title={strings.today.waiting.reschedule}
+          onClick={onReschedule}
+        >
+          <Icon name="reschedule" />
+        </button>
         <button
           type="button"
           className="today-button"

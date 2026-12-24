@@ -217,6 +217,8 @@ type waitingBody struct {
 	WarnBeforeHours *int       `json:"warn_before_hours"`
 	ActionDate      *string    `json:"action_date"`
 	DaysPending     *int       `json:"days_pending"`
+	Description     *string    `json:"description,omitempty"`
+	UpdatedAt       *time.Time `json:"updated_at"`
 	DueStatus       string     `json:"due_status"`
 }
 
@@ -588,7 +590,11 @@ func (h *kanbanHandler) today(w http.ResponseWriter, r *http.Request) {
 
 // toWaitingBody mapea un ítem de En Espera. reminder_at y warn_before_hours van solo en recordatorios y days_pending solo en stale: en el resto son null.
 func toWaitingBody(w kanban.WaitingItem) waitingBody {
-	b := waitingBody{ID: w.ID, Title: w.Title, ContextID: w.ContextID, Kind: w.Kind, DelegatedTo: w.DelegatedTo, FollowUpDate: rfc3339Ptr(w.FollowUpDate), ActionDate: rfc3339Ptr(w.ActionDate), DueStatus: w.DueStatus}
+	b := waitingBody{ID: w.ID, Title: w.Title, ContextID: w.ContextID, Kind: w.Kind, DelegatedTo: w.DelegatedTo, FollowUpDate: rfc3339Ptr(w.FollowUpDate), ActionDate: rfc3339Ptr(w.ActionDate), Description: w.Description, DueStatus: w.DueStatus}
+	if w.UpdatedAt != nil {
+		at := w.UpdatedAt.UTC()
+		b.UpdatedAt = &at
+	}
 	if w.Kind == kanban.WaitingReminder {
 		at, warn := w.At.UTC(), w.WarnBeforeHours
 		b.ReminderAt, b.WarnBeforeHours = &at, &warn

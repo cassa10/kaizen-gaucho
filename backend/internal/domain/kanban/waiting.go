@@ -27,6 +27,8 @@ type WaitingItem struct {
 	WarnBeforeHours int        // solo recordatorios
 	ActionDate      *time.Time // solo week y stale
 	DaysPending     int        // días de calendario desde action_date; solo stale
+	Description     *string    // solo week y stale; nil: sin descripción
+	UpdatedAt       *time.Time // versión para editarla (RN-60); solo week y stale
 	DueStatus       string
 }
 

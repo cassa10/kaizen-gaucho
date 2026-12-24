@@ -2507,7 +2507,7 @@ func addFechada(f *fakeRepo, id, day, code string) {
 	f.addAction(fakeAction{na: inbox.NextAction{ID: id, UserID: userA, Title: id, ContextID: "ctx-" + code, ActionDate: datePtr(day)}, code: code})
 }
 
-// scheduledFixture arma las acciones con fecha de En Espera para hoy martes 2026-12-08 (semana del 7 al 13): estancadas del 1 y del 5 (3 días), el domingo 6 (2 días, de la semana pasada: no entra), el lunes 7 (vencida de esta semana), hoy, el domingo 13 y el lunes 14 (semana siguiente: no entra).
+// scheduledFixture arma las acciones con fecha de En Espera para hoy martes 2026-12-08 (semana del 7 al 13): estancadas del 1 y del 5 (3 días), el domingo 6 (2 días, de la semana pasada), el lunes 7 (vencida de esta semana), hoy, el domingo 13 y el lunes 14 (semana siguiente: no entra).
 func scheduledFixture() *fakeRepo {
 	f := fixture()
 	for id, day := range map[string]string{"est-1": "2026-12-01", "est-5": "2026-12-05", "dom-6": "2026-12-06", "sem-lun-7": "2026-12-07", "sem-hoy-8": "2026-12-08", "sem-dom-13": "2026-12-13", "lun-14": "2026-12-14"} {
@@ -2516,7 +2516,7 @@ func scheduledFixture() *fakeRepo {
 	return f
 }
 
-// En Espera suma las acciones de esta semana (lunes a domingo) y las estancadas hace 3 días o más (RN-38). Estancada gana; el domingo anterior, con 2 días, no entra; el lunes siguiente queda fuera del corte. Orden: vencidos primero, después por fecha.
+// En Espera suma las acciones de esta semana (lunes a domingo) y las estancadas hace 3 días o más (RN-38). Estancada gana; el domingo anterior, con 2 días, también entra; el lunes siguiente queda fuera del corte. Orden: vencidos primero, después por fecha.
 func TestTodayWaitingWeekAndStale(t *testing.T) {
 	t.Parallel()
 	svc, _ := newService(scheduledFixture())
@@ -2527,11 +2527,11 @@ func TestTodayWaitingWeekAndStale(t *testing.T) {
 	var got []string
 	for _, w := range view.Waiting {
 		got = append(got, fmt.Sprintf("%s:%s:%s:%d:%s", w.ID, w.Kind, kanban.LocalDate(w.DateKey, ba), w.DaysPending, w.DueStatus))
-		if w.ActionDate == nil || !w.ActionDate.Equal(w.DateKey) || w.DelegatedTo != nil || w.FollowUpDate != nil {
-			t.Fatalf("ítem %+v: action_date debe ser la fecha clave y lo demás, vacío", w)
+		if w.ActionDate == nil || !w.ActionDate.Equal(w.DateKey) || w.DelegatedTo != nil || w.FollowUpDate != nil || w.UpdatedAt == nil {
+			t.Fatalf("ítem %+v: action_date debe ser la fecha clave, updated_at tiene que venir y lo demás, vacío", w)
 		}
 	}
-	want := "est-1:stale:2026-12-01:7:overdue,est-5:stale:2026-12-05:3:overdue,sem-lun-7:week:2026-12-07:0:overdue,sem-hoy-8:week:2026-12-08:0:none,sem-dom-13:week:2026-12-13:0:none"
+	want := "est-1:stale:2026-12-01:7:overdue,est-5:stale:2026-12-05:3:overdue,dom-6:week:2026-12-06:0:overdue,sem-lun-7:week:2026-12-07:0:overdue,sem-hoy-8:week:2026-12-08:0:none,sem-dom-13:week:2026-12-13:0:none"
 	if strings.Join(got, ",") != want {
 		t.Fatalf("en espera = %v, want %s", got, want)
 	}
@@ -2585,7 +2585,7 @@ func TestTodayWaitingSkipsActionWithoutDate(t *testing.T) {
 	for _, w := range view.Waiting {
 		got = append(got, w.ID)
 	}
-	if want := "est-1,est-5,sem-lun-7,sem-hoy-8,sem-dom-13"; strings.Join(got, ",") != want {
+	if want := "est-1,est-5,dom-6,sem-lun-7,sem-hoy-8,sem-dom-13"; strings.Join(got, ",") != want {
 		t.Fatalf("en espera = %v, want %s", got, want)
 	}
 }
