@@ -109,3 +109,25 @@ test("con el almacenamiento bloqueado, la carga no tira errores y sigue el tema 
     release();
   }
 });
+
+// Credenciales solo por variables de entorno: nunca en el repo.
+const loginEmail = process.env.E2E_EMAIL ?? "";
+const loginPassword = process.env.E2E_PASSWORD ?? "";
+
+test("con sesión, la marca de la barra lateral se ve y su máscara decodifica", async ({ page }) => {
+  test.skip(!process.env.CI && (!loginEmail || !loginPassword), "Faltan credenciales de E2E.");
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(loginEmail);
+  await page.getByLabel("Contraseña").fill(loginPassword);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+
+  // En escritorio (el viewport por defecto de Desktop Chrome) la barra lateral trae la marca.
+  const sidebarBrand = page.locator(".app-sidebar .app-brand");
+  const sidebarMark = sidebarBrand.locator(".brand-mark");
+  await expect(sidebarMark).toBeVisible();
+  expect((await sidebarMark.boundingBox())?.width ?? 0).toBeGreaterThan(0);
+  await expect(sidebarMark).not.toHaveCSS("mask-image", "none");
+  await expectLogoDecodes(sidebarMark);
+  await expect(sidebarBrand).toHaveCSS("display", "flex");
+});
