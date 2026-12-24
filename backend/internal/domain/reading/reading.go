@@ -42,6 +42,8 @@ var (
 
 	ErrNoteNotFound = errors.New("la nota no existe")
 	ErrComment      = errors.New("comentario de nota inválido")
+	ErrPlaceType    = errors.New("tipo de lugar de nota inválido")
+	ErrPlaceID      = errors.New("destino de nota inválido")
 )
 
 // Validate recorta los espacios de los extremos y aplica los límites de RN-69. No mira ID.

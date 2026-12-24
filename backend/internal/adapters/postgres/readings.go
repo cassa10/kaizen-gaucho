@@ -10,6 +10,26 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// noteSelect lee notas de la relación n, con su lugar y el nombre actual del destino (RN-71).
+const noteSelect = `SELECT n.id,n.title,n.url,n.author,n.comment,n.rating,
+ CASE WHEN n.archived THEN 'archive' WHEN n.project_id IS NOT NULL THEN 'project' WHEN n.area_id IS NOT NULL THEN 'area' WHEN n.resource_id IS NOT NULL THEN 'resource' ELSE 'unfiled' END,
+ coalesce(n.project_id,n.area_id,n.resource_id), coalesce(p.title,a.name,r.name)
+ FROM %s n
+ LEFT JOIN projects p ON p.id=n.project_id AND p.user_id=n.user_id
+ LEFT JOIN areas a ON a.id=n.area_id AND a.user_id=n.user_id
+ LEFT JOIN resources r ON r.id=n.resource_id AND r.user_id=n.user_id`
+
+// writtenNote envuelve un INSERT o UPDATE terminado en RETURNING * para devolver la nota como la lee la lista.
+func writtenNote(write string) string {
+	return "WITH written AS (" + write + ") " + fmt.Sprintf(noteSelect, "written")
+}
+
+func scanNote(row pgx.Row) (reading.Note, error) {
+	var n reading.Note
+	err := row.Scan(&n.ID, &n.Title, &n.URL, &n.Author, &n.Comment, &n.Rating, &n.Place.Type, &n.Place.ID, &n.Place.Name)
+	return n, err
+}
+
 type ReadingRepository struct{ pool *pgxpool.Pool }
 
 func NewReadingRepository(pool *pgxpool.Pool) ReadingRepository {
@@ -65,15 +85,15 @@ func (r ReadingRepository) Delete(ctx context.Context, userID, id string) error 
 }
 
 func (r ReadingRepository) ListNotes(ctx context.Context, userID string) ([]reading.Note, error) {
-	rows, err := r.pool.Query(ctx, `SELECT id,title,url,author,comment,rating FROM saved_items WHERE user_id=$1 AND noted_at IS NOT NULL ORDER BY noted_at DESC, id DESC`, userID)
+	rows, err := r.pool.Query(ctx, fmt.Sprintf(noteSelect, "saved_items")+` WHERE n.user_id=$1 AND n.noted_at IS NOT NULL ORDER BY n.noted_at DESC, n.id DESC`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("listar notas: %w", err)
 	}
 	defer rows.Close()
 	var result []reading.Note
 	for rows.Next() {
-		var item reading.Note
-		if err := rows.Scan(&item.ID, &item.Title, &item.URL, &item.Author, &item.Comment, &item.Rating); err != nil {
+		item, err := scanNote(rows)
+		if err != nil {
 			return nil, fmt.Errorf("leer nota: %w", err)
 		}
 		result = append(result, item)
@@ -84,21 +104,40 @@ func (r ReadingRepository) ListNotes(ctx context.Context, userID string) ([]read
 	return result, nil
 }
 
-// SaveNote devuelve el puntaje guardado: la edición no lo toca.
+// SaveNote devuelve el puntaje y el lugar guardados: la edición no los toca.
 func (r ReadingRepository) SaveNote(ctx context.Context, userID string, item reading.Note) (reading.Note, error) {
 	var row pgx.Row
 	if item.ID == "" {
-		row = creationDBFor(ctx, r.pool).QueryRow(ctx, `INSERT INTO saved_items (user_id,title,url,author,comment,noted_at) VALUES ($1,$2,$3,$4,$5,now()) RETURNING id,rating`, userID, item.Title, item.URL, item.Author, item.Comment)
+		row = creationDBFor(ctx, r.pool).QueryRow(ctx, writtenNote(`INSERT INTO saved_items (user_id,title,url,author,comment,noted_at) VALUES ($1,$2,$3,$4,$5,now()) RETURNING *`), userID, item.Title, item.URL, item.Author, item.Comment)
 	} else {
-		row = r.pool.QueryRow(ctx, `UPDATE saved_items SET title=$3,url=$4,author=$5,comment=$6 WHERE user_id=$1 AND id=$2 AND noted_at IS NOT NULL RETURNING id,rating`, userID, item.ID, item.Title, item.URL, item.Author, item.Comment)
+		row = r.pool.QueryRow(ctx, writtenNote(`UPDATE saved_items SET title=$3,url=$4,author=$5,comment=$6 WHERE user_id=$1 AND id=$2 AND noted_at IS NOT NULL RETURNING *`), userID, item.ID, item.Title, item.URL, item.Author, item.Comment)
 	}
-	if err := row.Scan(&item.ID, &item.Rating); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return reading.Note{}, reading.ErrNoteNotFound
-		}
+	saved, err := scanNote(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return reading.Note{}, reading.ErrNoteNotFound
+	}
+	if err != nil {
 		return reading.Note{}, fmt.Errorf("guardar nota: %w", err)
 	}
-	return item, nil
+	return saved, nil
+}
+
+// PlaceNote cambia el lugar en una sola sentencia; archivar deja las tres columnas como están: son el origen. La FK compuesta rechaza un destino ajeno o inexistente (23503): reading.ErrPlaceID. Sin nota no hay fila que chequear, así que gana reading.ErrNoteNotFound.
+func (r ReadingRepository) PlaceNote(ctx context.Context, userID, id string, p reading.Place) (reading.Note, error) {
+	note, err := scanNote(r.pool.QueryRow(ctx, writtenNote(`UPDATE saved_items SET archived = $3 = 'archive',
+ project_id = CASE $3 WHEN 'project' THEN $4::uuid WHEN 'archive' THEN project_id END,
+ area_id = CASE $3 WHEN 'area' THEN $4::uuid WHEN 'archive' THEN area_id END,
+ resource_id = CASE $3 WHEN 'resource' THEN $4::uuid WHEN 'archive' THEN resource_id END
+ WHERE user_id=$1 AND id=$2 AND noted_at IS NOT NULL RETURNING *`), userID, id, string(p.Type), p.ID))
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return reading.Note{}, reading.ErrNoteNotFound
+	case isForeignKeyViolation(err):
+		return reading.Note{}, reading.ErrPlaceID
+	case err != nil:
+		return reading.Note{}, fmt.Errorf("cambiar lugar de la nota: %w", err)
+	}
+	return note, nil
 }
 
 func (r ReadingRepository) DeleteNote(ctx context.Context, userID, id string) error {
@@ -114,9 +153,7 @@ func (r ReadingRepository) DeleteNote(ctx context.Context, userID, id string) er
 
 // Convert actualiza la misma fila, sin copiarla. Una ya convertida cuenta como lectura inexistente.
 func (r ReadingRepository) Convert(ctx context.Context, userID, readingID, comment string) (reading.Note, error) {
-	var item reading.Note
-	err := r.pool.QueryRow(ctx, `UPDATE saved_items SET noted_at=now(),comment=$3 WHERE user_id=$1 AND id=$2 AND noted_at IS NULL RETURNING id,title,url,author,comment,rating`, userID, readingID, comment).
-		Scan(&item.ID, &item.Title, &item.URL, &item.Author, &item.Comment, &item.Rating)
+	item, err := scanNote(r.pool.QueryRow(ctx, writtenNote(`UPDATE saved_items SET noted_at=now(),comment=$3 WHERE user_id=$1 AND id=$2 AND noted_at IS NULL RETURNING *`), userID, readingID, comment))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return reading.Note{}, reading.ErrNotFound
 	}

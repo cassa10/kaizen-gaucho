@@ -13,11 +13,12 @@ type Note struct {
 	Author  string
 	Comment string
 	Rating  *int
+	Place   Place
 }
 
 const maxCommentRunes = 500
 
-// Validate recorta los espacios de los extremos y aplica los límites de RN-70. No mira ID ni Rating: el puntaje no se edita en una nota.
+// Validate recorta los espacios de los extremos y aplica los límites de RN-70. No mira ID, Rating ni Place: el puntaje no se edita en una nota y el lugar se cambia aparte (RN-71).
 func (n Note) Validate() (Note, error) {
 	if err := validateRef(&n.Title, &n.URL, &n.Author); err != nil {
 		return Note{}, err

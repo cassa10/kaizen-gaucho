@@ -4,6 +4,8 @@ import { useModalDialog } from "../../shared/lib/modal";
 import { ActionError } from "../../shared/ui/ActionError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { SlowNotice, Spinner } from "../../shared/ui/Pending";
+import { OPTIONAL } from "../../state/optionalQuery";
+import { useNotes } from "../learning/noteQueries";
 import { useDeleteProject, type Project } from "./queries";
 
 interface DeleteProjectDialogProps {
@@ -22,6 +24,10 @@ export function DeleteProjectDialog({
 }: DeleteProjectDialogProps) {
   const remove = useDeleteProject(project.id);
   const showError = useErrorDialog();
+  const notes =
+    useNotes(OPTIONAL).data?.notes.filter(
+      (note) => note.place.type === "project" && note.place.id === project.id,
+    ).length ?? 0;
   const pending = remove.isPending;
   const modal = useModalDialog({ returnFocusTo, onClose, pending });
   const cancel = useRef<HTMLButtonElement>(null);
@@ -49,6 +55,7 @@ export function DeleteProjectDialog({
       </h2>
       <p id="project-delete-description" className="project-delete-text">
         {strings.projectDetail.removeConsequence}
+        {notes > 0 && ` ${strings.notes.kept(notes)}`}
       </p>
       <ActionError
         error={remove.error}

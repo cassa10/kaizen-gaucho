@@ -62,6 +62,12 @@ const noContent = (status: number) => reply(undefined, status);
 const cached = (client: QueryClient) =>
   client.getQueryData<{ readings: Reading[] }>(["readings"])?.readings;
 
+async function openDelete(title: string) {
+  const opener = await screen.findByRole("button", { name: t.deleteFor(title) });
+  opener.focus();
+  fireEvent.click(opener);
+}
+
 async function openEditor(title: string) {
   const opener = await screen.findByRole("button", { name: t.editFor(title) });
   opener.focus();
@@ -220,17 +226,15 @@ it("Quitar puntaje envía null, mueve el foco y al cerrar vuelve a la fila", asy
 
 it("elimina con confirmación: Cancelar no borra y después de borrar el foco va al título", async () => {
   renderPage([nota, video]);
-  await openEditor("Hábitos");
-  fireEvent.click(button(t.openRemove));
+  await openDelete("Hábitos");
   let dialog = dialogNamed(common.removeTitle("Hábitos"));
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
   expect(within(dialog).getByText(t.removeConsequence)).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: common.cancel }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(api.DELETE).not.toHaveBeenCalled();
-  expect(document.activeElement).toBe(button(t.editFor("Hábitos")));
-  await openEditor("Hábitos");
-  fireEvent.click(button(t.openRemove));
+  expect(document.activeElement).toBe(button(t.deleteFor("Hábitos")));
+  await openDelete("Hábitos");
   dialog = dialogNamed(common.removeTitle("Hábitos"));
   vi.mocked(api.DELETE).mockResolvedValueOnce(noContent(204));
   fireEvent.click(within(dialog).getByRole("button", { name: t.remove }));
@@ -243,10 +247,21 @@ it("elimina con confirmación: Cancelar no borra y después de borrar el foco va
   });
 });
 
+it("cada fila tiene editar y eliminar con ícono y tooltip; el título es texto y el editor no elimina", async () => {
+  renderPage([nota]);
+  const edit = await screen.findByRole("button", { name: t.editFor("Hábitos") });
+  const remove = button(t.deleteFor("Hábitos"));
+  expect(edit.getAttribute("title")).toBe(t.editFor("Hábitos"));
+  expect(remove.getAttribute("title")).toBe(t.deleteFor("Hábitos"));
+  expect(edit.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+  expect(screen.getByText("Hábitos").closest("button")).toBeNull();
+  const dialog = await openEditor("Hábitos");
+  expect(within(dialog).queryByRole("button", { name: /Eliminar/ })).toBeNull();
+});
+
 it("un 404 al eliminar es éxito", async () => {
   renderPage([nota]);
-  await openEditor("Hábitos");
-  fireEvent.click(button(t.openRemove));
+  await openDelete("Hábitos");
   vi.mocked(api.DELETE).mockResolvedValueOnce(noContent(404));
   fireEvent.click(button(t.remove));
   await screen.findByText(t.empty);
@@ -284,8 +299,7 @@ it("un 422 queda en el formulario y conserva lo tipeado; un 500 abre el diálogo
 
 it("un error al eliminar queda en el diálogo de confirmación", async () => {
   renderPage([nota]);
-  await openEditor("Hábitos");
-  fireEvent.click(button(t.openRemove));
+  await openDelete("Hábitos");
   vi.mocked(api.DELETE).mockResolvedValueOnce(noContent(409));
   fireEvent.click(button(t.remove));
   expect((await screen.findByRole("alert")).textContent).toBe(t.removeError);

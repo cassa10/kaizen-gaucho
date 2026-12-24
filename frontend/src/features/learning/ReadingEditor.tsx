@@ -22,12 +22,10 @@ export function ReadingEditor({
   reading,
   returnFocusTo,
   onClose,
-  onDelete,
 }: {
   reading?: Reading;
   returnFocusTo: RefObject<HTMLElement | null>;
   onClose: () => void;
-  onDelete?: () => void;
 }) {
   const [title, setTitle] = useState(reading?.title ?? "");
   const [url, setUrl] = useState(reading?.url ?? "");
@@ -207,11 +205,6 @@ export function ReadingEditor({
         )}
         {info?.display === "warning" && <Notice role="alert">{info.message}</Notice>}
         <div className="resource-editor-actions" onMouseDown={keepFocus}>
-          {onDelete && (
-            <button type="button" className="reading-delete" disabled={pending} onClick={onDelete}>
-              {t.openRemove}
-            </button>
-          )}
           <button
             type="button"
             className="resource-button is-outline"

@@ -125,6 +125,7 @@ function serveReads(
     if (path === "/me") return Promise.resolve(ok({ timezone: ZONE }));
     if (path === "/areas") return Promise.resolve(ok({ areas: [], emojis: [] }));
     if (path === "/goals") return Promise.resolve(ok({ goals: [] }));
+    if (path === "/notes") return Promise.resolve(ok({ notes: [] }));
     throw new Error(`GET sin mock: ${path}`);
   });
 }
@@ -1583,5 +1584,60 @@ describe("ProjectDetailPage: eliminar el proyecto (RN-67)", () => {
 
     expect(await screen.findByText("listado de proyectos")).toBeTruthy();
     expect(del).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("ProjectDetailPage: notas", () => {
+  beforeEach(() => {
+    get.mockReset();
+  });
+
+  const note = (id: string, title: string, type: "project" | "archive") => ({
+    id,
+    title,
+    url: "",
+    author: "INTA",
+    comment: "",
+    rating: null,
+    place: { type, id: PROJECT_ID, name: "Armar el huerto" },
+  });
+
+  function serveNotes(notes: () => Promise<unknown>) {
+    serveReads(() => Promise.resolve(ok(detail())));
+    const reads = get.getMockImplementation();
+    get.mockImplementation((path: string, init?: unknown) =>
+      path === "/notes" ? notes() : (reads as Call)(path, init),
+    );
+  }
+
+  it("lista las notas sin archivar del proyecto con Cambiar lugar", async () => {
+    serveNotes(() =>
+      Promise.resolve(
+        ok({ notes: [note("1", "Riego", "project"), note("2", "Vieja", "archive")] }),
+      ),
+    );
+    await loadDetail();
+
+    expect(
+      await screen.findByRole("heading", { level: 2, name: strings.notes.heading(1) }),
+    ).toBeTruthy();
+    expect(screen.getByText("Riego")).toBeTruthy();
+    expect(screen.getByText("INTA")).toBeTruthy();
+    expect(screen.queryByText("Vieja")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: strings.notes.place.changeFor("Riego") }),
+    ).toBeTruthy();
+  });
+
+  it("si las notas fallan, el proyecto se ve igual y sin la sección", async () => {
+    serveNotes(() => Promise.resolve(failure(500)));
+    await loadDetail();
+
+    await waitFor(() => {
+      expect(get.mock.calls.some(([path]) => path === "/notes")).toBe(true);
+    });
+    expect(screen.getByRole("heading", { level: 1, name: "Armar el huerto" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /^Notas/ })).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });

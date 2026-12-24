@@ -20,8 +20,18 @@ const list = "/aprendizaje/recursos";
 
 beforeEach(() => vi.resetAllMocks());
 
+/** Responde por ruta: las tarjetas y las bajas piden también las notas. */
+function serve(resources: Resource[]) {
+  vi.mocked(api.GET).mockImplementation((path: string) =>
+    Promise.resolve({
+      data: path === "/notes" ? { notes: [] } : { resources },
+      response: new Response(),
+    }),
+  );
+}
+
 function renderAt(path: string, resources: Resource[]) {
-  vi.mocked(api.GET).mockResolvedValueOnce({ data: { resources }, response: new Response() });
+  serve(resources);
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, throwOnError: throwOnLoadFailure } },
   });
@@ -115,7 +125,7 @@ it("las tarjetas enlazan al detalle y los archivados se pliegan y se vuelven a a
   expect(api.DELETE).toHaveBeenCalledWith("/resources/{id}/archive", {
     params: { path: { id: "2" } },
   });
-  expect(screen.getByRole("link", { name: "Idiomas" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Idiomas/ })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Archivados/ })).toBeNull();
 });
 
@@ -159,7 +169,7 @@ it("si el recurso ya no existe al guardar, el formulario lo avisa y no vuelve a 
     data: undefined,
     response: new Response(null, { status: 404 }),
   });
-  vi.mocked(api.GET).mockResolvedValueOnce({ data: { resources: [] }, response: new Response() });
+  serve([]);
   fireEvent.click(button(t.save));
   expect((await within(dialog).findByRole("alert")).textContent).toBe(t.missing);
   expect(button(t.save)).toHaveProperty("disabled", true);
@@ -222,7 +232,7 @@ it("elimina con confirmación: Cancelar no borra y Eliminar vuelve a la lista", 
     response: new Response(null, { status: 204 }),
   });
   // Al volver a la lista se pide de nuevo: la respuesta ya no trae el recurso.
-  vi.mocked(api.GET).mockResolvedValueOnce({ data: { resources: [] }, response: new Response() });
+  serve([]);
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t.remove }));
   await screen.findByText(t.empty);
   expect(api.DELETE).toHaveBeenCalledWith("/resources/{id}", { params: { path: { id: "1" } } });
@@ -244,9 +254,7 @@ it("después de eliminar, Atrás no vuelve al detalle del recurso borrado", asyn
     ],
     { initialEntries: [list, `${list}/1`], initialIndex: 1 },
   );
-  vi.mocked(api.GET)
-    .mockResolvedValueOnce({ data: { resources: [cocina] }, response: new Response() })
-    .mockResolvedValue({ data: { resources: [] }, response: new Response() });
+  serve([cocina]);
   vi.mocked(api.DELETE).mockResolvedValueOnce({
     data: undefined,
     response: new Response(null, { status: 204 }),
@@ -266,6 +274,7 @@ it("después de eliminar, Atrás no vuelve al detalle del recurso borrado", asyn
   );
   fireEvent.click(await screen.findByRole("button", { name: t.options }));
   fireEvent.click(button(t.remove));
+  serve([]);
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t.remove }));
   await waitFor(() => {
     expect(router.state.location.pathname).toBe(list);
@@ -313,7 +322,7 @@ it("un 404 al eliminar significa que el recurso ya no existe: vuelve a la lista 
     data: undefined,
     response: new Response(null, { status: 404 }),
   });
-  vi.mocked(api.GET).mockResolvedValueOnce({ data: { resources: [] }, response: new Response() });
+  serve([]);
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t.remove }));
   await screen.findByText(t.empty);
   expect(screen.queryByRole("alertdialog")).toBeNull();

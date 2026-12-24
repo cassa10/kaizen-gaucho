@@ -5,6 +5,7 @@ import { ActionError } from "../../shared/ui/ActionError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
 import { Skeleton } from "../../shared/ui/Skeleton";
+import { PlacedNotes } from "./PlacedNotes";
 import { ResourceDeleteDialog } from "./ResourceDeleteDialog";
 import { ResourceEditor } from "./ResourceEditor";
 import { useArchiveResource, useResources, type Resource } from "./resourceQueries";
@@ -142,6 +143,7 @@ export function ResourceDetailPage() {
             text={() => (resource.archived ? t.reactivateError : t.archiveError)}
           />
           {resource.description && <p className="resource-description">{resource.description}</p>}
+          <PlacedNotes type="resource" id={resource.id} heading={heading} />
         </>
       )}
       {editing && (

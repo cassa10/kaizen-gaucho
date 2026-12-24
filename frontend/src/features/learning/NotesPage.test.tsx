@@ -22,6 +22,7 @@ const nota: Note = {
   author: "Ana",
   comment: "Uno\nDos",
   rating: 4,
+  place: { type: "unfiled", id: null, name: null },
 };
 const manual: Note = {
   id: "2",
@@ -30,6 +31,7 @@ const manual: Note = {
   author: "",
   comment: "",
   rating: null,
+  place: { type: "unfiled", id: null, name: null },
 };
 
 beforeEach(() => vi.resetAllMocks());
@@ -60,6 +62,12 @@ const type = (label: string, value: string) => {
 const reply = (data: unknown, status = 200) =>
   ({ data, response: new Response(null, { status }) }) as never;
 
+async function openDelete(title: string) {
+  const opener = await screen.findByRole("button", { name: fields.deleteFor(title) });
+  opener.focus();
+  fireEvent.click(opener);
+}
+
 async function openEditor(title: string) {
   const opener = await screen.findByRole("button", { name: fields.editFor(title) });
   opener.focus();
@@ -74,7 +82,7 @@ it("lista en el orden del servidor, con comentario, puntaje si hay y Sin clasifi
   expect(rows[0].querySelector(".note-comment")?.textContent).toBe("Uno\nDos");
   expect(within(rows[0]).getByText(fields.rating(4))).toBeTruthy();
   expect(within(rows[1]).queryByText(fields.noRating)).toBeNull();
-  expect(screen.getAllByText(t.unfiled)).toHaveLength(2);
+  expect(document.querySelectorAll(".note-unfiled")).toHaveLength(2);
   const link = screen.getByRole("link", { name: fields.openSite("example.com") });
   expect(link.getAttribute("rel")).toBe("noopener noreferrer");
   expect(link.getAttribute("target")).toBe("_blank");
@@ -153,8 +161,7 @@ it("un 404 al guardar lo avisa, saca la nota y conserva lo tipeado", async () =>
 
 it("elimina con confirmación y el foco va al título", async () => {
   renderPage([nota]);
-  await openEditor("Hábitos");
-  fireEvent.click(button(fields.openRemove));
+  await openDelete("Hábitos");
   const dialog = dialogNamed(common.removeTitle("Hábitos"));
   expect(within(dialog).getByText(t.removeConsequence)).toBeTruthy();
   expect(api.DELETE).not.toHaveBeenCalled();
@@ -169,8 +176,7 @@ it("elimina con confirmación y el foco va al título", async () => {
 
 it("un 404 al eliminar es éxito", async () => {
   renderPage([nota]);
-  await openEditor("Hábitos");
-  fireEvent.click(button(fields.openRemove));
+  await openDelete("Hábitos");
   vi.mocked(api.DELETE).mockResolvedValueOnce(reply(undefined, 404));
   fireEvent.click(button(t.remove));
   await screen.findByText(t.empty);

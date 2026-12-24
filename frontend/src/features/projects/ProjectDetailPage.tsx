@@ -14,6 +14,7 @@ import { useContexts } from "../inbox/queries";
 import { ProjectLinkSection } from "./ProjectLinkSection";
 import { ProjectProgress } from "./ProjectProgress";
 import { useSegments } from "../kanban/queries";
+import { PlacedNotes } from "../learning/PlacedNotes";
 import { CloseProjectDialog } from "./CloseProjectDialog";
 import { DeleteProjectDialog } from "./DeleteProjectDialog";
 import { EditProjectDialog } from "./EditProjectDialog";
@@ -53,6 +54,7 @@ export function ProjectDetailPage() {
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const editRef = useRef<HTMLButtonElement>(null);
   const removeRef = useRef<HTMLButtonElement>(null);
   const changeStatus = useUpdateProjectStatus(id);
@@ -185,7 +187,9 @@ export function ProjectDetailPage() {
             <div className="project-content">
               <header className="project-header">
                 <div className="project-title-row">
-                  <h1 className="projects-title">{detail.title}</h1>
+                  <h1 ref={headingRef} tabIndex={-1} className="projects-title">
+                    {detail.title}
+                  </h1>
                   <div className="project-title-actions">
                     <button
                       ref={editRef}
@@ -285,6 +289,7 @@ export function ProjectDetailPage() {
                   )}
                 </details>
               </section>
+              <PlacedNotes type="project" id={detail.id} heading={headingRef} />
               <ActionError
                 error={completeAction.error}
                 text={() => strings.projectDetail.completeError}

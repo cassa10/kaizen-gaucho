@@ -5,6 +5,8 @@ import { ActionError } from "../../shared/ui/ActionError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
 import { SlowNotice, Spinner } from "../../shared/ui/Pending";
+import { OPTIONAL } from "../../state/optionalQuery";
+import { useNotes } from "./noteQueries";
 import { useRemoveResource, type Resource } from "./resourceQueries";
 import "./ResourcesPage.css";
 
@@ -23,6 +25,10 @@ export function ResourceDeleteDialog({
 }) {
   const remove = useRemoveResource();
   const showError = useErrorDialog();
+  const notes =
+    useNotes(OPTIONAL).data?.notes.filter(
+      (note) => note.place.type === "resource" && note.place.id === resource.id,
+    ).length ?? 0;
   const pending = remove.isPending;
   const dialog = useModalDialog({ returnFocusTo, onClose, pending });
   const cancel = useRef<HTMLButtonElement>(null);
@@ -48,7 +54,10 @@ export function ResourceDeleteDialog({
         <Icon name="trash" />
       </span>
       <h2 id="resource-delete-title">{t.removeTitle(resource.name)}</h2>
-      <p id="resource-delete-text">{t.removeConsequence}</p>
+      <p id="resource-delete-text">
+        {notes > 0 && `${strings.notes.kept(notes)} `}
+        {t.removeConsequence}
+      </p>
       {!resource.archived && <p className="resource-delete-hint">{t.removeArchive}</p>}
       <ActionError error={remove.error} text={() => t.removeError} />
       <div className="resource-delete-actions">

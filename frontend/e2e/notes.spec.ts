@@ -21,12 +21,12 @@ test("Aprendizaje: crear, editar y eliminar notas y convertir una lectura", asyn
   const stamp = String(Date.now());
   const title = `Nota E2E ${stamp}`;
   const reading = `Lectura a nota E2E ${stamp}`;
-  const button = (label: string, exact = false) => page.getByRole("button", { name: label, exact });
+  const button = (label: string | RegExp, exact = false) =>
+    page.getByRole("button", { name: label, exact });
   const dialog = page.getByRole("dialog");
   const row = (text: string) => page.getByRole("listitem").filter({ hasText: text });
   const remove = async (name: string) => {
-    await button(`Editar «${name}»`).click();
-    await button("Eliminar", true).click();
+    await button(`Eliminar «${name}»`).click();
     await button("Eliminar nota", true).click();
     await expect(dialog).toHaveCount(0);
     await expect(row(name)).toHaveCount(0);
@@ -47,6 +47,55 @@ test("Aprendizaje: crear, editar y eliminar notas y convertir una lectura", asyn
   await expect(
     row(title).getByRole("link", { name: "example.com (se abre en otra pestaña)" }),
   ).toBeVisible();
+
+  // Elegir lugar: un recurso propio, verlo en su detalle, archivar y volver a sin clasificar.
+  const resource = `Recurso de nota E2E ${stamp}`;
+  await page.goto("/aprendizaje/recursos");
+  await button("Nuevo recurso").click();
+  await dialog.getByLabel("Nombre").fill(resource);
+  await button("Crear recurso").click();
+  await expect(dialog).toHaveCount(0);
+  await page.goto("/aprendizaje/notas");
+  await button(`Elegir lugar de «${title}»`).click();
+  await expect(dialog.getByRole("radio", { checked: true })).toHaveCount(0);
+  await dialog.getByRole("radio", { name: "Recurso", exact: true }).check();
+  await button("Guardar lugar").click();
+  await expect(dialog.getByRole("alert")).toHaveText("Elegí un recurso para guardar.");
+  await dialog.getByRole("combobox", { name: "Recurso" }).selectOption({ label: resource });
+  await button("Guardar lugar").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row(title)).toContainText(`Recurso · ${resource}`);
+  await button(/^Sin clasificar \d+$/).click();
+  await expect(row(title)).toHaveCount(0);
+  await button(/^Recursos \d+$/).click();
+  await expect(row(title)).toHaveCount(1);
+
+  await page.goto("/aprendizaje/recursos");
+  const card = page.getByRole("link", { name: new RegExp(resource) });
+  await expect(card).toContainText("1 nota");
+  await card.click();
+  await expect(page.getByRole("heading", { level: 2, name: "Notas (1)" })).toBeVisible();
+  await button(`Cambiar lugar de «${title}»`).click();
+  await dialog.getByRole("radio", { name: "Archivo", exact: true }).check();
+  await expect(dialog).toContainText(`Deja de aparecer en ${resource}.`);
+  await button("Guardar lugar").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 2, name: /^Notas/ })).toHaveCount(0);
+
+  await page.goto("/aprendizaje/notas");
+  await expect(row(title)).toContainText(`Archivo · antes en ${resource}`);
+  await button(`Cambiar lugar de «${title}»`).click();
+  await dialog.getByRole("radio", { name: "Dejar sin clasificar" }).check();
+  await button("Guardar lugar").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row(title)).toContainText("Sin clasificar");
+
+  await page.goto("/aprendizaje/recursos");
+  await card.click();
+  await button("Más acciones").click();
+  await button("Eliminar recurso").click();
+  await dialog.getByRole("button", { name: "Eliminar recurso", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
 
   await page.goto("/aprendizaje/para-leer");
   await button("Nueva lectura").click();

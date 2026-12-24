@@ -24,6 +24,8 @@ export const PROJECTS_KEY = ["projects"];
 // Junto a las otras claves: tablero y proyectos la invalidan sin importar features/today (sin ciclo de imports).
 export const TODAY_KEY = ["today"];
 export const SOMEDAY_KEY = ["someday"];
+/** Acá y no en learning: la invalidan proyectos, áreas y recursos, y así no hay imports en círculo. */
+export const NOTES_KEY = ["notes"];
 type KanbanGroups = components["schemas"]["KanbanBoard"]["groups"];
 export type KanbanFilters = components["schemas"]["KanbanFilters"];
 type Problem = components["schemas"]["Problem"];

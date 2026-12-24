@@ -8,6 +8,7 @@ import { HttpError } from "../inbox/queries";
 import {
   FILTERS_KEY,
   KANBAN_KEY,
+  NOTES_KEY,
   PROJECTS_KEY,
   SEGMENTS_KEY,
   SOMEDAY_KEY,
@@ -234,8 +235,15 @@ export function useEditProject(id: string) {
       if (!data) throw problemError(response.status, error);
       return data;
     },
-    // También tras un error: un 404 significa que el proyecto que se ve está viejo.
-    onSettled: (_, error) => refreshAfterWrite(error, invalidateActions(queryClient)),
+    // También tras un error: un 404 significa que el proyecto que se ve está viejo. Las notas muestran su título.
+    onSettled: (_, error) =>
+      refreshAfterWrite(
+        error,
+        Promise.all([
+          invalidateActions(queryClient),
+          queryClient.invalidateQueries({ queryKey: NOTES_KEY }),
+        ]),
+      ),
   });
 }
 
@@ -266,6 +274,7 @@ export function useDeleteProject(id: string) {
         Promise.all([
           queryClient.invalidateQueries({ queryKey: PROJECTS_KEY, refetchType: "all" }),
           invalidateActions(queryClient),
+          queryClient.invalidateQueries({ queryKey: NOTES_KEY }),
         ]),
       ),
   });

@@ -28,6 +28,10 @@ func (f *fakeRepo) DeleteNote(_ context.Context, _, id string) error {
 	f.deleted = id
 	return f.err
 }
+func (f *fakeRepo) PlaceNote(_ context.Context, _, id string, p reading.Place) (reading.Note, error) {
+	f.note = reading.Note{ID: id, Place: p}
+	return f.note, f.err
+}
 func (f *fakeRepo) Convert(_ context.Context, _, id, comment string) (reading.Note, error) {
 	f.comment = comment
 	return reading.Note{ID: id, Comment: comment}, f.err
@@ -104,6 +108,18 @@ func TestNotes(t *testing.T) {
 		t.Fatal(err, repo.comment)
 	}
 	if got, err := svc.Convert(ctx, "u", "id", " sí "); err != nil || got.Comment != "sí" {
+		t.Fatal(got, err)
+	}
+}
+
+func TestPlaceNote(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := NewService(repo)
+	ctx := context.Background()
+	if _, err := svc.PlaceNote(ctx, "u", "n", reading.Place{Type: reading.PlaceProject}); !errors.Is(err, reading.ErrPlaceID) || repo.note.ID != "" {
+		t.Fatal(err, repo.note)
+	}
+	if got, err := svc.PlaceNote(ctx, "u", "n", reading.Place{Type: reading.PlaceArchive}); err != nil || got.Place.Type != reading.PlaceArchive || repo.note != got {
 		t.Fatal(got, err)
 	}
 }

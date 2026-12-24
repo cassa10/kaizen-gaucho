@@ -22,12 +22,10 @@ export function NoteEditor({
   note,
   returnFocusTo,
   onClose,
-  onDelete,
 }: {
   note?: Note;
   returnFocusTo: RefObject<HTMLElement | null>;
   onClose: () => void;
-  onDelete?: () => void;
 }) {
   const [title, setTitle] = useState(note?.title ?? "");
   const [url, setUrl] = useState(note?.url ?? "");
@@ -156,11 +154,6 @@ export function NoteEditor({
         )}
         {info?.display === "warning" && <Notice role="alert">{info.message}</Notice>}
         <div className="resource-editor-actions" onMouseDown={keepFocus}>
-          {onDelete && (
-            <button type="button" className="reading-delete" disabled={pending} onClick={onDelete}>
-              {fields.openRemove}
-            </button>
-          )}
           <button
             type="button"
             className="resource-button is-outline"

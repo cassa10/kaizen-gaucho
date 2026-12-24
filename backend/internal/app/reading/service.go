@@ -52,6 +52,14 @@ func (s *Service) DeleteNote(ctx context.Context, userID, id string) error {
 	return s.repo.DeleteNote(ctx, userID, id)
 }
 
+// PlaceNote reemplaza el lugar de una nota (RN-71).
+func (s *Service) PlaceNote(ctx context.Context, userID, id string, p reading.Place) (reading.Note, error) {
+	if err := p.Validate(); err != nil {
+		return reading.Note{}, err
+	}
+	return s.repo.PlaceNote(ctx, userID, id, p)
+}
+
 // Convert pasa una lectura a nota, con cualquier estado (RN-70).
 func (s *Service) Convert(ctx context.Context, userID, readingID, comment string) (reading.Note, error) {
 	valid, err := reading.ValidateComment(comment)

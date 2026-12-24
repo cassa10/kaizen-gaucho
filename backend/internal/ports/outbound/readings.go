@@ -13,5 +13,6 @@ type ReadingRepository interface {
 	ListNotes(ctx context.Context, userID string) ([]reading.Note, error)
 	SaveNote(ctx context.Context, userID string, n reading.Note) (reading.Note, error)
 	DeleteNote(ctx context.Context, userID, id string) error
+	PlaceNote(ctx context.Context, userID, id string, p reading.Place) (reading.Note, error)
 	Convert(ctx context.Context, userID, readingID, comment string) (reading.Note, error)
 }

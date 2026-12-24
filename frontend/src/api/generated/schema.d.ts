@@ -827,6 +827,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notes/{id}/place": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Nota inexistente, ajena o id inválido devuelve 404 (note-not-found). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Reemplaza el lugar de una nota propia (RN-71).
+         * @description Una nota tiene un solo lugar. Archivar conserva como origen el proyecto, el área o el recurso que tenía. Repetir el mismo pedido no cambia nada.
+         */
+        put: operations["placeNote"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/goals": {
         parameters: {
             query?: never;
@@ -1242,6 +1265,29 @@ export interface components {
             /** @description Texto plano de 0 a 500 puntos de código tras recortar espacios, sin NUL. Admite saltos de línea. Ausente equivale a vacío. */
             comment?: string;
         };
+        /**
+         * @description Sin clasificar, proyecto, área, recurso o archivo.
+         * @enum {string}
+         */
+        NotePlaceType: "unfiled" | "project" | "area" | "resource" | "archive";
+        NotePlaceInput: {
+            type: components["schemas"]["NotePlaceType"];
+            /**
+             * Format: uuid
+             * @description El proyecto, el área o el recurso propio. Obligatorio con esos tipos; con archive y unfiled se omite o va en null.
+             */
+            id?: string | null;
+        };
+        NotePlace: {
+            type: components["schemas"]["NotePlaceType"];
+            /**
+             * Format: uuid
+             * @description El proyecto, el área o el recurso. En una nota archivada es su origen, o null si no tenía o se eliminó. Null si está sin clasificar.
+             */
+            id: string | null;
+            /** @description Nombre actual de lo que indica id. Null si id es null. */
+            name: string | null;
+        };
         Note: {
             /** Format: uuid */
             id: string;
@@ -1254,6 +1300,7 @@ export interface components {
             comment: string;
             /** @description El que tenía la lectura al convertirla. Null si no tenía o si la nota se creó a mano. */
             rating: number | null;
+            place: components["schemas"]["NotePlace"];
         };
         /**
          * @description Trimestral, mediano plazo o largo plazo.
@@ -4371,6 +4418,52 @@ export interface operations {
             };
             /** @description Nota ajena, inexistente o con ID inválido. Código note-not-found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    placeNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Nota inexistente, ajena o id inválido devuelve 404 (note-not-found). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotePlaceInput"];
+            };
+        };
+        responses: {
+            /** @description Nota con el lugar nuevo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Note"];
+                };
+            };
+            /** @description Nota ajena, inexistente o con ID inválido. Código note-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Código validation-error. En type, un tipo ausente o desconocido. En id, uno ajeno, inexistente, que no es un uuid, que falta con project, area o resource, o que sobra con archive o unfiled. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

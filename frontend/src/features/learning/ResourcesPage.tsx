@@ -5,7 +5,9 @@ import { ActionError } from "../../shared/ui/ActionError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
 import { Skeleton } from "../../shared/ui/Skeleton";
+import { OPTIONAL } from "../../state/optionalQuery";
 import { LearningTabs } from "./LearningTabs";
+import { useNotes } from "./noteQueries";
 import { ResourceEditor } from "./ResourceEditor";
 import { useArchiveResource, useResources } from "./resourceQueries";
 import "./ResourcesPage.css";
@@ -18,6 +20,7 @@ export function ResourcesPage() {
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const { data, isPending } = useResources();
+  const notes = useNotes(OPTIONAL).data?.notes;
   const [creating, setCreating] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(true);
   const reactivate = useArchiveResource();
@@ -75,18 +78,8 @@ export function ResourcesPage() {
           <ActionError error={reactivate.error} text={() => t.reactivateError} />
           {empty ? (
             <div className="resources-empty">
-              <span className="resources-empty-icon" aria-hidden="true">
-                <svg
-                  viewBox="0 0 24 24"
-                  width="26"
-                  height="26"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  strokeLinejoin="round"
-                >
-                  <path d="M6 3h12v18l-6-4-6 4Z" />
-                </svg>
+              <span className="resources-empty-icon">
+                <Icon name="bookmark" />
               </span>
               <h2>{t.empty}</h2>
               <p>{t.emptyDetail}</p>
@@ -102,6 +95,16 @@ export function ResourcesPage() {
                         <span className="resource-card-name">{resource.name}</span>
                         {resource.description && (
                           <span className="resource-card-description">{resource.description}</span>
+                        )}
+                        {notes && (
+                          <span className="resource-card-count">
+                            {strings.notes.count(
+                              notes.filter(
+                                (note) =>
+                                  note.place.type === "resource" && note.place.id === resource.id,
+                              ).length,
+                            )}
+                          </span>
                         )}
                       </Link>
                     </li>

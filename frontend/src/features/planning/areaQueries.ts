@@ -5,13 +5,14 @@ import { read } from "../../state/read";
 import type { components } from "../../api/generated/schema";
 import { getGeneration } from "../../state/session";
 import { HttpError } from "../inbox/queries";
-import { PROJECTS_KEY, problemError } from "../kanban/queries";
+import { NOTES_KEY, PROJECTS_KEY, problemError } from "../kanban/queries";
 import { GOALS_KEY } from "./goalQueries";
 import type { OptionalQuery } from "../../state/optionalQuery";
 
 export type Area = components["schemas"]["Area"];
 export type Score = components["schemas"]["AreaScore"];
-const key = ["areas"];
+export const AREAS_KEY = ["areas"];
+const key = AREAS_KEY;
 
 async function listAreas(signal: AbortSignal) {
   const { data, response } = await api.GET("/areas", { signal });
@@ -144,6 +145,8 @@ export function useChangeArea() {
           : [...old.areas.filter((a) => a.id !== saved.id), { ...saved, recent: [] }];
         return { ...old, areas };
       });
+      // Las notas muestran el nombre del área, y al eliminarla quedan sin clasificar.
+      void client.invalidateQueries({ queryKey: NOTES_KEY });
       // Eliminar un área elimina sus objetivos y deja sus proyectos sin vínculo en el servidor (RN-57).
       if (!saved) {
         void client.invalidateQueries({ queryKey: GOALS_KEY });
