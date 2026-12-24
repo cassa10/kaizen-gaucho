@@ -142,9 +142,10 @@ it("muestra el lugar de cada nota y filtra con cuentas y aviso de vacío", async
   ])
     expect(screen.getByText(text).querySelector("svg")).toBeTruthy();
   expect(document.querySelectorAll(".note-place")).toHaveLength(5);
-  expect(button(p.chooseFor("Suelta")).textContent).toBe(p.choose);
+  expect(button(p.chooseFor("Suelta")).textContent).toBe("");
   expect(button(p.changeFor("Lista")).textContent).toBe("");
   expect(button(p.changeFor("Lista")).dataset.tooltip).toBe(p.change);
+  expect(button(p.chooseFor("Suelta")).dataset.tooltip).toBe(p.choose);
   fireEvent.click(button("Áreas 1"));
   expect(screen.getAllByRole("listitem")).toHaveLength(1);
 });
