@@ -14,7 +14,11 @@ export function keepTabInside(event: KeyboardEvent<HTMLElement>) {
   const first = controls[0];
   const last = controls[controls.length - 1];
   const active = document.activeElement;
-  if (event.shiftKey && active === first) {
+  // El foco puede estar antes del primer control, en el diálogo o en un título: hacia atrás también se da la vuelta.
+  const atStart =
+    active === first ||
+    (active !== null && first.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_PRECEDING);
+  if (event.shiftKey && atStart) {
     event.preventDefault();
     last.focus();
   } else if (!event.shiftKey && active === last) {
