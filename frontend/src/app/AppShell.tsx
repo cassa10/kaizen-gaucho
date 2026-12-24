@@ -152,13 +152,7 @@ export function AppShell() {
           className="app-nav-item"
           aria-label={name === "reminders" ? remindersName : undefined}
         >
-          {name === "learning" ? (
-            <span aria-hidden="true" className="app-nav-emoji">
-              📘
-            </span>
-          ) : (
-            <Icon name={name} />
-          )}
+          <Icon name={name} />
           {strings.shell[name]}
           {name === "reminders" && <ReminderBadge counts={counts} />}
           {!desktop && <Icon name="next" />}

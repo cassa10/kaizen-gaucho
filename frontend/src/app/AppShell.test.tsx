@@ -622,13 +622,13 @@ describe("AppShell", () => {
     expect(screen.queryByRole("button", { name: strings.shell.reminders })).toBeNull();
   });
 
-  it("el link Aprendizaje lleva a /aprendizaje y su 📘 es decorativo", async () => {
+  it("el link Aprendizaje lleva a /aprendizaje y su ícono es decorativo", async () => {
     renderShell();
     await screen.findByRole("link", { name: "Inbox 1" });
 
     const learning = screen.getByRole("link", { name: strings.shell.learning });
     expect(learning.getAttribute("href")).toBe("/aprendizaje");
-    expect(learning.querySelector('[aria-hidden="true"]')?.textContent).toBe("📘");
+    expect(learning.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
   });
 
   it("/aprendizaje, con sesión, redirige a Recursos y monta la lista bajo el shell", async () => {
