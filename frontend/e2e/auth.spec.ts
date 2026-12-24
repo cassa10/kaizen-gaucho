@@ -161,7 +161,7 @@ test.describe("sesión privada", () => {
     // Va en este test y no en uno propio: cada login de más cuenta para el límite de la API.
     await page.getByRole("link", { name: "Guía Kaizen" }).click();
     await expect(page).toHaveURL("/guia");
-    await expect(page.getByRole("heading", { level: 1, name: "Guía Kaizen" })).toBeFocused();
+    await expect(page.getByRole("heading", { level: 1, name: "Guía Kaizen Gaucho" })).toBeFocused();
   });
 
   test("login, recarga con refresh silencioso y logout", async ({ page, context }) => {

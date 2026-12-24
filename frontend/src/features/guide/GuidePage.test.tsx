@@ -52,8 +52,9 @@ describe("GuidePage", () => {
     serve(null);
     show();
 
-    const title = screen.getByRole("heading", { level: 1, name: strings.shell.guide });
+    const title = screen.getByRole("heading", { level: 1, name: "Guía Kaizen Gaucho" });
     expect(document.activeElement).toBe(title);
+    expect(title.querySelector(".brand-mark")?.getAttribute("aria-hidden")).toBe("true");
     expect(screen.getByText(t.tagline)).toBeTruthy();
     expect(screen.getByText(t.idea)).toBeTruthy();
     expect(screen.getByText(t.kaizenKanji).getAttribute("lang")).toBe("ja");

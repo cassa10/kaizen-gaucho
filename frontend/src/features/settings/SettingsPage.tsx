@@ -543,7 +543,8 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
         <button
           type="submit"
           className="settings-primary"
-          onMouseDown={keepFocus}
+          // Solo con el enlace inválido: el error del blur correría el botón y se perdería el clic. Si se envía, el foco tiene que quedar acá para volver al cerrar el diálogo de error.
+          onMouseDown={invalidNotebooklmUrl ? keepFocus : undefined}
           disabled={incomplete || pending}
           aria-busy={pending}
           aria-describedby={`${id}-help`}

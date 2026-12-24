@@ -5,6 +5,7 @@ import { Icon } from "../../shared/ui/Icon";
 import { OPTIONAL } from "../../state/optionalQuery";
 import { ParaContent } from "../learning/ParaGuide";
 import { useSettings } from "../settings/queries";
+import "../../shared/ui/brand.css";
 import "./GuidePage.css";
 
 const t = strings.guide;
@@ -72,7 +73,8 @@ export function GuidePage() {
     <div className="guide-page">
       <header>
         <h1 ref={heading} tabIndex={-1}>
-          {strings.shell.guide}
+          <span className="brand-mark" aria-hidden="true" />
+          {t.title}
         </h1>
         <p>{t.tagline}</p>
       </header>

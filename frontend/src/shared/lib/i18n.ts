@@ -116,6 +116,7 @@ export const strings = {
     captureDialogAdded: "Agregado al Inbox",
   },
   guide: {
+    title: "Guía Kaizen Gaucho",
     tagline: "Mejora continua con temple propio.",
     ideaTitle: "La idea",
     idea: "Kaizen Gaucho es una app personal para ordenar lo que tenés en la cabeza y avanzar un poco todos los días.",

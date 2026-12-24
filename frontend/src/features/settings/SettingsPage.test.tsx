@@ -402,6 +402,8 @@ describe("SettingsPage", () => {
     fireEvent.change(notebooklm(), { target: { value: NOTEBOOK } });
     expect(errorOf(notebooklm())).toBe("");
     expect(notebooklm().getAttribute("aria-invalid")).toBe("false");
+    // Con el enlace válido no se retiene el foco: el botón lo toma y lo recupera al cerrar el diálogo de error.
+    expect(fireEvent.mouseDown(saveIn(preferencesForm()))).toBe(true);
   });
 
   it.each(["", "-1", "26", "2.5"])("no manda un máximo inválido (%s)", async (value) => {
