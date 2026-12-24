@@ -38,6 +38,7 @@ const paths = {
   check: "M5 12.5l4.5 4.5L19 7.5",
   clock: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 7v5l4 2",
   undo: "M4 11h10a5 5 0 0 1 0 10h-3M9 6l-5 5 5 5",
+  star: "m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9Z",
 };
 export function Icon({ name }: { name: keyof typeof paths }) {
   return (

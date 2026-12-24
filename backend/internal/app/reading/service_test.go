@@ -1,0 +1,61 @@
+package reading
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
+)
+
+type fakeRepo struct {
+	saved   reading.Reading
+	deleted string
+	err     error
+}
+
+func (f *fakeRepo) List(context.Context, string) ([]reading.Reading, error) {
+	return []reading.Reading{f.saved}, nil
+}
+func (f *fakeRepo) Save(_ context.Context, _ string, r reading.Reading) (reading.Reading, error) {
+	f.saved = r
+	return r, nil
+}
+func (f *fakeRepo) Delete(_ context.Context, _, id string) error {
+	f.deleted = id
+	return f.err
+}
+
+func TestSave(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := NewService(repo)
+	ctx := context.Background()
+	rating := 4
+	if _, err := svc.Save(ctx, "u", reading.Reading{Title: " "}); !errors.Is(err, reading.ErrTitle) || repo.saved.Title != "" {
+		t.Fatal(err, repo.saved)
+	}
+	created, err := svc.Save(ctx, "u", reading.Reading{Title: " Nota ", Status: reading.StatusRead, Rating: &rating})
+	if err != nil || created.Title != "Nota" || created.Status != reading.StatusUnread || created.Rating != nil || repo.saved != created {
+		t.Fatal(created, err)
+	}
+	updated, err := svc.Save(ctx, "u", reading.Reading{ID: "id", Title: "Nota", Status: reading.StatusRead, Rating: &rating})
+	if err != nil || updated.Status != reading.StatusRead || updated.Rating != &rating {
+		t.Fatal(updated, err)
+	}
+}
+
+func TestListDelete(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := NewService(repo)
+	ctx := context.Background()
+	if list, err := svc.List(ctx, "u"); err != nil || len(list) != 1 {
+		t.Fatal(list, err)
+	}
+	if err := svc.Delete(ctx, "u", "a"); err != nil || repo.deleted != "a" {
+		t.Fatal(err, repo.deleted)
+	}
+	repo.err = reading.ErrNotFound
+	if err := svc.Delete(ctx, "u", "b"); !errors.Is(err, reading.ErrNotFound) {
+		t.Fatal(err)
+	}
+}

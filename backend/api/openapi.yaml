@@ -1695,6 +1695,107 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /readings:
+    get:
+      operationId: listReadings
+      summary: Lecturas de la cuenta, en cualquier estado, de la más nueva a la más vieja.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Lista de lecturas, vacía si todavía no hay ninguna.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [readings]
+                properties:
+                  readings:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Reading"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: createReading
+      summary: Guarda una lectura sin empezar y sin puntaje (RN-69).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReadingInput"
+      responses:
+        "201":
+          description: Lectura guardada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reading"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /readings/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Lectura inexistente, ajena o id inválido devuelve 404 (reading-not-found).
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: updateReading
+      summary: Reemplaza todos los datos de una lectura propia, incluidos el estado y el puntaje.
+      description: Por ser un PUT completo, un enlace o un autor ausentes quedan vacíos y un puntaje ausente o null lo quita.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReadingUpdate"
+      responses:
+        "200":
+          description: Lectura guardada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reading"
+        "404":
+          description: Lectura ajena, inexistente o con ID inválido. Código reading-not-found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      operationId: deleteReading
+      summary: Elimina de forma permanente una lectura propia.
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Lectura eliminada. La respuesta no tiene cuerpo.
+        "404":
+          description: Lectura ajena, inexistente o con ID inválido. Código reading-not-found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /goals:
     get:
       operationId: listGoals
@@ -2526,6 +2627,67 @@ components:
           type: string
         archived:
           type: boolean
+    ReadingStatus:
+      type: string
+      enum: [unread, reading, read]
+      description: Sin empezar, en curso o leída.
+    ReadingInput:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title:
+          type: string
+          description: Entre 1 y 200 puntos de código tras recortar espacios, sin NUL. Los títulos repetidos están permitidos.
+        url:
+          type: string
+          description: URL absoluta http o https, con host y de hasta 2048 puntos de código tras recortar espacios. Ausente o vacía significa sin enlace.
+        author:
+          type: string
+          description: Entre 0 y 100 puntos de código tras recortar espacios, sin NUL. Ausente equivale a vacío.
+    ReadingUpdate:
+      type: object
+      additionalProperties: false
+      required: [title, status]
+      properties:
+        title:
+          type: string
+          description: Entre 1 y 200 puntos de código tras recortar espacios, sin NUL. Los títulos repetidos están permitidos.
+        url:
+          type: string
+          description: URL absoluta http o https, con host y de hasta 2048 puntos de código tras recortar espacios. Ausente o vacía significa sin enlace.
+        author:
+          type: string
+          description: Entre 0 y 100 puntos de código tras recortar espacios, sin NUL. Ausente equivale a vacío.
+        status:
+          $ref: "#/components/schemas/ReadingStatus"
+        rating:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 5
+          description: De 1 a 5, en cualquier estado. Null significa sin puntaje.
+    Reading:
+      type: object
+      required: [id, title, url, author, status, rating]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        url:
+          type: string
+          description: Vacío si no tiene enlace.
+        author:
+          type: string
+          description: Vacío si no tiene autor.
+        status:
+          $ref: "#/components/schemas/ReadingStatus"
+        rating:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 5
+          description: De 1 a 5, en cualquier estado. Null significa sin puntaje.
     GoalHorizon:
       type: string
       enum: [quarter, medium_term, long_term]

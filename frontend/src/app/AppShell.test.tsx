@@ -631,11 +631,11 @@ describe("AppShell", () => {
     expect(learning.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
   });
 
-  it("/aprendizaje, con sesión, redirige a Recursos y monta la lista bajo el shell", async () => {
+  it("/aprendizaje, con sesión, redirige a Para leer y monta la lista bajo el shell", async () => {
     setSession({ status: "authenticated", accessToken: "t", expiresAt: Date.now() + 900_000 });
     get.mockImplementation((path) => {
-      if (path === "/resources") {
-        return Promise.resolve({ data: { resources: [] }, response: new Response() });
+      if (path === "/readings") {
+        return Promise.resolve({ data: { readings: [] }, response: new Response() });
       }
       if (path === "/me") {
         return Promise.resolve({
@@ -658,8 +658,8 @@ describe("AppShell", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: strings.learning.title }),
     ).toBeTruthy();
-    expect(await screen.findByText(strings.learning.empty)).toBeTruthy();
-    expect(router.state.location.pathname).toBe("/aprendizaje/recursos");
+    expect(await screen.findByText(strings.readings.empty)).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/aprendizaje/para-leer");
     // El enlace no es `end`: sigue activo en las rutas hijas, como el detalle de un recurso.
     expect(
       screen.getByRole("link", { name: strings.shell.learning }).getAttribute("aria-current"),
