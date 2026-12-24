@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { ProjectsHeading } from "./ProjectsHeading";
@@ -15,6 +15,8 @@ import { ProjectLinkSection } from "./ProjectLinkSection";
 import { ProjectProgress } from "./ProjectProgress";
 import { useSegments } from "../kanban/queries";
 import { CloseProjectDialog } from "./CloseProjectDialog";
+import { DeleteProjectDialog } from "./DeleteProjectDialog";
+import { EditProjectDialog } from "./EditProjectDialog";
 import { NewActionForm } from "./NewActionForm";
 import { PostponeSection } from "./PostponeSection";
 import {
@@ -48,6 +50,11 @@ export function ProjectDetailPage() {
   const contexts = useContexts(OPTIONAL);
   const zone = useMe(OPTIONAL).data?.timezone;
   const [choosingClose, setChoosingClose] = useState(false);
+  const navigate = useNavigate();
+  const [editing, setEditing] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const editRef = useRef<HTMLButtonElement>(null);
+  const removeRef = useRef<HTMLButtonElement>(null);
   const changeStatus = useUpdateProjectStatus(id);
   const completeAction = useCompleteNextAction();
   const showError = useErrorDialog();
@@ -56,7 +63,8 @@ export function ProjectDetailPage() {
   const [adding, setAdding] = useState(false);
   // Cierre que espera confirmación: lo abre el 409 del PATCH, con el conteo que manda el servidor.
   const [closing, setClosing] = useState<PendingClose | null>(null);
-  const detail = project.data;
+  // Un 404 al refrescar deja los datos viejos en caché: el proyecto ya no existe, así que no se muestran.
+  const detail = isProjectGone(project.error) ? undefined : project.data;
   const segmentName = segments.data?.find((segment) => segment.id === detail?.segment_id)?.name;
   const pendingActions = detail?.actions.filter((action) => !action.done && !action.someday) ?? [];
   const doneActions = detail?.actions.filter((action) => action.done) ?? [];
@@ -176,7 +184,34 @@ export function ProjectDetailPage() {
           <div className="project-layout">
             <div className="project-content">
               <header className="project-header">
-                <h1 className="projects-title">{detail.title}</h1>
+                <div className="project-title-row">
+                  <h1 className="projects-title">{detail.title}</h1>
+                  <div className="project-title-actions">
+                    <button
+                      ref={editRef}
+                      type="button"
+                      className="project-icon-button"
+                      aria-label={strings.projectDetail.edit}
+                      onClick={() => {
+                        setEditing(true);
+                      }}
+                    >
+                      <Icon name="pencil" />
+                    </button>
+                    <button
+                      ref={removeRef}
+                      type="button"
+                      className="project-icon-button destructive"
+                      aria-label={strings.projectDetail.remove}
+                      onClick={() => {
+                        setRemoving(true);
+                      }}
+                    >
+                      <Icon name="trash" />
+                    </button>
+                  </div>
+                </div>
+                {detail.description && <p className="project-description">{detail.description}</p>}
                 <div className="project-status">
                   {segmentName && <span>{segmentName}</span>}
                   <select
@@ -310,6 +345,27 @@ export function ProjectDetailPage() {
               }}
               onClose={() => {
                 setClosing(null);
+              }}
+            />
+          )}
+          {editing && (
+            <EditProjectDialog
+              project={detail}
+              returnFocusTo={editRef}
+              onClose={() => {
+                setEditing(false);
+              }}
+            />
+          )}
+          {removing && (
+            <DeleteProjectDialog
+              project={detail}
+              returnFocusTo={removeRef}
+              onDeleted={() => {
+                void navigate("/proyectos", { replace: true, state: { focusHeading: true } });
+              }}
+              onClose={() => {
+                setRemoving(false);
               }}
             />
           )}

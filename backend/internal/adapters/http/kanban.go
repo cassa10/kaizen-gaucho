@@ -36,6 +36,8 @@ func registerKanban(mux chi.Router, logger *slog.Logger, svc inbound.Kanban, cre
 	mux.Put("/api/v1/projects/future-order", h.reorderFutureProjects)
 	mux.Get("/api/v1/projects/{id}", h.getProject)
 	mux.Patch("/api/v1/projects/{id}", h.updateProject)
+	mux.Put("/api/v1/projects/{id}", h.editProject)
+	mux.Delete("/api/v1/projects/{id}", h.deleteProject)
 	mux.Put("/api/v1/projects/{id}/link", h.linkProject)
 	mux.Post("/api/v1/projects/{id}/postponements", h.postponeTargetDate)
 	mux.Get("/api/v1/kanban", h.board)
@@ -250,6 +252,12 @@ type updateProjectRequest struct {
 	CloseOpenActions bool   `json:"close_open_actions"`
 }
 
+// editProjectRequest: title y description son obligatorios. Un title ausente llega vacío y el caso de uso lo rechaza (422). description va como RawMessage: ausente llega nil y el caso de uso lo rechaza (422); null la quita, como en el alta (RN-67).
+type editProjectRequest struct {
+	Title       string          `json:"title"`
+	Description json.RawMessage `json:"description"`
+}
+
 // postponeRequest: los dos campos son obligatorios. Ausentes llegan vacíos y el caso de uso los rechaza (422).
 type postponeRequest struct {
 	NewDate string `json:"new_date"`
@@ -387,6 +395,41 @@ func (h *kanbanHandler) updateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toProjectBody(p))
+}
+
+// editProject reemplaza título y descripción del proyecto, en cualquier estado (RN-67). Un campo inválido o ausente responde 422 por campo, juntos; una descripción que no es texto ni null responde 400.
+func (h *kanbanHandler) editProject(w http.ResponseWriter, r *http.Request) {
+	var body editProjectRequest
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	cmd := inbound.EditProjectCommand{Title: body.Title}
+	if body.Description != nil {
+		var desc *string
+		if err := json.Unmarshal(body.Description, &desc); err != nil {
+			writeBodyError(w, r, err)
+			return
+		}
+		if desc == nil { // null: la quita
+			desc = new(string)
+		}
+		cmd.Description = desc
+	}
+	p, err := h.kanban.EditProject(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"), cmd)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toProjectBody(p))
+}
+
+// deleteProject borra el proyecto en cualquier estado (RN-67). Sus acciones quedan sin proyecto y no cambian.
+func (h *kanbanHandler) deleteProject(w http.ResponseWriter, r *http.Request) {
+	if err := h.kanban.DeleteProject(r.Context(), userIDFrom(r.Context()), routeParam(r, "id")); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *kanbanHandler) createProject(w http.ResponseWriter, r *http.Request) {

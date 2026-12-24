@@ -96,6 +96,41 @@ func (s *Service) UpdateProjectStatus(ctx context.Context, userID string, projec
 	return p, nil
 }
 
+// EditProject valida título y descripción (cada campo inválido suma su error con errors.Join; una descripción nil es ausente y también lo es) y deja que el repo reemplace solo esos dos campos. Lo ajeno o inexistente es inbox.ErrProjectNotFound (RN-19).
+func (s *Service) EditProject(ctx context.Context, userID, projectID string, cmd inbound.EditProjectCommand) (inbox.Project, error) {
+	title, titleErr := kanban.ValidateProjectTitle(cmd.Title)
+	var desc *string
+	var descErr error
+	if cmd.Description == nil {
+		descErr = kanban.ErrInvalidProjectDescription
+	} else {
+		desc, descErr = kanban.NormalizeProjectDescription(*cmd.Description)
+	}
+	if err := errors.Join(titleErr, descErr); err != nil {
+		return inbox.Project{}, err
+	}
+	p, err := s.repo.EditProject(ctx, userID, projectID, title, desc)
+	if errors.Is(err, kanban.ErrNotFound) {
+		return inbox.Project{}, inbox.ErrProjectNotFound
+	}
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("editar proyecto: %w", err)
+	}
+	return p, nil
+}
+
+// DeleteProject borra el proyecto del usuario, en cualquier estado (RN-67). Lo ajeno o inexistente es inbox.ErrProjectNotFound (RN-19).
+func (s *Service) DeleteProject(ctx context.Context, userID, projectID string) error {
+	err := s.repo.DeleteProject(ctx, userID, projectID)
+	if errors.Is(err, kanban.ErrNotFound) {
+		return inbox.ErrProjectNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("borrar proyecto: %w", err)
+	}
+	return nil
+}
+
 // PostponeTargetDate valida la nueva fecha y el motivo (cada campo inválido suma su error con errors.Join), pasa la fecha al inicio de ese día en la zona del usuario (ADR-0014) y deja que el repo, en su transacción, compruebe que sea posterior a la actual (RN-47) y guarde la postergación con el instante que sella la base. Lo ajeno o inexistente es inbox.ErrProjectNotFound (RN-19); sin fecha objetivo o con una fecha que no es posterior, suben kanban.ErrNoTargetDate y kanban.ErrInvalidPostponementDate, envueltos.
 func (s *Service) PostponeTargetDate(ctx context.Context, userID, projectID, rawNewDate, rawReason string) (inbox.Postponement, error) {
 	_, dateErr := kanban.ParseTargetDate(rawNewDate)

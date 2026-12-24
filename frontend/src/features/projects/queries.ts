@@ -6,12 +6,14 @@ import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { HttpError } from "../inbox/queries";
 import {
+  FILTERS_KEY,
   KANBAN_KEY,
   PROJECTS_KEY,
   SEGMENTS_KEY,
   SOMEDAY_KEY,
   TODAY_KEY,
   problemError,
+  type KanbanFilters,
 } from "../kanban/queries";
 import { REMINDERS_KEY } from "../reminders/queries";
 import type { OptionalQuery } from "../../state/optionalQuery";
@@ -24,10 +26,12 @@ export type CreateNextActionBody = components["schemas"]["CreateNextActionReques
 export type PostponeProjectBody = components["schemas"]["PostponeProjectRequest"];
 export type LinkProjectBody = components["schemas"]["ProjectLinkRequest"];
 type UpdateProjectBody = components["schemas"]["UpdateProjectRequest"];
+type EditProjectBody = components["schemas"]["EditProjectRequest"];
 type OpenActionsProblem = components["schemas"]["OpenActionsProblem"];
 
 const SEGMENT_NOT_FOUND_CODE = "segment-not-found";
 const NO_TARGET_DATE_CODE = "no-target-date";
+const PROJECT_NOT_FOUND_CODE = "project-not-found";
 
 /** Proyectos de un estado. La clave cuelga de ["projects"]: crear uno refresca todas las vistas. */
 export function useProjectsByStatus(status: ProjectStatus, options: OptionalQuery = {}) {
@@ -127,6 +131,16 @@ export function projectFailure(error: unknown): string {
   return strings.projects.errors.save;
 }
 
+/** Aviso de una edición que no se pudo guardar. Un 422 trae el motivo del servidor (por ejemplo, un NUL). */
+export function projectEditFailure(error: unknown): string {
+  if (error instanceof HttpError && error.status === 422) {
+    return error.reason === undefined
+      ? strings.projects.errors.invalid
+      : strings.projectDetail.editUnprocessable(error.reason);
+  }
+  return strings.projectDetail.editError;
+}
+
 /** El cierre con acciones abiertas pide confirmación: el 409 trae el conteo que manda el servidor (RN-31). */
 export class OpenActionsError extends HttpError {
   readonly openActions: number;
@@ -205,6 +219,55 @@ export function useUpdateProjectStatus(id: string) {
     },
     // Tras cualquier resultado. Un cierre con acciones abiertas las pasa a hechas: cambia el tablero.
     onSettled: (_, error) => refreshAfterWrite(error, invalidateActions(queryClient)),
+  });
+}
+
+/** Cambia el título y la descripción (RN-67), en cualquier estado. La respuesta no trae las acciones: se vuelve a pedir lo que muestra el proyecto. */
+export function useEditProject(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: EditProjectBody) => {
+      const { data, error, response } = await api.PUT("/projects/{id}", {
+        params: { path: { id } },
+        body,
+      });
+      if (!data) throw problemError(response.status, error);
+      return data;
+    },
+    // También tras un error: un 404 significa que el proyecto que se ve está viejo.
+    onSettled: (_, error) => refreshAfterWrite(error, invalidateActions(queryClient)),
+  });
+}
+
+/** Borra el proyecto (RN-67): sus acciones quedan sin proyecto y se pierde su historial de postergaciones. Un 404 es que otra pestaña ya lo borró: cuenta como borrado. */
+export function useDeleteProject(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      // 204 no trae cuerpo: el éxito se ve por el status, no por data.
+      const { error, response } = await api.DELETE("/projects/{id}", {
+        params: { path: { id } },
+      });
+      const gone = response.status === 404 && error?.code === PROJECT_NOT_FOUND_CODE;
+      if (!response.ok && !gone) throw problemError(response.status, error);
+    },
+    onSuccess: () => {
+      // El detalle sale antes de refrescar: si siguiera en caché, el refresco lo volvería a pedir y mostraría un 404.
+      queryClient.removeQueries({ queryKey: [...PROJECTS_KEY, "detail", id], exact: true });
+      // El servidor saca el proyecto del filtro guardado: la caché se corrige antes de que el tablero lo lea, así no filtra por él ni se escribe el id de vuelta.
+      queryClient.setQueryData<KanbanFilters>(FILTERS_KEY, (saved) =>
+        saved?.project_id === id ? { ...saved, project_id: null } : saved,
+      );
+    },
+    // También tras un error. "all" en los proyectos: el listado de destino no tiene observador y se pide antes de mostrarlo (como en useCreateProject).
+    onSettled: (_, error) =>
+      refreshAfterWrite(
+        error,
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: PROJECTS_KEY, refetchType: "all" }),
+          invalidateActions(queryClient),
+        ]),
+      ),
   });
 }
 

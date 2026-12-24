@@ -79,6 +79,17 @@ type statusCall struct {
 	closeOpen         bool
 }
 
+// projectEditCall es lo que el servicio le pide al repo para reemplazar título y descripción de un proyecto (RN-67).
+type projectEditCall struct {
+	userID, projectID, title string
+	description              *string
+}
+
+// projectDeleteCall es lo que el servicio le pide al repo para borrar un proyecto (RN-67).
+type projectDeleteCall struct {
+	userID, projectID string
+}
+
 // fakeRepo guarda todo en memoria y filtra por usuario como la base. fail inyecta un error por operación (nombre del método). Los métodos de Inbox que el kanban no usa quedan nil: si se llamaran, el test paniquea.
 type fakeRepo struct {
 	outbound.InboxRepository
@@ -108,6 +119,9 @@ type fakeRepo struct {
 	todayCalls  int
 	findCalls   int
 	edits       []editCall
+
+	projectEdits   []projectEditCall
+	projectDeletes []projectDeleteCall
 	// raceSave, si no es nil, corre antes de responder EditAction: deja la acción como la dejó el guardado que ganó la carrera.
 	raceSave func()
 }
@@ -726,4 +740,33 @@ func (f *fakeRepo) LinkProject(_ context.Context, userID, projectID string, area
 		}
 	}
 	return inbox.Project{}, kanban.ErrNotFound
+}
+
+// EditProject guarda la llamada y reemplaza título y descripción del proyecto del usuario; el estado, las fechas y los vínculos no cambian. Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+func (f *fakeRepo) EditProject(_ context.Context, userID, projectID, title string, description *string) (inbox.Project, error) {
+	if err := f.err("EditProject"); err != nil {
+		return inbox.Project{}, err
+	}
+	f.projectEdits = append(f.projectEdits, projectEditCall{userID: userID, projectID: projectID, title: title, description: description})
+	for i, p := range f.projects {
+		if p.ID == projectID && p.UserID == userID {
+			f.projects[i].Title, f.projects[i].Description = title, description
+			return f.projects[i], nil
+		}
+	}
+	return inbox.Project{}, kanban.ErrNotFound
+}
+
+// DeleteProject guarda la llamada y borra el proyecto del usuario. Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+func (f *fakeRepo) DeleteProject(_ context.Context, userID, projectID string) error {
+	if err := f.err("DeleteProject"); err != nil {
+		return err
+	}
+	f.projectDeletes = append(f.projectDeletes, projectDeleteCall{userID: userID, projectID: projectID})
+	i := slices.IndexFunc(f.projects, func(p inbox.Project) bool { return p.ID == projectID && p.UserID == userID })
+	if i < 0 {
+		return kanban.ErrNotFound
+	}
+	f.projects = slices.Delete(f.projects, i, i+1)
+	return nil
 }

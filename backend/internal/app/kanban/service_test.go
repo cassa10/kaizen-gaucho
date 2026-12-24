@@ -3158,3 +3158,175 @@ func TestLinkProject(t *testing.T) {
 		}
 	})
 }
+
+// EditProject guarda título recortado y descripción recortada; el repo recibe el mismo usuario y el id del path (RN-67).
+func TestEditProjectStoresTitleAndDescription(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	p, err := svc.EditProject(context.Background(), userA, "proj-1", inbound.EditProjectCommand{Title: "  Renovar la licencia  ", Description: strPtr("  Llamar a sistemas  ")})
+	if err != nil {
+		t.Fatalf("EditProject: %v", err)
+	}
+	if p.Title != "Renovar la licencia" || p.Description == nil || *p.Description != "Llamar a sistemas" {
+		t.Fatalf("proyecto = %+v, want título y descripción recortados", p)
+	}
+	want := projectEditCall{userID: userA, projectID: "proj-1", title: "Renovar la licencia", description: strPtr("Llamar a sistemas")}
+	if len(f.projectEdits) != 1 || !reflect.DeepEqual(f.projectEdits[0], want) {
+		t.Fatalf("llamadas al repo = %+v, want %+v", f.projectEdits, want)
+	}
+}
+
+// Una descripción vacía o de solo espacios (lo que llega con null) la quita: el repo recibe nil (RN-67).
+func TestEditProjectBlankDescriptionClears(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{"", "   "} {
+		t.Run(fmt.Sprintf("%q", raw), func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, _ := newService(f)
+			p, err := svc.EditProject(context.Background(), userA, "proj-1", inbound.EditProjectCommand{Title: "Proyecto", Description: strPtr(raw)})
+			if err != nil || p.Description != nil {
+				t.Fatalf("proyecto = %+v, err = %v; want descripción nil", p, err)
+			}
+			if len(f.projectEdits) != 1 || f.projectEdits[0].description != nil {
+				t.Fatalf("repo recibió %+v, want descripción nil", f.projectEdits)
+			}
+		})
+	}
+}
+
+// Un pedido inválido responde antes de tocar el repo: título fuera de 1..200, NUL, descripción de más de 5000 o con NUL, y descripción ausente.
+func TestEditProjectValidatesBeforeTouchingRepo(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		cmd     inbound.EditProjectCommand
+		wantErr error
+	}{
+		{name: "título vacío", cmd: inbound.EditProjectCommand{Title: "  ", Description: strPtr("Nota")}, wantErr: kanban.ErrInvalidProjectTitle},
+		{name: "título ausente", cmd: inbound.EditProjectCommand{Description: strPtr("Nota")}, wantErr: kanban.ErrInvalidProjectTitle},
+		{name: "título de 201 caracteres", cmd: inbound.EditProjectCommand{Title: strings.Repeat("a", 201), Description: strPtr("Nota")}, wantErr: kanban.ErrInvalidProjectTitle},
+		{name: "título con NUL", cmd: inbound.EditProjectCommand{Title: "a\x00", Description: strPtr("Nota")}, wantErr: kanban.ErrInvalidProjectTitle},
+		{name: "descripción ausente", cmd: inbound.EditProjectCommand{Title: "Proyecto"}, wantErr: kanban.ErrInvalidProjectDescription},
+		{name: "descripción de 5001 caracteres", cmd: inbound.EditProjectCommand{Title: "Proyecto", Description: strPtr(strings.Repeat("a", 5001))}, wantErr: kanban.ErrInvalidProjectDescription},
+		{name: "descripción con NUL", cmd: inbound.EditProjectCommand{Title: "Proyecto", Description: strPtr("a\x00")}, wantErr: kanban.ErrInvalidProjectDescription},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			f.fail["EditProject"] = errBoom // si llegara al repo, el error sería otro
+			svc, _ := newService(f)
+			if _, err := svc.EditProject(context.Background(), userA, "proj-1", tt.cmd); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(f.projectEdits) != 0 {
+				t.Fatalf("pedido inválido llegó al repo: %+v", f.projectEdits)
+			}
+		})
+	}
+}
+
+// Cada campo inválido suma su error: título y descripción ausentes juntos.
+func TestEditProjectAccumulatesFieldErrors(t *testing.T) {
+	t.Parallel()
+	svc, _ := newService(fixture())
+	_, err := svc.EditProject(context.Background(), userA, "proj-1", inbound.EditProjectCommand{})
+	if !errors.Is(err, kanban.ErrInvalidProjectTitle) || !errors.Is(err, kanban.ErrInvalidProjectDescription) {
+		t.Fatalf("err = %v, want título y descripción inválidos juntos", err)
+	}
+}
+
+// Lo ajeno y lo inexistente son inbox.ErrProjectNotFound (RN-19): no cambian nada.
+func TestEditProjectNotFound(t *testing.T) {
+	t.Parallel()
+	cmd := inbound.EditProjectCommand{Title: "Nuevo", Description: strPtr("Nota")}
+	tests := []struct{ name, userID, projectID string }{
+		{name: "proyecto de otro usuario", userID: userA, projectID: "proj-ajeno"},
+		{name: "proyecto de A visto por B", userID: userB, projectID: "proj-1"},
+		{name: "proyecto inexistente", userID: userA, projectID: "nope"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, _ := newService(f)
+			if _, err := svc.EditProject(context.Background(), tt.userID, tt.projectID, cmd); !errors.Is(err, inbox.ErrProjectNotFound) {
+				t.Fatalf("err = %v, want inbox.ErrProjectNotFound", err)
+			}
+			if got := f.projects[0]; got.Title != "Renovar licencia" || got.Description != nil {
+				t.Fatalf("proyecto de A cambió: %+v", got)
+			}
+		})
+	}
+}
+
+// Un error del repo que no es de no encontrado sube envuelto, sin confundirse con ErrProjectNotFound.
+func TestEditProjectRepoError(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["EditProject"] = errBoom
+	svc, _ := newService(f)
+	_, err := svc.EditProject(context.Background(), userA, "proj-1", inbound.EditProjectCommand{Title: "Nuevo", Description: strPtr("Nota")})
+	if !errors.Is(err, errBoom) || errors.Is(err, inbox.ErrProjectNotFound) {
+		t.Fatalf("err = %v, want errBoom y no ErrProjectNotFound", err)
+	}
+}
+
+// DeleteProject borra el proyecto del usuario, en cualquier estado, y pasa el id al repo (RN-67).
+func TestDeleteProjectRemovesOwnProject(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	svc, _ := newService(f)
+	if err := svc.DeleteProject(context.Background(), userA, "proj-futuro"); err != nil {
+		t.Fatalf("DeleteProject: %v", err)
+	}
+	want := projectDeleteCall{userID: userA, projectID: "proj-futuro"}
+	if len(f.projectDeletes) != 1 || f.projectDeletes[0] != want {
+		t.Fatalf("llamadas al repo = %+v, want %+v", f.projectDeletes, want)
+	}
+	for _, p := range f.projects {
+		if p.ID == "proj-futuro" {
+			t.Fatalf("el proyecto sigue en el repo: %+v", p)
+		}
+	}
+	if len(f.projects) != 2 {
+		t.Fatalf("proyectos = %+v, want solo los otros dos", f.projects)
+	}
+}
+
+// Lo ajeno o inexistente es inbox.ErrProjectNotFound (RN-19) y no borra nada.
+func TestDeleteProjectNotFound(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ name, userID, projectID string }{
+		{name: "proyecto de otro usuario", userID: userA, projectID: "proj-ajeno"},
+		{name: "proyecto de A visto por B", userID: userB, projectID: "proj-1"},
+		{name: "proyecto inexistente", userID: userA, projectID: "nope"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			svc, _ := newService(f)
+			if err := svc.DeleteProject(context.Background(), tt.userID, tt.projectID); !errors.Is(err, inbox.ErrProjectNotFound) {
+				t.Fatalf("err = %v, want inbox.ErrProjectNotFound", err)
+			}
+			if len(f.projects) != 3 {
+				t.Fatalf("un pedido ajeno o inexistente borró proyectos: %+v", f.projects)
+			}
+		})
+	}
+}
+
+// Un error del repo que no es de no encontrado sube envuelto, sin confundirse con ErrProjectNotFound.
+func TestDeleteProjectRepoError(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.fail["DeleteProject"] = errBoom
+	svc, _ := newService(f)
+	err := svc.DeleteProject(context.Background(), userA, "proj-1")
+	if !errors.Is(err, errBoom) || errors.Is(err, inbox.ErrProjectNotFound) {
+		t.Fatalf("err = %v, want errBoom y no ErrProjectNotFound", err)
+	}
+}

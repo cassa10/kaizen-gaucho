@@ -10,18 +10,23 @@ import { renderLoadFailure } from "../../test/renderLoadFailure";
 import { endSession, startSession } from "../../state/session";
 import { KANBAN_KEY, PROJECTS_KEY, SEGMENTS_KEY } from "../kanban/queries";
 import { ProjectDetailPage } from "./ProjectDetailPage";
+import { ProjectsHeading } from "./ProjectsHeading";
 import type { ProjectStatus } from "./queries";
 import { findStatusWith } from "../../test/status";
 import { throwOnLoadFailure } from "../../state/queryClient";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
-vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn() } }));
+vi.mock("../../api/client", () => ({
+  api: { GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() },
+}));
 
 // openapi-fetch tipa cada llamada por ruta: la forma de la llamada se tipa a mano, como en ProjectsPage.test.tsx.
 type Call = (path: string, init?: unknown) => Promise<unknown>;
 const get = vi.mocked(api.GET) as unknown as Mock<Call>;
 const post = vi.mocked(api.POST) as unknown as Mock<Call>;
 const patch = vi.mocked(api.PATCH) as unknown as Mock<Call>;
+const put = vi.mocked(api.PUT) as unknown as Mock<Call>;
+const del = vi.mocked(api.DELETE) as unknown as Mock<Call>;
 
 type ProjectDetail = components["schemas"]["ProjectDetail"];
 type NextAction = components["schemas"]["NextAction"];
@@ -150,7 +155,15 @@ function renderDetail({ retries = false }: { retries?: boolean } = {}) {
       <ErrorDialogProvider>
         <MemoryRouter initialEntries={[`/proyectos/${PROJECT_ID}`]}>
           <Routes>
-            <Route path="/proyectos" element={<p>listado de proyectos</p>} />
+            <Route
+              path="/proyectos"
+              element={
+                <>
+                  <ProjectsHeading />
+                  <p>listado de proyectos</p>
+                </>
+              }
+            />
             <Route path="/proyectos/:id" element={<ProjectDetailPage />} />
           </Routes>
         </MemoryRouter>
@@ -1168,5 +1181,407 @@ describe("ProjectDetailPage: postergar la fecha objetivo (RN-47)", () => {
     await loadDetail();
 
     expect(await screen.findByText(copy.notice(4))).toBeTruthy();
+  });
+});
+
+describe("ProjectDetailPage: editar el proyecto (RN-67)", () => {
+  beforeEach(() => {
+    get.mockReset();
+    put.mockReset();
+    patch.mockReset();
+    del.mockReset();
+  });
+
+  /** Un servidor con GET y PUT: el PUT cambia lo que devuelve el GET, como en producción. */
+  function serveEditing(project: ProjectDetail) {
+    let stored = project;
+    serveReads(() => Promise.resolve(ok(stored)));
+    put.mockImplementation((_path: string, init: unknown) => {
+      const { body } = init as { body: { title: string; description: string | null } };
+      stored = { ...stored, title: body.title, description: body.description };
+      return Promise.resolve(ok(stored));
+    });
+  }
+
+  function editButton() {
+    return screen.getByRole("button", { name: strings.projectDetail.edit });
+  }
+
+  async function openEdit() {
+    fireEvent.click(editButton());
+    return screen.findByRole("dialog");
+  }
+
+  function titleInput(dialog: HTMLElement) {
+    return within(dialog).getByRole("textbox", { name: strings.projects.titleLabel });
+  }
+
+  function descriptionInput(dialog: HTMLElement) {
+    return within(dialog).getByRole("textbox", { name: strings.projects.descriptionLabel });
+  }
+
+  function saveButton(dialog: HTMLElement) {
+    return within(dialog).getByRole("button", { name: strings.projectDetail.editSave });
+  }
+
+  /** Argumentos esperados de PUT /projects/{id}: el id va en el path, el cuerpo lleva título y descripción. */
+  function expectPut(body: { title: string; description: string | null }) {
+    return { params: { path: { id: PROJECT_ID } }, body };
+  }
+
+  it("abre con el título y la descripción actuales", async () => {
+    serveEditing(detail({ description: "Tierra fértil" }));
+    await loadDetail();
+
+    const dialog = await openEdit();
+
+    expect(titleInput(dialog)).toHaveProperty("value", "Armar el huerto");
+    expect(descriptionInput(dialog)).toHaveProperty("value", "Tierra fértil");
+  });
+
+  it("cambiar solo el título manda el título nuevo y la descripción actual", async () => {
+    serveEditing(detail({ description: "Tierra fértil" }));
+    await loadDetail();
+    const dialog = await openEdit();
+
+    fireEvent.change(titleInput(dialog), { target: { value: "  Huerto en el patio  " } });
+    fireEvent.click(saveButton(dialog));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith(
+        "/projects/{id}",
+        expectPut({ title: "Huerto en el patio", description: "Tierra fértil" }),
+      );
+    });
+  });
+
+  it("cambiar solo la descripción manda el título actual y la descripción nueva", async () => {
+    serveEditing(detail({ description: "Tierra fértil" }));
+    await loadDetail();
+    const dialog = await openEdit();
+
+    fireEvent.change(descriptionInput(dialog), { target: { value: "Compost y riego" } });
+    fireEvent.click(saveButton(dialog));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith(
+        "/projects/{id}",
+        expectPut({ title: "Armar el huerto", description: "Compost y riego" }),
+      );
+    });
+    // El encabezado del detalle muestra la descripción guardada.
+    expect(await screen.findByText("Compost y riego", { selector: "p" })).toBeTruthy();
+  });
+
+  it("vaciar la descripción manda null, no una cadena vacía", async () => {
+    serveEditing(detail({ description: "Tierra fértil" }));
+    await loadDetail();
+    const dialog = await openEdit();
+
+    fireEvent.change(descriptionInput(dialog), { target: { value: "   " } });
+    fireEvent.click(saveButton(dialog));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith(
+        "/projects/{id}",
+        expectPut({ title: "Armar el huerto", description: null }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.queryByText("Tierra fértil")).toBeNull();
+    });
+  });
+
+  it("con el título en blanco o de más de 200 caracteres no guarda y lo avisa", async () => {
+    serveEditing(detail());
+    await loadDetail();
+    const dialog = await openEdit();
+
+    fireEvent.change(titleInput(dialog), { target: { value: "   " } });
+    expect(saveButton(dialog)).toHaveProperty("disabled", true);
+
+    fireEvent.change(titleInput(dialog), { target: { value: "a".repeat(201) } });
+    expect(within(dialog).getByText(strings.projects.titleTooLong)).toBeTruthy();
+    expect(saveButton(dialog)).toHaveProperty("disabled", true);
+    fireEvent.submit(titleInput(dialog).closest("form") as HTMLFormElement);
+    // La mutación arranca fuera del ciclo de eventos: se espera un turno antes de afirmar.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("cuenta el título en caracteres, no en unidades UTF-16", async () => {
+    serveEditing(detail());
+    await loadDetail();
+    const dialog = await openEdit();
+
+    // Cada emoji son dos unidades UTF-16: 200 emojis entran y 201 no.
+    fireEvent.change(titleInput(dialog), { target: { value: "😀".repeat(200) } });
+    expect(saveButton(dialog)).toHaveProperty("disabled", false);
+    fireEvent.change(titleInput(dialog), { target: { value: "😀".repeat(201) } });
+    expect(saveButton(dialog)).toHaveProperty("disabled", true);
+  });
+
+  it("con la descripción de más de 5000 caracteres (sin contar los espacios de los extremos) no guarda", async () => {
+    serveEditing(detail());
+    await loadDetail();
+    const dialog = await openEdit();
+
+    fireEvent.change(descriptionInput(dialog), { target: { value: `  ${"d".repeat(5001)}  ` } });
+    expect(within(dialog).getByText(strings.projectDetail.descriptionTooLong)).toBeTruthy();
+    expect(saveButton(dialog)).toHaveProperty("disabled", true);
+
+    fireEvent.change(descriptionInput(dialog), { target: { value: `  ${"d".repeat(5000)}  ` } });
+    expect(saveButton(dialog)).toHaveProperty("disabled", false);
+  });
+
+  it("un 422 muestra el motivo y conserva lo escrito", async () => {
+    serveEditing(detail());
+    put.mockResolvedValueOnce({
+      error: {
+        ...problem(422, "validation-error"),
+        errors: [{ field: "title", message: "El título tiene un carácter no permitido." }],
+      },
+      response: new Response(null, { status: 422 }),
+    });
+    await loadDetail();
+    const dialog = await openEdit();
+    fireEvent.change(titleInput(dialog), { target: { value: "Título con NUL" } });
+    fireEvent.change(descriptionInput(dialog), { target: { value: "Descripción escrita" } });
+    fireEvent.click(saveButton(dialog));
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole("alert").textContent).toBe(
+        strings.projectDetail.editUnprocessable("El título tiene un carácter no permitido."),
+      );
+    });
+    expect(titleInput(dialog)).toHaveProperty("value", "Título con NUL");
+    expect(descriptionInput(dialog)).toHaveProperty("value", "Descripción escrita");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("un 5xx abre el error con lo escrito, y Reintentar guarda y cierra el diálogo", async () => {
+    serveEditing(detail());
+    put.mockResolvedValueOnce({
+      error: problem(500, "internal-error"),
+      response: new Response(null, { status: 500 }),
+    });
+    await loadDetail();
+    const dialog = await openEdit();
+    fireEvent.change(titleInput(dialog), { target: { value: "Huerto nuevo" } });
+    fireEvent.click(saveButton(dialog));
+
+    const failed = await screen.findByRole("alertdialog");
+    expect(within(failed).getByText(strings.projectDetail.editErrorTitle)).toBeTruthy();
+    expect(titleInput(dialog)).toHaveProperty("value", "Huerto nuevo");
+    fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(put).toHaveBeenLastCalledWith(
+      "/projects/{id}",
+      expectPut({ title: "Huerto nuevo", description: null }),
+    );
+    expect(await screen.findByRole("heading", { level: 1, name: "Huerto nuevo" })).toBeTruthy();
+  });
+
+  it("si el proyecto ya no existe, avisa y no deja reintentar sobre datos viejos", async () => {
+    let gone = false;
+    const missing = {
+      error: problem(404, "project-not-found"),
+      response: new Response(null, { status: 404 }),
+    };
+    serveReads(() => Promise.resolve(gone ? missing : ok(detail())));
+    put.mockImplementation(() => {
+      gone = true;
+      return Promise.resolve(missing);
+    });
+    await loadDetail();
+    const dialog = await openEdit();
+    fireEvent.change(titleInput(dialog), { target: { value: "Huerto nuevo" } });
+    fireEvent.click(saveButton(dialog));
+
+    expect(await screen.findByText(strings.projectDetail.notFound)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: strings.projectDetail.edit })).toBeNull();
+  });
+
+  it("Cancelar descarta lo escrito y devuelve el foco al lápiz", async () => {
+    serveEditing(detail());
+    await loadDetail();
+    const dialog = await openEdit();
+    fireEvent.change(titleInput(dialog), { target: { value: "Se descarta" } });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.projects.cancel }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(document.activeElement).toBe(editButton());
+    expect(put).not.toHaveBeenCalled();
+    expect(titleInput(await openEdit())).toHaveProperty("value", "Armar el huerto");
+  });
+
+  it("Esc descarta lo escrito igual que Cancelar", async () => {
+    serveEditing(detail());
+    await loadDetail();
+    const dialog = await openEdit();
+    fireEvent.change(titleInput(dialog), { target: { value: "Se descarta" } });
+
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(document.activeElement).toBe(editButton());
+  });
+
+  it("un refresco de fondo no pisa lo escrito", async () => {
+    serveEditing(detail());
+    const { queryClient } = await loadDetail();
+    const dialog = await openEdit();
+    fireEvent.change(titleInput(dialog), { target: { value: "Lo que escribo" } });
+
+    serveReads(() => Promise.resolve(ok(detail({ title: "Cambiado en otra pestaña" }))));
+    // Las observadoras de TanStack avisan en un turno posterior: se espera uno para ver el render.
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: [...PROJECTS_KEY, "detail", PROJECT_ID] });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Cambiado en otra pestaña" }),
+    ).toBeTruthy();
+    expect(titleInput(dialog)).toHaveProperty("value", "Lo que escribo");
+  });
+
+  it("se edita en cualquier estado", async () => {
+    serveEditing(detail({ status: "archived" }));
+    await loadDetail();
+
+    expect(titleInput(await openEdit())).toHaveProperty("value", "Armar el huerto");
+  });
+
+  it("guardar refresca el detalle y los listados de proyectos", async () => {
+    serveEditing(detail());
+    const { invalidate } = await loadDetail();
+    const dialog = await openEdit();
+    fireEvent.change(titleInput(dialog), { target: { value: "Huerto nuevo" } });
+    fireEvent.click(saveButton(dialog));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Huerto nuevo" })).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: PROJECTS_KEY });
+  });
+});
+
+describe("ProjectDetailPage: eliminar el proyecto (RN-67)", () => {
+  beforeEach(() => {
+    get.mockReset();
+    del.mockReset();
+  });
+
+  function removeButton() {
+    return screen.getByRole("button", { name: strings.projectDetail.remove });
+  }
+
+  async function openRemove() {
+    fireEvent.click(removeButton());
+    return screen.findByRole("dialog");
+  }
+
+  function confirmRemove(dialog: HTMLElement) {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: strings.projectDetail.removeConfirm }),
+    );
+  }
+
+  it("la confirmación nombra el proyecto y avisa que sus acciones quedan sin proyecto y se pierde el historial", async () => {
+    serveReads(() => Promise.resolve(ok(detail())));
+    await loadDetail();
+
+    const dialog = await openRemove();
+
+    expect(
+      within(dialog).getByRole("heading", {
+        name: strings.projectDetail.removeTitle("Armar el huerto"),
+      }),
+    ).toBeTruthy();
+    expect(within(dialog).getByText(strings.projectDetail.removeConsequence)).toBeTruthy();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it("Cancelar no borra, cierra y devuelve el foco al tacho; el foco inicial es Cancelar", async () => {
+    serveReads(() => Promise.resolve(ok(detail())));
+    await loadDetail();
+    const dialog = await openRemove();
+    const cancel = within(dialog).getByRole("button", { name: strings.projects.cancel });
+    expect(document.activeElement).toBe(cancel);
+
+    fireEvent.click(cancel);
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(document.activeElement).toBe(removeButton());
+    expect(del).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { level: 1, name: "Armar el huerto" })).toBeTruthy();
+  });
+
+  it("eliminar manda DELETE, lleva a la lista con el foco en su título y no vuelve a pedir el proyecto", async () => {
+    serveReads(() => Promise.resolve(ok(detail())));
+    del.mockResolvedValueOnce({ error: undefined, response: new Response(null, { status: 204 }) });
+    const { queryClient } = await loadDetail();
+    const reads = detailReads();
+    confirmRemove(await openRemove());
+
+    expect(await screen.findByText("listado de proyectos")).toBeTruthy();
+    const listTitle = screen.getByRole("heading", { level: 1, name: strings.shell.projects });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(listTitle);
+    });
+    expect(del).toHaveBeenCalledWith("/projects/{id}", {
+      params: { path: { id: PROJECT_ID } },
+    });
+    expect(screen.queryByRole("heading", { name: "Armar el huerto" })).toBeNull();
+    expect(screen.queryByText(strings.projectDetail.notFound)).toBeNull();
+    expect(detailReads()).toBe(reads);
+    expect(queryClient.getQueryState([...PROJECTS_KEY, "detail", PROJECT_ID])).toBeUndefined();
+  });
+
+  it("un 404 cuenta como borrado: va a la lista igual, sin aviso", async () => {
+    serveReads(() => Promise.resolve(ok(detail())));
+    del.mockResolvedValueOnce({
+      error: problem(404, "project-not-found"),
+      response: new Response(null, { status: 404 }),
+    });
+    await loadDetail();
+    confirmRemove(await openRemove());
+
+    expect(await screen.findByText("listado de proyectos")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("un 5xx muestra el error y Reintentar vuelve a borrar", async () => {
+    serveReads(() => Promise.resolve(ok(detail())));
+    del.mockResolvedValueOnce({
+      error: problem(500, "internal-error"),
+      response: new Response(null, { status: 500 }),
+    });
+    del.mockResolvedValueOnce({ error: undefined, response: new Response(null, { status: 204 }) });
+    await loadDetail();
+    confirmRemove(await openRemove());
+
+    const failed = await screen.findByRole("alertdialog");
+    expect(within(failed).getByText(strings.projectDetail.removeErrorTitle)).toBeTruthy();
+    fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
+
+    expect(await screen.findByText("listado de proyectos")).toBeTruthy();
+    expect(del).toHaveBeenCalledTimes(2);
   });
 });

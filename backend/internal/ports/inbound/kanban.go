@@ -17,6 +17,12 @@ type CreateProjectCommand struct {
 	TargetDate  *string // AAAA-MM-DD; nil: sin fecha
 }
 
+// EditProjectCommand es el pedido de editar un proyecto tal como llega del cliente (RN-67). Title ausente llega vacío. Description nil es ausente y el caso de uso lo rechaza; "" la quita (el borde manda "" cuando llega null).
+type EditProjectCommand struct {
+	Title       string
+	Description *string
+}
+
 // CreateNextActionCommand es el pedido de crear una Acción Siguiente en un proyecto tal como llega del cliente. Los ids ya vienen canonizados.
 type CreateNextActionCommand struct {
 	Title     string
@@ -70,6 +76,10 @@ type Kanban interface {
 	PostponeTargetDate(ctx context.Context, userID, projectID, newDate, reason string) (inbox.Postponement, error)
 	// UpdateProjectStatus cambia el estado de un proyecto. Cerrar con acciones abiertas exige closeOpen (RN-31); lo ajeno o inexistente responde inbox.ErrProjectNotFound.
 	UpdateProjectStatus(ctx context.Context, userID string, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error)
+	// EditProject reemplaza título y descripción de un proyecto del usuario, en cualquier estado (RN-67). Un título o una descripción inválidos, o ausentes, responden kanban.ErrInvalidProjectTitle y kanban.ErrInvalidProjectDescription, juntos si son los dos (errors.Join); lo ajeno o inexistente, inbox.ErrProjectNotFound (RN-19).
+	EditProject(ctx context.Context, userID, projectID string, cmd EditProjectCommand) (inbox.Project, error)
+	// DeleteProject borra un proyecto del usuario, en cualquier estado (RN-67): sus acciones quedan sin proyecto. Lo ajeno o inexistente responde inbox.ErrProjectNotFound (RN-19).
+	DeleteProject(ctx context.Context, userID, projectID string) error
 	// LinkProject reemplaza el vínculo del proyecto con un área y un objetivo (RN-57); nil y nil lo quitan. Un id vacío o un objetivo sin área responden kanban.ErrInvalidLinkArea y kanban.ErrInvalidLinkGoal (juntos, errors.Join); lo mismo un área o un objetivo ajenos o de otra área. Un proyecto ajeno o inexistente responde inbox.ErrProjectNotFound (RN-19).
 	LinkProject(ctx context.Context, userID, projectID string, areaID, goalID *string) (inbox.Project, error)
 	// ReorderFutureProjects guarda el orden de la Bolsa (RN-44): ids tiene que ser exactamente los proyectos future del usuario, sin repetir, en el orden pedido. Otra cosa, un id ajeno incluido, responde kanban.ErrInvalidFutureOrder.

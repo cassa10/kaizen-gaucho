@@ -15,7 +15,7 @@ import { OPTIONAL } from "../../state/optionalQuery";
 type NewStatus = "active" | "future";
 const STATUSES: NewStatus[] = ["active", "future"];
 // Mismo criterio que el servidor: tras recortar, de 1 a 200 caracteres.
-const TITLE_MAX = 200;
+export const TITLE_MAX = 200;
 
 interface NewProjectDialogProps {
   returnFocusTo: RefObject<HTMLElement | null>;

@@ -18,7 +18,7 @@ export const KANBAN_KEY = ["kanban"];
 
 /** Código del contexto de sistema Roca: el plan del día solo ofrece sus acciones. */
 export const ROCK_CONTEXT_CODE = "rock";
-const FILTERS_KEY = ["kanban-filters"];
+export const FILTERS_KEY = ["kanban-filters"];
 export const SEGMENTS_KEY = ["segments"];
 export const PROJECTS_KEY = ["projects"];
 // Junto a las otras claves: tablero y proyectos la invalidan sin importar features/today (sin ciclo de imports).
