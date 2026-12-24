@@ -515,7 +515,21 @@ it("muestra en la tarjeta y en el detalle solo las notas del área, y al mover u
   expect(
     within(detail).getByRole("heading", { level: 3, name: strings.notes.heading(1) }),
   ).toBeTruthy();
-  expect(within(detail).getByText("Comentario de Cartas")).toBeTruthy();
+  // El título y el enlace a la vista; el comentario, al tocar el título.
+  const comment = within(detail).getByText("Comentario de Cartas");
+  expect(comment.hidden).toBe(true);
+  fireEvent.click(button("Cartas"));
+  expect(button("Cartas").getAttribute("aria-expanded")).toBe("true");
+  expect(comment.hidden).toBe(false);
+  fireEvent.click(button("Cartas"));
+  expect(comment.hidden).toBe(true);
+  // La sección entera se pliega y se vuelve a abrir.
+  const section = button(strings.notes.heading(1));
+  fireEvent.click(section);
+  expect(section.getAttribute("aria-expanded")).toBe("false");
+  expect(within(detail).queryByRole("listitem")).toBeNull();
+  fireEvent.click(section);
+  expect(within(detail).getByRole("listitem")).toBeTruthy();
   expect(within(detail).getByRole("link").getAttribute("href")).toBe("https://www.example.com/a");
   expect(within(detail).queryByText("Vieja")).toBeNull();
   expect(within(detail).queryByText("Dormir")).toBeNull();

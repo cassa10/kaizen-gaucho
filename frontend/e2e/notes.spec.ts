@@ -107,7 +107,12 @@ test("Aprendizaje: crear, editar y eliminar notas y convertir una lectura", asyn
   await button(new RegExp(`^${area}.*1 nota$`)).click();
   const detail = page.getByRole("dialog", { name: area });
   await expect(detail.getByRole("heading", { level: 3, name: "Notas (1)" })).toBeVisible();
-  await expect(detail).toContainText("Segunda línea");
+  await expect(detail.getByText("Segunda línea")).toBeHidden();
+  await button(title, true).click();
+  await expect(detail.getByText("Segunda línea")).toBeVisible();
+  await button("Notas (1)").click();
+  await expect(detail.getByRole("listitem")).toHaveCount(0);
+  await button("Notas (1)").click();
   await button(`Cambiar lugar de «${title}»`).click();
   const placing = page.getByRole("dialog", { name: "¿Dónde va esta nota?" });
   await page.keyboard.press("Escape");

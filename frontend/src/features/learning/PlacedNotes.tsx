@@ -1,11 +1,44 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { strings } from "../../shared/lib/i18n";
+import { Icon } from "../../shared/ui/Icon";
 import { OPTIONAL } from "../../state/optionalQuery";
 import { Source } from "./fields";
 import { useNotes, type Note } from "./noteQueries";
 import { PlaceButton, PlaceDialog, placedMessage } from "./PlaceDialog";
 import "./ReadingsPage.css";
+
+/** El título y el enlace siempre a la vista; el comentario, al tocar el título. Sin comentario no hay nada que abrir. */
+function NoteText({ note }: { note: Note }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <div className="reading-main">
+      {note.comment ? (
+        <button
+          type="button"
+          className="placed-toggle reading-title"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => {
+            setOpen(!open);
+          }}
+        >
+          <Icon name="next" />
+          <span>{note.title}</span>
+        </button>
+      ) : (
+        <p className="reading-title">{note.title}</p>
+      )}
+      <Source url={note.url} author={note.author} />
+      {note.comment && (
+        <p id={id} className="note-comment" hidden={!open}>
+          {note.comment}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /** Las notas de un proyecto, un área o un recurso, en su detalle. Sin notas (o si no se pudieron cargar) no hay sección. */
 export function PlacedNotes({
@@ -20,6 +53,8 @@ export function PlacedNotes({
   const opener = useRef<HTMLButtonElement | null>(null);
   const { data } = useNotes(OPTIONAL);
   const [placing, setPlacing] = useState<Note | null>(null);
+  const [open, setOpen] = useState(true);
+  const listId = useId();
   const [placed, setPlaced] = useState("");
   // El detalle de un área es un diálogo cuyo título ya es h2.
   const Heading = type === "area" ? "h3" : "h2";
@@ -39,15 +74,24 @@ export function PlacedNotes({
       </div>
       {notes.length > 0 && (
         <section className="placed-notes">
-          <Heading>{strings.notes.heading(notes.length)}</Heading>
-          <ul className="reading-list">
+          <Heading>
+            <button
+              type="button"
+              className="placed-toggle"
+              aria-expanded={open}
+              aria-controls={listId}
+              onClick={() => {
+                setOpen(!open);
+              }}
+            >
+              <Icon name="next" />
+              {strings.notes.heading(notes.length)}
+            </button>
+          </Heading>
+          <ul id={listId} className="reading-list" hidden={!open}>
             {notes.map((note) => (
               <li key={note.id}>
-                <div className="reading-main">
-                  <p className="reading-title">{note.title}</p>
-                  <Source url={note.url} author={note.author} />
-                  {note.comment && <p className="note-comment">{note.comment}</p>}
-                </div>
+                <NoteText note={note} />
                 <div className="reading-actions">
                   <PlaceButton
                     note={note}
