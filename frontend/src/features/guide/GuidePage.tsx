@@ -9,6 +9,15 @@ import "./GuidePage.css";
 
 const t = strings.guide;
 
+// Decidir se hace en el mismo Inbox: no lleva enlace.
+const STEPS = [
+  { ...t.steps.capture, to: "/" },
+  t.steps.decide,
+  { ...t.steps.choose, to: "/hoy" },
+  { ...t.steps.advance, to: "/kanban" },
+  { ...t.steps.review, to: "/revision" },
+];
+
 /** RN-40: el enlace propio solo vale si es una URL https absoluta; si no, queda undefined y rige la guía del build. */
 function ownGuideUrl(url: string | null | undefined): string | undefined {
   if (!url) return undefined;
@@ -78,6 +87,22 @@ export function GuidePage() {
           <dt>{t.gaucho}</dt>
           <dd>{t.gauchoDetail}</dd>
         </dl>
+      </section>
+      <section>
+        <h2>{t.howToTitle}</h2>
+        <ol className="guide-steps">
+          {STEPS.map((step) => (
+            <li key={step.verb}>
+              <strong>{step.verb}</strong> {step.before}
+              {"to" in step && (
+                <>
+                  <Link to={step.to}>{step.link}</Link>
+                  {step.after}
+                </>
+              )}
+            </li>
+          ))}
+        </ol>
       </section>
       <section>
         <h2>{strings.learning.guide.title}</h2>

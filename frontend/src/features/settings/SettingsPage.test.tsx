@@ -336,6 +336,74 @@ describe("SettingsPage", () => {
     });
   });
 
+  const HTTPS = strings.settings.preferences.notebooklmUrlHttps;
+  const LONG = (length: number) => "https://example.test/".padEnd(length, "a");
+  const notebooklm = () => screen.getByLabelText(strings.settings.preferences.notebooklmUrl);
+
+  it.each([
+    ["http", "http://notebooklm.google.com/a", HTTPS],
+    ["sin host", "https:///a", HTTPS],
+    ["texto", "mi cuaderno", HTTPS],
+    ["% suelto", "https://example.test/100%", strings.readings.urlPercent],
+    ["2049 caracteres", LONG(2049), strings.readings.urlTooLong],
+  ])("no manda un enlace de NotebookLM inválido (%s)", async (_caso, value, message) => {
+    mockApi();
+    renderPage();
+    await segmentsLoaded();
+    fireEvent.change(screen.getByLabelText(strings.settings.timezone.label), {
+      target: { value: "Europe/Madrid" },
+    });
+    fireEvent.change(notebooklm(), { target: { value } });
+
+    fireEvent.click(saveIn(preferencesForm()));
+
+    expect(errorOf(notebooklm())).toBe(message);
+    expect(notebooklm().getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(notebooklm());
+    expect(patch).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["vacío", "", null],
+    ["https con espacios", `  ${NOTEBOOK}  `, NOTEBOOK],
+    ["2048 caracteres", LONG(2048), LONG(2048)],
+  ])("acepta el enlace de NotebookLM (%s)", async (_caso, value, sent) => {
+    mockApi({ ...NONE, notebooklm_url: "https://example.test/viejo" });
+    put.mockResolvedValueOnce(ok(NONE));
+    renderPage();
+    await segmentsLoaded();
+
+    fireEvent.change(notebooklm(), { target: { value } });
+    fireEvent.click(saveIn(preferencesForm()));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith("/settings", {
+        body: { ...NONE, notebooklm_url: sent },
+      });
+    });
+  });
+
+  it("el error del enlace aparece al salir del campo y se borra al corregirlo", async () => {
+    mockApi();
+    renderPage();
+    await segmentsLoaded();
+
+    fireEvent.change(notebooklm(), { target: { value: "h" } });
+    expect(errorOf(notebooklm())).toBe("");
+    expect(notebooklm().getAttribute("aria-invalid")).toBe("false");
+
+    fireEvent.blur(notebooklm());
+    expect(errorOf(notebooklm())).toBe(HTTPS);
+    expect(screen.getByText(HTTPS).getAttribute("aria-live")).toBe("polite");
+    // Sin esto el error corre el botón en pleno clic y el envío se pierde.
+    expect(fireEvent.mouseDown(saveIn(preferencesForm()))).toBe(false);
+
+    fireEvent.change(notebooklm(), { target: { value: NOTEBOOK } });
+    expect(errorOf(notebooklm())).toBe("");
+    expect(notebooklm().getAttribute("aria-invalid")).toBe("false");
+  });
+
   it.each(["", "-1", "26", "2.5"])("no manda un máximo inválido (%s)", async (value) => {
     mockApi();
     renderPage();

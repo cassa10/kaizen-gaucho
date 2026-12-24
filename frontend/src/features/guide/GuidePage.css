@@ -19,6 +19,9 @@
 .guide-page dd {
   margin: 0 0 0.75rem;
 }
+.guide-steps li + li {
+  margin-top: 0.5rem;
+}
 .guide-page a[target] {
   display: inline-flex;
   align-items: center;
