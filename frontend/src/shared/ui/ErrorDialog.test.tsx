@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useRef, useState } from "react";
+import { useRef, useState, type RefObject } from "react";
+import { QueryClient, QueryClientProvider, useMutation } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { endSession, startSession } from "../../state/session";
 import { HttpError } from "../../features/inbox/queries";
 import { strings } from "../lib/i18n";
+import { useModalDialog } from "../lib/modal";
 import { ErrorDialog, ErrorDialogProvider, useErrorDialog } from "./ErrorDialog";
 
 function Harness({
@@ -363,6 +365,152 @@ describe("ErrorDialogProvider", () => {
       expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Inbox" }));
     });
     expect(screen.queryByRole("button", { name: "Guardar" })).toBeNull();
+  });
+
+  it("tras un Reintentar que salió bien, el foco va al título aunque el panel que abrió el error vuelva a su botón", async () => {
+    // Fuerza el orden que perdía el foco: la vuelta del diálogo de error corre antes de que React confirme el cierre del panel.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let attempts = 0;
+      function Panel({
+        returnFocusTo,
+        onClose,
+      }: {
+        returnFocusTo: RefObject<HTMLElement | null>;
+        onClose: () => void;
+      }) {
+        const modal = useModalDialog({ returnFocusTo, onClose, pending: false });
+        const showError = useErrorDialog();
+        // Como EditActionDialog: el guardado cierra el panel en el mismo turno en que sale bien.
+        const run = (): Promise<void> => {
+          attempts += 1;
+          const attempt = attempts === 1 ? Promise.reject(new HttpError(500)) : Promise.resolve();
+          return attempt.then(onClose);
+        };
+        return (
+          <dialog {...modal} aria-label="Editar">
+            <button
+              type="button"
+              onClick={() => {
+                run().catch((error: unknown) => {
+                  showError(error, { title: "No pudimos guardar", retry: run });
+                });
+              }}
+            >
+              Guardar
+            </button>
+          </dialog>
+        );
+      }
+      function Screen() {
+        const [editing, setEditing] = useState(false);
+        const opener = useRef<HTMLButtonElement>(null);
+        return (
+          <main>
+            <h1 tabIndex={-1}>Kanban</h1>
+            <button
+              ref={opener}
+              type="button"
+              onClick={() => {
+                setEditing(true);
+              }}
+            >
+              Acciones
+            </button>
+            {editing && (
+              <Panel
+                returnFocusTo={opener}
+                onClose={() => {
+                  setEditing(false);
+                }}
+              />
+            )}
+          </main>
+        );
+      }
+      render(
+        <ErrorDialogProvider>
+          <Screen />
+        </ErrorDialogProvider>,
+      );
+      const acciones = screen.getByRole("button", { name: "Acciones" });
+      acciones.focus();
+      fireEvent.click(acciones);
+      const guardar = screen.getByRole("button", { name: "Guardar" });
+      guardar.focus();
+      await act(async () => {
+        fireEvent.click(guardar);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      const reintentar = screen.getByRole("button", { name: strings.errors.retry });
+      await act(async () => {
+        fireEvent.click(reintentar);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      // El turno del foco corre después del commit, cuando el panel ya devolvió el suyo.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Kanban" }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tras un Reintentar que salió bien, un botón deshabilitado por su mutación recibe el foco al volver a habilitarse", async () => {
+    let attempts = 0;
+    function Screen() {
+      const showError = useErrorDialog();
+      // Como KanbanCard: el botón se deshabilita mientras la mutación está en vuelo. Sin onSettled, React Query lo habilita con su propio aviso, que va antes que el foco.
+      const move = useMutation({
+        mutationFn: () => {
+          attempts += 1;
+          return attempts === 1 ? Promise.reject(new HttpError(500)) : Promise.resolve();
+        },
+      });
+      const run = () => move.mutateAsync();
+      return (
+        <main>
+          <h1 tabIndex={-1}>Kanban</h1>
+          <button
+            type="button"
+            disabled={move.isPending}
+            onClick={() => {
+              run().catch((error: unknown) => {
+                showError(error, { title: "No pudimos mover", retry: run });
+              });
+            }}
+          >
+            Mover
+          </button>
+        </main>
+      );
+    }
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}
+      >
+        <ErrorDialogProvider>
+          <Screen />
+        </ErrorDialogProvider>
+      </QueryClientProvider>,
+    );
+    const mover = screen.getByRole("button", { name: "Mover" });
+    mover.focus();
+    fireEvent.click(mover);
+
+    const failed = await screen.findByRole("alertdialog");
+    fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(mover);
+    });
   });
 
   it("si otra acción falla con un diálogo abierto, su error espera y sale al cerrar el primero", async () => {

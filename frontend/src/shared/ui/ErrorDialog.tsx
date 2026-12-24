@@ -134,22 +134,19 @@ const ErrorDialogContext = createContext<ShowError | null>(null);
 
 /** Después de un Reintentar que salió bien el botón que abrió el diálogo puede haber cambiado (deshabilitado, desmontado): el foco no se pierde en el body, va al título de la pantalla. */
 function returnFocus(target: RefObject<HTMLElement | null>) {
-  // Un turno después: React ya quitó el diálogo y las consultas ya habilitaron de nuevo los controles de la pantalla.
-  setTimeout(() => {
-    // Si ya se abrió el siguiente diálogo, su botón tiene prioridad sobre el foco anterior.
-    if (document.querySelector("dialog.error-dialog[open]")) return;
-    const opener = target.current;
-    if (opener?.isConnected && !opener.matches(":disabled")) {
-      opener.focus();
-      return;
-    }
-    const heading =
-      document.querySelector<HTMLElement>('main h1[tabindex="-1"]') ??
-      document.querySelector<HTMLElement>("h1, h2");
-    if (!heading) return;
-    if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
-    heading.focus();
-  }, 0);
+  // Si ya se abrió el siguiente diálogo, su botón tiene prioridad sobre el foco anterior.
+  if (document.querySelector("dialog.error-dialog[open]")) return;
+  const opener = target.current;
+  if (opener?.isConnected && !opener.matches(":disabled")) {
+    opener.focus();
+    return;
+  }
+  const heading =
+    document.querySelector<HTMLElement>('main h1[tabindex="-1"]') ??
+    document.querySelector<HTMLElement>("h1, h2");
+  if (!heading) return;
+  if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+  heading.focus();
 }
 
 /**
@@ -166,6 +163,20 @@ function SessionDialogs({ children }: { children: ReactNode }) {
   const nextId = useRef(0);
   // El botón que envía se deshabilita y pierde el foco antes de que llegue el error: se vuelve al último elemento enfocado, no al activo al fallar.
   const lastFocused = useRef<HTMLElement | null>(null);
+  // Pedido de devolver el foco tras un Reintentar que salió bien. Va en la misma tanda que quita el diálogo: el efecto corre después de las limpiezas de ese commit (el panel que lo abrió devuelve su foco) y la última palabra es esta.
+  const [focusReturn, setFocusReturn] = useState<{ target: RefObject<HTMLElement | null> } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!focusReturn) return;
+    // Un turno después: el temporizador con que React Query avisa que su botón se habilitó se puso en cola antes, así que corre primero.
+    const turn = setTimeout(() => {
+      returnFocus(focusReturn.target);
+    }, 0);
+    return () => {
+      clearTimeout(turn);
+    };
+  }, [focusReturn]);
   useEffect(() => {
     const remember = (event: FocusEvent) => {
       if (event.target instanceof HTMLElement && !event.target.closest(".error-dialog")) {
@@ -208,7 +219,7 @@ function SessionDialogs({ children }: { children: ReactNode }) {
     withTimeout(again).then(
       () => {
         settle(sent, null);
-        returnFocus(sent.returnFocusTo);
+        setFocusReturn({ target: sent.returnFocusTo });
       },
       (error: unknown) => {
         const info = classifyError(error);
