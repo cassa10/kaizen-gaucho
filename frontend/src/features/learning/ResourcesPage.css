@@ -162,8 +162,11 @@
   margin-top: 1.5rem;
   border: 1px solid var(--color-divider);
   border-radius: var(--radius);
-  /* Gris neutro: distingue lo archivado de las tarjetas activas. */
-  background: light-dark(#e4e5e2, #29312e);
+  /* Gris: distingue lo archivado de las tarjetas activas. En oscuro lleva algo de verde para no chocar con la paleta. */
+  background: light-dark(#e4e5e2, #24352f);
+}
+.resources-archived .resource-button.is-outline {
+  background: light-dark(var(--color-surface), transparent);
 }
 .resources-archived h3 {
   margin: 0;
