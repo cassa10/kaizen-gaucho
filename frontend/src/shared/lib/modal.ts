@@ -46,6 +46,8 @@ export function useModalDialog({ returnFocusTo, onClose, pending }: ModalDialogO
     onKeyDown: keepTabInside,
     // Esc llega como cancel: el padre desmonta el diálogo, que cierra y devuelve el foco.
     onCancel: (event: SyntheticEvent) => {
+      // React lo hace burbujear: el Esc de un diálogo abierto desde este no es para este.
+      if (event.target !== event.currentTarget) return;
       event.preventDefault();
       if (!pending) onClose();
     },

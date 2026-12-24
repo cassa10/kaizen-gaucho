@@ -90,6 +90,41 @@ test("Aprendizaje: crear, editar y eliminar notas y convertir una lectura", asyn
   await expect(dialog).toHaveCount(0);
   await expect(row(title)).toContainText("Sin clasificar");
 
+  // La nota también se ve desde su área, y cambia de lugar ahí mismo.
+  const area = `Área de nota E2E ${stamp}`;
+  await page.goto("/planificacion/areas");
+  await button(/Nueva área|Crear mi primera área/).click();
+  await dialog.getByLabel("Nombre").fill(area);
+  await button("Crear área").click();
+  await expect(dialog).toHaveCount(0);
+  await page.goto("/aprendizaje/notas");
+  await button(`Elegir lugar de «${title}»`).click();
+  await dialog.getByRole("radio", { name: "Área", exact: true }).check();
+  await dialog.getByRole("combobox", { name: "Área" }).selectOption({ label: area });
+  await button("Guardar lugar").click();
+  await expect(dialog).toHaveCount(0);
+  await page.goto("/planificacion/areas");
+  await button(new RegExp(`^${area}.*1 nota$`)).click();
+  const detail = page.getByRole("dialog", { name: area });
+  await expect(detail.getByRole("heading", { level: 3, name: "Notas (1)" })).toBeVisible();
+  await expect(detail).toContainText("Segunda línea");
+  await button(`Cambiar lugar de «${title}»`).click();
+  const placing = page.getByRole("dialog", { name: "¿Dónde va esta nota?" });
+  await page.keyboard.press("Escape");
+  await expect(placing).toHaveCount(0);
+  await expect(button(`Cambiar lugar de «${title}»`)).toBeFocused();
+  await button(`Cambiar lugar de «${title}»`).click();
+  await placing.getByRole("radio", { name: "Dejar sin clasificar" }).check();
+  await button("Guardar lugar").click();
+  await expect(placing).toHaveCount(0);
+  await expect(detail.getByRole("heading", { name: /^Notas/ })).toHaveCount(0);
+  await expect(button("Cerrar detalle")).toBeFocused();
+  await button("Cerrar detalle").click();
+  await button(`Opciones de ${area}`).click();
+  await button("Eliminar área").click();
+  await dialog.getByRole("button", { name: "Eliminar área", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
   await page.goto("/aprendizaje/recursos");
   await card.click();
   await button("Más acciones").click();

@@ -8,6 +8,7 @@ import { creation } from "../../api/creation";
 import { strings } from "../../shared/lib/i18n";
 import { useModalDialog } from "../../shared/lib/modal";
 import { HttpError } from "../inbox/queries";
+import { PlacedNotes } from "../learning/PlacedNotes";
 import { useScores, useChangeScore, type Area, type Score } from "./areaQueries";
 import "./AreaScores.css";
 import { OPTIONAL } from "../../state/optionalQuery";
@@ -343,6 +344,11 @@ export function AreaScores({ area, returnFocusTo, onClose, children }: Props) {
             <SlowNotice pending={change.isPending} />
             {change.isSuccess && <p role="status">{deleting ? t.removedScore : t.savedScore}</p>}
             <ActionError error={deleting ? null : change.error} text={() => t.error} />
+          </>
+        )}
+        {!missing && <PlacedNotes type="area" id={area.id} heading={close} />}
+        {scores && !missing && (
+          <>
             <hr />
             {last ? (
               <Evolution
