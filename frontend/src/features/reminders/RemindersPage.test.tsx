@@ -590,6 +590,30 @@ describe("RemindersPage", () => {
       });
     });
 
+    it("una descripción vaciada manda description vacía, que la API borra", async () => {
+      mockApi(remindersReply([WITH_NOTE]), remindersReply([WITH_NOTE]));
+      put.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+      renderPage();
+
+      const dialog = await openEdit();
+      fill(dialog, strings.actions.edit.descriptionLabel, "");
+      fireEvent.click(saveEdit(dialog));
+
+      await waitFor(() => {
+        expect(put).toHaveBeenCalledTimes(1);
+      });
+      expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
+        params: { path: { id: WITH_NOTE.id } },
+        body: {
+          title: WITH_NOTE.title,
+          description: "",
+          updated_at: WITH_NOTE.updated_at,
+          reminder_at: "2026-12-20T10:30:45-03:00",
+          warn_before_hours: 24,
+        },
+      });
+    });
+
     it("cambiar la hora manda el instante nuevo en la zona de la cuenta", async () => {
       mockApi(remindersReply([WITH_NOTE]), remindersReply([WITH_NOTE]));
       put.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
@@ -623,6 +647,32 @@ describe("RemindersPage", () => {
 
       expect(saveEdit(dialog)).toHaveProperty("disabled", true);
       expect(put).not.toHaveBeenCalled();
+    });
+
+    // 0 y 720 son los extremos del aviso (RN-60): el mismo rango que valida el servidor.
+    it.each([0, 720])("un aviso de %i horas se guarda", async (hours) => {
+      mockApi(remindersReply([WITH_NOTE]), remindersReply([WITH_NOTE]));
+      put.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+      renderPage();
+
+      const dialog = await openEdit();
+      fill(dialog, strings.reminders.warnLabel, String(hours));
+      expect(saveEdit(dialog)).toHaveProperty("disabled", false);
+      fireEvent.click(saveEdit(dialog));
+
+      await waitFor(() => {
+        expect(put).toHaveBeenCalledTimes(1);
+      });
+      expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
+        params: { path: { id: WITH_NOTE.id } },
+        body: {
+          title: WITH_NOTE.title,
+          description: "Llevar el DNI",
+          updated_at: WITH_NOTE.updated_at,
+          reminder_at: "2026-12-20T10:30:45-03:00",
+          warn_before_hours: hours,
+        },
+      });
     });
 
     it.each([strings.actions.edit.dateLabel, strings.inbox.timeLabel])(
@@ -661,6 +711,86 @@ describe("RemindersPage", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(put).not.toHaveBeenCalled();
       expect(document.activeElement).toBe(opener);
+    });
+
+    it("guardar cierra el panel y devuelve el foco al botón Editar de la fila", async () => {
+      mockApi(remindersReply([WITH_NOTE]), remindersReply([WITH_NOTE]));
+      put.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+      renderPage();
+      const opener = await screen.findByRole("button", {
+        name: strings.actions.edit.openFor(WITH_NOTE.title),
+      });
+
+      fireEvent.click(opener);
+      const dialog = await screen.findByRole("dialog", {
+        name: strings.actions.edit.reminderTitle,
+      });
+      fireEvent.click(saveEdit(dialog));
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      // El foco lo devuelve la limpieza del efecto, que puede correr después de quitar el diálogo del DOM.
+      await waitFor(() => {
+        expect(document.activeElement).toBe(opener);
+      });
+    });
+
+    it.each([
+      [404, "not-found", strings.actions.edit.errors.notFound],
+      [409, "action-changed", strings.actions.edit.errors.changed],
+      [400, "bad-request", strings.actions.edit.errors.generic],
+    ])(
+      "con %i (%s) el aviso sale en el panel, que sigue abierto con lo escrito",
+      async (status, code, message) => {
+        mockApi(remindersReply([WITH_NOTE]));
+        put.mockResolvedValueOnce(failure(status, code));
+        renderPage();
+
+        const dialog = await openEdit();
+        fill(dialog, strings.actions.edit.titleLabel, "Renovar el seguro del auto");
+        fireEvent.click(saveEdit(dialog));
+
+        expect(await within(dialog).findByRole("alert")).toHaveProperty("textContent", message);
+        expect(screen.getByRole("dialog", { name: strings.actions.edit.reminderTitle })).toBe(
+          dialog,
+        );
+        expect(within(dialog).getByLabelText(strings.actions.edit.titleLabel)).toHaveProperty(
+          "value",
+          "Renovar el seguro del auto",
+        );
+      },
+    );
+
+    // ADR-0020: tras un Reintentar que sale bien el foco va al botón que abrió el diálogo de error si sigue usable; si no, al título.
+    it("con 500, Reintentar guarda, cierra el panel y el foco queda en la pantalla (ADR-0020)", async () => {
+      mockApi(remindersReply([WITH_NOTE]), remindersReply([WITH_NOTE]));
+      put
+        .mockResolvedValueOnce(failure(500))
+        .mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
+      renderPage();
+      await screen.findByRole("button", {
+        name: strings.actions.edit.openFor(WITH_NOTE.title),
+      });
+
+      const dialog = await openEdit();
+      // En el navegador el botón tocado tiene el foco: es el que abre el diálogo de error y se desmonta con el panel.
+      const saveButton = saveEdit(dialog);
+      saveButton.focus();
+      fireEvent.click(saveButton);
+
+      const failed = await screen.findByRole("alertdialog");
+      fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      // El botón de Guardar ya no existe: el foco va al título, aunque el panel devuelva el foco a Editar.
+      const heading = screen.getByRole("heading", { level: 1, name: strings.reminders.title });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(heading);
+      });
+      expect(put).toHaveBeenCalledTimes(2);
     });
 
     it("con la fila ya fuera de la lista, el panel sigue abierto y Cancelar devuelve el foco al encabezado", async () => {

@@ -1700,6 +1700,27 @@ func TestKanbanEditAction(t *testing.T) {
 		}
 	})
 
+	t.Run("quitar la fecha: action_date queda NULL y la acción sale del plan de hoy", func(t *testing.T) {
+		q := newPlanEnv(t, e)
+		a := q.action(t, "con fecha")
+		if err := repo.SetActionDay(ctx, q.user.ID, a, &todayStart, &today, nil, e.newID()); err != nil {
+			t.Fatalf("fijar para hoy: %v", err)
+		}
+		if plan := q.get(t, today); !slices.Contains(plan.ActionIDs(), a) {
+			t.Fatalf("plan de hoy = %s, want la acción antes de quitar la fecha", describePlan(plan))
+		}
+		day := outbound.DayChange{Date: nil, Remove: []string{today}}
+		if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{UpdatedAt: readUpdatedAt(t, e, a), Title: "sin fecha", Day: &day}); err != nil {
+			t.Fatalf("EditAction: %v", err)
+		}
+		if d := readActionDate(t, e, a); d != nil {
+			t.Fatalf("action_date = %v, want nil", d)
+		}
+		if plan := q.get(t, today); slices.Contains(plan.ActionIDs(), a) {
+			t.Fatalf("plan de hoy = %s, want sin la acción", describePlan(plan))
+		}
+	})
+
 	t.Run("plan lleno: ErrPlanFull y el título no cambia", func(t *testing.T) {
 		q := newPlanEnv(t, e)
 		setMaxSecondaries(t, q, 0)
@@ -1780,6 +1801,31 @@ func TestKanbanEditAction(t *testing.T) {
 		}
 		if n := q.count(t, "daily_plans"); n != 0 {
 			t.Fatalf("el recordatorio creó %d planes, want 0", n)
+		}
+	})
+
+	t.Run("hecha: ErrAlreadyDone y no escribe, con o sin fecha", func(t *testing.T) {
+		q := newPlanEnv(t, e)
+		a := q.action(t, "hecha")
+		setDone(t, e, a)
+		before := readUpdatedAt(t, e, a)
+		day := outbound.DayChange{Date: &todayStart, Add: &today, NewPlanID: e.newID()}
+		for _, d := range []*outbound.DayChange{nil, &day} {
+			if err := repo.EditAction(ctx, q.user.ID, a, outbound.ActionEdit{UpdatedAt: before, Title: "cambiada", Day: d}); !errors.Is(err, kanban.ErrAlreadyDone) {
+				t.Fatalf("EditAction con Day %v: err = %v, want ErrAlreadyDone", d, err)
+			}
+		}
+		if n := q.count(t, "daily_plans"); n != 0 {
+			t.Fatalf("el rechazo creó %d planes, want 0", n)
+		}
+		if title, _ := readText(a); title != "hecha" {
+			t.Fatalf("título = %q, want hecha: el rechazo no escribe", title)
+		}
+		if after := readUpdatedAt(t, e, a); !after.Equal(before) {
+			t.Fatalf("updated_at cambió: %v → %v", before, after)
+		}
+		if d := readActionDate(t, e, a); d != nil {
+			t.Fatalf("action_date = %v, want nil", d)
 		}
 	})
 

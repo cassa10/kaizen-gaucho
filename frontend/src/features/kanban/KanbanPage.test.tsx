@@ -1872,12 +1872,17 @@ describe("KanbanPage: editar tarea", () => {
     fireEvent.change(within(dialog).getByLabelText(strings.actions.edit.dateLabel), {
       target: { value: "2026-12-15" },
     });
+    // En el navegador showModal lleva el foco al primer control del panel; jsdom no lo hace.
+    within(dialog).getByLabelText(strings.actions.edit.titleLabel).focus();
     save(dialog);
 
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: strings.actions.edit.taskTitle })).toBeNull();
     });
-    expect(document.activeElement).toBe(opener);
+    // El foco lo devuelve la limpieza del efecto, que puede correr después de quitar el diálogo del DOM.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(opener);
+    });
     expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
       params: { path: { id: CALL.id } },
       body: {
@@ -2032,6 +2037,30 @@ describe("KanbanPage: editar tarea", () => {
     });
   });
 
+  it("una descripción vaciada manda description vacía, que la API borra", async () => {
+    mockGets({
+      board: [[group(BATCH, [{ ...CALL, description: "Preguntar por el saldo" }]), group(CASA)]],
+      today: [],
+      timezone: ZONE,
+    });
+    put.mockResolvedValueOnce({ data: undefined, response: SAVED });
+    renderKanban();
+    const dialog = await openEditor(CALL.title);
+
+    fireEvent.change(within(dialog).getByLabelText(strings.actions.edit.descriptionLabel), {
+      target: { value: "" },
+    });
+    save(dialog);
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(1);
+    });
+    expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
+      params: { path: { id: CALL.id } },
+      body: { title: CALL.title, description: "", updated_at: CALL.updated_at, action_date: null },
+    });
+  });
+
   it("un refetch del tablero no pisa lo escrito", async () => {
     mockGets({
       board: [
@@ -2171,6 +2200,58 @@ describe("KanbanPage: editar tarea", () => {
       strings.actions.edit.errors.unprocessable("El título es muy largo."),
     );
     expect(screen.getByRole("dialog", { name: strings.actions.edit.taskTitle })).toBe(dialog);
+  });
+
+  // Sin tocar el tablero: la tarjeta sigue ahí y el aviso sale en el panel.
+  it.each([
+    [409, "action-changed", strings.actions.edit.errors.changed],
+    [400, "bad-request", strings.actions.edit.errors.generic],
+  ])(
+    "con %i (%s) el aviso sale en el panel, que sigue abierto con lo escrito",
+    async (status, code, message) => {
+      mockGets({ board: [[group(BATCH, [CALL]), group(CASA)]], today: [], timezone: ZONE });
+      put.mockResolvedValueOnce(fail(status, code));
+      renderKanban();
+      const dialog = await openEditor(CALL.title);
+      fireEvent.change(within(dialog).getByLabelText(strings.actions.edit.titleLabel), {
+        target: { value: "Título escrito" },
+      });
+      save(dialog);
+
+      expect(await within(dialog).findByRole("alert")).toHaveProperty("textContent", message);
+      expect(screen.getByRole("dialog", { name: strings.actions.edit.taskTitle })).toBe(dialog);
+      expect(within(dialog).getByLabelText(strings.actions.edit.titleLabel)).toHaveProperty(
+        "value",
+        "Título escrito",
+      );
+    },
+  );
+
+  // ADR-0020: tras un Reintentar que sale bien el foco va al botón que abrió el diálogo de error si sigue usable; si no, al título.
+  it("con 500, Reintentar guarda, cierra el panel y el foco queda en la pantalla (ADR-0020)", async () => {
+    mockGets({ board: [[group(BATCH, [CALL]), group(CASA)]], today: [], timezone: ZONE });
+    put
+      .mockResolvedValueOnce(fail(500))
+      .mockResolvedValueOnce({ data: undefined, response: SAVED });
+    renderKanban();
+    const dialog = await openEditor(CALL.title);
+    // En el navegador el botón tocado tiene el foco: es el que abre el diálogo de error y se desmonta con el panel.
+    const saveButton = within(dialog).getByRole("button", { name: strings.actions.edit.save });
+    saveButton.focus();
+    fireEvent.click(saveButton);
+
+    const failed = await screen.findByRole("alertdialog");
+    fireEvent.click(within(failed).getByRole("button", { name: strings.errors.retry }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: strings.actions.edit.taskTitle })).toBeNull();
+    });
+    // El botón de Guardar ya no existe: el foco va al título, aunque el panel devuelva el foco a Acciones.
+    const heading = screen.getByRole("heading", { level: 1, name: strings.kanban.title });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+    expect(put).toHaveBeenCalledTimes(2);
   });
 
   it("una fecha a medio escribir no se guarda: pide completarla o borrarla", async () => {

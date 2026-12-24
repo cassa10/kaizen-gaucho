@@ -2828,6 +2828,33 @@ func TestEditNextActionSavesReminder(t *testing.T) {
 	}
 }
 
+// Los extremos del aviso (0 y 720 horas, RN-60) llegan al repo tal cual.
+func TestEditNextActionReminderWarnBounds(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		warn int
+	}{{name: "0 horas", warn: 0}, {name: "720 horas", warn: 720}}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := editFixture()
+			svc, _ := newService(f)
+			later := now.Add(72 * time.Hour)
+			in := inbound.EditInput{Title: "Llamar al banco", ReminderAt: &later, WarnBeforeHours: intPtr(tt.warn)}
+			if err := svc.EditNextAction(context.Background(), userA, "rec-proximo", in); err != nil {
+				t.Fatalf("EditNextAction: %v", err)
+			}
+			if len(f.edits) != 1 {
+				t.Fatalf("edits = %+v, want una llamada", f.edits)
+			}
+			if r := f.edits[0].edit.Reminder; r == nil || r.WarnBeforeHours != tt.warn {
+				t.Fatalf("Reminder = %+v, want %d horas de aviso", r, tt.warn)
+			}
+		})
+	}
+}
+
 // Lo que no cumple RN-60 responde su error y no llega al repo: título, descripción, fecha, aviso, hecha, ajena y los campos de otro tipo.
 func TestEditNextActionRejectsWithoutWriting(t *testing.T) {
 	t.Parallel()
