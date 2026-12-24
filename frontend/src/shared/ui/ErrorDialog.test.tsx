@@ -260,7 +260,10 @@ describe("ErrorDialogProvider", () => {
     });
     const again = screen.getByRole("button", { name: strings.errors.retry });
     expect(again).toHaveProperty("disabled", false);
-    expect(document.activeElement).toBe(again);
+    // El botón deshabilitado perdió el foco y el efecto lo devuelve un turno después del texto nuevo: se espera, no se asume.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(again);
+    });
     fireEvent.click(again);
     expect(retry).toHaveBeenCalledTimes(2);
   });
@@ -444,10 +447,11 @@ describe("ErrorDialogProvider", () => {
 
     const second = await screen.findByRole("alertdialog", { name: "Segundo" });
     // El foco diferido del primer reintento no debe pasar al título del segundo diálogo.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(document.activeElement).toBe(
-      within(second).getByRole("button", { name: strings.errors.retry }),
-    );
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        within(second).getByRole("button", { name: strings.errors.retry }),
+      );
+    });
     expect(within(second).getByRole("button", { name: strings.errors.retry })).toHaveProperty(
       "disabled",
       false,
