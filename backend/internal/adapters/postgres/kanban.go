@@ -11,6 +11,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -178,8 +179,9 @@ func clockAfterLock(ctx context.Context, tx pgx.Tx) (time.Time, error) {
 }
 
 // UpdateProjectStatus cambia el estado en una transacción. El FOR UPDATE bloquea el proyecto: ninguna acción abierta aparece entre el conteo y el cierre. El conteo es el de las acciones abiertas bloqueadas por id: una que se hace a la vez espera al commit. kanban.CheckClosure decide con ese conteo; si bloquea, el rollback deja todo como estaba (RN-31). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19). El sello (updated_at del proyecto, y done_at y updated_at de las acciones que cierra) es el mismo instante, leído después de todos los bloqueos.
-// Orden de locks: el proyecto y, al cerrar, sus acciones abiertas por id, como BatchDone y SavePlan.
-func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error) {
+// Orden de locks: el proyecto y, al cerrar, sus acciones abiertas por id, como BatchDone y SavePlan; después, las notas de moves y la FK de su destino.
+// shortcut: eliminar a la vez el área vinculada al proyecto y destino de una nota puede dar 40P01 (500, sin cambios), subir a bloquear antes los destinos si aparece.
+func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, moves []reading.NoteMove) (inbox.Project, error) {
 	cid, ok := canonicalID(projectID)
 	if !ok {
 		return inbox.Project{}, kanban.ErrNotFound
@@ -222,6 +224,11 @@ func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, proje
 			return inbox.Project{}, fmt.Errorf("cerrar acciones abiertas: %w", err)
 		}
 	}
+	if len(moves) > 0 {
+		if err := moveProjectNotes(ctx, tx, userID, cid, moves); err != nil {
+			return inbox.Project{}, err
+		}
+	}
 	// Entrar a la Bolsa (RN-44) manda el proyecto al final, con el shortcut de newProjectPosition. Si ya estaba en future, conserva su lugar. Salir no toca position.
 	if _, err := tx.Exec(ctx,
 		`UPDATE projects SET status = $3, position = CASE WHEN $3 = 'future' AND status <> 'future' THEN (SELECT COALESCE(MAX(position), 0) + 1 FROM projects WHERE user_id = $1 AND status = 'future') ELSE position END, updated_at = $4 WHERE id = $2 AND user_id = $1`,
@@ -240,6 +247,33 @@ func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, proje
 		return inbox.Project{}, fmt.Errorf("leer proyecto: %w", err)
 	}
 	return p, nil
+}
+
+// moveProjectNotes cambia de lugar notas sin archivar del proyecto; las columnas quedan como en PlaceNote (archivar conserva el proyecto de origen). Una repetida, ajena, archivada o de otro proyecto deja filas sin tocar, y un destino ajeno o inexistente choca con la FK compuesta (23503): reading.ErrNoteMoves.
+func moveProjectNotes(ctx context.Context, tx pgx.Tx, userID, projectID string, moves []reading.NoteMove) error {
+	ids := make([]string, len(moves))
+	types := make([]string, len(moves))
+	targets := make([]*string, len(moves))
+	for i, m := range moves {
+		ids[i], types[i], targets[i] = m.ID, string(m.Place.Type), m.Place.ID
+	}
+	tag, err := tx.Exec(ctx, `UPDATE saved_items s SET archived = m.type = 'archive',
+ project_id = CASE m.type WHEN 'archive' THEN s.project_id END,
+ area_id = CASE m.type WHEN 'area' THEN m.target END,
+ resource_id = CASE m.type WHEN 'resource' THEN m.target END
+ FROM unnest($3::uuid[], $4::text[], $5::uuid[]) AS m(id, type, target)
+ WHERE s.user_id = $1 AND s.project_id = $2 AND s.id = m.id AND NOT s.archived AND s.noted_at IS NOT NULL`,
+		userID, projectID, ids, types, targets)
+	if isForeignKeyViolation(err) {
+		return reading.ErrNoteMoves
+	}
+	if err != nil {
+		return fmt.Errorf("mover notas del proyecto: %w", err)
+	}
+	if tag.RowsAffected() != int64(len(moves)) {
+		return reading.ErrNoteMoves
+	}
+	return nil
 }
 
 // newProjectPosition es el position de un proyecto que se inserta: al final de la Bolsa si entra como future (RN-44) y NULL si no. Lo comparten los INSERT de InsertProject y de Process: $2 es el user_id y $5 el status.

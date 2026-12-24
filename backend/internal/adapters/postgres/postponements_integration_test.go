@@ -442,7 +442,7 @@ func TestKanbanUpdateProjectStatusSealsAfterLock(t *testing.T) {
 	computer := e.contextID(t, repo, u.ID, "computer")
 	update := func(proj string, to inbox.ProjectStatus, closeOpen bool) func(context.Context) error {
 		return func(c context.Context) error {
-			_, err := svc.UpdateProjectStatus(c, u.ID, proj, to, closeOpen)
+			_, err := svc.UpdateProjectStatus(c, u.ID, proj, to, closeOpen, nil)
 			return err
 		}
 	}
@@ -484,7 +484,7 @@ func TestKanbanInsertNextActionSealsAfterLock(t *testing.T) {
 	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)})
 	computer := e.contextID(t, repo, u.ID, "computer")
 	proj := newProject(t, e, u.ID, segs[0].ID)
-	if _, err := svc.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectPaused, false); err != nil {
+	if _, err := svc.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectPaused, false, nil); err != nil {
 		t.Fatalf("pausar: %v", err)
 	}
 	var created inbox.NextAction

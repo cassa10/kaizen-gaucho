@@ -16,6 +16,8 @@ import {
   problemError,
   type KanbanFilters,
 } from "../kanban/queries";
+import { RESOURCES_KEY } from "../learning/resourceQueries";
+import { AREAS_KEY } from "../planning/areaQueries";
 import { REMINDERS_KEY } from "../reminders/queries";
 import type { OptionalQuery } from "../../state/optionalQuery";
 import { retryLoad, throwUnlessNotFound } from "../../state/queryClient";
@@ -218,8 +220,21 @@ export function useUpdateProjectStatus(id: string) {
       }
       throw problemError(response.status, error);
     },
-    // Tras cualquier resultado. Un cierre con acciones abiertas las pasa a hechas: cambia el tablero.
-    onSettled: (_, error) => refreshAfterWrite(error, invalidateActions(queryClient)),
+    // Tras cualquier resultado. Un cierre con acciones abiertas las pasa a hechas (cambia el tablero), y cerrar o reactivar cambia `pending` en las notas.
+    onSettled: (_, error) =>
+      refreshAfterWrite(
+        error,
+        Promise.all([
+          invalidateActions(queryClient),
+          queryClient.invalidateQueries({ queryKey: NOTES_KEY }),
+          // Un 422 en notes puede ser un área o un recurso que ya no existe: las listas que se ven están viejas.
+          ...(error instanceof HttpError && error.fields.notes !== undefined
+            ? [AREAS_KEY, RESOURCES_KEY].map((queryKey) =>
+                queryClient.invalidateQueries({ queryKey }),
+              )
+            : []),
+        ]),
+      ),
   });
 }
 

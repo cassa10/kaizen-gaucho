@@ -411,7 +411,7 @@ func TestSealsAfterLockUpdateProjectStatusOpenAction(t *testing.T) {
 
 	holder, pid := lockRow(t, e, "next_actions", "id = $1 AND user_id = $2", open, u.ID)
 	releasedAt, err := lockedCall(t, e, holder, pid, func(c context.Context) error {
-		_, err := repo.UpdateProjectStatus(c, u.ID, proj, inbox.ProjectArchived, true)
+		_, err := repo.UpdateProjectStatus(c, u.ID, proj, inbox.ProjectArchived, true, nil)
 		return err
 	})
 	if err != nil {

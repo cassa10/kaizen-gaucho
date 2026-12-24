@@ -492,6 +492,7 @@ const note = (id: string, title: string, place: Note["place"]): Note => ({
   comment: `Comentario de ${title}`,
   rating: null,
   place,
+  pending: false,
 });
 const inArea: Note["place"] = { type: "area", id: "1", name: "Pareja" };
 

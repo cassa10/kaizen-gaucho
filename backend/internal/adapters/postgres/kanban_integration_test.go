@@ -955,7 +955,7 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 	t.Run("cierre sin confirmar con acciones abiertas: OpenActionsError y nada cambia", func(t *testing.T) {
 		proj := newProject(t, e, u.ID, work)
 		open := []string{newAction(t, e, u.ID, "abierta 1", computer, work, proj), newAction(t, e, u.ID, "abierta 2", computer, work, proj)}
-		_, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false)
+		_, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false, nil)
 		var oae kanban.OpenActionsError
 		if !errors.As(err, &oae) || oae.Count != 2 {
 			t.Fatalf("err = %v, want OpenActionsError{Count: 2}", err)
@@ -971,7 +971,7 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 		open := []string{newAction(t, e, u.ID, "abierta 1", computer, work, proj), newAction(t, e, u.ID, "abierta 2", computer, work, proj)}
 		setDone(t, e, newAction(t, e, u.ID, "hecha", computer, work, proj))
 		before := dbNow(t, e)
-		got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, true)
+		got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, true, nil)
 		if err != nil {
 			t.Fatalf("UpdateProjectStatus: %v", err)
 		}
@@ -998,7 +998,7 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 	t.Run("cierre sin acciones abiertas: cambia el estado sin confirmar", func(t *testing.T) {
 		proj := newProject(t, e, u.ID, work)
 		setDone(t, e, newAction(t, e, u.ID, "hecha", computer, work, proj))
-		got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false)
+		got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false, nil)
 		if err != nil || got.Status != inbox.ProjectCompleted {
 			t.Fatalf("got %+v, %v; want completed sin error", got, err)
 		}
@@ -1008,22 +1008,22 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 		proj := newProject(t, e, u.ID, work)
 		open := newAction(t, e, u.ID, "abierta", computer, work, proj)
 		for _, to := range []inbox.ProjectStatus{inbox.ProjectFuture, inbox.ProjectActive} {
-			got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, false)
+			got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, false, nil)
 			if err != nil || got.Status != to {
 				t.Fatalf("pasar a %s: got %+v, %v; want sin error", to, got, err)
 			}
 		}
-		if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, false); !errors.As(err, new(kanban.OpenActionsError)) {
+		if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, false, nil); !errors.As(err, new(kanban.OpenActionsError)) {
 			t.Fatalf("archivar sin confirmar: err = %v, want OpenActionsError", err)
 		}
-		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, true); err != nil || got.Status != inbox.ProjectArchived {
+		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectArchived, true, nil); err != nil || got.Status != inbox.ProjectArchived {
 			t.Fatalf("archivar confirmado: got %+v, %v", got, err)
 		}
 		// Reabrir: completed y archived vuelven a active sin confirmación; la acción ya quedó hecha por el cierre.
-		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectActive, false); err != nil || got.Status != inbox.ProjectActive {
+		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectActive, false, nil); err != nil || got.Status != inbox.ProjectActive {
 			t.Fatalf("reabrir: got %+v, %v", got, err)
 		}
-		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false); err != nil || got.Status != inbox.ProjectCompleted {
+		if got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectCompleted, false, nil); err != nil || got.Status != inbox.ProjectCompleted {
 			t.Fatalf("completar sin abiertas: got %+v, %v", got, err)
 		}
 		if done, _, _ := readAction(t, e, open); !done {
@@ -1036,7 +1036,7 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 		for _, to := range []inbox.ProjectStatus{inbox.ProjectActive, inbox.ProjectFuture} {
 			proj := newProject(t, e, u.ID, work)
 			open := newAction(t, e, u.ID, "abierta", computer, work, proj)
-			got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, true)
+			got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, true, nil)
 			if err != nil || got.Status != to || got.ActionsDone != 0 {
 				t.Fatalf("pasar a %s con confirmación: got %+v, %v; want estado nuevo y sin hechas", to, got, err)
 			}
@@ -1054,11 +1054,11 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 			t.Run("sin acciones: "+string(from)+" a "+string(to), func(t *testing.T) {
 				proj := newProject(t, e, u.ID, work)
 				if from != inbox.ProjectActive {
-					if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, from, false); err != nil {
+					if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, from, false, nil); err != nil {
 						t.Fatalf("preparar en %s: %v", from, err)
 					}
 				}
-				got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, false)
+				got, err := repo.UpdateProjectStatus(ctx, u.ID, proj, to, false, nil)
 				if err != nil || got.Status != to {
 					t.Fatalf("pasar a %s: got %+v, %v; want sin error", to, got, err)
 				}
@@ -1069,7 +1069,7 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 	t.Run("proyecto ajeno: no encontrado y no cambia nada", func(t *testing.T) {
 		proj := newProject(t, e, u.ID, work)
 		open := newAction(t, e, u.ID, "abierta", computer, work, proj)
-		if _, err := repo.UpdateProjectStatus(ctx, other.ID, proj, inbox.ProjectArchived, true); !errors.Is(err, kanban.ErrNotFound) {
+		if _, err := repo.UpdateProjectStatus(ctx, other.ID, proj, inbox.ProjectArchived, true, nil); !errors.Is(err, kanban.ErrNotFound) {
 			t.Fatalf("err = %v, want kanban.ErrNotFound", err)
 		}
 		if s := projectStatus(t, repo, u.ID, proj); s != inbox.ProjectActive {
@@ -1080,7 +1080,7 @@ func TestKanbanUpdateProjectStatus(t *testing.T) {
 
 	t.Run("proyecto inexistente o id que no es uuid: no encontrado", func(t *testing.T) {
 		for _, id := range []string{e.newID(), "no-es-un-uuid"} {
-			if _, err := repo.UpdateProjectStatus(ctx, u.ID, id, inbox.ProjectArchived, true); !errors.Is(err, kanban.ErrNotFound) {
+			if _, err := repo.UpdateProjectStatus(ctx, u.ID, id, inbox.ProjectArchived, true, nil); !errors.Is(err, kanban.ErrNotFound) {
 				t.Fatalf("id %q: err = %v, want kanban.ErrNotFound", id, err)
 			}
 		}
@@ -1343,7 +1343,7 @@ func TestKanbanCreateNextAction(t *testing.T) {
 	for _, st := range []inbox.ProjectStatus{inbox.ProjectCompleted, inbox.ProjectArchived} {
 		t.Run("proyecto "+string(st)+": 201 y el estado no cambia", func(t *testing.T) {
 			proj := newProject(t, e, u.ID, segs[0].ID)
-			if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, st, false); err != nil {
+			if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, st, false, nil); err != nil {
 				t.Fatalf("cerrar proyecto: %v", err)
 			}
 			got, err := svc.CreateNextAction(ctx, u.ID, inbound.CreateNextActionCommand{Title: "Acción tardía", ContextID: computer, ProjectID: proj})
@@ -2465,7 +2465,7 @@ func TestKanbanCloseProjectVsBatchDoneNoDeadlock(t *testing.T) {
 		var closeErr, batchErr error
 		go func() {
 			defer close(closeDone)
-			_, closeErr = repo.UpdateProjectStatus(wctx, u.ID, proj, inbox.ProjectCompleted, true)
+			_, closeErr = repo.UpdateProjectStatus(wctx, u.ID, proj, inbox.ProjectCompleted, true, nil)
 		}()
 		go func() {
 			defer close(batchDone)
@@ -2528,7 +2528,7 @@ func TestKanbanCloseProjectCountsLockedActions(t *testing.T) {
 	var closeErr error
 	go func() {
 		defer close(closeDone)
-		_, closeErr = repo.UpdateProjectStatus(wctx, u.ID, proj, inbox.ProjectCompleted, false)
+		_, closeErr = repo.UpdateProjectStatus(wctx, u.ID, proj, inbox.ProjectCompleted, false, nil)
 	}()
 	waitSettled(wctx, t, e, doerPID, 1, closeDone) // el cierre espera a la otra transacción, o responde ya si no la necesita
 	if err := doer.Commit(ctx); err != nil {
@@ -2563,7 +2563,7 @@ func TestKanbanPauseDoesNotWaitForLockedAction(t *testing.T) {
 	var pauseErr error
 	go func() {
 		defer close(pauseDone)
-		_, pauseErr = repo.UpdateProjectStatus(wctx, u.ID, proj, inbox.ProjectPaused, false)
+		_, pauseErr = repo.UpdateProjectStatus(wctx, u.ID, proj, inbox.ProjectPaused, false, nil)
 	}()
 	select {
 	case <-pauseDone:

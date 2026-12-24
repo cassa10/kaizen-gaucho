@@ -149,7 +149,7 @@ func TestKanbanFutureAppendOnStatusChange(t *testing.T) {
 	work := segs[0].ID
 	set := func(projectID string, to inbox.ProjectStatus) {
 		t.Helper()
-		if _, err := repo.UpdateProjectStatus(ctx, u.ID, projectID, to, false); err != nil {
+		if _, err := repo.UpdateProjectStatus(ctx, u.ID, projectID, to, false, nil); err != nil {
 			t.Fatalf("UpdateProjectStatus a %s: %v", to, err)
 		}
 	}
@@ -276,7 +276,7 @@ func TestKanbanReorderFutureProjects(t *testing.T) {
 
 	// Otra pestaña sacó p2 de la Bolsa: el orden viejo ya no es la Bolsa.
 	t.Run("la Bolsa cambió desde que el cliente la leyó", func(t *testing.T) {
-		if _, err := repo.UpdateProjectStatus(ctx, u.ID, p2, inbox.ProjectActive, false); err != nil {
+		if _, err := repo.UpdateProjectStatus(ctx, u.ID, p2, inbox.ProjectActive, false, nil); err != nil {
 			t.Fatalf("UpdateProjectStatus: %v", err)
 		}
 		if err := repo.ReorderFutureProjects(ctx, u.ID, []string{p2, p3, p1}); !errors.Is(err, kanban.ErrInvalidFutureOrder) {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
@@ -246,10 +247,17 @@ type segmentRequest struct {
 	Name string `json:"name"`
 }
 
-// updateProjectRequest: status es obligatorio; close_open_actions ausente es false (RN-31).
+// updateProjectRequest: status es obligatorio; close_open_actions ausente es false (RN-31); notes es opcional (RN-72).
 type updateProjectRequest struct {
 	Status           string `json:"status"`
 	CloseOpenActions bool   `json:"close_open_actions"`
+	Notes            []struct {
+		ID    string `json:"id"`
+		Place struct {
+			Type reading.PlaceType `json:"type"`
+			ID   *string           `json:"id"`
+		} `json:"place"`
+	} `json:"notes"`
 }
 
 // editProjectRequest: title y description son obligatorios. Un title ausente llega vacío y el caso de uso lo rechaza (422). description va como RawMessage: ausente llega nil y el caso de uso lo rechaza (422); null la quita, como en el alta (RN-67).
@@ -389,7 +397,17 @@ func (h *kanbanHandler) updateProject(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	p, err := h.kanban.UpdateProjectStatus(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"), status, body.CloseOpenActions)
+	var moves []reading.NoteMove
+	for _, n := range body.Notes {
+		// Un id que no es uuid queda vacío: el dominio lo rechaza.
+		id, _ := canonicalUUID(n.ID)
+		if n.Place.ID != nil {
+			target, _ := canonicalUUID(*n.Place.ID)
+			n.Place.ID = &target
+		}
+		moves = append(moves, reading.NoteMove{ID: id, Place: reading.Place{Type: n.Place.Type, ID: n.Place.ID}})
+	}
+	p, err := h.kanban.UpdateProjectStatus(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"), status, body.CloseOpenActions, moves)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -906,6 +924,8 @@ func kanbanFieldError(err error) (fieldError, bool) {
 	switch {
 	case errors.Is(err, kanban.ErrInvalidContextName), errors.Is(err, kanban.ErrInvalidSegmentName):
 		return fieldError{Field: "name", Message: "Escribí entre 1 y 60 caracteres."}, true
+	case errors.Is(err, reading.ErrNoteMoves):
+		return fieldError{Field: "notes", Message: "Una de las notas o su nuevo lugar ya no está disponible. Revisá la lista y probá de nuevo."}, true
 	case errors.Is(err, kanban.ErrInvalidContextColor):
 		return fieldError{Field: "color", Message: "Elegí uno de los siete colores de la paleta."}, true
 	case errors.Is(err, kanban.ErrInvalidContextUpdate):

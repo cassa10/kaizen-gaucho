@@ -636,7 +636,7 @@ paths:
           $ref: "#/components/responses/Problem"
     patch:
       operationId: updateProject
-      summary: Cambia el estado del proyecto del usuario. Cerrar (completed o archived) con acciones abiertas exige close_open_actions true, si no responde 409 open-actions. Exige Content-Type application/json.
+      summary: Cambia el estado del proyecto del usuario. Cerrar (completed o archived) con acciones abiertas exige close_open_actions true, si no responde 409 open-actions. Al cerrar puede cambiar de lugar las notas del proyecto en la misma operación (RN-72). Exige Content-Type application/json.
       security:
         - bearerAuth: []
       parameters:
@@ -669,7 +669,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/OpenActionsProblem"
         "422":
-          description: "status no es active, paused, future, completed ni archived."
+          description: "Código validation-error. En status, uno que no es active, paused, future, completed ni archived. En notes, notas con un estado que no cierra, una nota repetida, archivada o que no es de este proyecto, o un lugar inválido o ajeno (RN-72): no se guarda nada."
           content:
             application/problem+json:
               schema:
@@ -2923,7 +2923,7 @@ components:
           description: Nombre actual de lo que indica id. Null si id es null.
     Note:
       type: object
-      required: [id, title, url, author, comment, rating, place]
+      required: [id, title, url, author, comment, rating, place, pending]
       properties:
         id:
           type: string
@@ -2946,6 +2946,9 @@ components:
           description: El que tenía la lectura al convertirla. Null si no tenía o si la nota se creó a mano.
         place:
           $ref: "#/components/schemas/NotePlace"
+        pending:
+          type: boolean
+          description: "True si su lugar es un proyecto completado o archivado: está pendiente de clasificar (RN-72). Una archivada nunca lo está."
     GoalHorizon:
       type: string
       enum: [quarter, medium_term, long_term]
@@ -3481,6 +3484,32 @@ components:
           type: boolean
           default: false
           description: "Solo aplica a completed y archived: con true, las acciones abiertas pasan a hechas en la misma operación (RN-31). Con active, paused o future se ignora."
+        notes:
+          type: array
+          description: "Notas del proyecto que cambian de lugar en la misma operación (RN-72). Solo con completed o archived. Las que no figuran siguen vinculadas y quedan pendientes."
+          items:
+            $ref: "#/components/schemas/ProjectNoteMove"
+    ProjectNoteMove:
+      type: object
+      additionalProperties: false
+      required: [id, place]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Una nota sin archivar de este proyecto, sin repetir.
+        place:
+          type: object
+          additionalProperties: false
+          required: [type]
+          properties:
+            type:
+              type: string
+              enum: [area, resource, archive]
+            id:
+              type: [string, "null"]
+              format: uuid
+              description: El área o el recurso propio. Con archive se omite o va en null.
     EditProjectRequest:
       type: object
       additionalProperties: false

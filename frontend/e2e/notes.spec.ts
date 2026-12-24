@@ -158,3 +158,95 @@ test("Aprendizaje: crear, editar y eliminar notas y convertir una lectura", asyn
   await remove(reading);
   await remove(title);
 });
+
+test("Aprendizaje: cerrar un proyecto clasifica sus notas y deja pendiente la que no se decide", async ({
+  page,
+}) => {
+  test.skip(!hasCredentials, "Faltan credenciales de E2E.");
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Contraseña").fill(password);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await page.getByPlaceholder("¿Qué tenés en la cabeza?").waitFor();
+
+  const stamp = String(Date.now());
+  const project = `Proyecto con notas E2E ${stamp}`;
+  const area = `Área de cierre E2E ${stamp}`;
+  const moved = `Nota que se mueve E2E ${stamp}`;
+  const left = `Nota pendiente E2E ${stamp}`;
+  const button = (label: string | RegExp, exact = false) =>
+    page.getByRole("button", { name: label, exact });
+  const dialog = page.getByRole("dialog");
+  const row = (text: string) => page.getByRole("listitem").filter({ hasText: text });
+
+  await page.goto("/planificacion/areas");
+  await button(/Nueva área|Crear mi primera área/).click();
+  await dialog.getByLabel("Nombre").fill(area);
+  await button("Crear área").click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.goto("/proyectos");
+  await button("+ Nuevo proyecto", true).click();
+  await dialog.getByLabel("Título", { exact: true }).fill(project);
+  await dialog.getByLabel("Segmento").selectOption({ index: 1 });
+  await button("Crear proyecto", true).click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.goto("/aprendizaje/notas");
+  for (const title of [moved, left]) {
+    await button("Nueva nota").click();
+    await dialog.getByLabel("Título").fill(title);
+    await button("Guardar nota").click();
+    await expect(dialog).toHaveCount(0);
+    await button(`Elegir lugar de «${title}»`).click();
+    await dialog.getByRole("radio", { name: "Proyecto", exact: true }).check();
+    await dialog.getByRole("combobox", { name: "Proyecto" }).selectOption({ label: project });
+    await button("Guardar lugar").click();
+    await expect(dialog).toHaveCount(0);
+  }
+
+  await page.goto("/proyectos");
+  await page.getByRole("link", { name: project, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Notas (2)" })).toBeVisible();
+  const projectUrl = page.url();
+  const status = page.getByRole("combobox", { name: "Estado" });
+  await status.selectOption("completed");
+  await expect(dialog).toContainText("¿Qué hacemos con sus 2 notas?");
+  await dialog.getByRole("combobox", { name: moved }).selectOption({ label: area });
+  await dialog.getByRole("button", { name: "Cerrar proyecto" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(status).toHaveValue("completed");
+  await expect(page.getByRole("heading", { level: 2, name: "Notas (1)" })).toBeVisible();
+
+  await page.goto("/aprendizaje/notas");
+  await expect(row(moved)).toContainText(`Área · ${area}`);
+  await expect(row(left)).toContainText(`Proyecto cerrado · ${project}`);
+  await button(/^Sin clasificar \d+$/).click();
+  await expect(row(left)).toHaveCount(1);
+  await expect(row(moved)).toHaveCount(0);
+
+  await page.goto(projectUrl);
+  await status.selectOption("active");
+  await expect(status).toHaveValue("active");
+  await expect(status).toBeEnabled();
+  await page.goto("/aprendizaje/notas");
+  await expect(row(left)).toContainText(`Proyecto · ${project}`);
+  await button(/^Sin clasificar \d+$/).click();
+  await expect(row(left)).toHaveCount(0);
+
+  await button(/^Todas \d+$/).click();
+  for (const title of [moved, left]) {
+    await button(`Eliminar «${title}»`).click();
+    await button("Eliminar nota", true).click();
+    await expect(dialog).toHaveCount(0);
+  }
+  await page.goto(projectUrl);
+  await button("Eliminar proyecto", true).click();
+  await dialog.getByRole("button", { name: "Eliminar", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.goto("/planificacion/areas");
+  await button(`Opciones de ${area}`).click();
+  await button("Eliminar área").click();
+  await dialog.getByRole("button", { name: "Eliminar área", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+});

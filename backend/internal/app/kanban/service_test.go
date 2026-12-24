@@ -13,6 +13,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
@@ -892,7 +893,7 @@ func TestUpdateProjectStatusPassesCommandToRepo(t *testing.T) {
 	t.Parallel()
 	f := fixture()
 	svc, _ := newService(f)
-	p, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectCompleted, true)
+	p, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectCompleted, true, nil)
 	if err != nil {
 		t.Fatalf("UpdateProjectStatus: %v", err)
 	}
@@ -915,7 +916,7 @@ func TestUpdateProjectStatusNotFound(t *testing.T) {
 		t.Run(id, func(t *testing.T) {
 			t.Parallel()
 			svc, _ := newService(fixture())
-			if _, err := svc.UpdateProjectStatus(context.Background(), userA, id, inbox.ProjectArchived, false); !errors.Is(err, inbox.ErrProjectNotFound) {
+			if _, err := svc.UpdateProjectStatus(context.Background(), userA, id, inbox.ProjectArchived, false, nil); !errors.Is(err, inbox.ErrProjectNotFound) {
 				t.Fatalf("err = %v, want inbox.ErrProjectNotFound", err)
 			}
 		})
@@ -928,7 +929,7 @@ func TestUpdateProjectStatusKeepsOpenActionsError(t *testing.T) {
 	f := fixture()
 	f.fail["UpdateProjectStatus"] = kanban.OpenActionsError{Count: 2}
 	svc, _ := newService(f)
-	_, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectCompleted, false)
+	_, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectCompleted, false, nil)
 	var open kanban.OpenActionsError
 	if !errors.As(err, &open) || open.Count != 2 || errors.Is(err, inbox.ErrProjectNotFound) {
 		t.Fatalf("err = %v, want OpenActionsError{Count: 2}", err)
@@ -941,7 +942,7 @@ func TestUpdateProjectStatusError(t *testing.T) {
 	f := fixture()
 	f.fail["UpdateProjectStatus"] = errBoom
 	svc, _ := newService(f)
-	_, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectActive, false)
+	_, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectActive, false, nil)
 	if !errors.Is(err, errBoom) || errors.Is(err, inbox.ErrProjectNotFound) {
 		t.Fatalf("err = %v, want errBoom y no ErrProjectNotFound", err)
 	}
@@ -952,7 +953,7 @@ func TestUpdateProjectStatusPaused(t *testing.T) {
 	t.Parallel()
 	f := fixture()
 	svc, _ := newService(f)
-	p, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectPaused, false)
+	p, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectPaused, false, nil)
 	if err != nil || p.Status != inbox.ProjectPaused {
 		t.Fatalf("got %+v, %v; want proj-1 paused", p, err)
 	}
@@ -3355,5 +3356,33 @@ func TestDeleteProjectRepoError(t *testing.T) {
 	err := svc.DeleteProject(context.Background(), userA, "proj-1")
 	if !errors.Is(err, errBoom) || errors.Is(err, inbox.ErrProjectNotFound) {
 		t.Fatalf("err = %v, want errBoom y no ErrProjectNotFound", err)
+	}
+}
+
+// Las notas llegan al repo solo al cerrar y con lugares admitidos (RN-72).
+func TestUpdateProjectStatusNoteMoves(t *testing.T) {
+	t.Parallel()
+	archive := []reading.NoteMove{{ID: "note-1", Place: reading.Place{Type: reading.PlaceArchive}}}
+	f := fixture()
+	svc, _ := newService(f)
+	if _, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", inbox.ProjectCompleted, true, archive); err != nil {
+		t.Fatalf("UpdateProjectStatus: %v", err)
+	}
+	if len(f.statusSets) != 1 || !reflect.DeepEqual(f.statusSets[0].moves, archive) {
+		t.Fatalf("llamadas al repo = %+v, want una con las notas", f.statusSets)
+	}
+	for _, tt := range []struct {
+		status inbox.ProjectStatus
+		moves  []reading.NoteMove
+	}{
+		{inbox.ProjectPaused, archive},
+		{inbox.ProjectCompleted, []reading.NoteMove{{ID: "note-1", Place: reading.Place{Type: reading.PlaceUnfiled}}}},
+	} {
+		if _, err := svc.UpdateProjectStatus(context.Background(), userA, "proj-1", tt.status, false, tt.moves); !errors.Is(err, reading.ErrNoteMoves) {
+			t.Fatalf("%s %+v: err = %v, want reading.ErrNoteMoves", tt.status, tt.moves, err)
+		}
+	}
+	if len(f.statusSets) != 1 {
+		t.Fatalf("llamadas al repo = %+v, want ninguna nueva", f.statusSets)
 	}
 }

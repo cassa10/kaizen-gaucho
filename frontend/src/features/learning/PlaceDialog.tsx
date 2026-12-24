@@ -38,11 +38,17 @@ export function placedMessage({ title, place }: Note) {
   return t.moved(title, place.type === "archive" ? t.names.archive : placeText(place));
 }
 
-export function PlaceBadge({ place }: { place: Note["place"] }) {
+export function PlaceBadge({
+  note: { place, pending },
+}: {
+  note: Pick<Note, "place" | "pending">;
+}) {
+  // Pendiente (RN-72): se ve como sin clasificar, sin perder de qué proyecto es.
+  const unfiled = pending || place.type === "unfiled";
   return (
-    <span className={place.type === "unfiled" ? "note-unfiled" : "note-place"}>
-      <Icon name={icons[place.type]} />
-      {placeText(place)}
+    <span className={unfiled ? "note-unfiled" : "note-place"}>
+      <Icon name={unfiled ? icons.unfiled : icons[place.type]} />
+      {pending ? t.closedProject(place.name ?? "") : placeText(place)}
     </span>
   );
 }
@@ -72,7 +78,7 @@ export function PlaceButton({
 }
 
 /** Las opciones de cada tipo de lugar: proyectos sin cerrar, todas las áreas y recursos sin archivar. */
-function usePlaceLists() {
+export function usePlaceLists() {
   const active = useProjectsByStatus("active", OPTIONAL);
   const paused = useProjectsByStatus("paused", OPTIONAL);
   const future = useProjectsByStatus("future", OPTIONAL);
@@ -272,7 +278,7 @@ export function PlaceDialog({
       <p className="place-note">{note.title}</p>
       {current.type !== "unfiled" && !currentGone && (
         <p className="place-current">
-          {t.current} <PlaceBadge place={current} />
+          {t.current} <PlaceBadge note={note} />
         </p>
       )}
       <form

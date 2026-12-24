@@ -13,7 +13,8 @@ import (
 // noteSelect lee notas de la relación n, con su lugar y el nombre actual del destino (RN-71).
 const noteSelect = `SELECT n.id,n.title,n.url,n.author,n.comment,n.rating,
  CASE WHEN n.archived THEN 'archive' WHEN n.project_id IS NOT NULL THEN 'project' WHEN n.area_id IS NOT NULL THEN 'area' WHEN n.resource_id IS NOT NULL THEN 'resource' ELSE 'unfiled' END,
- coalesce(n.project_id,n.area_id,n.resource_id), coalesce(p.title,a.name,r.name)
+ coalesce(n.project_id,n.area_id,n.resource_id), coalesce(p.title,a.name,r.name),
+ coalesce(p.status IN ('completed','archived') AND NOT n.archived, false)
  FROM %s n
  LEFT JOIN projects p ON p.id=n.project_id AND p.user_id=n.user_id
  LEFT JOIN areas a ON a.id=n.area_id AND a.user_id=n.user_id
@@ -26,7 +27,7 @@ func writtenNote(write string) string {
 
 func scanNote(row pgx.Row) (reading.Note, error) {
 	var n reading.Note
-	err := row.Scan(&n.ID, &n.Title, &n.URL, &n.Author, &n.Comment, &n.Rating, &n.Place.Type, &n.Place.ID, &n.Place.Name)
+	err := row.Scan(&n.ID, &n.Title, &n.URL, &n.Author, &n.Comment, &n.Rating, &n.Place.Type, &n.Place.ID, &n.Place.Name, &n.Pending)
 	return n, err
 }
 

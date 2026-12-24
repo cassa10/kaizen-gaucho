@@ -88,7 +88,7 @@ func lockSettingsRow(t *testing.T, e *testEnv, userID string) (pgx.Tx, int32) {
 func TestProjectEditChangesOnlyTextAndVersion(t *testing.T) {
 	l := newLinkEnv(t)
 	l.link(t, l.project, strPtr(l.area1), strPtr(l.goal1))
-	if _, err := l.repo.UpdateProjectStatus(l.ctx, l.user, l.project, inbox.ProjectFuture, false); err != nil {
+	if _, err := l.repo.UpdateProjectStatus(l.ctx, l.user, l.project, inbox.ProjectFuture, false, nil); err != nil {
 		t.Fatalf("pasar a la Bolsa: %v", err)
 	}
 	if _, err := l.e.pool.Exec(l.ctx, `UPDATE projects SET target_date = $3 WHERE id = $2 AND user_id = $1`, l.user, l.project, dayStart(t, "2027-03-15")); err != nil {
@@ -276,7 +276,7 @@ func TestProjectDeleteReturnsPausedActionsToBoard(t *testing.T) {
 	seg := segs[0].ID
 	proj := newProject(t, e, u.ID, seg)
 	act := newAction(t, e, u.ID, "en pausa", e.contextID(t, repo, u.ID, "computer"), seg, proj)
-	if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectPaused, false); err != nil {
+	if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectPaused, false, nil); err != nil {
 		t.Fatalf("pausar: %v", err)
 	}
 	board := func() []string {

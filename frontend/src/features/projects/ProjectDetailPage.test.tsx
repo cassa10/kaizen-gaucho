@@ -126,6 +126,8 @@ function serveReads(
     if (path === "/areas") return Promise.resolve(ok({ areas: [], emojis: [] }));
     if (path === "/goals") return Promise.resolve(ok({ goals: [] }));
     if (path === "/notes") return Promise.resolve(ok({ notes: [] }));
+    if (path === "/projects") return Promise.resolve(ok({ projects: [] }));
+    if (path === "/resources") return Promise.resolve(ok({ resources: [] }));
     throw new Error(`GET sin mock: ${path}`);
   });
 }
@@ -548,9 +550,7 @@ describe("ProjectDetailPage: detalle y acciones", () => {
 
     const failed = await screen.findByRole("alertdialog");
     expect(within(failed).getByText(strings.projectDetail.statusErrorTitle)).toBeTruthy();
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog")).toBeNull();
-    });
+    expect(screen.queryByRole("dialog")).not.toBeNull();
     expect(statusSelect()).toHaveProperty("value", "active");
   });
 
@@ -1600,6 +1600,7 @@ describe("ProjectDetailPage: notas", () => {
     comment: "",
     rating: null,
     place: { type, id: PROJECT_ID, name: "Armar el huerto" },
+    pending: false,
   });
 
   function serveNotes(notes: () => Promise<unknown>) {
@@ -1644,5 +1645,162 @@ describe("ProjectDetailPage: notas", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Armar el huerto" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: /^Notas/ })).toBeNull();
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+});
+
+describe("ProjectDetailPage: cierre con notas (RN-72)", () => {
+  beforeEach(() => {
+    get.mockReset();
+    patch.mockReset();
+  });
+
+  const t = strings.projectDetail.closeDialog;
+  const note = (id: string, title: string) => ({
+    id,
+    title,
+    url: "",
+    author: "",
+    comment: "",
+    rating: null,
+    place: { type: "project", id: PROJECT_ID, name: "Armar el huerto" },
+    pending: false,
+  });
+  const NOTES = [note("n1", "Riego"), note("n2", "Suelo")];
+  const NO_OPEN = { actions: [DONE], actions_total: 1, actions_done: 1 };
+
+  async function openClose(overrides: Partial<ProjectDetail> = NO_OPEN, notes = NOTES) {
+    serve(detail(overrides));
+    const reads = get.getMockImplementation() as Call;
+    get.mockImplementation((path: string, init?: unknown) => {
+      if (path === "/notes") return Promise.resolve(ok({ notes }));
+      if (path === "/areas")
+        return Promise.resolve(ok({ areas: [{ id: "a1", name: "Casa", emoji: "" }], emojis: [] }));
+      if (path === "/resources")
+        return Promise.resolve(
+          ok({
+            resources: [
+              { id: "r1", name: "Huerta", archived: false },
+              { id: "r2", name: "Viejo", archived: true },
+            ],
+          }),
+        );
+      return reads(path, init);
+    });
+    await loadDetail();
+    await screen.findByRole("heading", { level: 2, name: strings.notes.heading(notes.length) });
+    chooseStatus("completed");
+    return screen.findByRole("dialog");
+  }
+
+  const row = (dialog: HTMLElement, title: string) =>
+    within(dialog).getByRole<HTMLSelectElement>("combobox", { name: title });
+  const choose = (dialog: HTMLElement, title: string, value: string) => {
+    fireEvent.change(row(dialog, title), { target: { value } });
+  };
+  const confirm = (dialog: HTMLElement) => {
+    fireEvent.click(within(dialog).getByRole("button", { name: t.confirm }));
+  };
+  const sent = (call: number) => (patch.mock.calls[call][1] as { body: unknown }).body;
+  const closed = () =>
+    waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+  it("con notas y sin acciones abre el diálogo sin mandar nada; decidir después no manda notas", async () => {
+    const dialog = await openClose();
+    expect(within(dialog).getByText(t.notesQuestion(2))).toBeTruthy();
+    expect(within(dialog).queryByText(/acciones? abiertas?/)).toBeNull();
+    expect(row(dialog, "Riego").value).toBe("");
+    expect(patch).not.toHaveBeenCalled();
+    confirm(dialog);
+    await closed();
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(sent(0)).toEqual({ status: "completed", close_open_actions: false });
+    expect(document.activeElement).toBe(statusSelect());
+  });
+
+  it("con una sola nota pregunta en singular", async () => {
+    const dialog = await openClose(NO_OPEN, [NOTES[0]]);
+    expect(within(dialog).getByText("¿Qué hacemos con su nota?")).toBeTruthy();
+  });
+
+  it("Archivar todas manda cada nota al archivo", async () => {
+    const dialog = await openClose();
+    fireEvent.click(within(dialog).getByRole("button", { name: t.archiveAll }));
+    confirm(dialog);
+    await closed();
+    expect(sent(0)).toEqual({
+      status: "completed",
+      close_open_actions: false,
+      notes: [
+        { id: "n1", place: { type: "archive" } },
+        { id: "n2", place: { type: "archive" } },
+      ],
+    });
+  });
+
+  it("manda acciones, un área y un recurso en un solo PATCH; no ofrece recursos archivados", async () => {
+    // Algún día también cuenta como abierta.
+    const dialog = await openClose({ actions: [PENDING, action(3, { someday: true }), DONE] });
+    expect(within(dialog).getByText(t.question(2))).toBeTruthy();
+    await within(dialog).findAllByRole("option", { name: "Huerta" });
+    await within(dialog).findAllByRole("option", { name: "Casa" });
+    expect(within(dialog).queryByRole("option", { name: "Viejo" })).toBeNull();
+    choose(dialog, "Riego", "area:a1");
+    choose(dialog, "Suelo", "resource:r1");
+    confirm(dialog);
+    await closed();
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(sent(0)).toEqual({
+      status: "completed",
+      close_open_actions: true,
+      notes: [
+        { id: "n1", place: { type: "area", id: "a1" } },
+        { id: "n2", place: { type: "resource", id: "r1" } },
+      ],
+    });
+  });
+
+  it("un 409 actualiza el conteo y conserva las elecciones", async () => {
+    const dialog = await openClose();
+    patch.mockResolvedValueOnce(openActionsConflict(3));
+    choose(dialog, "Riego", "archive");
+    confirm(dialog);
+    expect(await within(dialog).findByText(t.question(3))).toBeTruthy();
+    expect(row(dialog, "Riego").value).toBe("archive");
+    await waitFor(() => {
+      expect(within(dialog).getByRole("button", { name: t.confirm })).toHaveProperty(
+        "disabled",
+        false,
+      );
+    });
+    confirm(dialog);
+    await closed();
+    expect(sent(1)).toEqual({
+      status: "completed",
+      close_open_actions: true,
+      notes: [{ id: "n1", place: { type: "archive" } }],
+    });
+  });
+
+  it("un 422 muestra el motivo, conserva las elecciones y vuelve a pedir áreas y recursos", async () => {
+    const dialog = await openClose();
+    const asked = (path: string) => get.mock.calls.filter((call) => call[0] === path).length;
+    const before = [asked("/areas"), asked("/resources")];
+    patch.mockResolvedValueOnce({
+      error: {
+        ...problem(422, "validation-error"),
+        errors: [{ field: "notes", message: "Esa nota no es de este proyecto." }],
+      },
+      response: new Response(null, { status: 422 }),
+    });
+    choose(dialog, "Riego", "archive");
+    confirm(dialog);
+    expect((await within(dialog).findByRole("alert")).textContent).toBe(
+      "Esa nota no es de este proyecto.",
+    );
+    expect(row(dialog, "Riego").value).toBe("archive");
+    expect(statusSelect()).toHaveProperty("value", "active");
+    expect([asked("/areas"), asked("/resources")]).toEqual(before.map((n) => n + 1));
   });
 });

@@ -33,6 +33,7 @@ function note(id: string, title: string, place: Partial<Place> = {}): Note {
     comment: "",
     rating: null,
     place: { type: "unfiled", id: null, name: null, ...place },
+    pending: false,
   };
 }
 

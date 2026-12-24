@@ -6,6 +6,7 @@ import (
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 )
 
 // CreateProjectCommand es el pedido de crear un proyecto tal como llega del cliente. Description vacía es ausente; en Status y TargetDate nil es ausente y "" es inválido.
@@ -74,8 +75,8 @@ type Kanban interface {
 	ProjectDetail(ctx context.Context, userID string, projectID string) (inbox.ProjectDetail, error)
 	// PostponeTargetDate pospone la fecha objetivo de un proyecto a newDate (AAAA-MM-DD) con un motivo obligatorio (RN-47). Una fecha o un motivo inválidos responden kanban.ErrInvalidNewDate y kanban.ErrInvalidPostponementReason, juntos si son los dos (errors.Join); una fecha que no es posterior a la actual, kanban.ErrInvalidPostponementDate; un proyecto sin fecha objetivo, kanban.ErrNoTargetDate; lo ajeno o inexistente, inbox.ErrProjectNotFound (RN-19).
 	PostponeTargetDate(ctx context.Context, userID, projectID, newDate, reason string) (inbox.Postponement, error)
-	// UpdateProjectStatus cambia el estado de un proyecto. Cerrar con acciones abiertas exige closeOpen (RN-31); lo ajeno o inexistente responde inbox.ErrProjectNotFound.
-	UpdateProjectStatus(ctx context.Context, userID string, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error)
+	// UpdateProjectStatus cambia el estado de un proyecto. Cerrar con acciones abiertas exige closeOpen (RN-31); lo ajeno o inexistente responde inbox.ErrProjectNotFound. moves cambia de lugar notas del proyecto en la misma operación, solo al cerrar; si no, reading.ErrNoteMoves (RN-72).
+	UpdateProjectStatus(ctx context.Context, userID string, projectID string, status inbox.ProjectStatus, closeOpen bool, moves []reading.NoteMove) (inbox.Project, error)
 	// EditProject reemplaza título y descripción de un proyecto del usuario, en cualquier estado (RN-67). Un título o una descripción inválidos, o ausentes, responden kanban.ErrInvalidProjectTitle y kanban.ErrInvalidProjectDescription, juntos si son los dos (errors.Join); lo ajeno o inexistente, inbox.ErrProjectNotFound (RN-19).
 	EditProject(ctx context.Context, userID, projectID string, cmd EditProjectCommand) (inbox.Project, error)
 	// DeleteProject borra un proyecto del usuario, en cualquier estado (RN-67): sus acciones quedan sin proyecto. Lo ajeno o inexistente responde inbox.ErrProjectNotFound (RN-19).

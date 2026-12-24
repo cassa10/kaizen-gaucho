@@ -37,8 +37,11 @@ export function NotesPage() {
   }, [creating, editing, deleting, placing, data]);
 
   const notes = data?.notes ?? [];
+  // Las pendientes (RN-72) están en Sin clasificar y siguen en Proyectos.
   const byFilter = (value: Filter) =>
-    value === "all" ? notes : notes.filter((n) => n.place.type === value);
+    value === "all"
+      ? notes
+      : notes.filter((n) => n.place.type === value || (value === "unfiled" && n.pending));
   const shown = byFilter(filter);
   const empty = data?.notes.length === 0;
 
@@ -116,7 +119,7 @@ export function NotesPage() {
                   </div>
                   <div className="reading-actions">
                     <div className="note-badge">
-                      <PlaceBadge place={note.place} />
+                      <PlaceBadge note={note} />
                     </div>
                     <PlaceButton
                       note={note}

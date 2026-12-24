@@ -241,10 +241,10 @@ func TestNoteRoutes(t *testing.T) {
 
 func TestNoteListContract(t *testing.T) {
 	const path = "/api/v1/notes"
-	repo := &fakeReadings{notes: []reading.Note{{ID: readingID, Title: "Nota", Place: unfiled}}}
+	repo := &fakeReadings{notes: []reading.Note{{ID: readingID, Title: "Nota", Place: unfiled, Pending: true}}}
 	h := NewRouter(testDeps(RouterDeps{Readings: app.NewService(repo)}))
 	rec := do(h, http.MethodGet, path, validJSON, "", nil, map[string]string{"Authorization": bearerGood})
-	want := `{"notes":[{"id":"` + readingID + `","title":"Nota","url":"","author":"","comment":"","rating":null,"place":{"type":"unfiled","id":null,"name":null}}]}`
+	want := `{"notes":[{"id":"` + readingID + `","title":"Nota","url":"","author":"","comment":"","rating":null,"place":{"type":"unfiled","id":null,"name":null},"pending":true}]}`
 	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != want {
 		t.Fatal(rec.Code, rec.Body.String())
 	}

@@ -45,7 +45,7 @@ func TestKanbanPausedProject(t *testing.T) {
 	t.Run("pausar con acciones abiertas no pide confirmación y no las toca", func(t *testing.T) {
 		proj := newProject(t, e, u.ID, work)
 		open := newAction(t, e, u.ID, "abierta", computer, work, proj)
-		got, err := svc.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectPaused, false)
+		got, err := svc.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectPaused, false, nil)
 		if err != nil || got.Status != inbox.ProjectPaused || got.ActionsTotal != 1 || got.ActionsDone != 0 {
 			t.Fatalf("got %+v, %v; want paused con la acción abierta", got, err)
 		}
@@ -55,11 +55,11 @@ func TestKanbanPausedProject(t *testing.T) {
 	t.Run("el listado separa active de paused y no mezcla usuarios", func(t *testing.T) {
 		active := newProject(t, e, u.ID, work)
 		paused := newProject(t, e, u.ID, work)
-		if _, err := svc.UpdateProjectStatus(ctx, u.ID, paused, inbox.ProjectPaused, false); err != nil {
+		if _, err := svc.UpdateProjectStatus(ctx, u.ID, paused, inbox.ProjectPaused, false, nil); err != nil {
 			t.Fatalf("pausar: %v", err)
 		}
 		otherPaused := newProject(t, e, other.ID, otherSegs[0].ID)
-		if _, err := svc.UpdateProjectStatus(ctx, other.ID, otherPaused, inbox.ProjectPaused, false); err != nil {
+		if _, err := svc.UpdateProjectStatus(ctx, other.ID, otherPaused, inbox.ProjectPaused, false, nil); err != nil {
 			t.Fatalf("pausar el ajeno: %v", err)
 		}
 		pausedStatus, activeStatus := inbox.ProjectPaused, inbox.ProjectActive
@@ -86,7 +86,7 @@ func TestKanbanPausedProject(t *testing.T) {
 
 	t.Run("una acción nueva reactiva el proyecto en pausa", func(t *testing.T) {
 		proj := newProject(t, e, u.ID, work)
-		if _, err := svc.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectPaused, false); err != nil {
+		if _, err := svc.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectPaused, false, nil); err != nil {
 			t.Fatalf("pausar: %v", err)
 		}
 		cmd := baseCmd
@@ -103,7 +103,7 @@ func TestKanbanPausedProject(t *testing.T) {
 	for _, st := range []inbox.ProjectStatus{inbox.ProjectActive, inbox.ProjectFuture, inbox.ProjectCompleted, inbox.ProjectArchived} {
 		t.Run("proyecto "+string(st)+": una acción nueva no cambia el estado", func(t *testing.T) {
 			proj := newProject(t, e, u.ID, work)
-			if _, err := svc.UpdateProjectStatus(ctx, u.ID, proj, st, false); err != nil {
+			if _, err := svc.UpdateProjectStatus(ctx, u.ID, proj, st, false, nil); err != nil {
 				t.Fatalf("pasar a %s: %v", st, err)
 			}
 			cmd := baseCmd
@@ -119,7 +119,7 @@ func TestKanbanPausedProject(t *testing.T) {
 
 	t.Run("proyecto ajeno en pausa: 404 y sigue en pausa", func(t *testing.T) {
 		proj := newProject(t, e, other.ID, otherSegs[0].ID)
-		if _, err := repo.UpdateProjectStatus(ctx, other.ID, proj, inbox.ProjectPaused, false); err != nil {
+		if _, err := repo.UpdateProjectStatus(ctx, other.ID, proj, inbox.ProjectPaused, false, nil); err != nil {
 			t.Fatalf("pausar: %v", err)
 		}
 		cmd := baseCmd
@@ -134,7 +134,7 @@ func TestKanbanPausedProject(t *testing.T) {
 
 	t.Run("contexto ajeno o inexistente: 404 y el proyecto sigue en pausa", func(t *testing.T) {
 		proj := newProject(t, e, u.ID, work)
-		if _, err := svc.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectPaused, false); err != nil {
+		if _, err := svc.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectPaused, false, nil); err != nil {
 			t.Fatalf("pausar: %v", err)
 		}
 		cmd := baseCmd
@@ -162,12 +162,12 @@ func TestKanbanOpenActionsPaused(t *testing.T) {
 	inPaused := newAction(t, e, u.ID, "en pausa", computer, work, pausedProj)
 	inActive := newAction(t, e, u.ID, "en activo", computer, work, activeProj)
 	loose := newAction(t, e, u.ID, "suelta", computer, work, nil)
-	if _, err := repo.UpdateProjectStatus(ctx, u.ID, pausedProj, inbox.ProjectPaused, false); err != nil {
+	if _, err := repo.UpdateProjectStatus(ctx, u.ID, pausedProj, inbox.ProjectPaused, false, nil); err != nil {
 		t.Fatalf("pausar: %v", err)
 	}
 	otherProj := newProject(t, e, other.ID, otherSegs[0].ID)
 	otherAction := newAction(t, e, other.ID, "ajena en pausa", e.contextID(t, otherRepo, other.ID, "computer"), otherSegs[0].ID, otherProj)
-	if _, err := otherRepo.UpdateProjectStatus(ctx, other.ID, otherProj, inbox.ProjectPaused, false); err != nil {
+	if _, err := otherRepo.UpdateProjectStatus(ctx, other.ID, otherProj, inbox.ProjectPaused, false, nil); err != nil {
 		t.Fatalf("pausar el ajeno: %v", err)
 	}
 
@@ -211,7 +211,7 @@ func TestKanbanTodayActionsPaused(t *testing.T) {
 	inActive := newAction(t, e, u.ID, "en activo", computer, segs[0].ID, activeProj)
 	setActionDate(t, e, inPaused, time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
 	setActionDate(t, e, inActive, time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC))
-	if _, err := repo.UpdateProjectStatus(ctx, u.ID, pausedProj, inbox.ProjectPaused, false); err != nil {
+	if _, err := repo.UpdateProjectStatus(ctx, u.ID, pausedProj, inbox.ProjectPaused, false, nil); err != nil {
 		t.Fatalf("pausar: %v", err)
 	}
 
@@ -267,7 +267,7 @@ func TestKanbanPausedConcurrentReactivation(t *testing.T) {
 	computer := e.contextID(t, repo, u.ID, "computer")
 	pause := func(proj string) func(context.Context) error {
 		return func(c context.Context) error {
-			_, err := svc.UpdateProjectStatus(c, u.ID, proj, inbox.ProjectPaused, false)
+			_, err := svc.UpdateProjectStatus(c, u.ID, proj, inbox.ProjectPaused, false, nil)
 			return err
 		}
 	}
@@ -322,7 +322,7 @@ func TestKanbanPausedReactivationAfterPostponement(t *testing.T) {
 	svc := kanbansvc.NewService(repo, ids.Generator{}, clock.Fake{T: at})
 	computer := e.contextID(t, repo, u.ID, "computer")
 	proj := newDatedProject(t, e, repo, u.ID, segs[0].ID, "2026-12-20")
-	if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectPaused, false); err != nil {
+	if _, err := repo.UpdateProjectStatus(ctx, u.ID, proj, inbox.ProjectPaused, false, nil); err != nil {
 		t.Fatalf("pausar: %v", err)
 	}
 	var postponed inbox.Postponement

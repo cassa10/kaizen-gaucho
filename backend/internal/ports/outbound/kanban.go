@@ -6,6 +6,7 @@ import (
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 )
 
 // DayChange es el cambio de planes de la fecha de una acción, como lo pide SetActionDay: Date es el inicio del día nuevo (nil quita la fecha), Add la fecha del plan donde entra y Remove las fechas de las que sale. NewPlanID es el id del plan si el de Add no existe.
@@ -51,8 +52,8 @@ type KanbanRepository interface {
 	FindProjectDetail(ctx context.Context, userID string, projectID string) (inbox.ProjectDetail, error)
 	// PostponeTargetDate pospone la fecha objetivo del proyecto del usuario en una transacción que bloquea su fila: llama a kanban.CheckPostponement con la fecha bloqueada, guarda p en el historial (ID, NewDate y Reason vienen en p) y cambia target_date a p.NewDate. El instante PostponedAt lo sella el repo dentro de esa transacción, después del bloqueo. Devuelve p con PreviousDate, la fecha que había, y PostponedAt. Devuelve kanban.ErrNotFound si el proyecto no existe o es de otro usuario, kanban.ErrNoTargetDate si no tiene fecha objetivo y kanban.ErrInvalidPostponementDate si la nueva no es posterior. Ningún error escribe.
 	PostponeTargetDate(ctx context.Context, userID, projectID string, p inbox.Postponement) (inbox.Postponement, error)
-	// UpdateProjectStatus cambia el estado del proyecto del usuario en una transacción que bloquea su fila y aplica la regla de cierre (RN-31). El sello lo pone la base después del bloqueo. Devuelve kanban.OpenActionsError si cierra con acciones abiertas sin confirmar, y kanban.ErrNotFound si no existe o es de otro usuario.
-	UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error)
+	// UpdateProjectStatus cambia el estado del proyecto del usuario en una transacción que bloquea su fila y aplica la regla de cierre (RN-31). El sello lo pone la base después del bloqueo. Devuelve kanban.OpenActionsError si cierra con acciones abiertas sin confirmar, y kanban.ErrNotFound si no existe o es de otro usuario. moves va en la misma transacción; una nota o un destino que no corresponden es reading.ErrNoteMoves (RN-72).
+	UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, moves []reading.NoteMove) (inbox.Project, error)
 	// EditProject reemplaza título y descripción del proyecto del usuario en una transacción que bloquea su fila (RN-67). No toca estado, fechas, vínculos ni posición; el sello lo pone la base después del bloqueo. Devuelve kanban.ErrNotFound si no existe o es de otro usuario.
 	EditProject(ctx context.Context, userID, projectID, title string, description *string) (inbox.Project, error)
 	// DeleteProject borra el proyecto del usuario en una transacción que bloquea sus filas en el orden que documenta el adaptador (RN-67). Devuelve kanban.ErrNotFound si no existe o es de otro usuario.
