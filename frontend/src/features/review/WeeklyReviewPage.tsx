@@ -7,11 +7,13 @@ import { Notice } from "../../shared/ui/Notice";
 import { SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { Skeleton } from "../../shared/ui/Skeleton";
 import { strings } from "../../shared/lib/i18n";
+import { useMe } from "../auth/queries";
 import { HttpError, useInboxCount } from "../inbox/queries";
-import { formatDay } from "../inbox/time";
+import { formatDay, wallClock } from "../inbox/time";
 import { hasNextAction, useProjectsByStatus } from "../projects/queries";
+import { useReminders } from "../reminders/queries";
 import { useFocusInvalid } from "../settings/useFocusInvalid";
-import { useToday } from "../today/queries";
+import { isWaitingDelegation, useToday } from "../today/queries";
 import { useNotes, isUnfiled } from "../learning/noteQueries";
 import { useDrafts, type Draft, type GoalDraft } from "./ReviewDrafts";
 import {
@@ -32,6 +34,7 @@ const STEPS: Step[] = [
   "inbox_empty",
   "projects_next_action",
   "waiting_reviewed",
+  "reminders_reviewed",
   "paused_reviewed",
   "notes_placed",
   "goals_reviewed",
@@ -40,6 +43,7 @@ const EMPTY_CHECKLIST: Checklist = {
   inbox_empty: false,
   projects_next_action: false,
   waiting_reviewed: false,
+  reminders_reviewed: false,
   paused_reviewed: false,
   notes_placed: false,
   goals_reviewed: false,
@@ -114,7 +118,7 @@ function ReviewWeeks({ list }: ReviewWeeksProps) {
       <section aria-labelledby={`${id}-week`}>
         {/* La clave reinicia los avisos al cambiar de semana. Las sugerencias quedan afuera para que alternar no las vuelva a pedir. */}
         {weekStart === current || weekStart === next ? (
-          <WithStepHints>
+          <WithStepHints nextWeekStart={next}>
             {(hints) => (
               <ReviewEditor
                 key={weekStart}
@@ -202,12 +206,19 @@ interface StepHint {
 
 type StepHints = Partial<Record<Step, StepHint>>;
 
+interface WithStepHintsProps {
+  nextWeekStart: string;
+  children: (hints: StepHints) => ReactNode;
+}
+
 /** Qué hay por revisar en cada paso y adónde ir a hacerlo. Los datos son los de cada pantalla. goals_reviewed no lleva: las metas se editan acá mismo. Es un componente para que solo una semana editable se suscriba a esos datos. */
-function WithStepHints({ children }: { children: (hints: StepHints) => ReactNode }) {
+function WithStepHints({ nextWeekStart, children }: WithStepHintsProps) {
   const inbox = useInboxCount(OPTIONAL);
   const active = useProjectsByStatus("active", OPTIONAL);
   const paused = useProjectsByStatus("paused", OPTIONAL);
   const today = useToday(OPTIONAL);
+  const reminders = useReminders(OPTIONAL);
+  const timeZone = useMe(OPTIONAL).data?.timezone;
   const notes = useNotes(OPTIONAL);
   return children({
     inbox_empty: {
@@ -224,7 +235,20 @@ function WithStepHints({ children }: { children: (hints: StepHints) => ReactNode
     waiting_reviewed: {
       to: "/hoy",
       link: copy.links.waiting,
-      count: today.data && copy.counts.waiting(today.data.waiting.length),
+      count:
+        today.data && copy.counts.waiting(today.data.waiting.filter(isWaitingDelegation).length),
+    },
+    reminders_reviewed: {
+      to: "/recordatorios",
+      link: copy.links.reminders,
+      // Hasta el fin de la semana en curso, en la zona de la cuenta: así entran también los vencidos.
+      count:
+        reminders.data &&
+        timeZone &&
+        copy.counts.reminders(
+          reminders.data.filter((r) => wallClock(r.reminder_at, timeZone).date < nextWeekStart)
+            .length,
+        ),
     },
     paused_reviewed: {
       to: "/proyectos",
@@ -294,8 +318,12 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
   function submit() {
     if (save.isPending) return;
     const body: WeekReviewInput = {
-      // Una revisión anterior al paso de notas lo trae en null y el PUT pide un booleano.
-      checklist: { ...checklist, notes_placed: checklist.notes_placed ?? false },
+      // Una revisión anterior a estos pasos los trae en null y el PUT pide un booleano.
+      checklist: {
+        ...checklist,
+        reminders_reviewed: checklist.reminders_reviewed ?? false,
+        notes_placed: checklist.notes_placed ?? false,
+      },
       goals: goals.map((goal) => ({ title: goal.title, progress: Number(goal.progress) })),
     };
     // La respuesta puede llegar en otra pantalla o después de una edición nueva. Si falla, el borrador queda disponible para reintentar.

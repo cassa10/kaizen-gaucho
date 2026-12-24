@@ -992,7 +992,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Guarda la revisión completa de la semana que empieza en week_start (RN-49 y RN-50). Es idempotente: reemplaza los seis pasos y las metas. Solo se edita la semana actual y la próxima del usuario. Exige Content-Type application/json. */
+        /** Guarda la revisión completa de la semana que empieza en week_start (RN-49 y RN-50). Es idempotente: reemplaza los siete pasos y las metas. Solo se edita la semana actual y la próxima del usuario. Exige Content-Type application/json. */
         put: operations["putWeeklyReview"];
         post?: never;
         delete?: never;
@@ -1909,7 +1909,7 @@ export interface components {
             secondary: components["schemas"]["DailyPlanItem"][];
             ritual: components["schemas"]["DailyPlanRitual"];
         };
-        /** @description Los seis pasos de la revisión semanal (RN-49), tildados a mano. true: el paso está hecho. */
+        /** @description Los siete pasos de la revisión semanal (RN-49), tildados a mano. true: el paso está hecho. */
         WeekReviewChecklist: {
             /** @description Inbox vacío. */
             inbox_empty: boolean;
@@ -1917,6 +1917,8 @@ export interface components {
             projects_next_action: boolean;
             /** @description En Espera revisado. */
             waiting_reviewed: boolean;
+            /** @description Recordatorios revisados. null: la revisión se guardó antes de que existiera este paso. */
+            reminders_reviewed: boolean | null;
             /** @description Proyectos En Pausa revisados. */
             paused_reviewed: boolean;
             /** @description Notas sin lugar. null: la revisión se guardó antes de que existiera este paso. */
@@ -1924,7 +1926,7 @@ export interface components {
             /** @description Metas de la semana. */
             goals_reviewed: boolean;
         };
-        /** @description Los seis pasos de la revisión semanal (RN-49) a guardar. true: el paso está hecho. */
+        /** @description Los siete pasos de la revisión semanal (RN-49) a guardar. true: el paso está hecho. */
         WeekReviewChecklistInput: {
             /** @description Inbox vacío. */
             inbox_empty: boolean;
@@ -1932,6 +1934,8 @@ export interface components {
             projects_next_action: boolean;
             /** @description En Espera revisado. */
             waiting_reviewed: boolean;
+            /** @description Recordatorios revisados. */
+            reminders_reviewed: boolean;
             /** @description Proyectos En Pausa revisados. */
             paused_reviewed: boolean;
             /** @description Notas sin lugar. */
@@ -4843,7 +4847,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description code validation-error con errors[]: week_start no es AAAA-MM-DD válida; falta checklist, alguno de sus seis pasos o goals; una meta sin title o sin progress; hay más de tres metas, un título vacío, de más de 200 caracteres o con NUL, o un avance fuera de 0 a 100. code week-not-editable: week_start no es la semana actual ni la próxima. */
+            /** @description code validation-error con errors[]: week_start no es AAAA-MM-DD válida; falta checklist, alguno de sus siete pasos o goals; una meta sin title o sin progress; hay más de tres metas, un título vacío, de más de 200 caracteres o con NUL, o un avance fuera de 0 a 100. code week-not-editable: week_start no es la semana actual ni la próxima. */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -17,8 +17,9 @@ export const REMINDERS_KEY = ["reminders"];
 const REMINDER_REFRESH_MS = 60_000;
 
 /** Recordatorios abiertos, en el orden y con el vencimiento que calcula el servidor (ADR-0011). */
-export function useReminders() {
+export function useReminders(options: OptionalQuery = {}) {
   return useQuery({
+    ...options,
     queryKey: REMINDERS_KEY,
     queryFn: read(async (signal) => {
       const { data, response } = await api.GET("/reminders", { signal });
