@@ -1,0 +1,38 @@
+/* El logo es una máscara en currentColor, con su data URI dentro del CSS: se ve antes de que cargue el JS y no pide nada aparte. */
+.app-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  width: min-content;
+  color: var(--color-heading);
+  font: bold clamp(1rem, 4.8vw, 1.4rem)/0.96 var(--font-display);
+}
+
+.brand-mark {
+  display: block;
+  flex: none;
+  width: 2.15em;
+  aspect-ratio: 1;
+  background: currentColor;
+  mask-image: url("../../../../assets/brand/kaizen-gaucho-logo.webp?inline");
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-position: center;
+}
+
+/* Carga de arranque: la misma pantalla en index.html y mientras se resuelve la sesión, así no salta nada al montar React. */
+.boot {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-height: 100dvh;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  background: var(--color-bg);
+}
+
+.boot .brand-mark {
+  width: clamp(4rem, 14vw, 6rem);
+  color: var(--color-heading);
+}

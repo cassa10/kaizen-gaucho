@@ -5,7 +5,6 @@ import { ThemePicker } from "../shared/ui/ThemePicker";
 import { Icon } from "../shared/ui/Icon";
 import { Skeleton } from "../shared/ui/Skeleton";
 import { NavLink, Outlet, useLocation } from "react-router";
-import logoUrl from "../../../assets/brand/kaizen-gaucho-logo.webp";
 import { Greeting } from "../features/auth/Greeting";
 import { LogoutButton } from "../features/auth/LogoutButton";
 import { CaptureDialog } from "../features/inbox/CaptureDialog";
@@ -16,6 +15,7 @@ import { ReviewDrafts } from "../features/review/ReviewDrafts";
 import { useSettings } from "../features/settings/queries";
 import { strings } from "../shared/lib/i18n";
 import { OfflineNotice } from "./OfflineNotice";
+import "../shared/ui/brand.css";
 import "./AppShell.css";
 import { OPTIONAL } from "../state/optionalQuery";
 
@@ -75,7 +75,7 @@ function RemindersIcon({ counts }: { counts: ReminderCounts | undefined }) {
 function Brand() {
   return (
     <div className="app-brand">
-      <span aria-hidden="true" style={{ maskImage: `url(${logoUrl})` }} />
+      <span className="brand-mark" aria-hidden="true" />
       {strings.appName}
     </div>
   );
