@@ -30,6 +30,16 @@ test("Kanban: arrastrar con touch, mover con teclado, delegar a futuro y reactiv
 }) => {
   test.skip(!process.env.CI && (!email || !password), "Faltan credenciales de E2E.");
   const title = `Revisar presupuesto ${String(Date.now())}`;
+  // Los E2E corren en paralelo con la misma cuenta: las tarjetas de otros tests separan las columnas y el arrastre no entra en la pantalla. El tablero muestra solo la de este test; los cambios van a la API real.
+  await page.route(/\/api\/v1\/kanban(\?|$)/, async (route) => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const board = (await response.json()) as { groups: { actions: { title: string }[] }[] };
+    for (const group of board.groups) {
+      group.actions = group.actions.filter((action) => action.title === title);
+    }
+    await route.fulfill({ response, json: board });
+  });
   await page.goto("/login");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Contraseña").fill(password);
@@ -141,6 +151,8 @@ test("Kanban: arrastrar con touch, mover con teclado, delegar a futuro y reactiv
     "aria-expanded",
     "true",
   );
+  // Un refresco del tablero puede seguir en vuelo al terminar.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 test("Edición: cambiar título y fecha de una tarea desde el Kanban y el título de un recordatorio", async ({

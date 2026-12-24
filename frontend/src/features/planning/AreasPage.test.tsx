@@ -1,10 +1,11 @@
-import { QueryClient, QueryClientProvider, notifyManager } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
 import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
+import { delayNotifications } from "../../test/notifyDelay";
 import { renderLoadFailure } from "../../test/renderLoadFailure";
 import type { Area } from "./areaQueries";
 import { AreasPage } from "./AreasPage";
@@ -402,7 +403,7 @@ it("al editar un área que sigue en la lista, el foco vuelve al botón que abri�
 it("al marcar la prioridad con el teclado, el foco queda en la estrella aunque la lista tarde en cambiarla de grupo", async () => {
   show();
   // Query avisa a React con un setTimeout: se demora para que la estrella nueva salga después del próximo cuadro.
-  notifyManager.setScheduler((callback) => setTimeout(callback, 100));
+  const restore = delayNotifications(100);
   try {
     const star = await screen.findByRole("button", { name: t.priorityFor(saved.name) });
     star.focus();
@@ -418,13 +419,13 @@ it("al marcar la prioridad con el teclado, el foco queda en la estrella aunque l
       expect(document.activeElement).toBe(button(t.priorityFor(saved.name)));
     });
   } finally {
-    notifyManager.setScheduler((callback) => setTimeout(callback, 0));
+    restore();
   }
 });
 
 it("al marcar la prioridad con el mouse, el foco no se mueve a la estrella nueva", async () => {
   show();
-  notifyManager.setScheduler((callback) => setTimeout(callback, 100));
+  const restore = delayNotifications(100);
   try {
     const star = await screen.findByRole("button", { name: t.priorityFor(saved.name) });
     star.focus();
@@ -440,13 +441,13 @@ it("al marcar la prioridad con el mouse, el foco no se mueve a la estrella nueva
     await act(() => Promise.resolve());
     expect(document.activeElement).toBe(document.body);
   } finally {
-    notifyManager.setScheduler((callback) => setTimeout(callback, 0));
+    restore();
   }
 });
 
 it("si el cambio de prioridad con el teclado falla, el foco no se restaura después", async () => {
   const client = show();
-  notifyManager.setScheduler((callback) => setTimeout(callback, 100));
+  const restore = delayNotifications(100);
   try {
     const star = await screen.findByRole("button", { name: t.priorityFor(saved.name) });
     star.focus();
@@ -468,6 +469,6 @@ it("si el cambio de prioridad con el teclado falla, el foco no se restaura despu
     await act(() => Promise.resolve());
     expect(document.activeElement).toBe(document.body);
   } finally {
-    notifyManager.setScheduler((callback) => setTimeout(callback, 0));
+    restore();
   }
 });
