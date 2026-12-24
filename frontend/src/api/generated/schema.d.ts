@@ -762,6 +762,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/readings/{id}/note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Lectura inexistente, ajena, ya convertida o id inválido devuelve 404 (reading-not-found). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Convierte una lectura propia en nota sin copiarla (RN-70).
+         * @description La nota conserva el id, el título, el enlace, el autor y el puntaje. La lectura deja de estar en /readings. Repetir el pedido devuelve 404.
+         */
+        post: operations["convertReadingToNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Notas de la cuenta, de la guardada o convertida más recientemente a la más vieja. */
+        get: operations["listNotes"];
+        put?: never;
+        /** Guarda una nota sin puntaje (RN-70). */
+        post: operations["createNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Nota inexistente, ajena o id inválido devuelve 404 (note-not-found). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Reemplaza el título, el enlace, el autor y el comentario de una nota propia.
+         * @description Por ser un PUT completo, un enlace, un autor o un comentario ausentes quedan vacíos. El puntaje no se edita y se conserva.
+         */
+        put: operations["updateNote"];
+        post?: never;
+        /** Elimina de forma permanente una nota propia. */
+        delete: operations["deleteNote"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/goals": {
         parameters: {
             query?: never;
@@ -1161,6 +1226,33 @@ export interface components {
             author: string;
             status: components["schemas"]["ReadingStatus"];
             /** @description De 1 a 5, en cualquier estado. Null significa sin puntaje. */
+            rating: number | null;
+        };
+        NoteConversion: {
+            /** @description Texto plano de 0 a 500 puntos de código tras recortar espacios, sin NUL. Admite saltos de línea. Ausente equivale a vacío. */
+            comment?: string;
+        };
+        NoteInput: {
+            /** @description Entre 1 y 200 puntos de código tras recortar espacios, sin NUL. Los títulos repetidos están permitidos. */
+            title: string;
+            /** @description URL absoluta http o https, con host y de hasta 2048 puntos de código tras recortar espacios. Ausente o vacía significa sin enlace. */
+            url?: string;
+            /** @description Autor o fuente. Entre 0 y 100 puntos de código tras recortar espacios, sin NUL. Ausente equivale a vacío. */
+            author?: string;
+            /** @description Texto plano de 0 a 500 puntos de código tras recortar espacios, sin NUL. Admite saltos de línea. Ausente equivale a vacío. */
+            comment?: string;
+        };
+        Note: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** @description Vacío si no tiene enlace. */
+            url: string;
+            /** @description Autor o fuente. Vacío si no tiene. */
+            author: string;
+            /** @description Vacío si no tiene comentario. */
+            comment: string;
+            /** @description El que tenía la lectura al convertirla. Null si no tenía o si la nota se creó a mano. */
             rating: number | null;
         };
         /**
@@ -4118,6 +4210,166 @@ export interface operations {
                 content?: never;
             };
             /** @description Lectura ajena, inexistente o con ID inválido. Código reading-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    convertReadingToNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Lectura inexistente, ajena, ya convertida o id inválido devuelve 404 (reading-not-found). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteConversion"];
+            };
+        };
+        responses: {
+            /** @description Nota resultante, primera en la lista de notas. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Note"];
+                };
+            };
+            /** @description Lectura ajena, inexistente, ya convertida o con ID inválido. Código reading-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    listNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lista de notas, vacía si todavía no hay ninguna. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        notes: components["schemas"]["Note"][];
+                    };
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createNote: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description UUID nuevo por alta. Durante 24 horas, repetir la clave con el mismo usuario, URI y cuerpo idéntico devuelve el 201 original. Otro pedido con esa clave devuelve 409. Los errores no reservan la clave. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteInput"];
+            };
+        };
+        responses: {
+            /** @description Nota guardada. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Note"];
+                };
+            };
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Nota inexistente, ajena o id inválido devuelve 404 (note-not-found). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteInput"];
+            };
+        };
+        responses: {
+            /** @description Nota guardada. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Note"];
+                };
+            };
+            /** @description Nota ajena, inexistente o con ID inválido. Código note-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Nota inexistente, ajena o id inválido devuelve 404 (note-not-found). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Nota eliminada. La respuesta no tiene cuerpo. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nota ajena, inexistente o con ID inválido. Código note-not-found. */
             404: {
                 headers: {
                     [name: string]: unknown;

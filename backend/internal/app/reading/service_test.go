@@ -3,6 +3,7 @@ package reading
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
@@ -12,6 +13,24 @@ type fakeRepo struct {
 	saved   reading.Reading
 	deleted string
 	err     error
+	note    reading.Note
+	comment string
+}
+
+func (f *fakeRepo) ListNotes(context.Context, string) ([]reading.Note, error) {
+	return []reading.Note{f.note}, nil
+}
+func (f *fakeRepo) SaveNote(_ context.Context, _ string, n reading.Note) (reading.Note, error) {
+	f.note = n
+	return n, nil
+}
+func (f *fakeRepo) DeleteNote(_ context.Context, _, id string) error {
+	f.deleted = id
+	return f.err
+}
+func (f *fakeRepo) Convert(_ context.Context, _, id, comment string) (reading.Note, error) {
+	f.comment = comment
+	return reading.Note{ID: id, Comment: comment}, f.err
 }
 
 func (f *fakeRepo) List(context.Context, string) ([]reading.Reading, error) {
@@ -57,5 +76,34 @@ func TestListDelete(t *testing.T) {
 	repo.err = reading.ErrNotFound
 	if err := svc.Delete(ctx, "u", "b"); !errors.Is(err, reading.ErrNotFound) {
 		t.Fatal(err)
+	}
+}
+
+func TestNotes(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := NewService(repo)
+	ctx := context.Background()
+	rating := 4
+	if _, err := svc.SaveNote(ctx, "u", reading.Note{Title: " "}); !errors.Is(err, reading.ErrTitle) || repo.note.Title != "" {
+		t.Fatal(err, repo.note)
+	}
+	created, err := svc.SaveNote(ctx, "u", reading.Note{Title: " Nota ", Rating: &rating})
+	if err != nil || created.Title != "Nota" || created.Rating != nil || repo.note != created {
+		t.Fatal(created, err)
+	}
+	if updated, err := svc.SaveNote(ctx, "u", reading.Note{ID: "id", Title: "Nota", Rating: &rating}); err != nil || updated.Rating != &rating {
+		t.Fatal(updated, err)
+	}
+	if list, err := svc.ListNotes(ctx, "u"); err != nil || len(list) != 1 {
+		t.Fatal(list, err)
+	}
+	if err := svc.DeleteNote(ctx, "u", "a"); err != nil || repo.deleted != "a" {
+		t.Fatal(err, repo.deleted)
+	}
+	if _, err := svc.Convert(ctx, "u", "id", strings.Repeat("a", 501)); !errors.Is(err, reading.ErrComment) || repo.comment != "" {
+		t.Fatal(err, repo.comment)
+	}
+	if got, err := svc.Convert(ctx, "u", "id", " sí "); err != nil || got.Comment != "sí" {
+		t.Fatal(got, err)
 	}
 }

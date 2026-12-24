@@ -20,8 +20,9 @@ const (
 
 // fakeReadings responde como el repositorio: solo readingID existe.
 type fakeReadings struct {
-	user string
-	list []reading.Reading
+	user  string
+	list  []reading.Reading
+	notes []reading.Note
 }
 
 func (f *fakeReadings) List(_ context.Context, user string) ([]reading.Reading, error) {
@@ -46,6 +47,38 @@ func (f *fakeReadings) Delete(_ context.Context, user, id string) error {
 		return reading.ErrNotFound
 	}
 	return nil
+}
+
+func (f *fakeReadings) ListNotes(_ context.Context, user string) ([]reading.Note, error) {
+	f.user = user
+	return f.notes, nil
+}
+
+func (f *fakeReadings) SaveNote(_ context.Context, user string, n reading.Note) (reading.Note, error) {
+	f.user = user
+	if n.ID == "" {
+		n.ID = readingID
+	}
+	if n.ID != readingID {
+		return reading.Note{}, reading.ErrNoteNotFound
+	}
+	return n, nil
+}
+
+func (f *fakeReadings) DeleteNote(_ context.Context, user, id string) error {
+	f.user = user
+	if id != readingID {
+		return reading.ErrNoteNotFound
+	}
+	return nil
+}
+
+func (f *fakeReadings) Convert(_ context.Context, user, id, comment string) (reading.Note, error) {
+	f.user = user
+	if id != readingID {
+		return reading.Note{}, reading.ErrNotFound
+	}
+	return reading.Note{ID: id, Title: "Nota", Comment: comment}, nil
 }
 
 func validateReadingResponse(t *testing.T, req *http.Request, rec *httptest.ResponseRecorder) {
@@ -118,6 +151,65 @@ func TestReadingListContract(t *testing.T) {
 	h := NewRouter(testDeps(RouterDeps{Readings: app.NewService(repo)}))
 	rec := do(h, http.MethodGet, path, validJSON, "", nil, map[string]string{"Authorization": bearerGood})
 	want := `{"readings":[{"id":"` + readingID + `","title":"Nota","url":"","author":"","status":"read","rating":null}]}`
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != want {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	validateReadingResponse(t, httptest.NewRequest(http.MethodGet, path, nil), rec)
+}
+
+func TestNoteRoutes(t *testing.T) {
+	const path = "/api/v1/notes"
+	item := path + "/" + readingID
+	missing := path + "/" + readingMissing
+	convert := "/api/v1/readings/" + readingID + "/note"
+	valid := `{"title":"Nota"}`
+	long := strings.Repeat("a", 501)
+	for _, tc := range []struct {
+		method, url, body string
+		status            int
+		want              string
+	}{
+		{"GET", path, "", 200, `"notes":[]`},
+		{"POST", path, `{"title":"Nota","url":"https://a.com","author":"Ana","comment":" uno\ndos "}`, 201, `"comment":"uno\ndos","rating":null`},
+		{"POST", path, `{"title":" "}`, 422, `"field":"title"`},
+		{"POST", path, `{"title":"Nota","url":"a.com"}`, 422, `"field":"url"`},
+		{"POST", path, `{"title":"Nota","author":"` + strings.Repeat("a", 101) + `"}`, 422, "La fuente admite hasta 100"},
+		{"POST", path, `{"title":"Nota","comment":"` + long + `"}`, 422, `"field":"comment"`},
+		{"POST", path, `{"title":"Nota","rating":5}`, 400, ""},
+		{"PUT", item, valid, 200, `"url":"","author":"","comment":""`},
+		{"PUT", item, `{"title":"Nota","rating":5}`, 400, ""},
+		{"PUT", item, `{"title":""}`, 422, `"field":"title"`},
+		{"PUT", missing, valid, 404, "note-not-found"},
+		{"PUT", path + "/bad", valid, 404, "note-not-found"},
+		{"DELETE", item, "", 204, ""},
+		{"DELETE", missing, "", 404, "note-not-found"},
+		{"DELETE", path + "/bad", "", 404, "note-not-found"},
+		{"POST", convert, `{}`, 200, `"comment":""`},
+		{"POST", convert, `{"comment":" sí "}`, 200, `"comment":"sí"`},
+		{"POST", convert, `{"comment":"` + long + `"}`, 422, `"field":"comment"`},
+		{"POST", convert, `{"rating":5}`, 400, ""},
+		{"POST", "/api/v1/readings/" + readingMissing + "/note", `{}`, 404, "reading-not-found"},
+		{"POST", "/api/v1/readings/bad/note", `{}`, 404, "reading-not-found"},
+	} {
+		repo := &fakeReadings{}
+		h := NewRouter(testDeps(RouterDeps{Readings: app.NewService(repo)}))
+		if rec := do(h, tc.method, tc.url, validJSON, tc.body, nil, nil); rec.Code != 401 || repo.user != "" {
+			t.Fatal(tc, rec.Code)
+		}
+		rec := do(h, tc.method, tc.url, validJSON, tc.body, nil, map[string]string{"Authorization": bearerGood})
+		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.want) || (repo.user != "" && repo.user != "user-1") {
+			t.Fatal(tc, rec.Code, rec.Body.String(), repo.user)
+		}
+		validateReadingResponse(t, httptest.NewRequest(tc.method, tc.url, nil), rec)
+	}
+}
+
+func TestNoteListContract(t *testing.T) {
+	const path = "/api/v1/notes"
+	repo := &fakeReadings{notes: []reading.Note{{ID: readingID, Title: "Nota"}}}
+	h := NewRouter(testDeps(RouterDeps{Readings: app.NewService(repo)}))
+	rec := do(h, http.MethodGet, path, validJSON, "", nil, map[string]string{"Authorization": bearerGood})
+	want := `{"notes":[{"id":"` + readingID + `","title":"Nota","url":"","author":"","comment":"","rating":null}]}`
 	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != want {
 		t.Fatal(rec.Code, rec.Body.String())
 	}

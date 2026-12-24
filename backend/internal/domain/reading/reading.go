@@ -1,4 +1,4 @@
-// Package reading define las lecturas de cada persona: artículos o videos guardados para cuando haya tiempo.
+// Package reading define las lecturas de cada persona (artículos o videos guardados para cuando haya tiempo) y sus notas.
 package reading
 
 import (
@@ -39,21 +39,15 @@ var (
 	ErrAuthor   = errors.New("autor de lectura inválido")
 	ErrStatus   = errors.New("estado de lectura inválido")
 	ErrRating   = errors.New("puntaje de lectura inválido")
+
+	ErrNoteNotFound = errors.New("la nota no existe")
+	ErrComment      = errors.New("comentario de nota inválido")
 )
 
 // Validate recorta los espacios de los extremos y aplica los límites de RN-69. No mira ID.
 func (r Reading) Validate() (Reading, error) {
-	r.Title = strings.TrimSpace(r.Title)
-	if n := utf8.RuneCountInString(r.Title); n < 1 || n > maxTitleRunes || strings.ContainsRune(r.Title, 0) {
-		return Reading{}, ErrTitle
-	}
-	r.URL = strings.TrimSpace(r.URL)
-	if r.URL != "" && !validURL(r.URL) {
-		return Reading{}, ErrURL
-	}
-	r.Author = strings.TrimSpace(r.Author)
-	if utf8.RuneCountInString(r.Author) > maxAuthorRunes || strings.ContainsRune(r.Author, 0) {
-		return Reading{}, ErrAuthor
+	if err := validateRef(&r.Title, &r.URL, &r.Author); err != nil {
+		return Reading{}, err
 	}
 	if r.Status != StatusUnread && r.Status != StatusReading && r.Status != StatusRead {
 		return Reading{}, ErrStatus
@@ -62,6 +56,23 @@ func (r Reading) Validate() (Reading, error) {
 		return Reading{}, ErrRating
 	}
 	return r, nil
+}
+
+// validateRef recorta y valida los datos de la referencia, comunes a lecturas y notas.
+func validateRef(title, link, author *string) error {
+	*title = strings.TrimSpace(*title)
+	if n := utf8.RuneCountInString(*title); n < 1 || n > maxTitleRunes || strings.ContainsRune(*title, 0) {
+		return ErrTitle
+	}
+	*link = strings.TrimSpace(*link)
+	if *link != "" && !validURL(*link) {
+		return ErrURL
+	}
+	*author = strings.TrimSpace(*author)
+	if utf8.RuneCountInString(*author) > maxAuthorRunes || strings.ContainsRune(*author, 0) {
+		return ErrAuthor
+	}
+	return nil
 }
 
 // Hostname y no Host: "http://:80" tiene Host pero no apunta a ningún sitio. url.Parse no controla el rango del puerto.
