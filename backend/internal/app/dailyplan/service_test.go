@@ -422,3 +422,31 @@ func TestPutUsesUserMaxSecondaries(t *testing.T) {
 		})
 	}
 }
+
+// La respuesta del PUT trae el contexto guardado: la Roca nueva ya pasó a rock (RN-52); la secundaria conserva el suyo.
+func TestPutViewShowsSavedContext(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	for i := range f.actions {
+		f.actions[i].ContextID = "ctx-next"
+	}
+	svc, _ := newService(f)
+	view, err := svc.Put(context.Background(), userA, "2026-12-08", inbound.DailyPlanInput{RockID: ptr("act-libre"), SecondaryIDs: []string{"act-hoy"}})
+	if err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	if view.Rock == nil || view.Rock.ContextID != rockContext || view.Secondary[0].ContextID != "ctx-next" {
+		t.Fatalf("Put = %+v (Rock %+v), want Roca en rock y secundaria en ctx-next", view, view.Rock)
+	}
+}
+
+// Si la relectura posterior al guardado falla, el error sube.
+func TestPutRereadError(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.failReread = errBoom
+	svc, _ := newService(f)
+	if _, err := svc.Put(context.Background(), userA, "2026-12-08", inbound.DailyPlanInput{RockID: ptr("act-hoy")}); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want %v", err, errBoom)
+	}
+}

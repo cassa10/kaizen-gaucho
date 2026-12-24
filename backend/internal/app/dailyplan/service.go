@@ -88,11 +88,10 @@ func (s *Service) Put(ctx context.Context, userID, date string, input inbound.Da
 	if err := s.repo.SavePlan(ctx, userID, plan, actionDate); err != nil {
 		return dailyplan.View{}, fmt.Errorf("guardar plan: %w", err)
 	}
-	// El repo fijó la fecha de las acciones nuevas (RN-53): la vista las mide con la fecha que quedó guardada.
-	for _, id := range plan.AddedIDs(saved) {
-		a := found[id]
-		a.ActionDate = &actionDate
-		found[id] = a
+	// Se releen: el guardado fija la fecha de las nuevas (RN-53) y mueve la Roca a su contexto (RN-52).
+	found, err = s.repo.PlanActions(ctx, userID, plan.ActionIDs())
+	if err != nil {
+		return dailyplan.View{}, fmt.Errorf("releer acciones del plan: %w", err)
 	}
 	return dailyplan.NewView(plan, found, local.Format(time.DateOnly), loc), nil
 }

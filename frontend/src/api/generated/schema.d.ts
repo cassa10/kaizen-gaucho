@@ -1754,6 +1754,11 @@ export interface components {
         };
         TodayAction: components["schemas"]["NextAction"] & {
             /**
+             * Format: date-time
+             * @description Versión de la acción: la que se manda al editarla (RN-60).
+             */
+            updated_at: string;
+            /**
              * @description overdue: action_date es anterior a hoy. none: es hoy.
              * @enum {string}
              */
@@ -1873,6 +1878,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             title: string;
+            /** Format: uuid */
+            context_id: string;
             /** @description Acción ya hecha: el plan la sigue mostrando. */
             done: boolean;
             /**

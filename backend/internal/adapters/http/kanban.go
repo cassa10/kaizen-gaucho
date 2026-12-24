@@ -200,7 +200,8 @@ type todayBody struct {
 // todayActionBody suma el vencimiento a la acción (embebida: el mapeo JSON es el mismo).
 type todayActionBody struct {
 	nextActionBody
-	DueStatus string `json:"due_status"`
+	UpdatedAt time.Time `json:"updated_at"`
+	DueStatus string    `json:"due_status"`
 }
 
 // waitingBody es un ítem de En Espera. Lo de la otra clase va en null: persona y fecha de seguimiento solo en delegadas; hora y horas de aviso solo en recordatorios; action_date en week y stale; days_pending solo en stale.
@@ -573,7 +574,7 @@ func (h *kanbanHandler) today(w http.ResponseWriter, r *http.Request) {
 	}
 	body := todayBody{Date: view.Date, Actions: make([]todayActionBody, 0, len(view.Actions)), Waiting: make([]waitingBody, 0, len(view.Waiting))}
 	for _, a := range view.Actions {
-		body.Actions = append(body.Actions, todayActionBody{nextActionBody: toNextActionBody(a.NextAction), DueStatus: a.DueStatus})
+		body.Actions = append(body.Actions, todayActionBody{nextActionBody: toNextActionBody(a.NextAction), UpdatedAt: a.UpdatedAt.UTC(), DueStatus: a.DueStatus})
 	}
 	for _, wi := range view.Waiting {
 		body.Waiting = append(body.Waiting, toWaitingBody(wi))

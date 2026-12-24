@@ -32,6 +32,7 @@ type Plan struct {
 type Item struct {
 	ID        string
 	Title     string
+	ContextID string
 	Done      bool
 	DueStatus string // kanban.DueNone o kanban.DueOverdue
 }
@@ -149,7 +150,7 @@ func newItem(a inbox.NextAction, today string, loc *time.Location) Item {
 	if !a.Done {
 		due = kanban.DueStatus(a.ActionDate, today, loc)
 	}
-	return Item{ID: a.ID, Title: a.Title, Done: a.Done, DueStatus: due}
+	return Item{ID: a.ID, Title: a.Title, ContextID: a.ContextID, Done: a.Done, DueStatus: due}
 }
 
 // EditableDate exige que date (AAAA-MM-DD) sea hoy o mañana en loc. now es el instante actual.

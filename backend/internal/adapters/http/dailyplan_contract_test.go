@@ -69,7 +69,7 @@ func checkPlanBody(t *testing.T, f *fakeDailyPlans, body string) {
 		t.Fatalf("body no decodifica: %v", err)
 	}
 	item := func(i dailyplan.Item) dailyPlanItemBody {
-		return dailyPlanItemBody{ID: i.ID, Title: i.Title, Done: i.Done, DueStatus: i.DueStatus}
+		return dailyPlanItemBody{ID: i.ID, Title: i.Title, ContextID: i.ContextID, Done: i.Done, DueStatus: i.DueStatus}
 	}
 	want := dailyPlanBody{
 		Date:      f.view.Date,
@@ -142,8 +142,8 @@ func TestContractDailyPlans(t *testing.T) {
 	_, router := loadSpec(t)
 	ctx := context.Background()
 
-	rock := dailyplan.Item{ID: nextActionID, Title: "Llamar al banco", Done: true, DueStatus: kanban.DueNone}
-	sec := dailyplan.Item{ID: otherActionID, Title: "Pagar la luz", DueStatus: kanban.DueOverdue}
+	rock := dailyplan.Item{ID: nextActionID, Title: "Llamar al banco", ContextID: thirdActionID, Done: true, DueStatus: kanban.DueNone}
+	sec := dailyplan.Item{ID: otherActionID, Title: "Pagar la luz", ContextID: thirdActionID, DueStatus: kanban.DueOverdue}
 	fullView := dailyplan.View{
 		Date: planDate, Rock: &rock, Secondary: []dailyplan.Item{sec},
 		Ritual: dailyplan.Ritual{Calendar: true, Inbox: true, WeeklyPriorities: true},
@@ -264,17 +264,17 @@ func TestContractDailyPlans(t *testing.T) {
 	}
 }
 
-// Los campos van en snake_case y siempre presentes: rock null y secondary [] sin plan; un ítem lleva id, title, done y due_status.
+// Los campos van en snake_case y siempre presentes: rock null y secondary [] sin plan; un ítem lleva id, title, context_id, done y due_status.
 func TestDailyPlanFields(t *testing.T) {
 	t.Parallel()
-	rock := dailyplan.Item{ID: nextActionID, Title: "Llamar", Done: true, DueStatus: kanban.DueNone}
+	rock := dailyplan.Item{ID: nextActionID, Title: "Llamar", ContextID: thirdActionID, Done: true, DueStatus: kanban.DueNone}
 	tests := []struct {
 		name string
 		view dailyplan.View
 		want string
 	}{
 		{name: "sin plan", view: dailyplan.View{Date: planDate}, want: `"date":"2026-12-08","rock":null,"secondary":[],"ritual":{"calendar":false,"free_time":false,"inbox":false,"waiting":false,"weekly_priorities":false,"next_actions":false}`},
-		{name: "con Roca y ritual", view: dailyplan.View{Date: planDate, Rock: &rock, Ritual: dailyplan.Ritual{Calendar: true, FreeTime: true, Inbox: true, Waiting: true, WeeklyPriorities: true, NextActions: true}}, want: `"rock":{"id":"` + nextActionID + `","title":"Llamar","done":true,"due_status":"none"},"secondary":[],"ritual":{"calendar":true,"free_time":true,"inbox":true,"waiting":true,"weekly_priorities":true,"next_actions":true}`},
+		{name: "con Roca y ritual", view: dailyplan.View{Date: planDate, Rock: &rock, Ritual: dailyplan.Ritual{Calendar: true, FreeTime: true, Inbox: true, Waiting: true, WeeklyPriorities: true, NextActions: true}}, want: `"rock":{"id":"` + nextActionID + `","title":"Llamar","context_id":"` + thirdActionID + `","done":true,"due_status":"none"},"secondary":[],"ritual":{"calendar":true,"free_time":true,"inbox":true,"waiting":true,"weekly_priorities":true,"next_actions":true}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
