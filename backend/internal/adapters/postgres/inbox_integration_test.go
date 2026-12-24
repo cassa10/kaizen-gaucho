@@ -13,6 +13,7 @@ import (
 	appinbox "github.com/cassa10/kaizen-gaucho/backend/internal/app/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/identidad"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
@@ -76,8 +77,8 @@ func TestInboxMigrationConstraints(t *testing.T) {
 		requireSQLState(t, err, "23514")
 	})
 
-	t.Run("outcome de V1 no entra en la base", func(t *testing.T) {
-		id := newInboxItem(t, e, u.ID, "De V1")
+	t.Run("outcome desconocido no entra en la base", func(t *testing.T) {
+		id := newInboxItem(t, e, u.ID, "Desconocido")
 		_, err := e.pool.Exec(ctx, `UPDATE inbox_items SET status = 'processed', outcome = 'resource', processed_at = now() WHERE id = $1`, id)
 		requireSQLState(t, err, "23514")
 	})
@@ -347,7 +348,7 @@ func TestListPendingNewestFirstAndOnlyPending(t *testing.T) {
 	newer := mk("Nuevo", base.Add(time.Hour))
 	done := mk("Hecho", base.Add(2*time.Hour))
 
-	d, err := inbox.NewDecision("done_now", "", "", "", "", nil)
+	d, err := inbox.NewDecision("done_now", "", "", "", "", nil, "")
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
@@ -355,7 +356,7 @@ func TestListPendingNewestFirstAndOnlyPending(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Process dominio: %v", err)
 	}
-	if err := repo.Process(ctx, processed, nil, nil); err != nil {
+	if err := repo.Process(ctx, processed, nil, nil, nil); err != nil {
 		t.Fatalf("Process repo: %v", err)
 	}
 
@@ -391,7 +392,7 @@ func TestProcessWritesReminderNextAction(t *testing.T) {
 	}
 	ctxRow := e.contextByCode(t, repo, u.ID, "computer")
 	segs, _ := repo.ListSegments(ctx, u.ID)
-	d, err := inbox.NewDecision("reminder", segs[1].ID, ctxRow.ID, "", "2026-12-15T10:30:00-03:00", nil)
+	d, err := inbox.NewDecision("reminder", segs[1].ID, ctxRow.ID, "", "2026-12-15T10:30:00-03:00", nil, "")
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
@@ -405,7 +406,7 @@ func TestProcessWritesReminderNextAction(t *testing.T) {
 		t.Fatalf("FindSegment: %v", err)
 	}
 	na := d.NextAction(e.newID(), item, chosen, ctxRow)
-	if err := repo.Process(ctx, processed, &na, nil); err != nil {
+	if err := repo.Process(ctx, processed, &na, nil, nil); err != nil {
 		t.Fatalf("Process repo: %v", err)
 	}
 
@@ -461,7 +462,7 @@ func TestProcessPersistsWarnBeforeHours(t *testing.T) {
 			if err != nil {
 				t.Fatalf("FindItem: %v", err)
 			}
-			d, err := inbox.NewDecision("reminder", segs[1].ID, ctxRow.ID, "", "2026-12-15T10:30:00-03:00", tt.warn)
+			d, err := inbox.NewDecision("reminder", segs[1].ID, ctxRow.ID, "", "2026-12-15T10:30:00-03:00", tt.warn, "")
 			if err != nil {
 				t.Fatalf("NewDecision: %v", err)
 			}
@@ -474,7 +475,7 @@ func TestProcessPersistsWarnBeforeHours(t *testing.T) {
 				t.Fatalf("FindSegment: %v", err)
 			}
 			na := d.NextAction(e.newID(), item, chosen, ctxRow)
-			if err := repo.Process(ctx, processed, &na, nil); err != nil {
+			if err := repo.Process(ctx, processed, &na, nil, nil); err != nil {
 				t.Fatalf("Process repo: %v", err)
 			}
 			var got int
@@ -502,7 +503,7 @@ func TestProcessNextActionStoresDefaultWarnBeforeHours(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FindItem: %v", err)
 	}
-	d, err := inbox.NewDecision("next_action", segs[1].ID, ctxRow.ID, "", "", nil)
+	d, err := inbox.NewDecision("next_action", segs[1].ID, ctxRow.ID, "", "", nil, "")
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
@@ -515,7 +516,7 @@ func TestProcessNextActionStoresDefaultWarnBeforeHours(t *testing.T) {
 		t.Fatalf("FindSegment: %v", err)
 	}
 	na := d.NextAction(e.newID(), item, chosen, ctxRow)
-	if err := repo.Process(ctx, processed, &na, nil); err != nil {
+	if err := repo.Process(ctx, processed, &na, nil, nil); err != nil {
 		t.Fatalf("Process repo: %v", err)
 	}
 	var got int
@@ -592,7 +593,7 @@ func TestProcessCreatesProject(t *testing.T) {
 		t.Fatalf("FindItem: %v", err)
 	}
 	segs, _ := repo.ListSegments(ctx, u.ID)
-	d, err := inbox.NewDecision("project", segs[1].ID, "", "future", "", nil)
+	d, err := inbox.NewDecision("project", segs[1].ID, "", "future", "", nil, "")
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
@@ -606,7 +607,7 @@ func TestProcessCreatesProject(t *testing.T) {
 		t.Fatalf("FindSegment: %v", err)
 	}
 	proj := d.Project(e.newID(), item, chosen)
-	if err := repo.Process(ctx, processed, nil, &proj); err != nil {
+	if err := repo.Process(ctx, processed, nil, &proj, nil); err != nil {
 		t.Fatalf("Process repo: %v", err)
 	}
 
@@ -654,7 +655,7 @@ func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 			t.Fatalf("FindItem: %v", err)
 		}
 		ctxRow := e.contextByCode(t, repo, u.ID, "computer")
-		d, err := inbox.NewDecision("next_action", "seg-inexistente", ctxRow.ID, "", "", nil)
+		d, err := inbox.NewDecision("next_action", "seg-inexistente", ctxRow.ID, "", "", nil, "")
 		if err != nil {
 			t.Fatalf("NewDecision: %v", err)
 		}
@@ -663,7 +664,7 @@ func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 			t.Fatalf("Process dominio: %v", err)
 		}
 		na := d.NextAction(e.newID(), item, inbox.Segment{ID: e.newID()}, ctxRow)
-		if err := repo.Process(ctx, processed, &na, nil); !errors.Is(err, inbox.ErrSegmentNotFound) {
+		if err := repo.Process(ctx, processed, &na, nil, nil); !errors.Is(err, inbox.ErrSegmentNotFound) {
 			t.Fatalf("Process = %v, want ErrSegmentNotFound", err)
 		}
 		requirePending(t, e, u.ID, itemID)
@@ -681,7 +682,7 @@ func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 			t.Fatalf("FindItem: %v", err)
 		}
 		ctxRow := e.contextByCode(t, repo, u.ID, "computer")
-		d, err := inbox.NewDecision("next_action", e.segmentID(t, repo, u.ID), ctxRow.ID, "", "", nil)
+		d, err := inbox.NewDecision("next_action", e.segmentID(t, repo, u.ID), ctxRow.ID, "", "", nil, "")
 		if err != nil {
 			t.Fatalf("NewDecision: %v", err)
 		}
@@ -697,9 +698,33 @@ func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 			t.Fatalf("borrar contexto: %v", err)
 		}
 		na := d.NextAction(e.newID(), item, chosen, ctxRow)
-		if err := repo.Process(ctx, processed, &na, nil); !errors.Is(err, inbox.ErrContextNotFound) {
+		if err := repo.Process(ctx, processed, &na, nil, nil); !errors.Is(err, inbox.ErrContextNotFound) {
 			t.Fatalf("Process = %v, want ErrContextNotFound", err)
 		}
+		requirePending(t, e, u.ID, itemID)
+	})
+
+	t.Run("lectura o nota", func(t *testing.T) {
+		e := newTestEnv(t)
+		ctx := context.Background()
+		u := e.newUser(identidad.RoleMember)
+		repo := seededRepo(t, e, u.ID)
+
+		itemID := newInboxItem(t, e, u.ID, "Sin título")
+		item, err := repo.FindItem(ctx, u.ID, itemID)
+		if err != nil {
+			t.Fatalf("FindItem: %v", err)
+		}
+		d, err := inbox.NewDecision("note", "", "", "", "", nil, "")
+		if err != nil {
+			t.Fatalf("NewDecision: %v", err)
+		}
+		processed, err := item.Process(d, at)
+		if err != nil {
+			t.Fatalf("Process dominio: %v", err)
+		}
+		// Un título vacío viola la CHECK de saved_items: el INSERT falla después del UPDATE.
+		requireSQLState(t, repo.Process(ctx, processed, nil, nil, &reading.Reading{}), "23514")
 		requirePending(t, e, u.ID, itemID)
 	})
 
@@ -714,7 +739,7 @@ func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 		if err != nil {
 			t.Fatalf("FindItem: %v", err)
 		}
-		d, err := inbox.NewDecision("project", "seg-inexistente", "", "active", "", nil)
+		d, err := inbox.NewDecision("project", "seg-inexistente", "", "active", "", nil, "")
 		if err != nil {
 			t.Fatalf("NewDecision: %v", err)
 		}
@@ -723,14 +748,14 @@ func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 			t.Fatalf("Process dominio: %v", err)
 		}
 		proj := d.Project(e.newID(), item, inbox.Segment{ID: e.newID()})
-		if err := repo.Process(ctx, processed, nil, &proj); !errors.Is(err, inbox.ErrSegmentNotFound) {
+		if err := repo.Process(ctx, processed, nil, &proj, nil); !errors.Is(err, inbox.ErrSegmentNotFound) {
 			t.Fatalf("Process = %v, want ErrSegmentNotFound", err)
 		}
 		requirePending(t, e, u.ID, itemID)
 	})
 }
 
-// requirePending afirma que el ítem sigue pendiente y que el usuario no tiene Acciones Siguientes ni Proyectos nuevos.
+// requirePending afirma que el ítem sigue pendiente y que el usuario no tiene Acciones Siguientes, Proyectos, lecturas ni notas nuevas.
 func requirePending(t *testing.T, e *testEnv, userID, itemID string) {
 	t.Helper()
 	ctx := context.Background()
@@ -743,12 +768,12 @@ func requirePending(t *testing.T, e *testEnv, userID, itemID string) {
 	}
 	var nexts, projects int
 	if err := e.pool.QueryRow(ctx,
-		`SELECT (SELECT count(*) FROM next_actions WHERE user_id = $1), (SELECT count(*) FROM projects WHERE user_id = $1)`,
+		`SELECT (SELECT count(*) FROM next_actions WHERE user_id = $1), (SELECT count(*) FROM projects WHERE user_id = $1) + (SELECT count(*) FROM saved_items WHERE user_id = $1)`,
 		userID).Scan(&nexts, &projects); err != nil {
 		t.Fatalf("contar filas: %v", err)
 	}
 	if nexts != 0 || projects != 0 {
-		t.Fatalf("filas nuevas: acciones siguientes = %d, proyectos = %d; want 0 y 0", nexts, projects)
+		t.Fatalf("filas nuevas: acciones siguientes = %d, proyectos, lecturas y notas = %d; want 0 y 0", nexts, projects)
 	}
 }
 
@@ -762,6 +787,8 @@ func TestConcurrentProcessCreatesOnce(t *testing.T) {
 	}{
 		{name: "acción siguiente", outcome: "next_action", countQuery: `SELECT count(*) FROM next_actions WHERE user_id = $1 AND title = $2`},
 		{name: "proyecto", outcome: "project", projectStatus: "active", countQuery: `SELECT count(*) FROM projects WHERE user_id = $1 AND title = $2`},
+		{name: "lectura", outcome: "reading", countQuery: `SELECT count(*) FROM saved_items WHERE user_id = $1 AND title = $2 AND noted_at IS NULL`},
+		{name: "nota", outcome: "note", countQuery: `SELECT count(*) FROM saved_items WHERE user_id = $1 AND title = $2 AND noted_at IS NOT NULL`},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -780,7 +807,11 @@ func TestConcurrentProcessCreatesOnce(t *testing.T) {
 			if tt.outcome == "next_action" {
 				contextID = ctxRow.ID
 			}
-			d, err := inbox.NewDecision(tt.outcome, "seg", contextID, tt.projectStatus, "", nil)
+			segID := ""
+			if tt.outcome == "next_action" || tt.outcome == "project" {
+				segID = "seg"
+			}
+			d, err := inbox.NewDecision(tt.outcome, segID, contextID, tt.projectStatus, "", nil, "")
 			if err != nil {
 				t.Fatalf("NewDecision: %v", err)
 			}
@@ -803,14 +834,17 @@ func TestConcurrentProcessCreatesOnce(t *testing.T) {
 					}
 					var na *inbox.NextAction
 					var proj *inbox.Project
-					if d.CreatesProject() {
+					var saved *reading.Reading
+					if d.CreatesSavedItem() {
+						saved = &reading.Reading{Title: item.Title}
+					} else if d.CreatesProject() {
 						p := d.Project(newIDs[i], item, segs[0])
 						proj = &p
 					} else {
 						n := d.NextAction(newIDs[i], item, segs[0], ctxRow)
 						na = &n
 					}
-					errs[i] = repo.Process(ctx, processed, na, proj)
+					errs[i] = repo.Process(ctx, processed, na, proj, saved)
 				}()
 			}
 			close(start)
@@ -892,5 +926,54 @@ func TestFindWithMalformedAndUpperCaseID(t *testing.T) {
 	}
 	if _, err := repo.FindItem(ctx, u.ID, strings.ToUpper(itemID)); err != nil {
 		t.Fatalf("FindItem en mayúsculas: %v", err)
+	}
+}
+
+// RN-01: reading y note crean una sola fila en saved_items, del dueño del ítem; reintentar da 409 y no duplica (RN-19).
+func TestProcessCreatesReadingOrNote(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	for _, outcome := range []string{"reading", "note"} {
+		t.Run(outcome, func(t *testing.T) {
+			u := e.newUser(identidad.RoleMember)
+			other := e.newUser(identidad.RoleMember)
+			repo := seededRepo(t, e, u.ID)
+			svc := appinbox.NewService(repo, ids.Generator{}, clock.System{})
+			readings := NewReadingRepository(e.pool)
+			itemID := newInboxItem(t, e, u.ID, "Leer el paper")
+			cmd := inbound.ProcessCommand{Outcome: outcome, URL: "https://example.com/a"}
+
+			if _, err := svc.Process(ctx, other.ID, itemID, cmd); !errors.Is(err, inbox.ErrNotFound) {
+				t.Fatalf("ítem ajeno: err = %v, want ErrNotFound", err)
+			}
+			requirePending(t, e, u.ID, itemID)
+			if _, err := svc.Process(ctx, u.ID, itemID, cmd); err != nil {
+				t.Fatalf("Process: %v", err)
+			}
+			if _, err := svc.Process(ctx, u.ID, itemID, cmd); !errors.Is(err, inbox.ErrAlreadyProcessed) {
+				t.Fatalf("reintento: err = %v, want ErrAlreadyProcessed", err)
+			}
+
+			list, err := readings.List(ctx, u.ID)
+			if err != nil {
+				t.Fatalf("List: %v", err)
+			}
+			notes, err := readings.ListNotes(ctx, u.ID)
+			if err != nil {
+				t.Fatalf("ListNotes: %v", err)
+			}
+			if outcome == "reading" {
+				if len(list) != 1 || len(notes) != 0 || list[0].Title != "Leer el paper" || list[0].URL != cmd.URL || list[0].Status != reading.StatusUnread {
+					t.Fatalf("lecturas = %+v, notas = %+v", list, notes)
+				}
+			} else if len(notes) != 1 || len(list) != 0 || notes[0].Title != "Leer el paper" || notes[0].URL != cmd.URL || notes[0].Comment != "" || notes[0].Place.Type != reading.PlaceUnfiled {
+				t.Fatalf("lecturas = %+v, notas = %+v", list, notes)
+			}
+			otherList, _ := readings.List(ctx, other.ID)
+			otherNotes, _ := readings.ListNotes(ctx, other.ID)
+			if len(otherList) != 0 || len(otherNotes) != 0 {
+				t.Fatalf("otra cuenta ve %+v %+v", otherList, otherNotes)
+			}
+		})
 	}
 }

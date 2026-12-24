@@ -9,6 +9,7 @@ import (
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
@@ -247,8 +248,12 @@ func TestProcessRejectsWithoutWriting(t *testing.T) {
 		wantErr error
 	}{
 		{name: "outcome desconocido", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "otro"}, wantErr: inbox.ErrInvalidOutcome},
-		{name: "resource es de V1 (RN-01.a)", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "resource"}, wantErr: inbox.ErrOutcomeNotInMVP},
-		{name: "note es de V1 (RN-01.a)", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "note"}, wantErr: inbox.ErrOutcomeNotInMVP},
+		{name: "resource no es un destino", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "resource"}, wantErr: inbox.ErrInvalidOutcome},
+		{name: "enlace con otro destino", itemID: "nope", cmd: inbound.ProcessCommand{Outcome: "done_now", URL: "https://example.com"}, wantErr: inbox.ErrURLNotAllowed},
+		{name: "enlace inválido", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "reading", URL: "ftp://example.com"}, wantErr: reading.ErrURL},
+		{name: "enlace inválido en ítem ajeno responde no encontrado (RN-19)", itemID: "item-ajeno", cmd: inbound.ProcessCommand{Outcome: "note", URL: "nada"}, wantErr: inbox.ErrNotFound},
+		{name: "lectura sobre ítem ya procesado (409)", itemID: "item-2", cmd: inbound.ProcessCommand{Outcome: "reading"}, wantErr: inbox.ErrAlreadyProcessed},
+		{name: "lectura con persona", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "reading", DelegatedTo: new(string)}, wantErr: inbox.ErrDelegationNotAllowed},
 		{name: "next_action sin segmento", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", ContextID: "ctx-compu"}, wantErr: inbox.ErrSegmentRequired},
 		{name: "done_now con segmento", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "done_now", SegmentID: "seg-trabajo"}, wantErr: inbox.ErrSegmentNotAllowed},
 		{name: "next_action sin contexto", itemID: "item-1", cmd: inbound.ProcessCommand{Outcome: "next_action", SegmentID: "seg-trabajo"}, wantErr: inbox.ErrContextRequired},
@@ -559,5 +564,24 @@ func TestContextsErrors(t *testing.T) {
 				t.Fatalf("err = %v, want errBoom", err)
 			}
 		})
+	}
+}
+
+// RN-01: reading y note arman la referencia con el título del ítem y el enlace opcional.
+func TestProcessCreatesSavedItem(t *testing.T) {
+	t.Parallel()
+	for _, outcome := range []string{"reading", "note"} {
+		for _, link := range []string{"", "https://example.com/a"} {
+			f := fixture()
+			svc, _ := newService(f)
+			got, err := svc.Process(context.Background(), userA, "item-1", inbound.ProcessCommand{Outcome: outcome, URL: link})
+			if err != nil || string(got.Outcome) != outcome {
+				t.Fatalf("%s: %+v, %v", outcome, got, err)
+			}
+			s := f.saved[0]
+			if s == nil || s.Title != "Llamar al banco" || s.URL != link || f.nexts[0] != nil || f.projs[0] != nil {
+				t.Fatalf("%s: saved = %+v, nexts = %+v, projs = %+v", outcome, s, f.nexts, f.projs)
+			}
+		}
 	}
 }

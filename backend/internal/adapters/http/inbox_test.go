@@ -13,6 +13,7 @@ import (
 
 	appinbox "github.com/cassa10/kaizen-gaucho/backend/internal/app/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/ids"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
@@ -200,6 +201,15 @@ func TestInboxSuccessBodies(t *testing.T) {
 		}
 	})
 
+	t.Run("procesar pasa el enlace", func(t *testing.T) {
+		t.Parallel()
+		fake := &fakeInbox{item: processed}
+		rec := do(NewRouter(testDeps(RouterDeps{Inbox: fake})), http.MethodPost, "/api/v1/inbox-items/"+itemID+"/process", validJSON, `{"outcome":"note","url":"https://example.com"}`, nil, map[string]string{"Authorization": bearerGood})
+		if rec.Code != http.StatusOK || fake.gotCmd != (inbound.ProcessCommand{Outcome: "note", URL: "https://example.com"}) {
+			t.Fatalf("status = %d, cmd = %+v", rec.Code, fake.gotCmd)
+		}
+	})
+
 	// warn_before_hours llega como puntero: ausente es nil y 0 es un 0 explícito, que el dominio distingue del defecto.
 	t.Run("procesar pasa las horas de aviso como puntero", func(t *testing.T) {
 		t.Parallel()
@@ -247,7 +257,8 @@ func TestInboxErrorMapping(t *testing.T) {
 		{name: "ítem ya procesado", err: inbox.ErrAlreadyProcessed, wantCode: http.StatusConflict, wantProb: "already-processed"},
 		{name: "título inválido", err: inbox.ErrInvalidTitle, wantCode: 422, wantProb: "validation-error", wantField: "title"},
 		{name: "outcome inválido", err: inbox.ErrInvalidOutcome, wantCode: 422, wantProb: "validation-error", wantField: "outcome"},
-		{name: "outcome de V1 (RN-01.a)", err: inbox.ErrOutcomeNotInMVP, wantCode: 422, wantProb: "validation-error", wantField: "outcome"},
+		{name: "enlace no admitido", err: inbox.ErrURLNotAllowed, wantCode: 422, wantProb: "validation-error", wantField: "url"},
+		{name: "enlace inválido", err: reading.ErrURL, wantCode: 422, wantProb: "validation-error", wantField: "url"},
 		{name: "falta segmento", err: inbox.ErrSegmentRequired, wantCode: 422, wantProb: "validation-error", wantField: "segment_id"},
 		{name: "segmento no admitido", err: inbox.ErrSegmentNotAllowed, wantCode: 422, wantProb: "validation-error", wantField: "segment_id"},
 		{name: "segmento inexistente o ajeno", err: inbox.ErrSegmentNotFound, wantCode: http.StatusNotFound, wantProb: "segment-not-found", wantType: "https://kaicho.jocasforge.com.ar/problems/segment-not-found"},

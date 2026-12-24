@@ -8,7 +8,6 @@ var (
 	ErrAlreadyProcessed          = errors.New("inbox: ítem ya procesado")
 	ErrInvalidTitle              = errors.New("inbox: título inválido")
 	ErrInvalidOutcome            = errors.New("inbox: outcome inválido")
-	ErrOutcomeNotInMVP           = errors.New("inbox: outcome de V1 (RN-01.a)")
 	ErrContextRequired           = errors.New("inbox: falta el contexto")
 	ErrContextNotAllowed         = errors.New("inbox: el outcome no lleva contexto")
 	ErrContextNotFound           = errors.New("inbox: contexto inexistente")
@@ -31,4 +30,5 @@ var (
 	ErrReminderNotDelegable      = errors.New("inbox: un recordatorio no se delega")
 	ErrInvalidDelegatedTo        = errors.New("inbox: persona delegada inválida")
 	ErrInvalidFollowUpDate       = errors.New("inbox: fecha de seguimiento inválida")
+	ErrURLNotAllowed             = errors.New("inbox: el outcome no lleva enlace")
 )

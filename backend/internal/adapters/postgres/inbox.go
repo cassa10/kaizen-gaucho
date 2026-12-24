@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -125,7 +126,7 @@ func (r InboxRepository) InsertItem(ctx context.Context, it inbox.Item) error {
 }
 
 // Process corre en una transacción. El filtro status = 'pending' decide la carrera entre dos pedidos: si el ítem ya no está pendiente, no hay fila que actualizar.
-func (r InboxRepository) Process(ctx context.Context, it inbox.Item, next *inbox.NextAction, proj *inbox.Project) error {
+func (r InboxRepository) Process(ctx context.Context, it inbox.Item, next *inbox.NextAction, proj *inbox.Project, saved *reading.Reading) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("abrir transacción: %w", err)
@@ -164,6 +165,18 @@ func (r InboxRepository) Process(ctx context.Context, it inbox.Item, next *inbox
 			`INSERT INTO projects (id, user_id, segment_id, title, status, position, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, `+newProjectPosition+`, $6, $6)`,
 			proj.ID, proj.UserID, proj.SegmentID, proj.Title, string(proj.Status), at); err != nil {
 			return fmt.Errorf("insertar proyecto: %w", processFKError(err))
+		}
+	}
+	if saved != nil {
+		// Con noted_at es una nota; sin lugar ni comentario quedan los defectos de la tabla (RN-71).
+		var notedAt *time.Time
+		if it.Outcome == inbox.OutcomeNote {
+			notedAt = &at
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO saved_items (user_id, title, url, noted_at) VALUES ($1, $2, $3, $4)`,
+			it.UserID, saved.Title, saved.URL, notedAt); err != nil {
+			return fmt.Errorf("insertar lectura o nota: %w", err)
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 )
 
@@ -30,6 +31,7 @@ type fakeRepo struct {
 	processed  []inbox.Item
 	nexts      []*inbox.NextAction
 	projs      []*inbox.Project
+	saved      []*reading.Reading
 	contexts   map[string]inbox.Context
 	ctxOwner   map[string]string
 	ctxByUser  map[string][]inbox.Context
@@ -132,7 +134,7 @@ func (f *fakeRepo) InsertItem(_ context.Context, it inbox.Item) error {
 }
 
 // Process imita el UPDATE ... WHERE status = 'pending': si el ítem ya no está pendiente, devuelve ErrAlreadyProcessed.
-func (f *fakeRepo) Process(_ context.Context, it inbox.Item, next *inbox.NextAction, proj *inbox.Project) error {
+func (f *fakeRepo) Process(_ context.Context, it inbox.Item, next *inbox.NextAction, proj *inbox.Project, saved *reading.Reading) error {
 	if err := f.err("Process"); err != nil {
 		return err
 	}
@@ -143,6 +145,7 @@ func (f *fakeRepo) Process(_ context.Context, it inbox.Item, next *inbox.NextAct
 	f.processed = append(f.processed, it)
 	f.nexts = append(f.nexts, next)
 	f.projs = append(f.projs, proj)
+	f.saved = append(f.saved, saved)
 	return nil
 }
 

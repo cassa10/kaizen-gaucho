@@ -233,6 +233,7 @@
 }
 
 .field select,
+.field input[type="text"],
 .field input[type="date"],
 .field input[type="time"],
 .field input[type="number"] {

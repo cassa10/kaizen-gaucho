@@ -590,6 +590,8 @@ export const strings = {
       next_action: "Próxima acción",
       project: "Crear proyecto",
       reminder: "Recordatorio",
+      reading: "Leer después",
+      note: "Nota",
       discarded: "Descartar",
     },
     segmentLabel: "Segmento",

@@ -55,8 +55,9 @@ func TestParseOutcome(t *testing.T) {
 		{in: "reminder", want: OutcomeReminder},
 		{in: "discarded", want: OutcomeDiscarded},
 		// RN-01.a: los destinos de V1 existen en el modelo pero en MVP se rechazan.
-		{in: "resource", wantErr: ErrOutcomeNotInMVP},
-		{in: "note", wantErr: ErrOutcomeNotInMVP},
+		{in: "reading", want: OutcomeReading},
+		{in: "note", want: OutcomeNote},
+		{in: "resource", wantErr: ErrInvalidOutcome},
 		{in: "", wantErr: ErrInvalidOutcome},
 		{in: "otro", wantErr: ErrInvalidOutcome},
 	}
@@ -158,13 +159,20 @@ func TestNewDecisionFieldsByOutcome(t *testing.T) {
 		{name: "project con aviso", outcome: "project", segmentID: segID, projectStatus: status, warn: intPtr(24), wantErr: ErrWarnBeforeHoursNotAllowed},
 		// RN-36: un recordatorio en el pasado se acepta y nace vencido.
 		{name: "reminder en el pasado", outcome: "reminder", segmentID: segID, contextID: ctxID, reminderAt: "2020-01-01T10:00:00-03:00"},
-		{name: "outcome de V1", outcome: "resource", wantErr: ErrOutcomeNotInMVP},
+		{name: "resource no es un destino", outcome: "resource", wantErr: ErrInvalidOutcome},
+		{name: "reading sin campos", outcome: "reading"},
+		{name: "note sin campos", outcome: "note"},
+		{name: "reading con segmento", outcome: "reading", segmentID: segID, wantErr: ErrSegmentNotAllowed},
+		{name: "note con contexto", outcome: "note", contextID: ctxID, wantErr: ErrContextNotAllowed},
+		{name: "reading con estado de proyecto", outcome: "reading", projectStatus: status, wantErr: ErrProjectStatusNotAllowed},
+		{name: "note con recordatorio", outcome: "note", reminderAt: reminder, wantErr: ErrReminderNotAllowed},
+		{name: "reading con aviso", outcome: "reading", warn: intPtr(24), wantErr: ErrWarnBeforeHoursNotAllowed},
 		{name: "outcome inválido", outcome: "otro", wantErr: ErrInvalidOutcome},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			d, err := NewDecision(tt.outcome, tt.segmentID, tt.contextID, tt.projectStatus, tt.reminderAt, tt.warn)
+			d, err := NewDecision(tt.outcome, tt.segmentID, tt.contextID, tt.projectStatus, tt.reminderAt, tt.warn, "")
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
@@ -177,7 +185,7 @@ func TestNewDecisionFieldsByOutcome(t *testing.T) {
 
 func TestNewDecisionValues(t *testing.T) {
 	t.Parallel()
-	d, err := NewDecision("reminder", "seg-1", "ctx-1", "", "2026-12-15T10:30:00-03:00", nil)
+	d, err := NewDecision("reminder", "seg-1", "ctx-1", "", "2026-12-15T10:30:00-03:00", nil, "")
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
@@ -190,12 +198,12 @@ func TestNewDecisionValues(t *testing.T) {
 	}
 
 	// Aviso 0 explícito no es omitido: queda 0, no 24.
-	z, err := NewDecision("reminder", "seg-1", "ctx-1", "", "2026-12-15T10:30:00-03:00", intPtr(0))
+	z, err := NewDecision("reminder", "seg-1", "ctx-1", "", "2026-12-15T10:30:00-03:00", intPtr(0), "")
 	if err != nil || z.WarnBeforeHours != 0 {
 		t.Fatalf("reminder con aviso 0 = %+v, %v; want aviso 0", z, err)
 	}
 
-	p, err := NewDecision("project", "seg-1", "", "future", "", nil)
+	p, err := NewDecision("project", "seg-1", "", "future", "", nil, "")
 	if err != nil {
 		t.Fatalf("NewDecision project: %v", err)
 	}
@@ -208,7 +216,7 @@ func TestItemProcess(t *testing.T) {
 	t.Parallel()
 	pending := Item{ID: "item-1", UserID: "user-1", Title: "Llamar al banco", Status: StatusPending}
 
-	d, err := NewDecision("done_now", "", "", "", "", nil)
+	d, err := NewDecision("done_now", "", "", "", "", nil, "")
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
@@ -313,3 +321,19 @@ func TestDefaultSeeds(t *testing.T) {
 }
 
 func intPtr(n int) *int { return &n }
+
+func TestNewDecisionURL(t *testing.T) {
+	t.Parallel()
+	for _, outcome := range []string{"reading", "note"} {
+		d, err := NewDecision(outcome, "", "", "", "", nil, " https://example.com ")
+		if err != nil || d.URL != "https://example.com" || !d.CreatesSavedItem() {
+			t.Fatalf("%s con enlace = %+v, %v", outcome, d, err)
+		}
+	}
+	if _, err := NewDecision("done_now", "", "", "", "", nil, "https://example.com"); !errors.Is(err, ErrURLNotAllowed) {
+		t.Fatalf("done_now con enlace: err = %v", err)
+	}
+	if d, err := NewDecision("done_now", "", "", "", "", nil, "  "); err != nil || d.URL != "" || d.CreatesSavedItem() {
+		t.Fatalf("done_now con enlace en blanco = %+v, %v", d, err)
+	}
+}

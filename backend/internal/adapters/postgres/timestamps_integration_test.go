@@ -436,7 +436,7 @@ func TestSealsAfterLockInboxProcess(t *testing.T) {
 	}
 	ctxRow := e.contextByCode(t, repo, u.ID, "computer")
 	segs, _ := repo.ListSegments(context.Background(), u.ID)
-	d, err := inbox.NewDecision("reminder", segs[1].ID, ctxRow.ID, "", "2026-12-15T10:30:00-03:00", nil)
+	d, err := inbox.NewDecision("reminder", segs[1].ID, ctxRow.ID, "", "2026-12-15T10:30:00-03:00", nil, "")
 	if err != nil {
 		t.Fatalf("NewDecision: %v", err)
 	}
@@ -452,7 +452,7 @@ func TestSealsAfterLockInboxProcess(t *testing.T) {
 
 	holder, pid := lockRow(t, e, "inbox_items", "id = $1 AND user_id = $2", itemID, u.ID)
 	releasedAt, err := lockedCall(t, e, holder, pid, func(c context.Context) error {
-		return repo.Process(c, processed, &na, nil)
+		return repo.Process(c, processed, &na, nil, nil)
 	})
 	if err != nil {
 		t.Fatalf("Process: %v", err)

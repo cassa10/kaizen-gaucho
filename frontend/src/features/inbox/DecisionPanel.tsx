@@ -9,7 +9,9 @@ import {
   isDelegationComplete,
   type Delegation,
 } from "../delegation/DelegationFields";
-import { SEGMENTS_KEY, useSegments } from "../kanban/queries";
+import { NOTES_KEY, SEGMENTS_KEY, useSegments } from "../kanban/queries";
+import { keepFocus, urlError } from "../learning/fields";
+import { READINGS_KEY } from "../learning/readingQueries";
 import { REMINDERS_KEY } from "../reminders/queries";
 import { DEFAULT_WARN_BEFORE_HOURS, parseWarnBeforeHours } from "../reminders/warn";
 import { useSettings } from "../settings/queries";
@@ -29,17 +31,28 @@ import {
   type InboxBody,
 } from "./queries";
 import { toRfc3339, zoneOffset } from "./time";
+import { urlFromTitle } from "./url";
 import { OPTIONAL } from "../../state/optionalQuery";
 
 type Outcome = InboxBody["outcome"];
 type ProjectStatus = NonNullable<InboxBody["project_status"]>;
 
-const OUTCOMES: Outcome[] = ["done_now", "next_action", "project", "reminder", "discarded"];
+const OUTCOMES: Outcome[] = [
+  "done_now",
+  "next_action",
+  "project",
+  "reminder",
+  "reading",
+  "note",
+  "discarded",
+];
 const outcomeIcons = {
   done_now: "review",
   next_action: "arrow",
   project: "projects",
   reminder: "reminders",
+  reading: "learning",
+  note: "note",
   discarded: "trash",
 } as const;
 const PROJECT_STATUSES: ProjectStatus[] = ["active", "future"];
@@ -53,6 +66,7 @@ interface Fields {
   time: string;
   warn: string;
   delegation: Delegation;
+  url: string;
 }
 
 // Los campos con el segmento ya resuelto: lo que se valida y se manda.
@@ -65,6 +79,7 @@ const EMPTY_FIELDS: Fields = {
   time: "",
   warn: String(DEFAULT_WARN_BEFORE_HOURS),
   delegation: { delegatedTo: "", followUpDate: "" },
+  url: "",
 };
 
 function isComplete(outcome: Outcome | null, fields: ResolvedFields, delegate: boolean): boolean {
@@ -73,6 +88,9 @@ function isComplete(outcome: Outcome | null, fields: ResolvedFields, delegate: b
       return false;
     case "done_now":
     case "discarded":
+    // El enlace es opcional; uno inválido se avisa al guardar.
+    case "reading":
+    case "note":
       return true;
     case "next_action":
       return (
@@ -105,6 +123,11 @@ function buildBody(
     case "done_now":
     case "discarded":
       return { outcome };
+    case "reading":
+    case "note": {
+      const url = fields.url.trim();
+      return url === "" ? { outcome } : { outcome, url };
+    }
     case "next_action":
       if (!delegate) return { outcome, segment_id: fields.segmentId, context_id: fields.contextId };
       return {
@@ -148,14 +171,22 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
   const decision = useProcessInboxItem();
   const showError = useErrorDialog();
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const [fields, setFields] = useState<Fields>(EMPTY_FIELDS);
+  const [fields, setFields] = useState<Fields>(() => ({
+    ...EMPTY_FIELDS,
+    url: urlFromTitle(item?.title ?? ""),
+  }));
+  const [urlTouched, setUrlTouched] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
+  const urlInput = useRef<HTMLInputElement>(null);
   const pending = decision.isPending;
   const timeZone = me.data?.timezone;
   const needsContext = outcome === "next_action" || outcome === "reminder";
   const needsSegment = needsContext || outcome === "project";
+  const takesUrl = outcome === "reading" || outcome === "note";
+  const invalidUrl = takesUrl ? urlError(fields.url) : undefined;
+  const shownUrlError = urlTouched ? invalidUrl : undefined;
   const contextPlaceholder = contexts.isPending
     ? strings.settings.contexts.loading
     : strings.inbox.contextPlaceholder;
@@ -205,6 +236,9 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
         () => {
           // Un recordatorio nuevo entra en la lista de Recordatorios.
           void queryClient.invalidateQueries({ queryKey: REMINDERS_KEY });
+          if (body.outcome === "reading")
+            void queryClient.invalidateQueries({ queryKey: READINGS_KEY });
+          if (body.outcome === "note") void queryClient.invalidateQueries({ queryKey: NOTES_KEY });
           closeItem(true);
         },
         (error: unknown) => {
@@ -225,6 +259,11 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
   function save() {
     if (outcome === "discarded") {
       setConfirming(true);
+      return;
+    }
+    if (invalidUrl) {
+      setUrlTouched(true);
+      urlInput.current?.focus();
       return;
     }
     send();
@@ -452,6 +491,34 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
                 )}
               </>
             )}
+            {takesUrl && (
+              <div className="field">
+                <label htmlFor="inbox-url">{strings.readings.url}</label>
+                {/* type="text": con type="url" el globo nativo taparía nuestro mensaje. */}
+                <input
+                  ref={urlInput}
+                  id="inbox-url"
+                  type="text"
+                  inputMode="url"
+                  autoComplete="off"
+                  value={fields.url}
+                  aria-invalid={shownUrlError !== undefined}
+                  aria-describedby={shownUrlError ? "inbox-url-error" : undefined}
+                  onChange={(event) => {
+                    const url = event.target.value;
+                    setFields((prev) => ({ ...prev, url }));
+                  }}
+                  onBlur={() => {
+                    setUrlTouched(true);
+                  }}
+                />
+                {shownUrlError && (
+                  <p id="inbox-url-error" role="alert" className="inbox-error">
+                    {shownUrlError}
+                  </p>
+                )}
+              </div>
+            )}
             {confirming ? (
               <div role="group" aria-labelledby="discard-question" className="discard">
                 <p id="discard-question">{strings.inbox.discardQuestion}</p>
@@ -486,6 +553,7 @@ export function DecisionPanel({ item, onClose }: DecisionPanelProps) {
                 className="decision-save"
                 aria-busy={pending}
                 disabled={!isComplete(outcome, resolved, delegate) || blocked || pending}
+                onMouseDown={keepFocus}
                 onClick={save}
               >
                 {pending && <Spinner />}

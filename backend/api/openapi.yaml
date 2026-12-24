@@ -3283,7 +3283,7 @@ components:
       properties:
         outcome:
           type: string
-          enum: [done_now, next_action, project, reminder, discarded]
+          enum: [done_now, next_action, project, reminder, reading, note, discarded]
         segment_id:
           type: string
           format: uuid
@@ -3314,6 +3314,9 @@ components:
           type: string
           format: date
           description: "Solo con next_action en el contexto Delegar, donde es obligatoria (RN-37): fecha de seguimiento en AAAA-MM-DD. Una fecha pasada se acepta."
+        url:
+          type: string
+          description: "Opcional, solo con reading y note: el enlace de la lectura o la nota que se crea, con los límites de RN-69. Ausente o vacío significa sin enlace. Un enlace inválido, o mandarlo con otro destino, responde 422 en url."
     ProcessedInboxItem:
       type: object
       required: [id, outcome, processed_at]
@@ -3323,7 +3326,7 @@ components:
           format: uuid
         outcome:
           type: string
-          enum: [done_now, next_action, project, reminder, discarded]
+          enum: [done_now, next_action, project, reminder, reading, note, discarded]
         processed_at:
           type: string
           format: date-time
