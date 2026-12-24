@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 /** La máscara tiene que decodificar: un data URI roto no se nota en el CSS, solo al cargar la imagen. */
 async function expectLogoDecodes(mark: Locator) {
@@ -13,9 +13,8 @@ async function expectLogoDecodes(mark: Locator) {
   expect(width).toBeGreaterThan(0);
 }
 
-test("muestra la carga inicial mientras espera el JS y la reemplaza por el login", async ({
-  page,
-}) => {
+/** Retiene el módulo de entrada hasta release(): mientras, se ve la carga inicial del index.html. */
+async function holdEntry(page: Page) {
   // El módulo tiene una URL distinta con Vite dev y con el build de producción.
   const entry = /\/(?:src\/main\.tsx|assets\/index-[^/]+\.js)(?:\?.*)?$/;
   let release!: () => void;
@@ -26,6 +25,13 @@ test("muestra la carga inicial mientras espera el JS y la reemplaza por el login
     await held;
     await route.continue();
   });
+  return { entry, release };
+}
+
+test("muestra la carga inicial mientras espera el JS y la reemplaza por el login", async ({
+  page,
+}) => {
+  const { entry, release } = await holdEntry(page);
 
   // Con tema oscuro: el fondo de la carga sale del token y no del blanco por defecto del navegador.
   await page.emulateMedia({ colorScheme: "dark" });
@@ -56,4 +62,50 @@ test("muestra la carga inicial mientras espera el JS y la reemplaza por el login
   expect((await loginMark.boundingBox())?.width ?? 0).toBeGreaterThan(0);
   await expect(loginMark).not.toHaveCSS("mask-image", "none");
   await expectLogoDecodes(loginMark);
+});
+
+// El tema elegido a mano gana al del sistema desde el primer pintado: lo aplica theme-boot.js, no el módulo.
+for (const { saved, system, background } of [
+  { saved: "dark", system: "light", background: "rgb(8, 30, 25)" },
+  { saved: "light", system: "dark", background: "rgb(250, 247, 242)" },
+] as const) {
+  test(`con el tema guardado ${saved} y el sistema en ${system}, la carga usa el guardado`, async ({
+    page,
+  }) => {
+    await page.addInitScript((theme) => {
+      localStorage.setItem("kaizen.theme", theme);
+    }, saved);
+    await page.emulateMedia({ colorScheme: system });
+    const { entry, release } = await holdEntry(page);
+    try {
+      await Promise.all([page.waitForRequest(entry), page.goto("/login", { waitUntil: "commit" })]);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", saved);
+      // Es --color-bg del tema guardado.
+      await expect(page.locator("body")).toHaveCSS("background-color", background);
+    } finally {
+      release();
+    }
+  });
+}
+
+test("con el almacenamiento bloqueado, la carga no tira errores y sigue el tema del sistema", async ({
+  page,
+}) => {
+  const errors: Error[] = [];
+  page.on("pageerror", (error) => errors.push(error));
+  await page.addInitScript(() => {
+    Storage.prototype.getItem = () => {
+      throw new Error("almacenamiento bloqueado");
+    };
+  });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const { entry, release } = await holdEntry(page);
+  try {
+    await Promise.all([page.waitForRequest(entry), page.goto("/login", { waitUntil: "commit" })]);
+    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(8, 30, 25)");
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme");
+    expect(errors).toEqual([]);
+  } finally {
+    release();
+  }
 });
