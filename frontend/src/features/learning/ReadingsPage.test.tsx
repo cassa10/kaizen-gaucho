@@ -75,8 +75,8 @@ it("lista con autor, sitio y puntaje; una URL que no es http(s) no se enlaza", a
   expect(link.getAttribute("href")).toBe(nota.url);
   expect(link.getAttribute("target")).toBe("_blank");
   expect(link.getAttribute("rel")).toBe("noopener noreferrer");
-  // Los dos enlaces de las pestañas y el de la única URL segura.
-  expect(screen.getAllByRole("link")).toHaveLength(3);
+  // Los tres enlaces de las pestañas y el de la única URL segura.
+  expect(screen.getAllByRole("link")).toHaveLength(4);
   expect(screen.getByText(t.noRating)).toBeTruthy();
   expect(screen.getByText(t.rating(5))).toBeTruthy();
   expect(document.activeElement).toBe(heading());
@@ -290,4 +290,97 @@ it("un error al eliminar queda en el diálogo de confirmación", async () => {
   fireEvent.click(button(t.remove));
   expect((await screen.findByRole("alert")).textContent).toBe(t.removeError);
   expect(dialogNamed(common.removeTitle("Hábitos"))).toBeTruthy();
+});
+
+const converted = {
+  id: "2",
+  title: "Video",
+  url: "",
+  author: "",
+  comment: "Bueno",
+  rating: 5,
+};
+const convertName = strings.notes.convertFor("Video");
+
+async function openConvert() {
+  const opener = await screen.findByRole("button", { name: convertName });
+  opener.focus();
+  fireEvent.click(opener);
+  return dialogNamed(strings.notes.convert);
+}
+
+it("solo las leídas ofrecen Guardar como nota; Cancelar no convierte y devuelve el foco", async () => {
+  renderPage([nota, video]);
+  const dialog = await openConvert();
+  expect(screen.queryByRole("button", { name: strings.notes.convertFor("Hábitos") })).toBeNull();
+  expect(within(dialog).getByText(t.rating(5))).toBeTruthy();
+  expect(within(dialog).getByText(strings.notes.convertDetail)).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByLabelText(strings.notes.comment));
+  fireEvent.click(within(dialog).getByRole("button", { name: common.cancel }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(api.POST).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(button(convertName));
+});
+
+it("convertir la única lectura: la saca, va primera en Notas, avisa y el foco va al título", async () => {
+  const client = renderPage([video]);
+  client.setQueryData(["notes"], { notes: [{ ...converted, id: "9" }] });
+  await openConvert();
+  type(strings.notes.comment, "a".repeat(501));
+  expect(screen.getByRole("alert").textContent).toBe(strings.notes.commentError);
+  type(strings.notes.comment, " Bueno ");
+  expect(screen.getByText("5 / 500")).toBeTruthy();
+  vi.mocked(api.POST).mockResolvedValueOnce(reply(converted));
+  fireEvent.click(button(strings.notes.convert));
+  await screen.findByText(t.empty);
+  expect(api.POST).toHaveBeenCalledWith("/readings/{id}/note", {
+    params: { path: { id: "2" } },
+    body: { comment: "Bueno" },
+  });
+  const notice = await screen.findByText(strings.notes.converted("Video"), { exact: false });
+  expect(notice.closest('[role="status"]')).toBeTruthy();
+  expect(screen.getByRole("link", { name: strings.notes.goToNotes }).getAttribute("href")).toBe(
+    "/aprendizaje/notas",
+  );
+  expect(
+    client.getQueryData<{ notes: { id: string }[] }>(["notes"])?.notes.map((n) => n.id),
+  ).toEqual(["2", "9"]);
+  await waitFor(() => {
+    expect(document.activeElement).toBe(heading());
+  });
+});
+
+it("un 404 al convertir lo avisa, refresca la lista y no vuelve a enviar", async () => {
+  const client = renderPage([video]);
+  client.setQueryData(["notes"], { notes: [] });
+  const dialog = await openConvert();
+  vi.mocked(api.POST).mockResolvedValueOnce(noContent(404));
+  vi.mocked(api.GET).mockResolvedValueOnce(reply({ readings: [] }));
+  fireEvent.click(within(dialog).getByRole("button", { name: strings.notes.convert }));
+  expect((await within(dialog).findByRole("alert")).textContent).toBe(strings.notes.convertMissing);
+  expect(within(dialog).getByRole("button", { name: strings.notes.convert })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  await screen.findByText(t.empty);
+  expect(client.getQueryState(["notes"])?.isInvalidated).toBe(true);
+});
+
+it("Shift+Tab desde el comentario da la vuelta al último botón", async () => {
+  renderPage([{ ...video, url: "" }]);
+  const dialog = await openConvert();
+  fireEvent.keyDown(screen.getByLabelText(strings.notes.comment), { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(
+    within(dialog).getByRole("button", { name: strings.notes.convert }),
+  );
+});
+
+it("abrir otra conversión quita el aviso de la anterior", async () => {
+  renderPage([video, { ...video, id: "3" }]);
+  fireEvent.click((await screen.findAllByRole("button", { name: convertName }))[0]);
+  vi.mocked(api.POST).mockResolvedValueOnce(reply(converted));
+  fireEvent.click(button(strings.notes.convert));
+  await screen.findByRole("link", { name: strings.notes.goToNotes });
+  fireEvent.click(button(convertName));
+  expect(screen.queryByText(strings.notes.converted("Video"), { exact: false })).toBeNull();
 });

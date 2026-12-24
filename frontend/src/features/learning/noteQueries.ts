@@ -1,0 +1,127 @@
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { api } from "../../api/client";
+import type { CreationHeaders } from "../../api/creation";
+import type { components } from "../../api/generated/schema";
+import { read } from "../../state/read";
+import { getGeneration } from "../../state/session";
+import { HttpError } from "../inbox/queries";
+import { problemError } from "../kanban/queries";
+import { READINGS_KEY, type ReadingList } from "./readingQueries";
+
+export type Note = components["schemas"]["Note"];
+type NoteInput = components["schemas"]["NoteInput"];
+const NOTES_KEY = ["notes"];
+
+async function listNotes(signal: AbortSignal) {
+  const { data, response } = await api.GET("/notes", { signal });
+  if (!data) throw new HttpError(response.status);
+  return data;
+}
+
+export function useNotes() {
+  return useQuery({ queryKey: NOTES_KEY, queryFn: read(listNotes) });
+}
+
+type NoteList = Awaited<ReturnType<typeof listNotes>>;
+
+/** Una nota que ya no está en el servidor: se vuelve a pedir la lista para que la pantalla la saque. */
+function refetchIfMissing(client: QueryClient, generation: number, error: unknown) {
+  if (generation === getGeneration() && error instanceof HttpError && error.status === 404)
+    void client.invalidateQueries({ queryKey: NOTES_KEY });
+}
+
+/** Alta (POST) o edición (PUT) según venga el id. Cada envío arma su Idempotency-Key (ADR-0021). */
+export function useSaveNote() {
+  const client = useQueryClient();
+  const generation = getGeneration();
+  return useMutation({
+    mutationFn: async (
+      input:
+        | { id?: undefined; body: NoteInput; headers: CreationHeaders }
+        | { id: string; body: NoteInput },
+    ) => {
+      const { data, error, response } =
+        input.id === undefined
+          ? await api.POST("/notes", { body: input.body, headers: input.headers })
+          : await api.PUT("/notes/{id}", { params: { path: { id: input.id } }, body: input.body });
+      if (!data) throw problemError(response.status, error);
+      return data;
+    },
+    onSuccess: async (saved) => {
+      if (generation !== getGeneration()) return;
+      await client.cancelQueries({ queryKey: NOTES_KEY });
+      if (generation !== getGeneration()) return;
+      client.setQueryData<NoteList>(
+        NOTES_KEY,
+        (old) =>
+          old && {
+            notes: old.notes.some((n) => n.id === saved.id)
+              ? old.notes.map((n) => (n.id === saved.id ? saved : n))
+              : [saved, ...old.notes],
+          },
+      );
+    },
+    onError: (error) => {
+      refetchIfMissing(client, generation, error);
+    },
+  });
+}
+
+export function useRemoveNote() {
+  const client = useQueryClient();
+  const generation = getGeneration();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { response, error } = await api.DELETE("/notes/{id}", { params: { path: { id } } });
+      // Un 404 quiere decir que ya no existe: para la baja es lo mismo que borrarla.
+      if (!response.ok && response.status !== 404) throw problemError(response.status, error);
+    },
+    onSuccess: async (_, id) => {
+      if (generation !== getGeneration()) return;
+      await client.cancelQueries({ queryKey: NOTES_KEY });
+      if (generation !== getGeneration()) return;
+      client.setQueryData<NoteList>(
+        NOTES_KEY,
+        (old) => old && { notes: old.notes.filter((n) => n.id !== id) },
+      );
+    },
+  });
+}
+
+/** La lectura pasa a ser una nota: sale de Para leer y entra primera en Notas. */
+export function useConvertReading() {
+  const client = useQueryClient();
+  const generation = getGeneration();
+  return useMutation({
+    mutationFn: async ({ id, comment }: { id: string; comment: string }) => {
+      const { data, error, response } = await api.POST("/readings/{id}/note", {
+        params: { path: { id } },
+        body: { comment },
+      });
+      if (!data) throw problemError(response.status, error);
+      return data;
+    },
+    onSuccess: async (note) => {
+      if (generation !== getGeneration()) return;
+      await client.cancelQueries({ queryKey: READINGS_KEY });
+      await client.cancelQueries({ queryKey: NOTES_KEY });
+      if (generation !== getGeneration()) return;
+      client.setQueryData<ReadingList>(
+        READINGS_KEY,
+        (old) => old && { readings: old.readings.filter((r) => r.id !== note.id) },
+      );
+      client.setQueryData<NoteList>(
+        NOTES_KEY,
+        (old) => old && { notes: [note, ...old.notes.filter((n) => n.id !== note.id)] },
+      );
+      // Sin lista previa (o con una vieja), Notas la vuelve a pedir al entrar.
+      void client.invalidateQueries({ queryKey: NOTES_KEY });
+    },
+    onError: (error) => {
+      if (generation === getGeneration() && error instanceof HttpError && error.status === 404) {
+        void client.invalidateQueries({ queryKey: READINGS_KEY });
+        refetchIfMissing(client, generation, error);
+      }
+    },
+  });
+}

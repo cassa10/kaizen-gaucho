@@ -1,0 +1,71 @@
+import { expect, test } from "@playwright/test";
+
+// Credenciales solo por variables de entorno: nunca en el repo.
+const email = process.env.E2E_EMAIL ?? "";
+const password = process.env.E2E_PASSWORD ?? "";
+const hasCredentials = email !== "" && password !== "";
+// En CI no se saltea: sin credenciales el flujo de Notas tiene que fallar.
+if (!hasCredentials && process.env.CI) {
+  throw new Error("Faltan E2E_EMAIL o E2E_PASSWORD: en CI el E2E de Notas no se saltea.");
+}
+
+test("Aprendizaje: crear, editar y eliminar notas y convertir una lectura", async ({ page }) => {
+  test.skip(!hasCredentials, "Faltan credenciales de E2E.");
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Contraseña").fill(password);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await page.getByPlaceholder("¿Qué tenés en la cabeza?").waitFor();
+
+  // El título único aísla el test de las notas que ya tenga la cuenta.
+  const stamp = String(Date.now());
+  const title = `Nota E2E ${stamp}`;
+  const reading = `Lectura a nota E2E ${stamp}`;
+  const button = (label: string, exact = false) => page.getByRole("button", { name: label, exact });
+  const dialog = page.getByRole("dialog");
+  const row = (text: string) => page.getByRole("listitem").filter({ hasText: text });
+  const remove = async (name: string) => {
+    await button(`Editar «${name}»`).click();
+    await button("Eliminar", true).click();
+    await button("Eliminar nota", true).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(row(name)).toHaveCount(0);
+  };
+
+  await page.goto("/aprendizaje/notas");
+  await button("Nueva nota").click();
+  await dialog.getByLabel("Título").fill(title);
+  await dialog.getByLabel("Comentario (opcional)").fill("Primera línea\nSegunda línea");
+  await button("Guardar nota").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row(title)).toContainText("Sin clasificar");
+
+  await button(`Editar «${title}»`).click();
+  await dialog.getByLabel("Enlace (opcional)").fill("https://www.example.com/a");
+  await button("Guardar cambios").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    row(title).getByRole("link", { name: "example.com (se abre en otra pestaña)" }),
+  ).toBeVisible();
+
+  await page.goto("/aprendizaje/para-leer");
+  await button("Nueva lectura").click();
+  await dialog.getByLabel("Título").fill(reading);
+  await button("Guardar lectura").click();
+  await expect(dialog).toHaveCount(0);
+  await button(`Editar «${reading}»`).click();
+  await dialog.getByRole("radio", { name: "Leída" }).check();
+  await button("Guardar cambios").click();
+  await expect(dialog).toHaveCount(0);
+  await button(`Guardar como nota «${reading}»`).click();
+  await dialog.getByLabel("Comentario (opcional)").fill("Me sirvió");
+  await button("Guardar como nota", true).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row(reading)).toHaveCount(0);
+  await expect(page.getByText(`Guardamos «${reading}» en Notas, sin clasificar.`)).toBeVisible();
+
+  await page.getByRole("link", { name: "Ir a Notas" }).click();
+  await expect(row(reading)).toContainText("Me sirvió");
+  await remove(reading);
+  await remove(title);
+});

@@ -54,6 +54,9 @@ const ResourceDetailPage = lazyRoute(() =>
 const ReadingsPage = lazyRoute(() =>
   import("../features/learning/ReadingsPage").then((module) => module.ReadingsPage),
 );
+const NotesPage = lazyRoute(() =>
+  import("../features/learning/NotesPage").then((module) => module.NotesPage),
+);
 const WeeklyReviewPage = lazyRoute(() =>
   import("../features/review/WeeklyReviewPage").then((module) => module.WeeklyReviewPage),
 );
@@ -114,6 +117,7 @@ export const appRoutes = createRoutesFromElements(
           <Route path="/habitos/:id/editar" element={<HabitsPage />} />
           <Route path="/aprendizaje" element={<Navigate to="/aprendizaje/para-leer" replace />} />
           <Route path="/aprendizaje/para-leer" element={<ReadingsPage />} />
+          <Route path="/aprendizaje/notas" element={<NotesPage />} />
           <Route path="/aprendizaje/recursos" element={<ResourcesPage />} />
           <Route path="/aprendizaje/recursos/:id" element={<ResourceDetailPage />} />
           <Route path="/revision" element={<WeeklyReviewPage />} />

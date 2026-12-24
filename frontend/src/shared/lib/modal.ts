@@ -1,6 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent, type RefObject, type SyntheticEvent } from "react";
 
-const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disabled)";
+const FOCUSABLE =
+  "a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)";
 
 /** showModal deja inerte el resto de la app, pero Tab sale del diálogo después del último control: se da la vuelta acá. */
 export function keepTabInside(event: KeyboardEvent<HTMLElement>) {

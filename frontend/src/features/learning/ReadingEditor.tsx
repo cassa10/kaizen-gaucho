@@ -1,4 +1,4 @@
-import { useRef, useState, type MouseEvent, type RefObject } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { creationHeaders } from "../../api/creation";
 import { classifyError } from "../../shared/lib/classifyError";
 import { strings } from "../../shared/lib/i18n";
@@ -8,6 +8,7 @@ import { Icon } from "../../shared/ui/Icon";
 import { Notice } from "../../shared/ui/Notice";
 import { PendingFieldset, SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { HttpError } from "../inbox/queries";
+import { keepFocus, length, urlError } from "./fields";
 import { useSaveReading, type Reading, type ReadingStatus } from "./readingQueries";
 import "./ResourcesPage.css";
 import "./ReadingsPage.css";
@@ -15,24 +16,6 @@ import "./ReadingsPage.css";
 const t = strings.readings;
 const statuses: ReadingStatus[] = ["unread", "reading", "read"];
 const ratings = [1, 2, 3, 4, 5];
-
-// Los límites cuentan puntos de código tras recortar espacios, como en el servidor.
-const length = (value: string) => Array.from(value.trim()).length;
-
-function urlError(value: string) {
-  const url = value.trim();
-  if (url === "") return undefined;
-  if (length(url) > 2048) return t.urlTooLong;
-  // El servidor rechaza un % suelto fuera de la consulta; new URL lo acepta.
-  if (/%(?![0-9a-f]{2})/i.test(url.replace(/\?[^#]*/, ""))) return t.urlPercent;
-  // new URL acepta "https:foo" y "http:///foo"; el servidor no.
-  return /^https?:\/\/[^/\\?#]/i.test(url) && URL.canParse(url) ? undefined : t.urlError;
-}
-
-/** Sin esto, el blur del enlace muestra su error, corre lo que está debajo y el clic se pierde. */
-function keepFocus(event: MouseEvent) {
-  event.preventDefault();
-}
 
 /** Alta si no hay lectura; edición si la hay. Un error de formulario se muestra acá y los datos tipeados se conservan. */
 export function ReadingEditor({

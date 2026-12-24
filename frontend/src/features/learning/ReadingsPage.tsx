@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { strings } from "../../shared/lib/i18n";
 import { Icon } from "../../shared/ui/Icon";
 import { Skeleton } from "../../shared/ui/Skeleton";
+import { ConvertDialog } from "./ConvertDialog";
+import { Rated, Source } from "./fields";
 import { LearningTabs } from "./LearningTabs";
 import { ReadingDeleteDialog } from "./ReadingDeleteDialog";
 import { ReadingEditor } from "./ReadingEditor";
@@ -13,14 +16,6 @@ const t = strings.readings;
 const filters: (ReadingStatus | "all")[] = ["all", "unread", "reading", "read"];
 const statusIcons = { unread: "clock", reading: "guide", read: "check" } as const;
 
-/** Nombre del sitio del enlace; undefined si no es http(s), para no ofrecer un href peligroso. */
-function siteOf(url: string) {
-  if (!URL.canParse(url)) return undefined;
-  const { protocol, hostname } = new URL(url);
-  if (protocol !== "http:" && protocol !== "https:") return undefined;
-  return hostname.replace(/^www\./, "");
-}
-
 export function ReadingsPage() {
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
@@ -30,15 +25,17 @@ export function ReadingsPage() {
   // Los diálogos guardan la lectura con la que se abrieron: si la lista la saca mientras están abiertos, siguen mostrando su aviso.
   const [editing, setEditing] = useState<Reading | null>(null);
   const [deleting, setDeleting] = useState<Reading | null>(null);
+  const [converting, setConverting] = useState<Reading | null>(null);
+  const [converted, setConverted] = useState<string | null>(null);
   useEffect(() => {
     heading.current?.focus();
   }, []);
   // Guardar o eliminar puede sacar de la vista el botón que abrió el diálogo, a veces un render después de cerrarlo: el foco va al título. El filtro no está en las dependencias: cambiarlo no mueve el foco.
   useEffect(() => {
-    if (creating || editing || deleting) return;
+    if (creating || editing || deleting || converting) return;
     if (opener.current?.isConnected === false && document.activeElement === document.body)
       heading.current?.focus();
-  }, [creating, editing, deleting, data]);
+  }, [creating, editing, deleting, converting, data]);
 
   const readings = data?.readings ?? [];
   const byFilter = (value: ReadingStatus | "all") =>
@@ -69,6 +66,15 @@ export function ReadingsPage() {
         {data && !empty && add}
       </div>
       <LearningTabs />
+      {/* La región vive desde el primer render y el texto entra después: así se anuncia. */}
+      <div role="status">
+        {converted !== null && (
+          <p className="reading-converted">
+            {strings.notes.converted(converted)}{" "}
+            <Link to="/aprendizaje/notas">{strings.notes.goToNotes}</Link>
+          </p>
+        )}
+      </div>
       {isPending ? (
         <Skeleton label={t.loading} rows={3} />
       ) : !data ? null : empty ? (
@@ -100,58 +106,52 @@ export function ReadingsPage() {
             <p className="reading-none">{t.noResults[filter]}</p>
           ) : (
             <ul className="reading-list">
-              {shown.map((reading) => {
-                const site = siteOf(reading.url);
-                return (
-                  <li key={reading.id}>
-                    <div className="reading-main">
-                      <button
-                        type="button"
-                        className="reading-title"
-                        aria-label={t.editFor(reading.title)}
-                        aria-haspopup="dialog"
-                        onClick={(event) => {
-                          opener.current = event.currentTarget;
-                          setEditing(reading);
-                        }}
-                      >
-                        {reading.title}
-                      </button>
-                      {(reading.author || site) && (
-                        <p className="reading-source">
-                          {reading.author}
-                          {reading.author && site && " · "}
-                          {site && (
-                            <a
-                              href={reading.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              aria-label={t.openSite(site)}
-                            >
-                              {site}
-                              <Icon name="external" />
-                            </a>
-                          )}
-                        </p>
-                      )}
-                    </div>
-                    <div className="reading-meta">
-                      <span>
-                        <Icon name={statusIcons[reading.status]} />
-                        {t.statuses[reading.status]}
-                      </span>
-                      {reading.rating === null ? (
-                        <span className="reading-unrated">{t.noRating}</span>
-                      ) : (
-                        <span className="reading-rated">
-                          <Icon name="star" />
-                          {t.rating(reading.rating)}
-                        </span>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
+              {shown.map((reading) => (
+                <li key={reading.id}>
+                  <div className="reading-main">
+                    <button
+                      type="button"
+                      className="reading-title"
+                      aria-label={t.editFor(reading.title)}
+                      aria-haspopup="dialog"
+                      onClick={(event) => {
+                        opener.current = event.currentTarget;
+                        setEditing(reading);
+                      }}
+                    >
+                      {reading.title}
+                    </button>
+                    <Source url={reading.url} author={reading.author} />
+                  </div>
+                  <div className="reading-meta">
+                    <span>
+                      <Icon name={statusIcons[reading.status]} />
+                      {t.statuses[reading.status]}
+                    </span>
+                    {reading.rating === null ? (
+                      <span className="reading-unrated">{t.noRating}</span>
+                    ) : (
+                      <Rated rating={reading.rating} />
+                    )}
+                  </div>
+                  {reading.status === "read" && (
+                    <button
+                      type="button"
+                      className="resource-button is-outline reading-convert"
+                      aria-label={strings.notes.convertFor(reading.title)}
+                      aria-haspopup="dialog"
+                      onClick={(event) => {
+                        opener.current = event.currentTarget;
+                        // Sin esto, convertir otra con el mismo título no cambia el aviso y no se anuncia.
+                        setConverted(null);
+                        setConverting(reading);
+                      }}
+                    >
+                      {strings.notes.convert}
+                    </button>
+                  )}
+                </li>
+              ))}
             </ul>
           )}
         </>
@@ -175,6 +175,19 @@ export function ReadingsPage() {
           onDelete={() => {
             setEditing(null);
             setDeleting(editing);
+          }}
+        />
+      )}
+      {converting && (
+        <ConvertDialog
+          reading={converting}
+          returnFocusTo={opener}
+          onClose={() => {
+            setConverting(null);
+          }}
+          onConverted={(title) => {
+            setConverted(title);
+            setConverting(null);
           }}
         />
       )}

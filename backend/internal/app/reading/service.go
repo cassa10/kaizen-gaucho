@@ -1,4 +1,4 @@
-// Package reading administra las lecturas de la cuenta.
+// Package reading administra las lecturas y las notas de la cuenta.
 package reading
 
 import (
@@ -30,4 +30,33 @@ func (s *Service) Save(ctx context.Context, userID string, r reading.Reading) (r
 
 func (s *Service) Delete(ctx context.Context, userID, id string) error {
 	return s.repo.Delete(ctx, userID, id)
+}
+
+func (s *Service) ListNotes(ctx context.Context, userID string) ([]reading.Note, error) {
+	return s.repo.ListNotes(ctx, userID)
+}
+
+// SaveNote crea la nota si n.ID está vacío y, si no, reemplaza sus datos salvo el puntaje. Una nueva arranca sin puntaje (RN-70).
+func (s *Service) SaveNote(ctx context.Context, userID string, n reading.Note) (reading.Note, error) {
+	if n.ID == "" {
+		n.Rating = nil
+	}
+	valid, err := n.Validate()
+	if err != nil {
+		return reading.Note{}, err
+	}
+	return s.repo.SaveNote(ctx, userID, valid)
+}
+
+func (s *Service) DeleteNote(ctx context.Context, userID, id string) error {
+	return s.repo.DeleteNote(ctx, userID, id)
+}
+
+// Convert pasa una lectura a nota, con cualquier estado (RN-70).
+func (s *Service) Convert(ctx context.Context, userID, readingID, comment string) (reading.Note, error) {
+	valid, err := reading.ValidateComment(comment)
+	if err != nil {
+		return reading.Note{}, err
+	}
+	return s.repo.Convert(ctx, userID, readingID, valid)
 }

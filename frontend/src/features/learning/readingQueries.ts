@@ -11,7 +11,7 @@ export type Reading = components["schemas"]["Reading"];
 export type ReadingStatus = components["schemas"]["ReadingStatus"];
 type ReadingInput = components["schemas"]["ReadingInput"];
 type ReadingUpdate = components["schemas"]["ReadingUpdate"];
-const READINGS_KEY = ["readings"];
+export const READINGS_KEY = ["readings"];
 
 async function listReadings(signal: AbortSignal) {
   const { data, response } = await api.GET("/readings", { signal });
@@ -23,7 +23,7 @@ export function useReadings() {
   return useQuery({ queryKey: READINGS_KEY, queryFn: read(listReadings) });
 }
 
-type ReadingList = Awaited<ReturnType<typeof listReadings>>;
+export type ReadingList = Awaited<ReturnType<typeof listReadings>>;
 
 /** Una lectura que ya no está en el servidor: se vuelve a pedir la lista para que la pantalla la saque. */
 function refetchIfMissing(client: QueryClient, generation: number, error: unknown) {

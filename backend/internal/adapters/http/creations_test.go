@@ -18,7 +18,7 @@ func (replayStore) CreateOnce(_ context.Context, userID, key string, _ []byte, _
 
 func TestCreationRoutes(t *testing.T) {
 	h := NewRouter(testDeps(RouterDeps{Creations: replayStore{}}))
-	for _, path := range []string{"inbox-items", "contexts", "segments", "projects", "next-actions", "areas", "areas/" + itemID + "/scores", "goals", "resources", "readings"} {
+	for _, path := range []string{"inbox-items", "contexts", "segments", "projects", "next-actions", "areas", "areas/" + itemID + "/scores", "goals", "resources", "readings", "notes"} {
 		headers := map[string]string{"Authorization": bearerGood, "Idempotency-Key": itemID}
 		rec := do(h, http.MethodPost, "/api/v1/"+path, validJSON, "{}", nil, headers)
 		if rec.Code != 201 || rec.Body.String() != `{"id":"original"}` || rec.Header().Get("Content-Type") != "application/json" {

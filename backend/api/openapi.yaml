@@ -1796,6 +1796,145 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /readings/{id}/note:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Lectura inexistente, ajena, ya convertida o id inválido devuelve 404 (reading-not-found).
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: convertReadingToNote
+      summary: Convierte una lectura propia en nota sin copiarla (RN-70).
+      description: La nota conserva el id, el título, el enlace, el autor y el puntaje. La lectura deja de estar en /readings. Repetir el pedido devuelve 404.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NoteConversion"
+      responses:
+        "200":
+          description: Nota resultante, primera en la lista de notas.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Note"
+        "404":
+          description: Lectura ajena, inexistente, ya convertida o con ID inválido. Código reading-not-found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /notes:
+    get:
+      operationId: listNotes
+      summary: Notas de la cuenta, de la guardada o convertida más recientemente a la más vieja.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Lista de notas, vacía si todavía no hay ninguna.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notes]
+                properties:
+                  notes:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Note"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: createNote
+      summary: Guarda una nota sin puntaje (RN-70).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NoteInput"
+      responses:
+        "201":
+          description: Nota guardada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Note"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /notes/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Nota inexistente, ajena o id inválido devuelve 404 (note-not-found).
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: updateNote
+      summary: Reemplaza el título, el enlace, el autor y el comentario de una nota propia.
+      description: Por ser un PUT completo, un enlace, un autor o un comentario ausentes quedan vacíos. El puntaje no se edita y se conserva.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NoteInput"
+      responses:
+        "200":
+          description: Nota guardada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Note"
+        "404":
+          description: Nota ajena, inexistente o con ID inválido. Código note-not-found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      operationId: deleteNote
+      summary: Elimina de forma permanente una nota propia.
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Nota eliminada. La respuesta no tiene cuerpo.
+        "404":
+          description: Nota ajena, inexistente o con ID inválido. Código note-not-found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /goals:
     get:
       operationId: listGoals
@@ -2688,6 +2827,53 @@ components:
           minimum: 1
           maximum: 5
           description: De 1 a 5, en cualquier estado. Null significa sin puntaje.
+    NoteConversion:
+      type: object
+      additionalProperties: false
+      properties:
+        comment:
+          type: string
+          description: Texto plano de 0 a 500 puntos de código tras recortar espacios, sin NUL. Admite saltos de línea. Ausente equivale a vacío.
+    NoteInput:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title:
+          type: string
+          description: Entre 1 y 200 puntos de código tras recortar espacios, sin NUL. Los títulos repetidos están permitidos.
+        url:
+          type: string
+          description: URL absoluta http o https, con host y de hasta 2048 puntos de código tras recortar espacios. Ausente o vacía significa sin enlace.
+        author:
+          type: string
+          description: Autor o fuente. Entre 0 y 100 puntos de código tras recortar espacios, sin NUL. Ausente equivale a vacío.
+        comment:
+          type: string
+          description: Texto plano de 0 a 500 puntos de código tras recortar espacios, sin NUL. Admite saltos de línea. Ausente equivale a vacío.
+    Note:
+      type: object
+      required: [id, title, url, author, comment, rating]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        url:
+          type: string
+          description: Vacío si no tiene enlace.
+        author:
+          type: string
+          description: Autor o fuente. Vacío si no tiene.
+        comment:
+          type: string
+          description: Vacío si no tiene comentario.
+        rating:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 5
+          description: El que tenía la lectura al convertirla. Null si no tenía o si la nota se creó a mano.
     GoalHorizon:
       type: string
       enum: [quarter, medium_term, long_term]

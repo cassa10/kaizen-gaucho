@@ -26,6 +26,22 @@ type readingInput struct {
 	Author string `json:"author"`
 }
 
+type noteBody struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	Author  string `json:"author"`
+	Comment string `json:"comment"`
+	Rating  *int   `json:"rating"`
+}
+
+type noteInput struct {
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	Author  string `json:"author"`
+	Comment string `json:"comment"`
+}
+
 func registerReadings(mux chi.Router, logger *slog.Logger, svc inbound.Readings, creations Creations) {
 	const path = "/api/v1/readings"
 	fail := func(w http.ResponseWriter, r *http.Request, err error) {
@@ -42,6 +58,10 @@ func registerReadings(mux chi.Router, logger *slog.Logger, svc inbound.Readings,
 			writeValidation(w, r, []fieldError{{Field: "status", Message: "Elegí sin empezar, en curso o leída."}})
 		case errors.Is(err, reading.ErrRating):
 			writeValidation(w, r, []fieldError{{Field: "rating", Message: "El puntaje va de 1 a 5."}})
+		case errors.Is(err, reading.ErrNoteNotFound):
+			writeProblem(w, r, http.StatusNotFound, "note-not-found", "La nota no existe.")
+		case errors.Is(err, reading.ErrComment):
+			writeValidation(w, r, []fieldError{{Field: "comment", Message: "El comentario admite hasta 500 caracteres, sin caracteres NUL."}})
 		default:
 			errorWriter{logger: logger}.fail(w, r, err)
 		}
@@ -98,6 +118,88 @@ func registerReadings(mux chi.Router, logger *slog.Logger, svc inbound.Readings,
 			return
 		}
 		if err := svc.Delete(r.Context(), userIDFrom(r.Context()), id); err != nil {
+			fail(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	const notesPath = "/api/v1/notes"
+	// En las notas el campo author se presenta como «Fuente».
+	noteFail := func(w http.ResponseWriter, r *http.Request, err error) {
+		if errors.Is(err, reading.ErrAuthor) {
+			writeValidation(w, r, []fieldError{{Field: "author", Message: "La fuente admite hasta 100 caracteres, sin caracteres NUL."}})
+			return
+		}
+		fail(w, r, err)
+	}
+	saveNote := func(w http.ResponseWriter, r *http.Request, status int, item reading.Note) {
+		saved, err := svc.SaveNote(r.Context(), userIDFrom(r.Context()), item)
+		if err != nil {
+			noteFail(w, r, err)
+			return
+		}
+		writeJSON(w, status, noteBody(saved))
+	}
+	mux.Post(path+"/{id}/note", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Comment string `json:"comment"`
+		}
+		if !readJSONBody(w, r, &in) {
+			return
+		}
+		id, ok := canonicalUUID(chi.URLParam(r, "id"))
+		if !ok {
+			fail(w, r, reading.ErrNotFound)
+			return
+		}
+		note, err := svc.Convert(r.Context(), userIDFrom(r.Context()), id, in.Comment)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, noteBody(note))
+	})
+	mux.Get(notesPath, func(w http.ResponseWriter, r *http.Request) {
+		list, err := svc.ListNotes(r.Context(), userIDFrom(r.Context()))
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		body := make([]noteBody, len(list))
+		for i, item := range list {
+			body[i] = noteBody(item)
+		}
+		writeJSON(w, http.StatusOK, struct {
+			Notes []noteBody `json:"notes"`
+		}{body})
+	})
+	mux.With(idempotent(creations)).Post(notesPath, func(w http.ResponseWriter, r *http.Request) {
+		var in noteInput
+		if !readJSONBody(w, r, &in) {
+			return
+		}
+		saveNote(w, r, http.StatusCreated, reading.Note{Title: in.Title, URL: in.URL, Author: in.Author, Comment: in.Comment})
+	})
+	mux.Put(notesPath+"/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var in noteInput
+		if !readJSONBody(w, r, &in) {
+			return
+		}
+		id, ok := canonicalUUID(chi.URLParam(r, "id"))
+		if !ok {
+			fail(w, r, reading.ErrNoteNotFound)
+			return
+		}
+		saveNote(w, r, http.StatusOK, reading.Note{ID: id, Title: in.Title, URL: in.URL, Author: in.Author, Comment: in.Comment})
+	})
+	mux.Delete(notesPath+"/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := canonicalUUID(chi.URLParam(r, "id"))
+		if !ok {
+			fail(w, r, reading.ErrNoteNotFound)
+			return
+		}
+		if err := svc.DeleteNote(r.Context(), userIDFrom(r.Context()), id); err != nil {
 			fail(w, r, err)
 			return
 		}
