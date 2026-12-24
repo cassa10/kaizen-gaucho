@@ -528,6 +528,12 @@ it("muestra en la tarjeta y en el detalle solo las notas del área, y al mover u
   fireEvent.click(section);
   expect(section.getAttribute("aria-expanded")).toBe("false");
   expect(within(detail).queryByRole("listitem")).toBeNull();
+  // Plegada, el último control del diálogo es el título de la sección: Tab da la vuelta ahí.
+  section.focus();
+  fireEvent.keyDown(section, { key: "Tab" });
+  expect(document.activeElement).toBe(button(t.closeScores));
+  fireEvent.keyDown(button(t.closeScores), { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(section);
   fireEvent.click(section);
   expect(within(detail).getByRole("listitem")).toBeTruthy();
   expect(within(detail).getByRole("link").getAttribute("href")).toBe("https://www.example.com/a");

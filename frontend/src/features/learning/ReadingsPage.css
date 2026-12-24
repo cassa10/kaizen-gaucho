@@ -365,6 +365,10 @@
   border-radius: var(--radius);
   background: var(--color-sunken);
 }
+/* A todo el ancho: el tooltip del enlace no puede ser más ancho que la fila. */
+.note-summary .reading-heading {
+  justify-self: stretch;
+}
 .note-summary .reading-rated {
   display: flex;
   align-items: center;
