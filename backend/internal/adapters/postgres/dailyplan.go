@@ -27,7 +27,7 @@ func NewDailyPlanRepository(pool *pgxpool.Pool, ids outbound.IDGenerator) DailyP
 }
 
 // planActionSelect es la proyección de las acciones del plan: lo que necesitan la vista y las reglas de elegibilidad (hecha, recordatorio, delegada, Algún día, fecha). Sin JOIN: el plan no muestra el segmento. Filtra por usuario ($1) y por ids ($2).
-const planActionSelect = `SELECT na.id::text, na.title, na.done, na.is_reminder, na.action_date, na.delegated_to, na.follow_up_date, na.someday FROM next_actions na WHERE na.user_id = $1 AND na.id = ANY($2::uuid[])`
+const planActionSelect = `SELECT na.id::text, na.title, na.context_id::text, na.done, na.is_reminder, na.action_date, na.delegated_to, na.follow_up_date, na.someday FROM next_actions na WHERE na.user_id = $1 AND na.id = ANY($2::uuid[])`
 
 // querier es lo que comparten el pool y una transacción para leer.
 type querier interface {
@@ -259,7 +259,7 @@ func scanPlanAction(row pgx.CollectableRow) (inbox.NextAction, error) {
 	var a inbox.NextAction
 	var to *string
 	var followUp *time.Time
-	err := row.Scan(&a.ID, &a.Title, &a.Done, &a.IsReminder, &a.ActionDate, &to, &followUp, &a.Someday)
+	err := row.Scan(&a.ID, &a.Title, &a.ContextID, &a.Done, &a.IsReminder, &a.ActionDate, &to, &followUp, &a.Someday)
 	if to != nil && followUp != nil {
 		a.Delegation = &inbox.Delegation{To: *to, FollowUp: *followUp}
 	}

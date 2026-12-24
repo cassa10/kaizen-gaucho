@@ -34,6 +34,7 @@ function item(n: number, title: string, done = false): PlanItem {
   return {
     id: `a0000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
     title,
+    context_id: "c0000000-0000-4000-8000-000000000003",
     done,
     due_status: "none",
   };
@@ -152,6 +153,9 @@ function serve(saved: PlanView[] = [], planReply?: unknown, maxSecondaries = 5) 
   const plans = new Map(saved.map((entry) => [entry.date, entry]));
   get.mockImplementation((path, options) => {
     if (path === "/kanban") return Promise.resolve(boardReply());
+    if (path === "/contexts") {
+      return Promise.resolve(ok({ items: [ROCK_CONTEXT, NEXT_CONTEXT, DELEGATE_CONTEXT] }));
+    }
     if (path === "/settings") return Promise.resolve(ok({ max_secondaries: maxSecondaries }));
     if (planReply !== undefined) return Promise.resolve(planReply);
     const date = pathDate(options);
@@ -321,7 +325,7 @@ describe("PlanSection", () => {
     renderPlan();
 
     fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
-    const picker = await screen.findByRole("group", { name: plan.pickRock });
+    const picker = await screen.findByRole("dialog", { name: plan.pickRock });
     fireEvent.click(await within(picker).findByRole("button", { name: CALL.title }));
 
     await waitFor(() => {
@@ -329,7 +333,7 @@ describe("PlanSection", () => {
     });
     expectPut(TODAY, { rock_id: CALL.id, secondary_ids: [BILLS.id], ritual });
     expect(await screen.findByRole("button", { name: plan.chooseAnotherRock })).toBeTruthy();
-    expect(screen.queryByRole("group", { name: plan.pickRock })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: plan.pickRock })).toBeNull();
   });
 
   it("guardar el plan refresca Hoy y el tablero: el backend fija la fecha de las acciones nuevas (RN-53)", async () => {
@@ -338,7 +342,7 @@ describe("PlanSection", () => {
     renderPlan();
 
     fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
-    const picker = await screen.findByRole("group", { name: plan.pickRock });
+    const picker = await screen.findByRole("dialog", { name: plan.pickRock });
     fireEvent.click(await within(picker).findByRole("button", { name: CALL.title }));
 
     await waitFor(() => {
@@ -357,7 +361,7 @@ describe("PlanSection", () => {
     renderPlan();
 
     fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
-    await screen.findByRole("group", { name: plan.pickRock });
+    await screen.findByRole("dialog", { name: plan.pickRock });
 
     await waitFor(() => {
       expect(get).toHaveBeenCalledWith("/kanban", {
@@ -372,7 +376,7 @@ describe("PlanSection", () => {
     renderPlan();
 
     fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
-    const picker = await screen.findByRole("group", { name: plan.pickRock });
+    const picker = await screen.findByRole("dialog", { name: plan.pickRock });
 
     expect(await within(picker).findByRole("button", { name: CALL.title })).toBeTruthy();
     expect(within(picker).queryByRole("button", { name: REMINDER.title })).toBeNull();
@@ -383,7 +387,7 @@ describe("PlanSection", () => {
     renderPlan();
 
     fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
-    const picker = await screen.findByRole("group", { name: plan.pickRock });
+    const picker = await screen.findByRole("dialog", { name: plan.pickRock });
 
     expect(await within(picker).findByRole("button", { name: CALL.title })).toBeTruthy();
     expect(within(picker).queryByRole("button", { name: DELEGATED.title })).toBeNull();
@@ -394,7 +398,7 @@ describe("PlanSection", () => {
     renderPlan();
 
     fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
-    const picker = await screen.findByRole("group", { name: plan.pickRock });
+    const picker = await screen.findByRole("dialog", { name: plan.pickRock });
 
     expect(await within(picker).findByRole("button", { name: CALL.title })).toBeTruthy();
     expect(within(picker).queryByRole("button", { name: OTHER.title })).toBeNull();
@@ -421,7 +425,7 @@ describe("PlanSection", () => {
     renderPlan();
 
     fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
-    const picker = await screen.findByRole("group", { name: plan.pickRock });
+    const picker = await screen.findByRole("dialog", { name: plan.pickRock });
 
     expect(await within(picker).findByText(plan.rockPickerEmpty, { exact: false })).toBeTruthy();
     expect(
@@ -434,7 +438,7 @@ describe("PlanSection", () => {
     renderPlan();
 
     fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
-    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+    const picker = await screen.findByRole("dialog", { name: plan.pickSecondary });
 
     expect(await within(picker).findByRole("button", { name: OTHER.title })).toBeTruthy();
   });
@@ -449,7 +453,7 @@ describe("PlanSection", () => {
     renderPlan();
 
     fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
-    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+    const picker = await screen.findByRole("dialog", { name: plan.pickSecondary });
 
     expect(await within(picker).findByText(plan.pickerEmpty)).toBeTruthy();
     expect(within(picker).queryByRole("link")).toBeNull();
@@ -467,7 +471,7 @@ describe("PlanSection", () => {
     renderLoadFailure(<PlanSection today={TODAY} />);
 
     fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
-    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+    const picker = await screen.findByRole("dialog", { name: plan.pickSecondary });
 
     expect(await within(picker).findByText(plan.pickerError)).toBeTruthy();
     expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
@@ -478,7 +482,7 @@ describe("PlanSection", () => {
     renderPlan();
 
     fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
-    const picker = await screen.findByRole("group", { name: plan.pickRock });
+    const picker = await screen.findByRole("dialog", { name: plan.pickRock });
     const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
     try {
       fireEvent.click(await within(picker).findByRole("button", { name: CALL.title }));
@@ -497,7 +501,7 @@ describe("PlanSection", () => {
     renderPlan();
 
     fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
-    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+    const picker = await screen.findByRole("dialog", { name: plan.pickSecondary });
 
     expect(await within(picker).findByRole("button", { name: BILLS.title })).toBeTruthy();
     expect(within(picker).queryByRole("button", { name: DELEGATED.title })).toBeNull();
@@ -508,7 +512,7 @@ describe("PlanSection", () => {
     renderPlan();
 
     fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
-    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+    const picker = await screen.findByRole("dialog", { name: plan.pickSecondary });
 
     expect(await within(picker).findByRole("button", { name: SLIDES.title })).toBeTruthy();
     expect(within(picker).getByRole("button", { name: DESK.title })).toBeTruthy();
@@ -522,7 +526,7 @@ describe("PlanSection", () => {
     renderPlan();
 
     fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
-    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+    const picker = await screen.findByRole("dialog", { name: plan.pickSecondary });
     const option = await within(picker).findByRole("button", { name: SLIDES.title });
 
     const badges = within(picker).getAllByText(ROCK_CONTEXT.name);
@@ -542,7 +546,7 @@ describe("PlanSection", () => {
     renderPlan();
 
     fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
-    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+    const picker = await screen.findByRole("dialog", { name: plan.pickSecondary });
     fireEvent.click(await within(picker).findByRole("button", { name: SLIDES.title }));
 
     await waitFor(() => {
@@ -577,7 +581,7 @@ describe("PlanSection", () => {
     renderPlan();
 
     fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
-    const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+    const picker = await screen.findByRole("dialog", { name: plan.pickSecondary });
     fireEvent.click(await within(picker).findByRole("button", { name: DESK.title }));
 
     await waitFor(() => {
@@ -617,12 +621,70 @@ describe("PlanSection", () => {
     expectPut(TODAY, { rock_id: CALL.id, secondary_ids: [SLIDES.id], ritual: NO_RITUAL });
   });
 
+  describe("controles y píldoras", () => {
+    it("la palabra Roca es la píldora con el color de Roca y las secundarias muestran su contexto", async () => {
+      serve([view(TODAY, { rock: CALL, secondary: [BILLS] })]);
+      renderPlan();
+
+      const heading = await screen.findByRole("heading", { name: "Roca (1/1)" });
+      await waitFor(() => {
+        expect(heading.querySelector(".context-badge")?.textContent).toBe(ROCK_CONTEXT.name);
+      });
+      expect(
+        heading.querySelector<HTMLElement>(".context-badge")?.style.getPropertyValue("--ctx"),
+      ).toBe("var(--ctx-red)");
+      // La fila de la Roca no suma otra píldora; la secundaria sí.
+      expect(
+        screen.getByText(CALL.title).parentElement?.querySelector(".context-badge"),
+      ).toBeNull();
+      expect(
+        screen.getByText(BILLS.title).parentElement?.querySelector(".context-badge")?.textContent,
+      ).toBe(NEXT_CONTEXT.name);
+    });
+
+    it("sin contextos cargados la Roca va como texto y no hay píldoras", async () => {
+      serve([view(TODAY, { rock: CALL, secondary: [BILLS] })]);
+      const replies = get.getMockImplementation();
+      get.mockImplementation((path, options) =>
+        path === "/contexts" || !replies ? Promise.resolve(failure(500)) : replies(path, options),
+      );
+      renderPlan();
+
+      expect(await screen.findByRole("heading", { name: "Roca (1/1)" })).toBeTruthy();
+      expect(document.querySelector(".context-badge")).toBeNull();
+    });
+
+    it("Quitar es un botón con ícono y tooltip", async () => {
+      serve([view(TODAY, { rock: CALL })]);
+      renderPlan();
+
+      const remove = await screen.findByRole("button", { name: plan.removeFor(CALL.title) });
+      expect(remove.getAttribute("title")).toBe(plan.remove);
+      expect(remove.textContent).toBe("");
+      expect(remove.querySelector("svg")).toBeTruthy();
+    });
+
+    it("Esc cierra el listado sin guardar y devuelve el foco al botón que lo abrió", async () => {
+      serve([view(TODAY, { rock: CALL })]);
+      renderPlan();
+      const opener = await screen.findByRole("button", { name: plan.chooseAnotherRock });
+      fireEvent.click(opener);
+      const picker = await screen.findByRole("dialog", { name: plan.pickRock });
+
+      fireEvent(picker, new Event("cancel", { bubbles: false, cancelable: true }));
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(opener);
+      expect(put).not.toHaveBeenCalled();
+    });
+  });
+
   describe("segunda Roca", () => {
     async function pickSecondRock(saved: PlanView, maxSecondaries = 5) {
       serve([saved], undefined, maxSecondaries);
       renderPlan();
       fireEvent.click(await screen.findByRole("button", { name: plan.chooseAnotherRock }));
-      const picker = await screen.findByRole("group", { name: plan.pickRock });
+      const picker = await screen.findByRole("dialog", { name: plan.pickRock });
       fireEvent.click(await within(picker).findByRole("button", { name: SLIDES.title }));
       return screen.findByRole("dialog", { name: plan.secondRock.title });
     }
@@ -831,7 +893,7 @@ describe("PlanSection", () => {
         expect(button(plan.today).getAttribute("aria-pressed")).toBe("false");
 
         fireEvent.click(await screen.findByRole("button", { name: plan.chooseRock }));
-        const picker = await screen.findByRole("group", { name: plan.pickRock });
+        const picker = await screen.findByRole("dialog", { name: plan.pickRock });
         fireEvent.click(await within(picker).findByRole("button", { name: CALL.title }));
 
         await waitFor(() => {
@@ -1059,7 +1121,7 @@ describe("PlanSection", () => {
       renderPlan();
 
       fireEvent.click(await screen.findByRole("button", { name: plan.addSecondary }));
-      const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+      const picker = await screen.findByRole("dialog", { name: plan.pickSecondary });
       await within(picker).findByRole("button", { name: SLIDES.title });
       await openRitual();
       fireEvent.click(checkbox(plan.ritual.calendar));
@@ -1123,7 +1185,7 @@ describe("PlanSection", () => {
       const add = await screen.findByRole("button", { name: plan.addSecondary });
       add.focus();
       fireEvent.click(add);
-      const picker = await screen.findByRole("group", { name: plan.pickSecondary });
+      const picker = await screen.findByRole("dialog", { name: plan.pickSecondary });
       fireEvent.click(await within(picker).findByRole("button", { name: SLIDES.title }));
       await screen.findByText(plan.saving);
       release();

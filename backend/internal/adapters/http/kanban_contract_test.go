@@ -414,6 +414,7 @@ func checkTodayBody(t *testing.T, f *fakeKanban, body string) {
 	for _, a := range f.today.Actions {
 		want = append(want, todayActionBody{
 			nextActionBody: nextActionBody{ID: a.ID, Title: a.Title, ContextID: a.ContextID, SegmentID: a.SegmentID, ProjectID: a.ProjectID, SegmentName: a.SegmentName, Done: a.Done, ActionDate: rfc3339Ptr(a.ActionDate)},
+			UpdatedAt:      a.UpdatedAt.UTC(),
 			DueStatus:      a.DueStatus,
 		})
 	}

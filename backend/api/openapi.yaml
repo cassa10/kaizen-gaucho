@@ -3675,8 +3675,12 @@ components:
       allOf:
         - $ref: "#/components/schemas/NextAction"
         - type: object
-          required: [due_status]
+          required: [due_status, updated_at]
           properties:
+            updated_at:
+              type: string
+              format: date-time
+              description: "Versión de la acción: la que se manda al editarla (RN-60)."
             due_status:
               type: string
               enum: [none, overdue]
@@ -3838,13 +3842,16 @@ components:
           $ref: "#/components/schemas/DailyPlanRitual"
     DailyPlanItem:
       type: object
-      required: [id, title, done, due_status]
+      required: [id, title, context_id, done, due_status]
       properties:
         id:
           type: string
           format: uuid
         title:
           type: string
+        context_id:
+          type: string
+          format: uuid
         done:
           type: boolean
           description: "Acción ya hecha: el plan la sigue mostrando."

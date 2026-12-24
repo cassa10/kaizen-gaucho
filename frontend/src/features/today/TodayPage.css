@@ -167,7 +167,6 @@
   overflow-wrap: anywhere;
 }
 
-.today-remove,
 .today-button {
   min-height: 2.75rem;
   padding: 0.5rem 0.75rem;
@@ -180,10 +179,16 @@
   cursor: pointer;
 }
 
-.today-remove:disabled,
 .today-button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.today-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.75rem;
 }
 
 .today-row:last-child {

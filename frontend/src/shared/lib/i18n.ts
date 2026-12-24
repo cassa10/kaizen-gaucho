@@ -914,8 +914,11 @@ export const strings = {
     earlier: "De días anteriores",
     loading: "Cargando tu Para hoy…",
     empty: "Nada para hoy por ahora.",
-    remove: "Quitar de hoy",
-    removeFor: (title: string) => `Quitar de hoy "${title}"`,
+    reschedule: {
+      label: "Reprogramar fecha",
+      labelFor: (title: string) => `Reprogramar fecha de "${title}"`,
+      hint: "Dejala vacía para que quede sin fecha.",
+    },
     toggleFor: (title: string) => `Para hoy "${title}"`,
     marked: "✓ Para hoy",
     tomorrow: {
@@ -964,7 +967,8 @@ export const strings = {
       readOnly: "Solo se pueden editar el plan de hoy y el de mañana.",
       loading: "Cargando el plan…",
       saving: "Guardando…",
-      rock: (count: number) => `Roca (${String(count)}/1)`,
+      rock: "Roca",
+      rockCount: (count: number) => `(${String(count)}/1)`,
       noRock: "Todavía no elegiste la Roca.",
       chooseRock: "Elegir Roca",
       chooseAnotherRock: "Elegir otra Roca",

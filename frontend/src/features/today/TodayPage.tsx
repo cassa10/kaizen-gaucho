@@ -3,31 +3,37 @@ import { Link } from "react-router";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { ActionError } from "../../shared/ui/ActionError";
+import { ContextBadge } from "../../shared/ui/ContextBadge";
 import { Icon } from "../../shared/ui/Icon";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Skeleton } from "../../shared/ui/Skeleton";
 import { useMe } from "../auth/queries";
+import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
+import { useContexts } from "../inbox/queries";
 import { formatDay, formatInstantDay, formatWhen } from "../inbox/time";
 import { useCompleteNextAction } from "../projects/queries";
 import { RescheduleDialog } from "../reminders/RescheduleDialog";
 import { useWeeklyReviews } from "../review/queries";
 import { PlanSection } from "./PlanSection";
+import { RescheduleDateDialog } from "./RescheduleDateDialog";
 import { RescheduleDelegationDialog } from "./RescheduleDelegationDialog";
 import {
   isWaitingDelegation,
   isWaitingReminder,
   isWaitingStale,
   isWaitingWeek,
-  useSetToday,
   useToday,
   type WaitingDelegation,
   type WaitingReminder,
 } from "./queries";
+// Los avisos y los modales de reprogramar usan estos estilos, que la carga por ruta trae solo con Recordatorios.
+import "../reminders/RemindersPage.css";
 import "./TodayPage.css";
 import { OPTIONAL } from "../../state/optionalQuery";
 
 type TodayAction = components["schemas"]["TodayAction"];
 type WaitingItem = components["schemas"]["WaitingItem"];
+type Context = components["schemas"]["Context"];
 
 const OVERDUE_ID = "today-overdue";
 const DUE_TODAY_ID = "today-due";
@@ -52,8 +58,6 @@ export function TodayPage() {
     () => window.matchMedia(WIDE_TODAY).matches,
   );
   const [ritualSlot, setRitualSlot] = useState<HTMLDivElement | null>(null);
-  const setToday = useSetToday();
-  const showError = useErrorDialog();
   const actions = today.data?.actions ?? [];
   const waiting = today.data?.waiting ?? [];
   // Los recordatorios tienen bloque propio (RN-38): no se repiten en En Espera. El orden es el del servidor.
@@ -61,14 +65,14 @@ export function TodayPage() {
   const inWaiting = waiting.filter((item) => item.kind !== "reminder");
   const overdue = actions.filter((action) => action.due_status === "overdue");
   const dueToday = actions.filter((action) => action.due_status !== "overdue");
-  const removingId = setToday.isPending ? setToday.variables.id : null;
+  // La fecha se muestra y se edita en la zona de la cuenta, nunca en la del navegador.
+  const timeZone = useMe(OPTIONAL).data?.timezone;
+  const [rescheduling, setRescheduling] = useState<TodayAction | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
 
-  // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
-  function remove(id: string) {
-    const run = () => setToday.mutateAsync({ id, today: false });
-    run().catch((error: unknown) => {
-      showError(error, { title: strings.today.errors.setTitle, retry: run });
-    });
+  function reschedule(action: TodayAction, opener: HTMLElement) {
+    openerRef.current = opener;
+    setRescheduling(action);
   }
 
   return (
@@ -101,8 +105,8 @@ export function TodayPage() {
               id={OVERDUE_ID}
               title={strings.today.earlier}
               actions={overdue}
-              removingId={removingId}
-              onRemove={remove}
+              timeZone={timeZone}
+              onReschedule={reschedule}
             />
           )}
           {dueToday.length > 0 && (
@@ -110,15 +114,10 @@ export function TodayPage() {
               id={DUE_TODAY_ID}
               title={strings.today.label}
               actions={dueToday}
-              removingId={removingId}
-              onRemove={remove}
+              timeZone={timeZone}
+              onReschedule={reschedule}
             />
           )}
-          <ActionError
-            error={setToday.error}
-            text={() => strings.today.errors.set}
-            className="today-error"
-          />
         </div>
         <div className="today-tracking">
           {wide && <div ref={setRitualSlot} className="today-ritual-slot" />}
@@ -133,6 +132,17 @@ export function TodayPage() {
           {today.data && <GoalsSection />}
         </div>
       </div>
+      {rescheduling && timeZone !== undefined && (
+        <RescheduleDateDialog
+          key={rescheduling.id}
+          action={rescheduling}
+          timeZone={timeZone}
+          returnFocusTo={openerRef}
+          onClose={() => {
+            setRescheduling(null);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -177,11 +187,13 @@ interface TodaySectionProps {
   id: string;
   title: string;
   actions: TodayAction[];
-  removingId: string | null;
-  onRemove: (id: string) => void;
+  /** Sin la zona de la cuenta no se reprograma. */
+  timeZone: string | undefined;
+  onReschedule: (action: TodayAction, opener: HTMLElement) => void;
 }
 
-function TodaySection({ id, title, actions, removingId, onRemove }: TodaySectionProps) {
+function TodaySection({ id, title, actions, timeZone, onReschedule }: TodaySectionProps) {
+  const contexts = useContexts(OPTIONAL).data;
   return (
     <section aria-labelledby={id} className="today-section">
       <h2 id={id} className="today-section-title">
@@ -192,24 +204,33 @@ function TodaySection({ id, title, actions, removingId, onRemove }: TodaySection
           <li key={action.id} className="today-row">
             <div className="today-row-body">
               <p className="today-row-title">{action.title}</p>
-              {action.segment_name && <span className="today-row-meta">{action.segment_name}</span>}
+              <span className="today-row-meta">
+                <RowContext context={contexts?.find((c) => c.id === action.context_id)} />{" "}
+                {action.segment_name}
+              </span>
             </div>
             <button
               type="button"
-              className="today-remove"
-              disabled={removingId === action.id}
-              aria-label={strings.today.removeFor(action.title)}
-              onClick={() => {
-                onRemove(action.id);
+              className="today-button today-icon-button"
+              disabled={timeZone === undefined}
+              aria-label={strings.today.reschedule.labelFor(action.title)}
+              title={strings.today.reschedule.label}
+              onClick={(event) => {
+                onReschedule(action, event.currentTarget);
               }}
             >
-              {strings.today.remove}
+              <Icon name="reschedule" />
             </button>
           </li>
         ))}
       </ul>
     </section>
   );
+}
+
+/** Píldora del contexto de una fila (RN-51). Sin contextos cargados no se muestra. */
+function RowContext({ context }: { context: Context | undefined }) {
+  return context ? <ContextBadge name={context.name} color={context.color} /> : null;
 }
 
 interface TrackedSectionProps {
@@ -226,6 +247,14 @@ function TrackedSection({ id, title, icon, items }: TrackedSectionProps) {
   const worst = items.some((item) => item.due_status === "overdue") ? "overdue" : "upcoming";
   const me = useMe(OPTIONAL);
   const complete = useCompleteNextAction();
+  const contexts = useContexts(OPTIONAL).data;
+  // Las delegadas llevan la píldora de Delegar; el resto, la de su contexto.
+  const contextOf = (item: WaitingItem) =>
+    contexts?.find((context) =>
+      item.kind === "delegated"
+        ? context.code === DELEGATE_CONTEXT_CODE
+        : context.id === item.context_id,
+    );
   const showError = useErrorDialog();
   const [rescheduling, setRescheduling] = useState<WaitingReminder | null>(null);
   const [delegating, setDelegating] = useState<WaitingDelegation | null>(null);
@@ -270,6 +299,7 @@ function TrackedSection({ id, title, icon, items }: TrackedSectionProps) {
                   <WaitingRow
                     key={item.id}
                     item={item}
+                    context={contextOf(item)}
                     meta={
                       timeZone === undefined
                         ? null
@@ -295,6 +325,7 @@ function TrackedSection({ id, title, icon, items }: TrackedSectionProps) {
                   <WaitingRow
                     key={item.id}
                     item={item}
+                    context={contextOf(item)}
                     meta={
                       timeZone === undefined ? null : (
                         <time dateTime={item.reminder_at}>
@@ -320,6 +351,7 @@ function TrackedSection({ id, title, icon, items }: TrackedSectionProps) {
                   <WaitingRow
                     key={item.id}
                     item={item}
+                    context={contextOf(item)}
                     meta={
                       timeZone === undefined ? null : (
                         <time dateTime={item.action_date}>
@@ -339,6 +371,7 @@ function TrackedSection({ id, title, icon, items }: TrackedSectionProps) {
                   <WaitingRow
                     key={item.id}
                     item={item}
+                    context={contextOf(item)}
                     meta={strings.today.waiting.pendingSince(item.days_pending)}
                     completing={completingId === item.id}
                     onComplete={() => {
@@ -385,6 +418,7 @@ function TrackedSection({ id, title, icon, items }: TrackedSectionProps) {
 
 interface WaitingRowProps {
   item: WaitingItem;
+  context: Context | undefined;
   meta: ReactNode;
   // Sin onReschedule no hay botón Reprogramar: week y stale solo se completan.
   rescheduleDisabled?: boolean;
@@ -395,6 +429,7 @@ interface WaitingRowProps {
 
 function WaitingRow({
   item,
+  context,
   meta,
   rescheduleDisabled,
   completing,
@@ -413,7 +448,7 @@ function WaitingRow({
             <Icon name={status} />
             {strings.reminders[status]}
           </span>{" "}
-          {meta}
+          <RowContext context={context} /> {meta}
         </span>
       </div>
       <div className="today-waiting-actions">
@@ -426,7 +461,7 @@ function WaitingRow({
             title={strings.today.waiting.reschedule}
             onClick={onReschedule}
           >
-            <Icon name="today" />
+            <Icon name="reschedule" />
           </button>
         )}
         <button
