@@ -10,7 +10,6 @@
 }
 
 .app-session,
-.app-brand,
 .app-greeting,
 .app-session button {
   display: flex;
@@ -48,21 +47,6 @@
   border-radius: 50%;
   background: var(--color-green-soft);
   font-weight: 600;
-}
-
-.app-brand {
-  color: var(--color-heading);
-  font: bold clamp(1rem, 4.8vw, 1.4rem)/0.96 var(--font-display);
-  width: min-content;
-  gap: 0.4em;
-}
-
-.app-brand span {
-  flex: none;
-  width: 2.15em;
-  aspect-ratio: 1;
-  background: currentColor;
-  mask-size: contain;
 }
 
 .app-sidebar {

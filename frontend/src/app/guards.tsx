@@ -3,18 +3,20 @@ import { Navigate, Outlet, useLocation } from "react-router";
 import logoUrl from "../../../assets/brand/kaizen-gaucho-logo.webp";
 import { refreshAccessToken } from "../api/client";
 import { strings } from "../shared/lib/i18n";
+import { useDelayed } from "../shared/lib/useDelayed";
 import { Icon } from "../shared/ui/Icon";
 import { Spinner } from "../shared/ui/Pending";
 import { Skeleton } from "../shared/ui/Skeleton";
 import { useSession } from "../state/session";
 import { PublicLayout } from "./PublicLayout";
+import "../shared/ui/brand.css";
 import "./ErrorView.css";
 
 /** Ruta privada: sin sesión manda a /login y recuerda a dónde se quería ir. */
 export function RequireAuth() {
   const session = useSession();
   const location = useLocation();
-  if (session.status === "loading") return <SessionLoading />;
+  if (session.status === "loading") return <SessionBoot />;
   if (session.status === "unavailable") return <SessionUnavailable />;
   if (session.status === "anonymous") {
     const from = location.pathname + location.search;
@@ -31,14 +33,28 @@ export function RequireAuth() {
 export function PublicOnly() {
   const session = useSession();
   const location = useLocation();
-  if (session.status === "loading") return <SessionLoading />;
+  if (session.status === "loading") return <SessionBoot />;
   if (session.status === "authenticated") {
     return <Navigate to={readFrom(location.state)} replace />;
   }
   return <Outlet />;
 }
 
-function SessionLoading({ label = strings.session.loading }: { label?: string }) {
+/** Mientras se resuelve la sesión: la misma pantalla que index.html, así no hay salto entre el HTML y React. Después, las rutas privadas siguen con el esqueleto del shell (ADR-0024). */
+function SessionBoot() {
+  // Igual que Skeleton: el texto entra en el turno siguiente, así los lectores de pantalla lo anuncian.
+  const announced = useDelayed(true, 0);
+  return (
+    <main className="boot">
+      <p role="status" className="visually-hidden">
+        {announced && strings.session.loading}
+      </p>
+      <span className="brand-mark" aria-hidden="true" />
+    </main>
+  );
+}
+
+function SessionLoading({ label }: { label: string }) {
   return (
     <main>
       <Skeleton label={label} rows={3} />
