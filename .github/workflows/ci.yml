@@ -73,7 +73,7 @@ jobs:
   secrets:
     name: secrets
     runs-on: ubuntu-latest
-    # El historial con los mockups incrustados en Excalidraw ya lleva unos 10 minutos.
+    # El historial completo (push a main) es lento por los mockups incrustados en Excalidraw.
     timeout-minutes: 20
     steps:
       # Full history: a secret removed in a later commit is still leaked.
@@ -81,8 +81,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # En PR solo se escanean los commits del PR: el historial completo ya lo cubre el push a main.
       - name: Scan for secrets
-        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          opts=()
+          if [ "$EVENT" = pull_request ]; then opts=(--log-opts="$BASE..$HEAD"); fi
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo "${opts[@]}"
 
   links:
     name: links
@@ -189,7 +197,7 @@ jobs:
 
   e2e:
     name: e2e
-    needs: [changes, backend, frontend]
+    needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
