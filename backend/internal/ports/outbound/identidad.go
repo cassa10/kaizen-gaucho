@@ -25,6 +25,8 @@ type RefreshTokenRepository interface {
 	Insert(ctx context.Context, token identidad.RefreshToken) error
 	// FindByHash es la otra excepción previa a auth: el hash del cookie no trae user_id.
 	FindByHash(ctx context.Context, tokenHash string) (identidad.RefreshToken, error)
+	// FindActive devuelve el único token sin revocar de la familia, o identidad.ErrNotFound.
+	FindActive(ctx context.Context, userID, familyID string) (identidad.RefreshToken, error)
 	// Rotate inserta next y revoca oldID en una sola transacción. Si oldID ya estaba revocado devuelve identidad.ErrAlreadyRotated y no deja nada escrito. El sello de la revocación lo pone la base.
 	Rotate(ctx context.Context, userID, oldID string, next identidad.RefreshToken) error
 	// RevokeFamily revoca los tokens vigentes de la familia. Es idempotente. El sello de la revocación lo pone la base.

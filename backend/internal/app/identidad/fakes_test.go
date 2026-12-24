@@ -147,6 +147,8 @@ func (f *fakeUsers) UpdateTimezone(_ context.Context, id, timezone string) (iden
 type fakeTokens struct {
 	rows                                     map[string]identidad.RefreshToken
 	insertErr, findErr, rotateErr, revokeErr error
+	activeErr                                error
+	races                                    int // rotaciones en las que otro pedido gana antes
 }
 
 func (f *fakeTokens) Insert(_ context.Context, t identidad.RefreshToken) error {
@@ -169,8 +171,33 @@ func (f *fakeTokens) FindByHash(_ context.Context, hash string) (identidad.Refre
 	return identidad.RefreshToken{}, identidad.ErrNotFound
 }
 
+func (f *fakeTokens) FindActive(_ context.Context, userID, familyID string) (identidad.RefreshToken, error) {
+	if f.activeErr != nil {
+		return identidad.RefreshToken{}, f.activeErr
+	}
+	for _, t := range f.rows {
+		if t.UserID == userID && t.FamilyID == familyID && !t.Revoked() {
+			return t, nil
+		}
+	}
+	return identidad.RefreshToken{}, identidad.ErrNotFound
+}
+
 // Rotate imita la transacción del adapter: si el viejo ya está revocado, no escribe nada.
-func (f *fakeTokens) Rotate(_ context.Context, userID, oldID string, next identidad.RefreshToken) error {
+func (f *fakeTokens) Rotate(ctx context.Context, userID, oldID string, next identidad.RefreshToken) error {
+	if f.races > 0 {
+		f.races--
+		winner := f.rows[oldID]
+		winner.ID = "win-" + strconv.Itoa(f.races)
+		winner.TokenHash = "h:" + winner.ID
+		pending := f.races
+		f.races = 0
+		err := f.Rotate(ctx, userID, oldID, winner)
+		f.races = pending
+		if err != nil {
+			return err
+		}
+	}
 	if f.rotateErr != nil {
 		return f.rotateErr
 	}
@@ -178,7 +205,7 @@ func (f *fakeTokens) Rotate(_ context.Context, userID, oldID string, next identi
 	if !ok || old.UserID != userID || old.Revoked() {
 		return identidad.ErrAlreadyRotated
 	}
-	sealed := time.Now()
+	sealed := now
 	old.RevokedAt = &sealed
 	old.ReplacedByID = &next.ID
 	f.rows[oldID] = old
@@ -190,7 +217,7 @@ func (f *fakeTokens) RevokeFamily(_ context.Context, userID, familyID string) er
 	if f.revokeErr != nil {
 		return f.revokeErr
 	}
-	sealed := time.Now()
+	sealed := now
 	for id, t := range f.rows {
 		if t.UserID == userID && t.FamilyID == familyID && !t.Revoked() {
 			t.RevokedAt = &sealed

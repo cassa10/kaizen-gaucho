@@ -15,6 +15,9 @@ import (
 // decoyPassword solo iguala el tiempo de respuesta con un usuario existente (ADR-0004 §13). Nunca es una contraseña real.
 const decoyPassword = "señuelo-sin-uso"
 
+// maxRefreshAttempts es el total de intentos de Refresh cuando otro pedido gana la rotación (ADR-0026).
+const maxRefreshAttempts = 3
+
 // Service implementa inbound.Identity.
 type Service struct {
 	users     outbound.UserRepository
@@ -94,19 +97,41 @@ func (s *Service) Login(ctx context.Context, rawEmail, password, userAgent strin
 	return s.session(user, raw, row.ExpiresAt, now)
 }
 
-// Refresh rota el token: la fila vieja queda revocada y la nueva entra en la misma familia y con el mismo vencimiento (ADR-0004 §6 a §9).
+// Refresh rota el token: la fila vieja queda revocada y la nueva entra en la misma familia y con el mismo vencimiento (ADR-0004 §6 y §9).
+// Si otro pedido gana la rotación no cuenta como reuso: se vuelve a empezar (ADR-0026).
 func (s *Service) Refresh(ctx context.Context, rawToken, userAgent string) (inbound.Session, error) {
 	now := s.clock.Now()
-	cur, err := s.tokens.FindByHash(ctx, s.tokenHash.Hash(rawToken))
+	hash := s.tokenHash.Hash(rawToken)
+	for attempt := 1; ; attempt++ {
+		session, err := s.refreshOnce(ctx, hash, userAgent, now)
+		if attempt < maxRefreshAttempts && errors.Is(err, identidad.ErrAlreadyRotated) {
+			continue
+		}
+		return session, err
+	}
+}
+
+func (s *Service) refreshOnce(ctx context.Context, hash, userAgent string, now time.Time) (inbound.Session, error) {
+	cur, err := s.tokens.FindByHash(ctx, hash)
 	if errors.Is(err, identidad.ErrNotFound) {
 		return inbound.Session{}, identidad.ErrInvalidRefresh
 	}
 	if err != nil {
 		return inbound.Session{}, fmt.Errorf("buscar refresh: %w", err)
 	}
-	// Reuso: un token ya revocado revoca la familia entera (ADR-0004 §7).
 	if cur.Revoked() {
-		return inbound.Session{}, s.revokeAndReject(ctx, cur)
+		// Reuso: un token revocado fuera de la ventana de gracia revoca la familia entera (ADR-0026).
+		if !cur.InGrace(now) {
+			return inbound.Session{}, s.revokeAndReject(ctx, cur)
+		}
+		// Dentro de la ventana se rota el vigente, así queda un solo token vivo. Sin vigente (logout o familia revocada) no se renueva (ADR-0026).
+		cur, err = s.tokens.FindActive(ctx, cur.UserID, cur.FamilyID)
+		if errors.Is(err, identidad.ErrNotFound) {
+			return inbound.Session{}, identidad.ErrInvalidRefresh
+		}
+		if err != nil {
+			return inbound.Session{}, fmt.Errorf("buscar refresh vigente: %w", err)
+		}
 	}
 	if cur.Expired(now) {
 		return inbound.Session{}, identidad.ErrInvalidRefresh
@@ -127,12 +152,7 @@ func (s *Service) Refresh(ctx context.Context, rawToken, userAgent string) (inbo
 	if err != nil {
 		return inbound.Session{}, err
 	}
-	err = s.tokens.Rotate(ctx, cur.UserID, cur.ID, next)
-	// Dos pedidos rotaron el mismo token a la vez: el que perdió cuenta como reuso (ADR-0004 §6).
-	if errors.Is(err, identidad.ErrAlreadyRotated) {
-		return inbound.Session{}, s.revokeAndReject(ctx, cur)
-	}
-	if err != nil {
+	if err := s.tokens.Rotate(ctx, cur.UserID, cur.ID, next); err != nil {
 		return inbound.Session{}, fmt.Errorf("rotar refresh: %w", err)
 	}
 	return s.session(user, raw, cur.ExpiresAt, now)

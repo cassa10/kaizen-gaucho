@@ -2229,7 +2229,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
-            /** @description Refresh ausente, vencido, revocado o reusado. Borra la cookie. */
+            /** @description Refresh ausente, vencido o revocado (uno rotado hace 10 s o menos todavía renueva). Reusar uno rotado hace más de 10 s revoca además toda la familia. Borra la cookie. */
             401: {
                 headers: {
                     /** @description Borra kaizen_refresh (Max-Age=0). */

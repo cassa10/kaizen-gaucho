@@ -181,6 +181,14 @@ test.describe("sesión privada", () => {
     expect((await refresh).headers()["cache-control"]).toContain("no-store");
     await expect(page.getByText(`Hola, ${displayName}.`)).toBeVisible();
 
+    // Respuesta perdida: el servidor rotó, pero el navegador se queda con la cookie anterior (ADR-0026).
+    const lost = await refreshCookie(context);
+    await page.reload();
+    await expect(page.getByText(`Hola, ${displayName}.`)).toBeVisible();
+    await context.addCookies([lost]);
+    await page.reload();
+    await expect(page.getByText(`Hola, ${displayName}.`)).toBeVisible();
+
     await page.getByRole("button", { name: "Cerrar sesión" }).click();
     await expect(page).toHaveURL(/\/login$/);
 
@@ -222,6 +230,7 @@ test.describe("sesión privada", () => {
   });
 
   test("reusar un refresh rotado revoca la familia", async ({ page, context }) => {
+    test.setTimeout(45_000);
     // Login por API: el contexto recibe la cookie sin pasar por la pantalla. El login por UI ya lo cubre el test anterior.
     const login = await page.request.post("/api/v1/auth/login", {
       headers: { "Content-Type": "application/json" },
@@ -240,6 +249,9 @@ test.describe("sesión privada", () => {
     expect(rotated.headers()["cache-control"]).toContain("no-store");
     const currentCookie = (await refreshCookie(context)).value;
     expect(currentCookie).not.toBe(oldCookie);
+
+    // El reuso cuenta recién pasada la ventana de gracia de 10 s (ADR-0026).
+    await page.waitForTimeout(11_000);
 
     // Un contexto nuevo (otro cliente) reenvía la cookie vieja, y después la vigente.
     const attacker = await request.newContext({ baseURL: origin });

@@ -9,6 +9,9 @@ import (
 // FamilyLifetime es el vencimiento absoluto de una familia de refresh: 30 días desde el login (ADR-0004 §9).
 const FamilyLifetime = 30 * 24 * time.Hour
 
+// RotationGrace es la ventana en la que un refresh recién revocado todavía renueva la sesión (ADR-0026).
+const RotationGrace = 10 * time.Second
+
 // maxUserAgentBytes es el tope del user agent guardado (el dominio valida el largo).
 const maxUserAgentBytes = 256
 
@@ -40,6 +43,11 @@ type RefreshToken struct {
 }
 
 func (t RefreshToken) Revoked() bool { return t.RevokedAt != nil }
+
+// InGrace indica si el token se revocó hace RotationGrace o menos en el instante at. Un RevokedAt algo posterior a at también cuenta: el sello lo pone la base después de que la app lee la hora.
+func (t RefreshToken) InGrace(at time.Time) bool {
+	return t.RevokedAt != nil && at.Sub(*t.RevokedAt) <= RotationGrace
+}
 
 // Expired indica si el vencimiento de la familia ya llegó en el instante at.
 func (t RefreshToken) Expired(at time.Time) bool { return !at.Before(t.ExpiresAt) }

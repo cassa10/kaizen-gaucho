@@ -28,9 +28,17 @@ const (
 
 // FindByHash es la excepción previa a auth: el hash del cookie no trae user_id.
 func (r RefreshTokenRepository) FindByHash(ctx context.Context, tokenHash string) (identidad.RefreshToken, error) {
+	return scanRefresh(r.pool.QueryRow(ctx, `SELECT `+refreshColumns+` FROM refresh_tokens WHERE token_hash = $1`, tokenHash))
+}
+
+// FindActive devuelve el token sin revocar de la familia.
+func (r RefreshTokenRepository) FindActive(ctx context.Context, userID, familyID string) (identidad.RefreshToken, error) {
+	return scanRefresh(r.pool.QueryRow(ctx, `SELECT `+refreshColumns+` FROM refresh_tokens WHERE user_id = $1 AND family_id = $2 AND revoked_at IS NULL`, userID, familyID))
+}
+
+func scanRefresh(row pgx.Row) (identidad.RefreshToken, error) {
 	var t identidad.RefreshToken
-	err := r.pool.QueryRow(ctx, `SELECT `+refreshColumns+` FROM refresh_tokens WHERE token_hash = $1`, tokenHash).
-		Scan(&t.ID, &t.UserID, &t.FamilyID, &t.TokenHash, &t.ExpiresAt, &t.RevokedAt, &t.ReplacedByID, &t.UserAgent)
+	err := row.Scan(&t.ID, &t.UserID, &t.FamilyID, &t.TokenHash, &t.ExpiresAt, &t.RevokedAt, &t.ReplacedByID, &t.UserAgent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return identidad.RefreshToken{}, identidad.ErrNotFound
 	}
@@ -47,7 +55,15 @@ func (r RefreshTokenRepository) Insert(ctx context.Context, t identidad.RefreshT
 	return nil
 }
 
-// Rotate corre en una transacción: bloquea el token anterior, lee el instante después de esa espera y con él sella la fila nueva y la revocación. Si la revocación no toca ninguna fila (ya estaba revocado), deshace todo y devuelve ErrAlreadyRotated.
+// lockFamily serializa las rotaciones y revocaciones de una familia bloqueando su primera fila, que no cambia. Sin esto, bajo READ COMMITTED una rotación simultánea con un logout puede dejar un token vivo (ADR-0026).
+func lockFamily(ctx context.Context, tx pgx.Tx, userID, familyID string) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM refresh_tokens WHERE user_id = $1 AND family_id = $2 ORDER BY created_at, id LIMIT 1 FOR UPDATE`, userID, familyID); err != nil {
+		return fmt.Errorf("bloquear primera fila de la familia: %w", err)
+	}
+	return nil
+}
+
+// Rotate corre en una transacción: bloquea la familia y el token anterior, lee el instante después de esas esperas y con él sella la fila nueva y la revocación. Si la revocación no toca ninguna fila (ya estaba revocado), deshace todo y devuelve ErrAlreadyRotated.
 func (r RefreshTokenRepository) Rotate(ctx context.Context, userID, oldID string, next identidad.RefreshToken) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -55,6 +71,9 @@ func (r RefreshTokenRepository) Rotate(ctx context.Context, userID, oldID string
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
+	if err := lockFamily(ctx, tx, userID, next.FamilyID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM refresh_tokens WHERE id = $1 AND user_id = $2 FOR UPDATE`, oldID, userID); err != nil {
 		return fmt.Errorf("bloquear refresh anterior: %w", err)
 	}
@@ -80,7 +99,7 @@ func (r RefreshTokenRepository) Rotate(ctx context.Context, userID, oldID string
 	return nil
 }
 
-// RevokeFamily revoca los vigentes de la familia. Bloquea sus filas, lee el instante después de esa espera y revoca con él: revoked_at y updated_at son el mismo instante. Es idempotente.
+// RevokeFamily revoca los vigentes de la familia. Bloquea la familia y sus vigentes, lee el instante después de esas esperas y revoca con él: revoked_at y updated_at son el mismo instante. Es idempotente.
 func (r RefreshTokenRepository) RevokeFamily(ctx context.Context, userID, familyID string) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -88,6 +107,9 @@ func (r RefreshTokenRepository) RevokeFamily(ctx context.Context, userID, family
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
 
+	if err := lockFamily(ctx, tx, userID, familyID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM refresh_tokens WHERE user_id = $1 AND family_id = $2 AND revoked_at IS NULL ORDER BY id FOR UPDATE`, userID, familyID); err != nil {
 		return fmt.Errorf("bloquear familia: %w", err)
 	}
