@@ -6,7 +6,10 @@ const FOCUSABLE =
 /** showModal deja inerte el resto de la app, pero Tab sale del diálogo después del último control: se da la vuelta acá. */
 export function keepTabInside(event: KeyboardEvent<HTMLElement>) {
   if (event.key !== "Tab") return;
-  const controls = event.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE);
+  // Lo plegado sigue en el DOM pero no recibe foco.
+  const controls = [...event.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    (control) => !control.closest("[hidden]"),
+  );
   if (controls.length === 0) return;
   const first = controls[0];
   const last = controls[controls.length - 1];
@@ -46,6 +49,8 @@ export function useModalDialog({ returnFocusTo, onClose, pending }: ModalDialogO
     onKeyDown: keepTabInside,
     // Esc llega como cancel: el padre desmonta el diálogo, que cierra y devuelve el foco.
     onCancel: (event: SyntheticEvent) => {
+      // React lo hace burbujear: el Esc de un diálogo abierto desde este no es para este.
+      if (event.target !== event.currentTarget) return;
       event.preventDefault();
       if (!pending) onClose();
     },

@@ -1622,6 +1622,11 @@ describe("ProjectDetailPage: notas", () => {
       await screen.findByRole("heading", { level: 2, name: strings.notes.heading(1) }),
     ).toBeTruthy();
     expect(screen.getByText("Riego")).toBeTruthy();
+    // Sin comentario también se abre, y lo dice.
+    const empty = screen.getByText(strings.notes.noComment);
+    expect(empty.hidden).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Riego" }));
+    expect(empty.hidden).toBe(false);
     expect(screen.getByText("INTA")).toBeTruthy();
     expect(screen.queryByText("Vieja")).toBeNull();
     expect(

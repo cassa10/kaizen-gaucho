@@ -4,7 +4,7 @@ import { strings } from "../../shared/lib/i18n";
 import { Icon } from "../../shared/ui/Icon";
 import { Skeleton } from "../../shared/ui/Skeleton";
 import { ConvertDialog } from "./ConvertDialog";
-import { Rated, Source } from "./fields";
+import { Rated, TitleRow } from "./fields";
 import { LearningTabs } from "./LearningTabs";
 import { ReadingDeleteDialog } from "./ReadingDeleteDialog";
 import { ReadingEditor } from "./ReadingEditor";
@@ -111,8 +111,10 @@ export function ReadingsPage() {
               {shown.map((reading) => (
                 <li key={reading.id}>
                   <div className="reading-main">
-                    <p className="reading-title">{reading.title}</p>
-                    <Source url={reading.url} author={reading.author} />
+                    <TitleRow url={reading.url}>
+                      <p className="reading-title">{reading.title}</p>
+                    </TitleRow>
+                    {reading.author && <p className="reading-source">{reading.author}</p>}
                   </div>
                   <div className="reading-meta">
                     <span>
@@ -129,7 +131,8 @@ export function ReadingsPage() {
                     {reading.status === "read" && (
                       <button
                         type="button"
-                        className="resource-button is-outline reading-convert"
+                        className="reading-icon-button"
+                        data-tooltip={strings.notes.convert}
                         aria-label={strings.notes.convertFor(reading.title)}
                         aria-haspopup="dialog"
                         onClick={(event) => {
@@ -140,7 +143,6 @@ export function ReadingsPage() {
                         }}
                       >
                         <Icon name="note" />
-                        {strings.notes.convert}
                       </button>
                     )}
                     <RowActions

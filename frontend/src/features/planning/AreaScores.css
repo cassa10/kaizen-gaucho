@@ -23,6 +23,12 @@
 .area-card .area-summary {
   min-height: 3.6rem;
 }
+.area-notes {
+  color: var(--color-muted);
+  font:
+    normal 0.875rem/1.4 system-ui,
+    sans-serif;
+}
 .area-summary b {
   color: var(--color-heading);
   text-decoration: underline;
@@ -132,6 +138,11 @@
   border: 0;
   border-top: 1px solid var(--color-divider);
   margin: 1.4rem 0 1rem;
+}
+.area-scores .placed-notes {
+  margin-top: 1.4rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--color-divider);
 }
 .area-scores .areas-field {
   height: 9rem;

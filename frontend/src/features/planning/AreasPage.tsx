@@ -11,7 +11,9 @@ import { Icon } from "../../shared/ui/Icon";
 import { Notice } from "../../shared/ui/Notice";
 import { PendingFieldset, SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { Skeleton } from "../../shared/ui/Skeleton";
+import { OPTIONAL } from "../../state/optionalQuery";
 import { HttpError } from "../inbox/queries";
+import { useNotes } from "../learning/noteQueries";
 import { useAreas, useChangeArea, type Area } from "./areaQueries";
 import { EmojiPicker } from "./EmojiPicker";
 import "./AreasPage.css";
@@ -248,6 +250,9 @@ export function AreasPage() {
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const { data, isPending } = useAreas();
+  const notes = useNotes(OPTIONAL).data?.notes ?? [];
+  const notesIn = (id: string) =>
+    notes.filter(({ place }) => place.type === "area" && place.id === id).length;
   const [scoring, setScoring] = useState<Area | null>(null);
   const [editing, setEditing] = useState<Area | null>(null);
   const priority = useChangeArea();
@@ -381,6 +386,11 @@ export function AreasPage() {
                             <span>{area.name}</span>
                           </span>
                           <ScoreSummary scores={area.recent} color={area.color} />
+                          {notesIn(area.id) > 0 && (
+                            <span className="area-notes">
+                              {strings.notes.count(notesIn(area.id))}
+                            </span>
+                          )}
                         </button>
                         <button
                           type="button"

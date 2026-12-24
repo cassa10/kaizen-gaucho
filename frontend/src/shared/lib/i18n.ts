@@ -445,6 +445,7 @@ export const strings = {
     removeError: "No pudimos eliminar la nota.",
     missing: "Esa nota ya no existe.",
     saveError: "No pudimos guardar la nota.",
+    noComment: "Sin comentario",
     convert: "Guardar como nota",
     convertFor: (title: string) => `Guardar como nota «${title}»`,
     convertDetail:

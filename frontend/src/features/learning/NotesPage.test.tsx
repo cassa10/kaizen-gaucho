@@ -84,6 +84,8 @@ it("lista en el orden del servidor, con comentario, puntaje si hay y Sin clasifi
   expect(within(rows[1]).queryByText(fields.noRating)).toBeNull();
   expect(document.querySelectorAll(".note-unfiled")).toHaveLength(2);
   const link = screen.getByRole("link", { name: fields.openSite("example.com") });
+  expect(link.dataset.tooltip).toBe("https://www.example.com/a");
+  expect(link.textContent).toBe("");
   expect(link.getAttribute("rel")).toBe("noopener noreferrer");
   expect(link.getAttribute("target")).toBe("_blank");
   // Las tres pestañas y la única URL segura.

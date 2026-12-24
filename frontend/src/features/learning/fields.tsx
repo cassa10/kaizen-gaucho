@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { strings } from "../../shared/lib/i18n";
 import { Icon } from "../../shared/ui/Icon";
 
@@ -31,21 +31,25 @@ export function keepFocus(event: MouseEvent) {
   event.preventDefault();
 }
 
-/** Autor y sitio del enlace; nada si no hay ninguno. */
-export function Source({ url, author }: { url: string; author: string }) {
+/** El título con su enlace al lado, como ícono: un enlace largo no ocupa lugar y su destino se lee en el tooltip. */
+export function TitleRow({ url, children }: { url: string; children: ReactNode }) {
   const site = siteOf(url);
-  if (!author && !site) return null;
   return (
-    <p className="reading-source">
-      {author}
-      {author && site && " · "}
+    <div className="reading-heading">
+      {children}
       {site && (
-        <a href={url} target="_blank" rel="noopener noreferrer" aria-label={t.openSite(site)}>
-          {site}
-          <Icon name="external" />
+        <a
+          className="reading-link"
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={t.openSite(site)}
+          data-tooltip={url}
+        >
+          <Icon name="link" />
         </a>
       )}
-    </p>
+    </div>
   );
 }
 

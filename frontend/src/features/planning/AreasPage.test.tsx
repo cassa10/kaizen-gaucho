@@ -7,6 +7,8 @@ import { strings } from "../../shared/lib/i18n";
 import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
 import { delayNotifications } from "../../test/notifyDelay";
 import { renderLoadFailure } from "../../test/renderLoadFailure";
+import { NOTES_KEY } from "../kanban/queries";
+import type { Note } from "../learning/noteQueries";
 import type { Area } from "./areaQueries";
 import { AreasPage } from "./AreasPage";
 import { throwOnLoadFailure } from "../../state/queryClient";
@@ -20,7 +22,7 @@ const palette = ["❤️", "👨‍👩‍👧‍👦"];
 
 beforeEach(() => vi.resetAllMocks());
 
-function show(empty = false, areas: Area[] = [saved]) {
+function show(empty = false, areas: Area[] = [saved], notes: Note[] = []) {
   vi.mocked(api.GET).mockResolvedValueOnce({
     data: { areas: empty ? [] : areas.map((area) => ({ ...area, recent: [] })), emojis: palette },
     response: new Response(),
@@ -28,6 +30,9 @@ function show(empty = false, areas: Area[] = [saved]) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, throwOnError: throwOnLoadFailure } },
   });
+  // Ya cargadas y sin vencer: no consumen las respuestas que cada prueba encola en api.GET.
+  client.setQueryDefaults(NOTES_KEY, { staleTime: Infinity });
+  client.setQueryData(NOTES_KEY, { notes });
   render(
     <QueryClientProvider client={client}>
       <ErrorDialogProvider>
@@ -304,12 +309,18 @@ it("confirma la eliminación, recalcula la variación y vuelve a Sin evaluar", a
 
 it("si no cargan las áreas cae en ErrorView, y Reintentar las vuelve a pedir", async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
-  vi.mocked(api.GET)
-    .mockRejectedValueOnce(new Error("red"))
-    .mockResolvedValueOnce({
+  let failed = false;
+  vi.mocked(api.GET).mockImplementation((path: string) => {
+    if (path !== "/areas") return Promise.reject(new Error("red"));
+    if (!failed) {
+      failed = true;
+      return Promise.reject(new Error("red"));
+    }
+    return Promise.resolve({
       data: { areas: [{ ...saved, recent: [] }], emojis: palette },
       response: new Response(),
     });
+  });
   renderLoadFailure(<AreasPage />);
   await screen.findByRole("heading", { name: strings.errors.view.title });
   fireEvent.click(button(strings.errors.retry));
@@ -471,4 +482,111 @@ it("si el cambio de prioridad con el teclado falla, el foco no se restaura despu
   } finally {
     restore();
   }
+});
+
+const note = (id: string, title: string, place: Note["place"]): Note => ({
+  id,
+  title,
+  url: "https://www.example.com/a",
+  author: "Ana",
+  comment: `Comentario de ${title}`,
+  rating: null,
+  place,
+});
+const inArea: Note["place"] = { type: "area", id: "1", name: "Pareja" };
+
+it("muestra en la tarjeta y en el detalle solo las notas del área, y al mover una el foco queda en el detalle", async () => {
+  show(
+    false,
+    [saved, { ...saved, id: "2", name: "Salud" }],
+    [
+      note("n1", "Cartas", inArea),
+      note("n2", "Vieja", { type: "archive", id: "1", name: "Pareja" }),
+      note("n3", "Dormir", { type: "project", id: "1", name: "Pareja" }),
+    ],
+  );
+  const card = await screen.findByRole("button", { name: /Pareja.*1 nota$/ });
+  expect(screen.getByRole("button", { name: /^Salud/ }).textContent).not.toContain("nota");
+  vi.mocked(api.GET).mockResolvedValueOnce({ data: [], response: new Response() });
+  fireEvent.click(card);
+
+  const detail = await screen.findByRole("dialog", { name: /Pareja/ });
+  await within(detail).findByText(t.firstScore);
+  expect(
+    within(detail).getByRole("heading", { level: 3, name: strings.notes.heading(1) }),
+  ).toBeTruthy();
+  // El título y el enlace a la vista; el comentario, al tocar el título.
+  const comment = within(detail).getByText("Comentario de Cartas");
+  expect(comment.hidden).toBe(true);
+  fireEvent.click(button("Cartas"));
+  expect(button("Cartas").getAttribute("aria-expanded")).toBe("true");
+  expect(comment.hidden).toBe(false);
+  fireEvent.click(button("Cartas"));
+  expect(comment.hidden).toBe(true);
+  // La sección entera se pliega y se vuelve a abrir.
+  const section = button(strings.notes.heading(1));
+  fireEvent.click(section);
+  expect(section.getAttribute("aria-expanded")).toBe("false");
+  expect(within(detail).queryByRole("listitem")).toBeNull();
+  // Plegada, el último control del diálogo es el título de la sección: Tab da la vuelta ahí.
+  section.focus();
+  fireEvent.keyDown(section, { key: "Tab" });
+  expect(document.activeElement).toBe(button(t.closeScores));
+  fireEvent.keyDown(button(t.closeScores), { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(section);
+  fireEvent.click(section);
+  expect(within(detail).getByRole("listitem")).toBeTruthy();
+  expect(within(detail).getByRole("link").getAttribute("href")).toBe("https://www.example.com/a");
+  expect(within(detail).queryByText("Vieja")).toBeNull();
+  expect(within(detail).queryByText("Dormir")).toBeNull();
+
+  // Esc en el diálogo de lugar cierra solo ese.
+  fireEvent.click(button(strings.notes.place.changeFor("Cartas")));
+  fireEvent(
+    screen.getByRole("dialog", { name: strings.notes.place.title }),
+    new Event("cancel", { cancelable: true }),
+  );
+  expect(screen.queryByRole("dialog", { name: strings.notes.place.title })).toBeNull();
+  expect(detail.isConnected).toBe(true);
+
+  const moved = note("n1", "Cartas", { type: "archive", id: "1", name: "Pareja" });
+  vi.mocked(api.PUT).mockResolvedValueOnce({ data: moved, response: new Response() });
+  fireEvent.click(button(strings.notes.place.changeFor("Cartas")));
+  fireEvent.click(screen.getByRole("radio", { name: strings.notes.place.names.archive }));
+  fireEvent.click(button(strings.notes.place.save));
+
+  await within(detail).findByText(strings.notes.place.moved("Cartas", "Archivo"));
+  expect(within(detail).queryByText("Comentario de Cartas")).toBeNull();
+  expect(within(detail).queryByRole("heading", { name: strings.notes.heading(1) })).toBeNull();
+  await waitFor(() => {
+    expect(document.activeElement).toBe(button(t.closeScores));
+  });
+  expect(card.textContent).not.toContain("nota");
+});
+
+it("si no cargan las evaluaciones, las notas del área se ven igual", async () => {
+  show(false, [saved], [note("n1", "Cartas", inArea)]);
+  const card = await screen.findByRole("button", { name: /Pareja.*Sin evaluar/ });
+  vi.mocked(api.GET).mockRejectedValueOnce(new Error("red"));
+  fireEvent.click(card);
+  const detail = await screen.findByRole("dialog", { name: /Pareja/ });
+  await within(detail).findByText(t.loadScoresError);
+  expect(within(detail).getByText("Cartas")).toBeTruthy();
+});
+
+it("si no cargan las notas, las áreas y su detalle siguen funcionando", async () => {
+  const client = show();
+  const card = await screen.findByRole("button", { name: /Pareja.*Sin evaluar/ });
+  vi.mocked(api.GET).mockRejectedValue(new Error("red"));
+  await act(() => client.resetQueries({ queryKey: NOTES_KEY }));
+  expect(client.getQueryState(NOTES_KEY)?.status).toBe("error");
+  vi.mocked(api.GET).mockImplementation((path: string) =>
+    path === "/notes"
+      ? Promise.reject(new Error("red"))
+      : Promise.resolve({ data: [], response: new Response() }),
+  );
+  fireEvent.click(card);
+  const detail = await screen.findByRole("dialog", { name: /Pareja/ });
+  expect(await within(detail).findByText(t.firstScore)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
 });
