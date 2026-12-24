@@ -54,6 +54,24 @@ func (f *fakeReadings) ListNotes(_ context.Context, user string) ([]reading.Note
 	return f.notes, nil
 }
 
+var unfiled = reading.Place{Type: reading.PlaceUnfiled}
+
+// PlaceNote: el único destino propio es readingID.
+func (f *fakeReadings) PlaceNote(_ context.Context, user, id string, p reading.Place) (reading.Note, error) {
+	f.user = user
+	if id != readingID {
+		return reading.Note{}, reading.ErrNoteNotFound
+	}
+	if p.ID != nil {
+		if *p.ID != readingID {
+			return reading.Note{}, reading.ErrPlaceID
+		}
+		name := "Destino"
+		p.Name = &name
+	}
+	return reading.Note{ID: id, Title: "Nota", Place: p}, nil
+}
+
 func (f *fakeReadings) SaveNote(_ context.Context, user string, n reading.Note) (reading.Note, error) {
 	f.user = user
 	if n.ID == "" {
@@ -62,6 +80,7 @@ func (f *fakeReadings) SaveNote(_ context.Context, user string, n reading.Note) 
 	if n.ID != readingID {
 		return reading.Note{}, reading.ErrNoteNotFound
 	}
+	n.Place = unfiled
 	return n, nil
 }
 
@@ -78,7 +97,7 @@ func (f *fakeReadings) Convert(_ context.Context, user, id, comment string) (rea
 	if id != readingID {
 		return reading.Note{}, reading.ErrNotFound
 	}
-	return reading.Note{ID: id, Title: "Nota", Comment: comment}, nil
+	return reading.Note{ID: id, Title: "Nota", Comment: comment, Place: unfiled}, nil
 }
 
 func validateReadingResponse(t *testing.T, req *http.Request, rec *httptest.ResponseRecorder) {
@@ -181,6 +200,22 @@ func TestNoteRoutes(t *testing.T) {
 		{"PUT", item, `{"title":""}`, 422, `"field":"title"`},
 		{"PUT", missing, valid, 404, "note-not-found"},
 		{"PUT", path + "/bad", valid, 404, "note-not-found"},
+		{"PUT", item + "/place", `{"type":"project","id":"` + readingID + `"}`, 200, `"place":{"type":"project","id":"` + readingID + `","name":"Destino"}`},
+		{"PUT", item + "/place", `{"type":"area","id":"` + readingID + `"}`, 200, `"type":"area"`},
+		{"PUT", item + "/place", `{"type":"resource","id":"` + readingID + `"}`, 200, `"type":"resource"`},
+		{"PUT", item + "/place", `{"type":"archive"}`, 200, `"place":{"type":"archive","id":null,"name":null}`},
+		{"PUT", item + "/place", `{"type":"unfiled","id":null}`, 200, `"type":"unfiled"`},
+		{"PUT", item + "/place", `{}`, 422, `"field":"type"`},
+		{"PUT", item + "/place", `{"type":"otro","id":"bad"}`, 422, `"field":"type"`},
+		{"PUT", item + "/place", `{"type":"project"}`, 422, `"field":"id"`},
+		{"PUT", item + "/place", `{"type":"area","id":null}`, 422, `"field":"id"`},
+		{"PUT", item + "/place", `{"type":"resource","id":"bad"}`, 422, `"field":"id"`},
+		{"PUT", item + "/place", `{"type":"project","id":"` + readingMissing + `"}`, 422, `"field":"id"`},
+		{"PUT", item + "/place", `{"type":"archive","id":"` + readingID + `"}`, 422, `"field":"id"`},
+		{"PUT", item + "/place", `{"type":"unfiled","id":"bad"}`, 422, `"field":"id"`},
+		{"PUT", item + "/place", `{"type":"archive","name":"x"}`, 400, ""},
+		{"PUT", missing + "/place", `{"type":"archive"}`, 404, "note-not-found"},
+		{"PUT", path + "/bad/place", `{"type":"archive"}`, 404, "note-not-found"},
 		{"DELETE", item, "", 204, ""},
 		{"DELETE", missing, "", 404, "note-not-found"},
 		{"DELETE", path + "/bad", "", 404, "note-not-found"},
@@ -206,10 +241,10 @@ func TestNoteRoutes(t *testing.T) {
 
 func TestNoteListContract(t *testing.T) {
 	const path = "/api/v1/notes"
-	repo := &fakeReadings{notes: []reading.Note{{ID: readingID, Title: "Nota"}}}
+	repo := &fakeReadings{notes: []reading.Note{{ID: readingID, Title: "Nota", Place: unfiled}}}
 	h := NewRouter(testDeps(RouterDeps{Readings: app.NewService(repo)}))
 	rec := do(h, http.MethodGet, path, validJSON, "", nil, map[string]string{"Authorization": bearerGood})
-	want := `{"notes":[{"id":"` + readingID + `","title":"Nota","url":"","author":"","comment":"","rating":null}]}`
+	want := `{"notes":[{"id":"` + readingID + `","title":"Nota","url":"","author":"","comment":"","rating":null,"place":{"type":"unfiled","id":null,"name":null}}]}`
 	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != want {
 		t.Fatal(rec.Code, rec.Body.String())
 	}

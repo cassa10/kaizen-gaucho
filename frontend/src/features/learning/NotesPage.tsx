@@ -6,10 +6,14 @@ import { Rated, Source } from "./fields";
 import { LearningTabs } from "./LearningTabs";
 import { NoteDeleteDialog, NoteEditor } from "./NoteEditor";
 import { useNotes, type Note } from "./noteQueries";
+import { PlaceBadge, PlaceButton, PlaceDialog, placedMessage } from "./PlaceDialog";
+import { RowActions } from "./RowActions";
 import "./ResourcesPage.css";
 import "./ReadingsPage.css";
 
 const t = strings.notes;
+type Filter = Note["place"]["type"] | "all";
+const filters: Filter[] = ["all", "unfiled", "project", "area", "resource", "archive"];
 
 export function NotesPage() {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -19,16 +23,23 @@ export function NotesPage() {
   // Los diálogos guardan la nota con la que se abrieron: si la lista la saca mientras están abiertos, siguen mostrando su aviso.
   const [editing, setEditing] = useState<Note | null>(null);
   const [deleting, setDeleting] = useState<Note | null>(null);
+  const [placing, setPlacing] = useState<Note | null>(null);
+  const [placed, setPlaced] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
   useEffect(() => {
     heading.current?.focus();
   }, []);
-  // Guardar o eliminar puede sacar de la vista el botón que abrió el diálogo: el foco va al título.
+  // Guardar, eliminar o cambiar de lugar puede sacar de la vista el botón que abrió el diálogo: el foco va al título. El filtro no está en las dependencias: cambiarlo no mueve el foco.
   useEffect(() => {
-    if (creating || editing || deleting) return;
+    if (creating || editing || deleting || placing) return;
     if (opener.current?.isConnected === false && document.activeElement === document.body)
       heading.current?.focus();
-  }, [creating, editing, deleting, data]);
+  }, [creating, editing, deleting, placing, data]);
 
+  const notes = data?.notes ?? [];
+  const byFilter = (value: Filter) =>
+    value === "all" ? notes : notes.filter((n) => n.place.type === value);
+  const shown = byFilter(filter);
   const empty = data?.notes.length === 0;
 
   const add = (
@@ -37,6 +48,8 @@ export function NotesPage() {
       className="resource-button"
       onClick={(event) => {
         opener.current = event.currentTarget;
+        // Una nota nueva nace sin clasificar: con otro filtro no se vería al guardarla.
+        setFilter("all");
         setCreating(true);
       }}
     >
@@ -54,6 +67,8 @@ export function NotesPage() {
         {data && !empty && add}
       </div>
       <LearningTabs />
+      {/* La región vive desde el primer render y el texto entra después: así se anuncia. */}
+      <div role="status">{placed !== "" && <p className="reading-converted">{placed}</p>}</div>
       {isPending ? (
         <Skeleton label={t.loading} rows={3} />
       ) : !data ? null : empty ? (
@@ -66,37 +81,67 @@ export function NotesPage() {
           {add}
         </div>
       ) : (
-        <ul className="reading-list">
-          {data.notes.map((note) => (
-            <li key={note.id}>
-              <div className="reading-main">
-                <button
-                  type="button"
-                  className="reading-title"
-                  aria-label={strings.readings.editFor(note.title)}
-                  aria-haspopup="dialog"
-                  onClick={(event) => {
-                    opener.current = event.currentTarget;
-                    setEditing(note);
-                  }}
-                >
-                  {note.title}
-                </button>
-                <Source url={note.url} author={note.author} />
-                {note.comment && <p className="note-comment">{note.comment}</p>}
-                {note.rating !== null && (
-                  <div className="reading-meta">
-                    <Rated rating={note.rating} />
+        <>
+          <div className="reading-segmented reading-filter" role="group" aria-label={t.filterLabel}>
+            {filters.map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={filter === value}
+                onClick={() => {
+                  setFilter(value);
+                }}
+              >
+                {t.filters[value]} <span className="reading-count">{byFilter(value).length}</span>
+              </button>
+            ))}
+          </div>
+          {filter !== "all" && shown.length === 0 ? (
+            <p className="reading-none">{t.noResults[filter]}</p>
+          ) : (
+            <ul className="reading-list">
+              {shown.map((note) => (
+                <li key={note.id}>
+                  <div className="reading-main">
+                    <p className="reading-title">{note.title}</p>
+                    <Source url={note.url} author={note.author} />
+                    {note.comment && <p className="note-comment">{note.comment}</p>}
+                    {note.rating !== null && (
+                      <div className="reading-meta">
+                        <Rated rating={note.rating} />
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-              <span className="note-unfiled">
-                <Icon name="question" />
-                {t.unfiled}
-              </span>
-            </li>
-          ))}
-        </ul>
+                  <div className="reading-actions">
+                    <div className="note-badge">
+                      <PlaceBadge place={note.place} />
+                    </div>
+                    <PlaceButton
+                      note={note}
+                      onClick={(button) => {
+                        opener.current = button;
+                        // Sin esto, repetir el mismo cambio no cambia el aviso y no se anuncia.
+                        setPlaced("");
+                        setPlacing(note);
+                      }}
+                    />
+                    <RowActions
+                      title={note.title}
+                      onEdit={(button) => {
+                        opener.current = button;
+                        setEditing(note);
+                      }}
+                      onDelete={(button) => {
+                        opener.current = button;
+                        setDeleting(note);
+                      }}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
       {creating && (
         <NoteEditor
@@ -113,10 +158,18 @@ export function NotesPage() {
           onClose={() => {
             setEditing(null);
           }}
-          // Un diálogo reemplaza al otro: no se apilan dos modales.
-          onDelete={() => {
-            setEditing(null);
-            setDeleting(editing);
+        />
+      )}
+      {placing && (
+        <PlaceDialog
+          note={placing}
+          returnFocusTo={opener}
+          onClose={() => {
+            setPlacing(null);
+          }}
+          onPlaced={(saved) => {
+            setPlaced(placedMessage(saved));
+            setPlacing(null);
           }}
         />
       )}

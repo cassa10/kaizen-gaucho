@@ -58,8 +58,7 @@ test("Aprendizaje: guardar, puntuar, filtrar y eliminar una lectura", async ({ p
   await expect(dialog).toHaveCount(0);
   await expect(row).toContainText("Sin puntaje");
 
-  await button(`Editar «${title}»`).click();
-  await button("Eliminar", true).click();
+  await button(`Eliminar «${title}»`).click();
   await expect(dialog.getByRole("heading", { name: `¿Eliminar «${title}»?` })).toBeVisible();
   await button("Eliminar lectura", true).click();
   await expect(dialog).toHaveCount(0);

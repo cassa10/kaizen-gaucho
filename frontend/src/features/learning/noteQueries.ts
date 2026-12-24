@@ -5,12 +5,15 @@ import type { components } from "../../api/generated/schema";
 import { read } from "../../state/read";
 import { getGeneration } from "../../state/session";
 import { HttpError } from "../inbox/queries";
-import { problemError } from "../kanban/queries";
+import { NOTES_KEY, PROJECTS_KEY, problemError } from "../kanban/queries";
+import { AREAS_KEY } from "../planning/areaQueries";
+import type { OptionalQuery } from "../../state/optionalQuery";
 import { READINGS_KEY, type ReadingList } from "./readingQueries";
+import { RESOURCES_KEY } from "./resourceQueries";
 
 export type Note = components["schemas"]["Note"];
 type NoteInput = components["schemas"]["NoteInput"];
-const NOTES_KEY = ["notes"];
+type NotePlaceInput = components["schemas"]["NotePlaceInput"];
 
 async function listNotes(signal: AbortSignal) {
   const { data, response } = await api.GET("/notes", { signal });
@@ -18,8 +21,8 @@ async function listNotes(signal: AbortSignal) {
   return data;
 }
 
-export function useNotes() {
-  return useQuery({ queryKey: NOTES_KEY, queryFn: read(listNotes) });
+export function useNotes(options: OptionalQuery = {}) {
+  return useQuery({ ...options, queryKey: NOTES_KEY, queryFn: read(listNotes) });
 }
 
 type NoteList = Awaited<ReturnType<typeof listNotes>>;
@@ -121,6 +124,47 @@ export function useConvertReading() {
       if (generation === getGeneration() && error instanceof HttpError && error.status === 404) {
         void client.invalidateQueries({ queryKey: READINGS_KEY });
         refetchIfMissing(client, generation, error);
+      }
+    },
+  });
+}
+
+const PLACE_KEYS = { project: PROJECTS_KEY, area: AREAS_KEY, resource: RESOURCES_KEY };
+
+/** Cambia el único lugar de una nota (RN-71). */
+export function usePlaceNote() {
+  const client = useQueryClient();
+  const generation = getGeneration();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: NotePlaceInput }) => {
+      const { data, error, response } = await api.PUT("/notes/{id}/place", {
+        params: { path: { id } },
+        body,
+      });
+      if (!data) throw problemError(response.status, error);
+      return data;
+    },
+    onSuccess: async (saved) => {
+      if (generation !== getGeneration()) return;
+      await client.cancelQueries({ queryKey: NOTES_KEY });
+      if (generation !== getGeneration()) return;
+      client.setQueryData<NoteList>(
+        NOTES_KEY,
+        (old) => old && { notes: old.notes.map((n) => (n.id === saved.id ? saved : n)) },
+      );
+    },
+    onError: (error, { body }) => {
+      refetchIfMissing(client, generation, error);
+      // Un 422 en id: el lugar elegido ya no existe y la lista que se ve está vieja.
+      if (
+        generation === getGeneration() &&
+        error instanceof HttpError &&
+        error.fields.id !== undefined &&
+        body.type !== "archive" &&
+        body.type !== "unfiled"
+      ) {
+        void client.invalidateQueries({ queryKey: PLACE_KEYS[body.type] });
+        void client.invalidateQueries({ queryKey: NOTES_KEY });
       }
     },
   });

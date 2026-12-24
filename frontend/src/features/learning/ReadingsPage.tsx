@@ -8,6 +8,7 @@ import { Rated, Source } from "./fields";
 import { LearningTabs } from "./LearningTabs";
 import { ReadingDeleteDialog } from "./ReadingDeleteDialog";
 import { ReadingEditor } from "./ReadingEditor";
+import { RowActions } from "./RowActions";
 import { useReadings, type Reading, type ReadingStatus } from "./readingQueries";
 import "./ResourcesPage.css";
 import "./ReadingsPage.css";
@@ -98,7 +99,8 @@ export function ReadingsPage() {
                   setFilter(value);
                 }}
               >
-                {value === "all" ? t.all : t.filters[value]} {byFilter(value).length}
+                {value === "all" ? t.all : t.filters[value]}{" "}
+                <span className="reading-count">{byFilter(value).length}</span>
               </button>
             ))}
           </div>
@@ -109,18 +111,7 @@ export function ReadingsPage() {
               {shown.map((reading) => (
                 <li key={reading.id}>
                   <div className="reading-main">
-                    <button
-                      type="button"
-                      className="reading-title"
-                      aria-label={t.editFor(reading.title)}
-                      aria-haspopup="dialog"
-                      onClick={(event) => {
-                        opener.current = event.currentTarget;
-                        setEditing(reading);
-                      }}
-                    >
-                      {reading.title}
-                    </button>
+                    <p className="reading-title">{reading.title}</p>
                     <Source url={reading.url} author={reading.author} />
                   </div>
                   <div className="reading-meta">
@@ -134,22 +125,36 @@ export function ReadingsPage() {
                       <Rated rating={reading.rating} />
                     )}
                   </div>
-                  {reading.status === "read" && (
-                    <button
-                      type="button"
-                      className="resource-button is-outline reading-convert"
-                      aria-label={strings.notes.convertFor(reading.title)}
-                      aria-haspopup="dialog"
-                      onClick={(event) => {
-                        opener.current = event.currentTarget;
-                        // Sin esto, convertir otra con el mismo título no cambia el aviso y no se anuncia.
-                        setConverted(null);
-                        setConverting(reading);
+                  <div className="reading-actions">
+                    {reading.status === "read" && (
+                      <button
+                        type="button"
+                        className="resource-button is-outline reading-convert"
+                        aria-label={strings.notes.convertFor(reading.title)}
+                        aria-haspopup="dialog"
+                        onClick={(event) => {
+                          opener.current = event.currentTarget;
+                          // Sin esto, convertir otra con el mismo título no cambia el aviso y no se anuncia.
+                          setConverted(null);
+                          setConverting(reading);
+                        }}
+                      >
+                        <Icon name="note" />
+                        {strings.notes.convert}
+                      </button>
+                    )}
+                    <RowActions
+                      title={reading.title}
+                      onEdit={(button) => {
+                        opener.current = button;
+                        setEditing(reading);
                       }}
-                    >
-                      {strings.notes.convert}
-                    </button>
-                  )}
+                      onDelete={(button) => {
+                        opener.current = button;
+                        setDeleting(reading);
+                      }}
+                    />
+                  </div>
                 </li>
               ))}
             </ul>
@@ -170,11 +175,6 @@ export function ReadingsPage() {
           returnFocusTo={opener}
           onClose={() => {
             setEditing(null);
-          }}
-          // Un diálogo reemplaza al otro: no se apilan dos modales.
-          onDelete={() => {
-            setEditing(null);
-            setDeleting(editing);
           }}
         />
       )}

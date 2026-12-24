@@ -33,6 +33,18 @@ type noteBody struct {
 	Author  string `json:"author"`
 	Comment string `json:"comment"`
 	Rating  *int   `json:"rating"`
+
+	Place placeBody `json:"place"`
+}
+
+type placeBody struct {
+	Type reading.PlaceType `json:"type"`
+	ID   *string           `json:"id"`
+	Name *string           `json:"name"`
+}
+
+func toNoteBody(n reading.Note) noteBody {
+	return noteBody{ID: n.ID, Title: n.Title, URL: n.URL, Author: n.Author, Comment: n.Comment, Rating: n.Rating, Place: placeBody(n.Place)}
 }
 
 type noteInput struct {
@@ -62,6 +74,10 @@ func registerReadings(mux chi.Router, logger *slog.Logger, svc inbound.Readings,
 			writeProblem(w, r, http.StatusNotFound, "note-not-found", "La nota no existe.")
 		case errors.Is(err, reading.ErrComment):
 			writeValidation(w, r, []fieldError{{Field: "comment", Message: "El comentario admite hasta 500 caracteres, sin caracteres NUL."}})
+		case errors.Is(err, reading.ErrPlaceType):
+			writeValidation(w, r, []fieldError{{Field: "type", Message: "Elegí sin clasificar, proyecto, área, recurso o archivo."}})
+		case errors.Is(err, reading.ErrPlaceID):
+			writeValidation(w, r, []fieldError{{Field: "id", Message: "Ese lugar no está disponible. Elegí otro."}})
 		default:
 			errorWriter{logger: logger}.fail(w, r, err)
 		}
@@ -139,7 +155,7 @@ func registerReadings(mux chi.Router, logger *slog.Logger, svc inbound.Readings,
 			noteFail(w, r, err)
 			return
 		}
-		writeJSON(w, status, noteBody(saved))
+		writeJSON(w, status, toNoteBody(saved))
 	}
 	mux.Post(path+"/{id}/note", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -158,7 +174,7 @@ func registerReadings(mux chi.Router, logger *slog.Logger, svc inbound.Readings,
 			fail(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, noteBody(note))
+		writeJSON(w, http.StatusOK, toNoteBody(note))
 	})
 	mux.Get(notesPath, func(w http.ResponseWriter, r *http.Request) {
 		list, err := svc.ListNotes(r.Context(), userIDFrom(r.Context()))
@@ -168,7 +184,7 @@ func registerReadings(mux chi.Router, logger *slog.Logger, svc inbound.Readings,
 		}
 		body := make([]noteBody, len(list))
 		for i, item := range list {
-			body[i] = noteBody(item)
+			body[i] = toNoteBody(item)
 		}
 		writeJSON(w, http.StatusOK, struct {
 			Notes []noteBody `json:"notes"`
@@ -192,6 +208,31 @@ func registerReadings(mux chi.Router, logger *slog.Logger, svc inbound.Readings,
 			return
 		}
 		saveNote(w, r, http.StatusOK, reading.Note{ID: id, Title: in.Title, URL: in.URL, Author: in.Author, Comment: in.Comment})
+	})
+	mux.Put(notesPath+"/{id}/place", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Type reading.PlaceType `json:"type"`
+			ID   *string           `json:"id"`
+		}
+		if !readJSONBody(w, r, &in) {
+			return
+		}
+		id, ok := canonicalUUID(chi.URLParam(r, "id"))
+		if !ok {
+			fail(w, r, reading.ErrNoteNotFound)
+			return
+		}
+		if in.ID != nil {
+			// Un id que no es uuid queda vacío: el dominio lo rechaza después de mirar el tipo.
+			target, _ := canonicalUUID(*in.ID)
+			in.ID = &target
+		}
+		note, err := svc.PlaceNote(r.Context(), userIDFrom(r.Context()), id, reading.Place{Type: in.Type, ID: in.ID})
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, toNoteBody(note))
 	})
 	mux.Delete(notesPath+"/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := canonicalUUID(chi.URLParam(r, "id"))

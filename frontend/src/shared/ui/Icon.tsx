@@ -39,8 +39,11 @@ const paths = {
   clock: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 7v5l4 2",
   undo: "M4 11h10a5 5 0 0 1 0 10h-3M9 6l-5 5 5 5",
   note: "M5 3h14v13l-5 5H5ZM14 21v-5h5",
+  folderIn: "M2 6q0-2 2-2h6l3 3h7q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM12 10v6.5m-3-3 3 3 3-3",
+  bookmark: "M6 3h12v18l-6-4-6 4Z",
   question:
     "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM9.5 9a2.5 2.5 0 1 1 3.5 2.3q-1 .5-1 1.7m0 3.75v.25",
+  swap: "M4 8h16m-4-4 4 4-4 4M20 16H4m4-4-4 4 4 4",
   star: "m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9Z",
 };
 export function Icon({ name }: { name: keyof typeof paths }) {

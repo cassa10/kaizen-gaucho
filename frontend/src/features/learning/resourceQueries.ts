@@ -5,7 +5,8 @@ import type { components } from "../../api/generated/schema";
 import { read } from "../../state/read";
 import { getGeneration } from "../../state/session";
 import { HttpError } from "../inbox/queries";
-import { problemError } from "../kanban/queries";
+import { NOTES_KEY, problemError } from "../kanban/queries";
+import type { OptionalQuery } from "../../state/optionalQuery";
 
 export type Resource = components["schemas"]["Resource"];
 type ResourceInput = components["schemas"]["ResourceInput"];
@@ -17,8 +18,8 @@ async function listResources(signal: AbortSignal) {
   return data;
 }
 
-export function useResources() {
-  return useQuery({ queryKey: RESOURCES_KEY, queryFn: read(listResources) });
+export function useResources(options: OptionalQuery = {}) {
+  return useQuery({ ...options, queryKey: RESOURCES_KEY, queryFn: read(listResources) });
 }
 
 type ResourceList = Awaited<ReturnType<typeof listResources>>;
@@ -62,6 +63,8 @@ export function useSaveResource() {
               : [...old.resources, saved],
           },
       );
+      // Las notas muestran el nombre del recurso.
+      void client.invalidateQueries({ queryKey: NOTES_KEY });
     },
     onError: (error) => {
       refetchIfMissing(client, generation, error);
@@ -118,6 +121,7 @@ export function useRemoveResource() {
         RESOURCES_KEY,
         (old) => old && { resources: old.resources.filter((r) => r.id !== id) },
       );
+      void client.invalidateQueries({ queryKey: NOTES_KEY });
     },
     onError: (error) => {
       refetchIfMissing(client, generation, error);
