@@ -150,7 +150,9 @@ function mockGets({
       if (!today)
         return Promise.resolve({ data: undefined, response: new Response(null, { status: 404 }) });
       const actions = today.map((item) => ({ ...item, due_status: "none" }));
-      return Promise.resolve(ok({ date: "2026-12-09", actions, waiting: [] }));
+      return Promise.resolve(
+        ok({ date: "2026-12-09", actions, waiting: [], waiting_tomorrow: [] }),
+      );
     }
     if (path === "/me") {
       if (!timezone)

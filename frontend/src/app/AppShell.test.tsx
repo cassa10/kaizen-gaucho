@@ -502,7 +502,7 @@ describe("AppShell", () => {
       }
       if (path === "/today") {
         return Promise.resolve({
-          data: { date: "2026-12-09", actions: [], waiting: [] },
+          data: { date: "2026-12-09", actions: [], waiting: [], waiting_tomorrow: [] },
           response: new Response(),
         });
       }
@@ -691,7 +691,7 @@ describe("AppShell", () => {
     get.mockImplementation((path) => {
       if (path === "/today") {
         return Promise.resolve({
-          data: { date: "2026-12-09", actions: [], waiting: [] },
+          data: { date: "2026-12-09", actions: [], waiting: [], waiting_tomorrow: [] },
           response: new Response(),
         });
       }
@@ -802,7 +802,7 @@ describe("AppShell", () => {
       setSession({ status: "authenticated", accessToken: "t", expiresAt: Date.now() + 900_000 });
       const bodies: Record<string, unknown> = {
         "/kanban": { groups: [] },
-        "/today": { date: "2026-12-09", actions: [], waiting: [] },
+        "/today": { date: "2026-12-09", actions: [], waiting: [], waiting_tomorrow: [] },
         "/kanban/filters": { segment_id: null, project_id: null, show_paused: false },
         "/segments": { segments: [] },
         "/projects": { projects: [] },

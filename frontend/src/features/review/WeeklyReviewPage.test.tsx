@@ -93,7 +93,9 @@ function mockApi({ reviews = [], current = CURRENT, next = NEXT }: Server = {}) 
       return Promise.resolve(ok({ projects }));
     }
     if (path === "/today") {
-      return Promise.resolve(ok({ date: CURRENT, actions: [], waiting: [{}, {}] }));
+      return Promise.resolve(
+        ok({ date: CURRENT, actions: [], waiting: [{}, {}], waiting_tomorrow: [] }),
+      );
     }
     // Cuentan la sin clasificar y la pendiente; las otras ya tienen lugar.
     if (path === "/notes") {

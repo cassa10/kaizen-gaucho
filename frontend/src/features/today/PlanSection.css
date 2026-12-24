@@ -71,10 +71,25 @@
   }
 }
 
-.plan-block .plan-subtitle {
+.plan-block .plan-subtitle,
+.plan-waiting .plan-subtitle {
   color: var(--color-heading);
   font-size: 1.25rem;
   font-style: italic;
+}
+
+/* Ícono y línea, como el título de Recordatorios / En Espera. */
+.plan-subtitle-ruled {
+  display: flex;
+  width: 100%;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.plan-subtitle-ruled::after {
+  content: "";
+  flex: 1;
+  border-block-start: 1px solid var(--color-divider);
 }
 
 .plan-rock .plan-item-title {

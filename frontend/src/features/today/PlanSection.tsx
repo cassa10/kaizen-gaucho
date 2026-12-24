@@ -16,6 +16,7 @@ import { ROCK_CONTEXT_CODE, useKanban } from "../kanban/queries";
 import { DEFAULT_MAX_SECONDARY, useSettings } from "../settings/queries";
 import { planFailure, useDailyPlan, usePutDailyPlan } from "./dailyPlanQueries";
 import { SecondRockDialog } from "./SecondRockDialog";
+import { TrackedSection } from "./TrackedSection";
 import "./PlanSection.css";
 import { OPTIONAL } from "../../state/optionalQuery";
 
@@ -26,6 +27,7 @@ type Context = components["schemas"]["Context"];
 type Ritual = components["schemas"]["DailyPlanRitual"];
 type RitualStep = keyof Ritual;
 type KanbanFilters = components["schemas"]["KanbanFilters"];
+type WaitingItem = components["schemas"]["WaitingItem"];
 type PickedAction = Pick<components["schemas"]["NextAction"], "id" | "title">;
 
 const PLAN_TITLE_ID = "today-plan";
@@ -58,15 +60,20 @@ function emptyPlan(date: string): DailyPlanView {
 interface PlanSectionProps {
   /** Hoy del usuario, como lo manda el servidor en /today (ADR-0011): el cliente no calcula hoy. */
   today: string;
-  /** En escritorio el ritual va junto a En Espera, con el mismo estado del plan. */
+  /** Recordatorios / En Espera de hoy y de mañana, como los separa el servidor (RN-38). */
+  waiting: WaitingItem[];
+  waitingTomorrow: WaitingItem[];
+  /** En escritorio el ritual va en la columna derecha, con el mismo estado del plan. */
   ritualSlot?: HTMLDivElement | null;
 }
 
 /** Plan del día: una Roca, hasta el máximo de secundarias del usuario y el ritual de la mañana. Se edita el de hoy y el de mañana. */
-export function PlanSection({ today, ritualSlot }: PlanSectionProps) {
+export function PlanSection({ today, waiting, waitingTomorrow, ritualSlot }: PlanSectionProps) {
   // La fecha que se mira se queda aunque "hoy" avance (pestaña abierta de un día a otro): pasa a solo lectura.
   const [date, setDate] = useState(today);
   const tomorrow = addDays(today, 1);
+  // Un día que ya pasó no muestra el bloque.
+  const dayWaiting = date === today ? waiting : date === tomorrow ? waitingTomorrow : [];
 
   return (
     <section aria-labelledby={PLAN_TITLE_ID} className="plan">
@@ -101,6 +108,7 @@ export function PlanSection({ today, ritualSlot }: PlanSectionProps) {
         key={date}
         date={date}
         editable={date === today || date === tomorrow}
+        waiting={dayWaiting}
         ritualSlot={ritualSlot}
       />
     </section>
@@ -110,10 +118,11 @@ export function PlanSection({ today, ritualSlot }: PlanSectionProps) {
 interface PlanBodyProps {
   date: string;
   editable: boolean;
+  waiting: WaitingItem[];
   ritualSlot?: HTMLDivElement | null;
 }
 
-function PlanBody({ date, editable, ritualSlot }: PlanBodyProps) {
+function PlanBody({ date, editable, waiting, ritualSlot }: PlanBodyProps) {
   const planQuery = useDailyPlan(date);
   // En paralelo con el plan: así el editor suele abrir ya con el máximo de la cuenta.
   useSettings(OPTIONAL);
@@ -121,7 +130,15 @@ function PlanBody({ date, editable, ritualSlot }: PlanBodyProps) {
   const notFound = planQuery.error instanceof HttpError && planQuery.error.status === 404;
   const plan = planQuery.data ?? (notFound ? emptyPlan(date) : undefined);
   if (plan)
-    return <PlanEditor date={date} editable={editable} plan={plan} ritualSlot={ritualSlot} />;
+    return (
+      <PlanEditor
+        date={date}
+        editable={editable}
+        waiting={waiting}
+        plan={plan}
+        ritualSlot={ritualSlot}
+      />
+    );
   return planQuery.isPending ? <Skeleton label={copy.loading} rows={2} /> : null;
 }
 
@@ -129,7 +146,7 @@ interface PlanEditorProps extends PlanBodyProps {
   plan: DailyPlanView;
 }
 
-function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
+function PlanEditor({ date, editable, waiting, plan, ritualSlot }: PlanEditorProps) {
   const put = usePutDailyPlan(date);
   const showError = useErrorDialog();
   const maxSecondary = useSettings(OPTIONAL).data?.max_secondaries ?? DEFAULT_MAX_SECONDARY;
@@ -293,9 +310,11 @@ function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
           </button>
         )}
       </div>
+      {waiting.length > 0 && <TrackedSection items={waiting} />}
       <div className="plan-block">
         {/* tabIndex -1: al terminar un guardado el foco cae acá si el control que lo pidió desapareció. */}
-        <h3 ref={secondaryTitleRef} tabIndex={-1} className="plan-subtitle">
+        <h3 ref={secondaryTitleRef} tabIndex={-1} className="plan-subtitle plan-subtitle-ruled">
+          <Icon name="list" />
           {copy.secondary(plan.secondary.length, maxSecondary)}
         </h3>
         {plan.secondary.length === 0 ? (

@@ -83,13 +83,9 @@
   border-block-start: 1px solid var(--color-divider);
 }
 
-.today-section-title-toggle::after {
-  content: none;
-}
-
 .today-section-toggle {
   display: flex;
-  flex: 1;
+  width: 100%;
   gap: 0.75rem;
   align-items: center;
   min-height: var(--control-height);
@@ -184,13 +180,6 @@
   cursor: not-allowed;
 }
 
-.today-icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 2.75rem;
-}
-
 .today-row:last-child {
   border-block-end: 0;
 }
@@ -220,8 +209,11 @@
   background: var(--color-green-soft);
 }
 
-.today-row-meta .reminder-badge {
-  margin-inline-end: 0.25rem;
+.today-row .today-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
 }
 
 .today-row-meta .reminder-badge svg {
