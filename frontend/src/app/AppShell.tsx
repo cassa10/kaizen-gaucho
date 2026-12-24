@@ -33,6 +33,7 @@ const secondary = [
   ["projects", "/proyectos"],
   ["planning", "/planificacion"],
   ["habits", "/habitos"],
+  ["learning", "/aprendizaje"],
   ["reminders", "/recordatorios"],
   ["review", "/revision"],
   ["settings", "/configuracion"],
