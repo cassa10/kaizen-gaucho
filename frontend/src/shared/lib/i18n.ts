@@ -115,6 +115,24 @@ export const strings = {
     captureDialogClose: "Cerrar",
     captureDialogAdded: "Agregado al Inbox",
   },
+  guide: {
+    tagline: "Mejora continua con temple propio.",
+    ideaTitle: "La idea",
+    idea: "Kaizen Gaucho es una app personal para ordenar lo que tenés en la cabeza y avanzar un poco todos los días.",
+    kaizen: "Kaizen",
+    kaizenKanji: "改善",
+    kaizenDetail:
+      "La mejora continua: dividir una meta grande del año en trimestres, meses, semanas y pasos concretos de cada día.",
+    gaucho: "Gaucho",
+    gauchoDetail:
+      "La templanza y el oficio de orientarse en campo abierto: adaptarte cuando cambian los planes y seguir con lo esencial sin perder el norte.",
+    linkTitle: "Tu guía",
+    ownIntro: "Este es el enlace que cargaste en Configuración.",
+    openOwn: "Abrir mi guía",
+    openDefault: "Abrir la guía",
+    newTab: "(se abre en otra pestaña)",
+    noLink: "Todavía no cargaste un enlace a tu guía. Podés sumarlo en",
+  },
   habits: {
     title: "Hábitos",
     list: "Mis hábitos",

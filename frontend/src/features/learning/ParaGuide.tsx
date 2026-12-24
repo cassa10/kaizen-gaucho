@@ -68,6 +68,20 @@ function GuideDialog({
       <h2 id={titleId} ref={title} tabIndex={-1}>
         {t.title}
       </h2>
+      <ParaContent />
+      <div className="resource-editor-actions">
+        <button type="button" className="resource-button" onClick={onClose}>
+          {t.close}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+/** Los cuatro lugares y la ayuda: lo comparten el diálogo y la página Guía Kaizen. */
+export function ParaContent() {
+  return (
+    <>
       <p className="guide-intro">{t.intro}</p>
       <ul className="guide-levels">
         {levels.map((level) => (
@@ -90,11 +104,6 @@ function GuideDialog({
           <strong>{t.helpLead}</strong> {t.help}
         </p>
       </div>
-      <div className="resource-editor-actions">
-        <button type="button" className="resource-button" onClick={onClose}>
-          {t.close}
-        </button>
-      </div>
-    </dialog>
+    </>
   );
 }

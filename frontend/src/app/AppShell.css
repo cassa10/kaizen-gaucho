@@ -117,12 +117,6 @@
   background: var(--color-sunken);
 }
 
-.app-nav-item:disabled {
-  color: var(--color-muted);
-  cursor: not-allowed;
-  background: transparent;
-}
-
 .app-nav:not(:has([aria-expanded="true"])) .app-nav-item[aria-current],
 .app-more .app-nav-item[aria-current],
 .app-nav-item[aria-expanded="true"] {
