@@ -116,6 +116,7 @@ export const strings = {
     captureDialogAdded: "Agregado al Inbox",
   },
   guide: {
+    title: "Guía Kaizen Gaucho",
     tagline: "Mejora continua con temple propio.",
     ideaTitle: "La idea",
     idea: "Kaizen Gaucho es una app personal para ordenar lo que tenés en la cabeza y avanzar un poco todos los días.",
@@ -126,6 +127,33 @@ export const strings = {
     gaucho: "Gaucho",
     gauchoDetail:
       "La templanza y el oficio de orientarse en campo abierto: adaptarte cuando cambian los planes y seguir con lo esencial sin perder el norte.",
+    howToTitle: "Cómo usar la app",
+    steps: {
+      capture: {
+        verb: "Capturá",
+        before: "en el ",
+        link: "Inbox",
+        after: " todo lo que tengas en la cabeza.",
+      },
+      decide: {
+        verb: "Decidí",
+        before:
+          "qué es cada cosa: una acción, un proyecto, un recordatorio, una lectura o una nota.",
+      },
+      choose: { verb: "Elegí", before: "en ", link: "Hoy", after: " lo más importante del día." },
+      advance: {
+        verb: "Avanzá",
+        before: "desde el ",
+        link: "Kanban",
+        after: ", según el contexto en el que estés.",
+      },
+      review: {
+        verb: "Revisá",
+        before: "",
+        link: "cada semana",
+        after: " qué quedó pendiente y ajustá el rumbo.",
+      },
+    },
     linkTitle: "Tu guía",
     ownIntro: "Este es el enlace que cargaste en Configuración.",
     openOwn: "Abrir mi guía",
@@ -1193,6 +1221,7 @@ export const strings = {
       noWeeklyReview: "Sin definir",
       time: "Hora",
       notebooklmUrl: "Enlace de NotebookLM",
+      notebooklmUrlHttps: "El enlace tiene que empezar con https://.",
       saved: "Preferencias guardadas.",
       partial:
         "Se guardó la zona horaria, pero no las demás preferencias. Revisá los campos y volvé a guardar.",

@@ -3,10 +3,16 @@
   margin-inline: auto;
 }
 .guide-page h1 {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
   margin: 0;
   font-size: clamp(2rem, 4vw, 2.625rem);
   line-height: 1.15;
   letter-spacing: -0.02em;
+}
+.guide-page h1 .brand-mark {
+  width: 1.6em;
 }
 .guide-page header p {
   margin-top: 0.25rem;
@@ -18,6 +24,9 @@
 }
 .guide-page dd {
   margin: 0 0 0.75rem;
+}
+.guide-steps li + li {
+  margin-top: 0.5rem;
 }
 .guide-page a[target] {
   display: inline-flex;

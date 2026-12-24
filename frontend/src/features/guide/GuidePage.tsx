@@ -5,9 +5,19 @@ import { Icon } from "../../shared/ui/Icon";
 import { OPTIONAL } from "../../state/optionalQuery";
 import { ParaContent } from "../learning/ParaGuide";
 import { useSettings } from "../settings/queries";
+import "../../shared/ui/brand.css";
 import "./GuidePage.css";
 
 const t = strings.guide;
+
+// Decidir se hace en el mismo Inbox: no lleva enlace.
+const STEPS = [
+  { ...t.steps.capture, to: "/" },
+  t.steps.decide,
+  { ...t.steps.choose, to: "/hoy" },
+  { ...t.steps.advance, to: "/kanban" },
+  { ...t.steps.review, to: "/revision" },
+];
 
 /** RN-40: el enlace propio solo vale si es una URL https absoluta; si no, queda undefined y rige la guía del build. */
 function ownGuideUrl(url: string | null | undefined): string | undefined {
@@ -63,7 +73,8 @@ export function GuidePage() {
     <div className="guide-page">
       <header>
         <h1 ref={heading} tabIndex={-1}>
-          {strings.shell.guide}
+          <span className="brand-mark" aria-hidden="true" />
+          {t.title}
         </h1>
         <p>{t.tagline}</p>
       </header>
@@ -78,6 +89,22 @@ export function GuidePage() {
           <dt>{t.gaucho}</dt>
           <dd>{t.gauchoDetail}</dd>
         </dl>
+      </section>
+      <section>
+        <h2>{t.howToTitle}</h2>
+        <ol className="guide-steps">
+          {STEPS.map((step) => (
+            <li key={step.verb}>
+              <strong>{step.verb}</strong> {step.before}
+              {"to" in step && (
+                <>
+                  <Link to={step.to}>{step.link}</Link>
+                  {step.after}
+                </>
+              )}
+            </li>
+          ))}
+        </ol>
       </section>
       <section>
         <h2>{strings.learning.guide.title}</h2>

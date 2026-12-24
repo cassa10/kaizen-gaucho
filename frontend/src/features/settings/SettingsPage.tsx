@@ -3,6 +3,7 @@ import { useId, useRef, useState } from "react";
 import { classifyError } from "../../shared/lib/classifyError";
 import { strings } from "../../shared/lib/i18n";
 import { useMe } from "../auth/queries";
+import { keepFocus, urlError } from "../learning/fields";
 import { HttpError } from "../inbox/queries";
 import { useSegments } from "../kanban/queries";
 import {
@@ -53,6 +54,16 @@ function monthlyReviewOf(value: string, time: string): MonthlyReview | null {
   if (kind === "last_weekday") return { kind, weekday: Number(number), time };
   if (kind === "last_day") return { kind, time };
   return null;
+}
+
+/** RN-40: las reglas de urlError, pero acá el servidor solo acepta https. */
+function notebooklmUrlError(value: string) {
+  const error = urlError(value);
+  const url = value.trim();
+  const notHttps = !error && url !== "" && !/^https:/i.test(url);
+  return notHttps || error === strings.readings.urlError
+    ? strings.settings.preferences.notebooklmUrlHttps
+    : error;
 }
 
 function accountDate(timeZone: string) {
@@ -133,6 +144,8 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
   const [monthly, setMonthly] = useState(monthlyValue(settings.monthly_review));
   const [monthlyTime, setMonthlyTime] = useState(settings.monthly_review?.time ?? "");
   const [notebooklmUrl, setNotebooklmUrl] = useState(settings.notebooklm_url ?? "");
+  const [notebooklmTouched, setNotebooklmTouched] = useState(false);
+  const notebooklmInput = useRef<HTMLInputElement>(null);
   const [maxSecondaries, setMaxSecondaries] = useState(String(settings.max_secondaries));
   const [history, setHistory] = useState(String(settings.review_history_weeks));
   useFocusInvalid(formRef, zoneSave.error ?? save.error);
@@ -161,6 +174,9 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
     invalidHistory;
   const fields: Partial<Record<string, string>> =
     save.error instanceof HttpError ? save.error.fields : {};
+  const invalidNotebooklmUrl = notebooklmUrlError(notebooklmUrl);
+  const shownNotebooklmError =
+    (notebooklmTouched ? invalidNotebooklmUrl : undefined) ?? fields.notebooklm_url;
   const segmentGone =
     save.error instanceof HttpError && save.error.code === SEGMENT_NOT_FOUND_CODE
       ? strings.settings.errors.segmentGone
@@ -203,7 +219,7 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
       fields.monthly_review ?? monthlyDayError ?? monthlyTimeError,
     ],
     [strings.settings.preferences.history, historyError],
-    [strings.settings.preferences.notebooklmUrl, fields.notebooklm_url],
+    [strings.settings.preferences.notebooklmUrl, shownNotebooklmError],
   ]);
 
   // Con la zona guardada y las preferencias rechazadas, el resumen lo dice aunque el diálogo también esté abierto.
@@ -231,11 +247,16 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
 
   function submit() {
     if (incomplete || pending) return;
+    if (invalidNotebooklmUrl) {
+      setNotebooklmTouched(true);
+      notebooklmInput.current?.focus();
+      return;
+    }
     const body = {
       default_segment_id: segmentId || null,
       weekly_review: weekday === "" ? null : { weekday: Number(weekday), time },
       monthly_review: monthlyReviewOf(monthly, monthlyTime),
-      notebooklm_url: notebooklmUrl || null,
+      notebooklm_url: notebooklmUrl.trim() || null,
       max_secondaries: max,
       review_history_weeks: weeks,
     };
@@ -479,18 +500,26 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
           </fieldset>
           <div className="settings-field">
             <label htmlFor={`${id}-notebooklm`}>{strings.settings.preferences.notebooklmUrl}</label>
+            {/* type="text": con type="url" el globo nativo taparía nuestro mensaje. */}
             <input
+              ref={notebooklmInput}
               id={`${id}-notebooklm`}
-              type="url"
+              type="text"
+              inputMode="url"
+              autoComplete="off"
               value={notebooklmUrl}
-              aria-invalid={fields.notebooklm_url !== undefined}
+              aria-invalid={shownNotebooklmError !== undefined}
               aria-describedby={`${id}-notebooklm-error`}
               onChange={(event) => {
                 setNotebooklmUrl(event.target.value);
               }}
+              onBlur={() => {
+                setNotebooklmTouched(true);
+              }}
             />
-            <p id={`${id}-notebooklm-error`} className="settings-error">
-              {fields.notebooklm_url}
+            {/* aria-live: al guardar con Enter el foco ya está en el campo y el error no se anunciaría. */}
+            <p id={`${id}-notebooklm-error`} className="settings-error" aria-live="polite">
+              {shownNotebooklmError}
             </p>
           </div>
         </fieldset>
@@ -514,6 +543,8 @@ function PreferencesForm({ settings, timezone }: { settings: UserSettings; timez
         <button
           type="submit"
           className="settings-primary"
+          // Solo con el enlace inválido: el error del blur correría el botón y se perdería el clic. Si se envía, el foco tiene que quedar acá para volver al cerrar el diálogo de error.
+          onMouseDown={invalidNotebooklmUrl ? keepFocus : undefined}
           disabled={incomplete || pending}
           aria-busy={pending}
           aria-describedby={`${id}-help`}

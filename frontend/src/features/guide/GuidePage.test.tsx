@@ -52,8 +52,9 @@ describe("GuidePage", () => {
     serve(null);
     show();
 
-    const title = screen.getByRole("heading", { level: 1, name: strings.shell.guide });
+    const title = screen.getByRole("heading", { level: 1, name: "Guía Kaizen Gaucho" });
     expect(document.activeElement).toBe(title);
+    expect(title.querySelector(".brand-mark")?.getAttribute("aria-hidden")).toBe("true");
     expect(screen.getByText(t.tagline)).toBeTruthy();
     expect(screen.getByText(t.idea)).toBeTruthy();
     expect(screen.getByText(t.kaizenKanji).getAttribute("lang")).toBe("ja");
@@ -115,7 +116,34 @@ describe("GuidePage", () => {
     show();
 
     expect(screen.queryByRole("heading", { name: t.linkTitle })).toBeNull();
-    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.queryByRole("link", { name: new RegExp(t.openDefault) })).toBeNull();
+  });
+
+  it("muestra los cinco pasos en orden, cada sección enlazada", () => {
+    serve(null);
+    show();
+
+    const heading = screen.getByRole("heading", { level: 2, name: "Cómo usar la app" });
+    const steps = [...(heading.parentElement?.querySelectorAll("ol > li") ?? [])];
+    expect(steps.map((step) => step.textContent)).toEqual([
+      "Capturá en el Inbox todo lo que tengas en la cabeza.",
+      "Decidí qué es cada cosa: una acción, un proyecto, un recordatorio, una lectura o una nota.",
+      "Elegí en Hoy lo más importante del día.",
+      "Avanzá desde el Kanban, según el contexto en el que estés.",
+      "Revisá cada semana qué quedó pendiente y ajustá el rumbo.",
+    ]);
+    expect(
+      steps.map((step) => {
+        const anchor = step.querySelector("a");
+        return anchor && [anchor.textContent, anchor.getAttribute("href")];
+      }),
+    ).toEqual([
+      ["Inbox", "/"],
+      null,
+      ["Hoy", "/hoy"],
+      ["Kanban", "/kanban"],
+      ["cada semana", "/revision"],
+    ]);
   });
 
   it.each([
