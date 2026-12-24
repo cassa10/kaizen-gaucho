@@ -31,7 +31,7 @@ export function useWeeklyReviews(scope?: "current", options: OptionalQuery = {})
   });
 }
 
-/** Guarda la revisión completa de esa semana: el cuerpo lleva siempre los cinco pasos y las metas. */
+/** Guarda la revisión completa de esa semana: el cuerpo lleva siempre los seis pasos y las metas. */
 export function usePutWeeklyReview(weekStart: string) {
   const queryClient = useQueryClient();
   return useMutation({

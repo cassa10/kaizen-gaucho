@@ -1032,6 +1032,7 @@ export const strings = {
       projects_next_action: "Proyectos activos con próxima acción",
       waiting_reviewed: "En Espera revisado",
       paused_reviewed: "Proyectos En Pausa revisados",
+      notes_placed: "Notas sin lugar",
       goals_reviewed: "Metas de la semana",
     },
     links: {
@@ -1039,6 +1040,7 @@ export const strings = {
       projects: "Ver proyectos activos",
       waiting: "Ver En Espera",
       paused: "Ver proyectos En Pausa",
+      notes: "Ver notas sin clasificar",
     },
     counts: {
       inbox: (n: number) => (n === 1 ? "1 pendiente" : `${String(n)} pendientes`),
@@ -1046,6 +1048,7 @@ export const strings = {
         n === 1 ? "1 sin próxima acción" : `${String(n)} sin próxima acción`,
       waiting: (n: number) => (n === 1 ? "1 en espera" : `${String(n)} en espera`),
       paused: (n: number) => (n === 1 ? "1 en pausa" : `${String(n)} en pausa`),
+      notes: (n: number) => `${String(n)} sin clasificar`,
     },
     goals: {
       legend: "Metas de la semana",

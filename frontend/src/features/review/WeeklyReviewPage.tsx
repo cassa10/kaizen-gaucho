@@ -12,6 +12,7 @@ import { formatDay } from "../inbox/time";
 import { hasNextAction, useProjectsByStatus } from "../projects/queries";
 import { useFocusInvalid } from "../settings/useFocusInvalid";
 import { useToday } from "../today/queries";
+import { useNotes, isUnfiled } from "../learning/noteQueries";
 import { useDrafts, type Draft, type GoalDraft } from "./ReviewDrafts";
 import {
   reviewFailure,
@@ -32,6 +33,7 @@ const STEPS: Step[] = [
   "projects_next_action",
   "waiting_reviewed",
   "paused_reviewed",
+  "notes_placed",
   "goals_reviewed",
 ];
 const EMPTY_CHECKLIST: Checklist = {
@@ -39,8 +41,11 @@ const EMPTY_CHECKLIST: Checklist = {
   projects_next_action: false,
   waiting_reviewed: false,
   paused_reviewed: false,
+  notes_placed: false,
   goals_reviewed: false,
 };
+/** Una revisión guardada antes de que existiera un paso lo trae en null: en solo lectura ese paso no se muestra ni cuenta. */
+const stepsOf = (checklist: Checklist) => STEPS.filter((step) => checklist[step] !== null);
 const MAX_GOALS = 3;
 
 const copy = strings.review;
@@ -139,44 +144,47 @@ function ReviewWeeks({ list }: ReviewWeeksProps) {
           {past.length === 0 && <p className="review-hint">{copy.history.empty}</p>}
           {past.length > 0 && (
             <ul className="review-list">
-              {past.map((review) => (
-                <li key={review.week_start} className="review-past">
-                  <details>
-                    <summary>
-                      <time dateTime={review.week_start}>{formatDay(review.week_start)}</time>
-                      <span className="review-hint">
-                        {" · "}
-                        {copy.history.stepsDone(
-                          STEPS.filter((step) => review.checklist[step]).length,
-                          STEPS.length,
-                        )}
-                      </span>
-                      <Icon name="next" />
-                    </summary>
-                    <ul className="review-list">
-                      {STEPS.map((step) => (
-                        <li key={step}>
-                          <span aria-hidden="true">{review.checklist[step] ? "☑" : "☐"}</span>{" "}
-                          {copy.checklist[step]}{" "}
-                          <span className="review-hint">
-                            ({review.checklist[step] ? copy.done : copy.pending})
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                    <strong>{copy.goals.legend}</strong>
-                    {review.goals.length === 0 ? (
-                      <p className="review-hint">{copy.history.noGoals}</p>
-                    ) : (
+              {past.map((review) => {
+                const steps = stepsOf(review.checklist);
+                return (
+                  <li key={review.week_start} className="review-past">
+                    <details>
+                      <summary>
+                        <time dateTime={review.week_start}>{formatDay(review.week_start)}</time>
+                        <span className="review-hint">
+                          {" · "}
+                          {copy.history.stepsDone(
+                            steps.filter((step) => review.checklist[step]).length,
+                            steps.length,
+                          )}
+                        </span>
+                        <Icon name="next" />
+                      </summary>
                       <ul className="review-list">
-                        {review.goals.map((goal, index) => (
-                          <li key={index}>{copy.history.goal(goal.title, goal.progress)}</li>
+                        {steps.map((step) => (
+                          <li key={step}>
+                            <span aria-hidden="true">{review.checklist[step] ? "☑" : "☐"}</span>{" "}
+                            {copy.checklist[step]}{" "}
+                            <span className="review-hint">
+                              ({review.checklist[step] ? copy.done : copy.pending})
+                            </span>
+                          </li>
                         ))}
                       </ul>
-                    )}
-                  </details>
-                </li>
-              ))}
+                      <strong>{copy.goals.legend}</strong>
+                      {review.goals.length === 0 ? (
+                        <p className="review-hint">{copy.history.noGoals}</p>
+                      ) : (
+                        <ul className="review-list">
+                          {review.goals.map((goal, index) => (
+                            <li key={index}>{copy.history.goal(goal.title, goal.progress)}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </details>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </details>
@@ -200,6 +208,7 @@ function WithStepHints({ children }: { children: (hints: StepHints) => ReactNode
   const active = useProjectsByStatus("active", OPTIONAL);
   const paused = useProjectsByStatus("paused", OPTIONAL);
   const today = useToday(OPTIONAL);
+  const notes = useNotes(OPTIONAL);
   return children({
     inbox_empty: {
       to: "/",
@@ -221,6 +230,11 @@ function WithStepHints({ children }: { children: (hints: StepHints) => ReactNode
       to: "/proyectos",
       link: copy.links.paused,
       count: paused.data && copy.counts.paused(paused.data.length),
+    },
+    notes_placed: {
+      to: "/aprendizaje/notas?filtro=unfiled",
+      link: copy.links.notes,
+      count: notes.data && copy.counts.notes(notes.data.notes.filter(isUnfiled).length),
     },
   });
 }
@@ -248,6 +262,7 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
   const { drafts, setDrafts } = useDrafts();
   const draft = editable ? drafts[weekStart] : undefined;
   const checklist = draft?.checklist ?? saved?.checklist ?? EMPTY_CHECKLIST;
+  const steps = editable ? STEPS : stepsOf(checklist);
   const goals =
     draft?.goals ??
     (saved?.goals ?? []).map((goal) => ({
@@ -279,7 +294,8 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
   function submit() {
     if (save.isPending) return;
     const body: WeekReviewInput = {
-      checklist,
+      // Una revisión anterior al paso de notas lo trae en null y el PUT pide un booleano.
+      checklist: { ...checklist, notes_placed: checklist.notes_placed ?? false },
       goals: goals.map((goal) => ({ title: goal.title, progress: Number(goal.progress) })),
     };
     // La respuesta puede llegar en otra pantalla o después de una edición nueva. Si falla, el borrador queda disponible para reintentar.
@@ -297,7 +313,7 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
   }
 
   function renderSteps(hints: StepHints) {
-    return STEPS.map((step) => {
+    return steps.map((step) => {
       const hint = hints[step];
       return (
         <div key={step} className="review-step">
@@ -306,7 +322,7 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
               type="checkbox"
               aria-label={copy.checklist[step]}
               aria-describedby={hint?.count !== undefined ? `${id}-${step}` : undefined}
-              checked={checklist[step]}
+              checked={checklist[step] === true}
               disabled={!editable}
               onChange={(event) => {
                 edit({ checklist: { ...checklist, [step]: event.target.checked } });
@@ -347,7 +363,7 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
           <span className="review-subtitle">
             <span>{copy.checklist.legend}</span>
             <span className="review-count" aria-live="polite">
-              {STEPS.filter((step) => checklist[step]).length} / {STEPS.length}
+              {steps.filter((step) => checklist[step]).length} / {steps.length}
             </span>
           </span>
         </legend>

@@ -29,7 +29,7 @@ func (e *testEnv) countGoals(userID string) int {
 	return n
 }
 
-// Round trip: la lista sale con la semana más reciente primero, los cinco pasos y las metas en el orden recibido; una revisión sin metas trae Goals vacío, no nil.
+// Round trip: la lista sale con la semana más reciente primero, los seis pasos y las metas en el orden recibido; una revisión sin metas trae Goals vacío, no nil.
 func TestWeeklyReviewRoundTrip(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -44,7 +44,7 @@ func TestWeeklyReviewRoundTrip(t *testing.T) {
 	older := weeklyreview.Review{
 		ID:        e.newID(),
 		WeekStart: "2026-12-07",
-		Checklist: weeklyreview.Checklist{InboxEmpty: true, ProjectsNextAction: true, WaitingReviewed: true, PausedReviewed: true, GoalsReviewed: true},
+		Checklist: weeklyreview.Checklist{InboxEmpty: true, ProjectsNextAction: true, WaitingReviewed: true, PausedReviewed: true, NotesPlaced: new(true), GoalsReviewed: true},
 		Goals:     []weeklyreview.Goal{{Title: "Primera", Progress: 0}, {Title: "Segunda", Progress: 55}, {Title: "Tercera", Progress: 100}},
 	}
 	newer := weeklyreview.Review{ID: e.newID(), WeekStart: "2026-12-14", Checklist: weeklyreview.Checklist{PausedReviewed: true}, Goals: []weeklyreview.Goal{}}
@@ -60,7 +60,7 @@ func TestWeeklyReviewRoundTrip(t *testing.T) {
 	}
 }
 
-// Guardar de nuevo la misma semana la reemplaza: conserva el id, cambia los cinco pasos y reemplaza todas las metas, hasta dejarlas en cero.
+// Guardar de nuevo la misma semana la reemplaza: conserva el id, cambia los seis pasos y reemplaza todas las metas, hasta dejarlas en cero.
 func TestWeeklyReviewUpsertReplacesGoals(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -174,6 +174,56 @@ func TestWeeklyReviewIsolatedByUser(t *testing.T) {
 	}
 }
 
+// Las revisiones anteriores al paso «notas sin lugar» quedan en NULL y se listan como nil; guardar encima les pone valor. true, false y NULL juntas no se mezclan entre filas, y cada usuario ve y cambia solo lo suyo (RN-19).
+func TestWeeklyReviewNotesPlaced(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	a, b := e.newUser(identidad.RoleMember), e.newUser(identidad.RoleMember)
+	repo := newWeeklyReviewRepo(e)
+	weeks := []string{"2026-12-14", "2026-12-07", "2026-11-30", "2026-11-23"}
+	save := func(userID, week string, v *bool) {
+		t.Helper()
+		if err := repo.Upsert(ctx, userID, weeklyreview.Review{ID: e.newID(), WeekStart: week, Checklist: weeklyreview.Checklist{NotesPlaced: v}}); err != nil {
+			t.Fatalf("Upsert %s: %v", week, err)
+		}
+	}
+	// Como quedó una fila anterior a la migración: el INSERT no nombra la columna.
+	insertOld := func(userID, week string) {
+		t.Helper()
+		if _, err := e.pool.Exec(ctx, `INSERT INTO weekly_reviews (id, user_id, week_start) VALUES ($1, $2, $3::date)`, e.newID(), userID, week); err != nil {
+			t.Fatalf("insertar fila vieja: %v", err)
+		}
+	}
+	check := func(userID string, want ...*bool) {
+		t.Helper()
+		got, err := repo.ListReviews(ctx, userID, "2026-12-07", "2026-12-14", false)
+		if err != nil || len(got) != len(want) {
+			t.Fatalf("ListReviews = %+v, %v; want %d revisiones", got, err, len(want))
+		}
+		for i, r := range got {
+			if !reflect.DeepEqual(r.Checklist.NotesPlaced, want[i]) {
+				t.Fatalf("%s: NotesPlaced = %v, want %v", r.WeekStart, r.Checklist.NotesPlaced, want[i])
+			}
+		}
+	}
+
+	save(a.ID, weeks[0], new(true))
+	save(a.ID, weeks[1], new(false))
+	insertOld(a.ID, weeks[2])
+	save(a.ID, weeks[3], new(true))
+	insertOld(b.ID, weeks[1])
+	check(a.ID, new(true), new(false), nil, new(true))
+	check(b.ID, nil)
+
+	save(b.ID, weeks[1], new(true))
+	check(a.ID, new(true), new(false), nil, new(true))
+	check(b.ID, new(true))
+
+	save(a.ID, weeks[2], new(false))
+	check(a.ID, new(true), new(false), new(false), new(true))
+	check(b.ID, new(true))
+}
+
 // Borrar la cuenta se lleva sus revisiones y metas.
 func TestWeeklyReviewDeletedWithUser(t *testing.T) {
 	e := newTestEnv(t)
@@ -283,7 +333,7 @@ func TestReviewHistoryLimit(t *testing.T) {
 		if i == -1 {
 			continue
 		} // Sin revisión la semana anterior.
-		r := weeklyreview.Review{ID: e.newID(), WeekStart: current.AddDate(0, 0, 7*i).Format(time.DateOnly), Checklist: weeklyreview.Checklist{InboxEmpty: true, ProjectsNextAction: true, WaitingReviewed: true, PausedReviewed: true, GoalsReviewed: true}, Goals: []weeklyreview.Goal{{Title: "A", Progress: 25}, {Title: "B", Progress: 50}, {Title: "C", Progress: 75}}}
+		r := weeklyreview.Review{ID: e.newID(), WeekStart: current.AddDate(0, 0, 7*i).Format(time.DateOnly), Checklist: weeklyreview.Checklist{InboxEmpty: true, ProjectsNextAction: true, WaitingReviewed: true, PausedReviewed: true, NotesPlaced: new(true), GoalsReviewed: true}, Goals: []weeklyreview.Goal{{Title: "A", Progress: 25}, {Title: "B", Progress: 50}, {Title: "C", Progress: 75}}}
 		if err := repo.Upsert(ctx, a.ID, r); err != nil {
 			t.Fatal(err)
 		}

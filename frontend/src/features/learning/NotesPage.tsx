@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 import { strings } from "../../shared/lib/i18n";
 import { Icon } from "../../shared/ui/Icon";
 import { Skeleton } from "../../shared/ui/Skeleton";
 import { Rated, TitleRow } from "./fields";
 import { LearningTabs } from "./LearningTabs";
 import { NoteDeleteDialog, NoteEditor } from "./NoteEditor";
-import { useNotes, type Note } from "./noteQueries";
+import { isUnfiled, useNotes, type Note } from "./noteQueries";
 import { PlaceBadge, PlaceButton, PlaceDialog, placedMessage } from "./PlaceDialog";
 import { RowActions } from "./RowActions";
 import "./ResourcesPage.css";
@@ -25,7 +26,11 @@ export function NotesPage() {
   const [deleting, setDeleting] = useState<Note | null>(null);
   const [placing, setPlacing] = useState<Note | null>(null);
   const [placed, setPlaced] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
+  const [params] = useSearchParams();
+  // La URL solo elige el filtro inicial (la usa el enlace de la Revisión semanal): después manda el estado local.
+  const [filter, setFilter] = useState<Filter>(
+    () => filters.find((value) => value === params.get("filtro")) ?? "all",
+  );
   useEffect(() => {
     heading.current?.focus();
   }, []);
@@ -37,11 +42,10 @@ export function NotesPage() {
   }, [creating, editing, deleting, placing, data]);
 
   const notes = data?.notes ?? [];
-  // Las pendientes (RN-72) están en Sin clasificar y siguen en Proyectos.
   const byFilter = (value: Filter) =>
     value === "all"
       ? notes
-      : notes.filter((n) => n.place.type === value || (value === "unfiled" && n.pending));
+      : notes.filter((n) => (value === "unfiled" ? isUnfiled(n) : n.place.type === value));
   const shown = byFilter(filter);
   const empty = data?.notes.length === 0;
 

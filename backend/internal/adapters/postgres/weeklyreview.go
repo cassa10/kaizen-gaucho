@@ -55,7 +55,7 @@ func (r WeeklyReviewRepository) ListReviews(ctx context.Context, userID, current
      (SELECT review_history_weeks FROM user_settings WHERE user_id = $1), $5
    ) END)
  )
- SELECT r.id::text, to_char(r.week_start, 'YYYY-MM-DD'), r.inbox_empty, r.projects_next_action, r.waiting_reviewed, r.paused_reviewed, r.goals_reviewed, g.title, g.progress FROM selected r
+ SELECT r.id::text, to_char(r.week_start, 'YYYY-MM-DD'), r.inbox_empty, r.projects_next_action, r.waiting_reviewed, r.paused_reviewed, r.notes_placed, r.goals_reviewed, g.title, g.progress FROM selected r
  LEFT JOIN weekly_goals g ON g.review_id = r.id AND g.user_id = r.user_id
  ORDER BY r.week_start DESC, g.position`,
 		userID, current, next, currentOnly, settings.DefaultReviewHistoryWeeks)
@@ -68,7 +68,7 @@ func (r WeeklyReviewRepository) ListReviews(ctx context.Context, userID, current
 		title    *string // NULL si la revisión no tiene metas
 		progress *int
 	)
-	scans := []any{&rev.ID, &rev.WeekStart, &rev.Checklist.InboxEmpty, &rev.Checklist.ProjectsNextAction, &rev.Checklist.WaitingReviewed, &rev.Checklist.PausedReviewed, &rev.Checklist.GoalsReviewed, &title, &progress}
+	scans := []any{&rev.ID, &rev.WeekStart, &rev.Checklist.InboxEmpty, &rev.Checklist.ProjectsNextAction, &rev.Checklist.WaitingReviewed, &rev.Checklist.PausedReviewed, &rev.Checklist.NotesPlaced, &rev.Checklist.GoalsReviewed, &title, &progress}
 	if _, err := pgx.ForEachRow(rows, scans, func() error {
 		if n := len(reviews); n == 0 || reviews[n-1].ID != rev.ID {
 			reviews = append(reviews, weeklyreview.Review{ID: rev.ID, WeekStart: rev.WeekStart, Checklist: rev.Checklist, Goals: []weeklyreview.Goal{}})
@@ -96,8 +96,8 @@ func (r WeeklyReviewRepository) Upsert(ctx context.Context, userID string, rev w
 	c := rev.Checklist
 	var reviewID string
 	err = tx.QueryRow(ctx,
-		`INSERT INTO weekly_reviews (id, user_id, week_start, inbox_empty, projects_next_action, waiting_reviewed, paused_reviewed, goals_reviewed) VALUES ($2, $1, $3::date, $4, $5, $6, $7, $8) ON CONFLICT (user_id, week_start) DO UPDATE SET inbox_empty = EXCLUDED.inbox_empty, projects_next_action = EXCLUDED.projects_next_action, waiting_reviewed = EXCLUDED.waiting_reviewed, paused_reviewed = EXCLUDED.paused_reviewed, goals_reviewed = EXCLUDED.goals_reviewed, updated_at = clock_timestamp() RETURNING id::text`,
-		userID, rev.ID, rev.WeekStart, c.InboxEmpty, c.ProjectsNextAction, c.WaitingReviewed, c.PausedReviewed, c.GoalsReviewed).Scan(&reviewID)
+		`INSERT INTO weekly_reviews (id, user_id, week_start, inbox_empty, projects_next_action, waiting_reviewed, paused_reviewed, notes_placed, goals_reviewed) VALUES ($2, $1, $3::date, $4, $5, $6, $7, $8, $9) ON CONFLICT (user_id, week_start) DO UPDATE SET inbox_empty = EXCLUDED.inbox_empty, projects_next_action = EXCLUDED.projects_next_action, waiting_reviewed = EXCLUDED.waiting_reviewed, paused_reviewed = EXCLUDED.paused_reviewed, notes_placed = EXCLUDED.notes_placed, goals_reviewed = EXCLUDED.goals_reviewed, updated_at = clock_timestamp() RETURNING id::text`,
+		userID, rev.ID, rev.WeekStart, c.InboxEmpty, c.ProjectsNextAction, c.WaitingReviewed, c.PausedReviewed, c.NotesPlaced, c.GoalsReviewed).Scan(&reviewID)
 	if err != nil {
 		return fmt.Errorf("guardar revisión: %w", err)
 	}

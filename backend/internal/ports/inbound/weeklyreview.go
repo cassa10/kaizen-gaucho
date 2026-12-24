@@ -6,7 +6,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/weeklyreview"
 )
 
-// WeeklyReviewInput es el pedido de guardar la revisión de una semana tal como llega del cliente: los cinco pasos y las metas completas.
+// WeeklyReviewInput es el pedido de guardar la revisión de una semana tal como llega del cliente: los seis pasos y las metas completas.
 type WeeklyReviewInput struct {
 	Checklist weeklyreview.Checklist
 	Goals     []weeklyreview.Goal
