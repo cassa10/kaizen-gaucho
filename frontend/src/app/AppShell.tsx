@@ -33,6 +33,7 @@ const secondary = [
   ["projects", "/proyectos"],
   ["planning", "/planificacion"],
   ["habits", "/habitos"],
+  ["learning", "/aprendizaje"],
   ["reminders", "/recordatorios"],
   ["review", "/revision"],
   ["settings", "/configuracion"],
@@ -151,7 +152,13 @@ export function AppShell() {
           className="app-nav-item"
           aria-label={name === "reminders" ? remindersName : undefined}
         >
-          <Icon name={name} />
+          {name === "learning" ? (
+            <span aria-hidden="true" className="app-nav-emoji">
+              📘
+            </span>
+          ) : (
+            <Icon name={name} />
+          )}
           {strings.shell[name]}
           {name === "reminders" && <ReminderBadge counts={counts} />}
           {!desktop && <Icon name="next" />}

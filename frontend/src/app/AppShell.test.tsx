@@ -366,6 +366,7 @@ describe("AppShell", () => {
       expect(nav.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
         "/proyectos",
         "/planificacion",
+        "/aprendizaje",
         "/revision",
         "/configuracion",
         "https://example.test/guia",
@@ -619,6 +620,50 @@ describe("AppShell", () => {
     const reminders = screen.getByRole("link", { name: strings.shell.reminders });
     expect(reminders.getAttribute("href")).toBe("/recordatorios");
     expect(screen.queryByRole("button", { name: strings.shell.reminders })).toBeNull();
+  });
+
+  it("el link Aprendizaje lleva a /aprendizaje y su 📘 es decorativo", async () => {
+    renderShell();
+    await screen.findByRole("link", { name: "Inbox 1" });
+
+    const learning = screen.getByRole("link", { name: strings.shell.learning });
+    expect(learning.getAttribute("href")).toBe("/aprendizaje");
+    expect(learning.querySelector('[aria-hidden="true"]')?.textContent).toBe("📘");
+  });
+
+  it("/aprendizaje, con sesión, redirige a Recursos y monta la lista bajo el shell", async () => {
+    setSession({ status: "authenticated", accessToken: "t", expiresAt: Date.now() + 900_000 });
+    get.mockImplementation((path) => {
+      if (path === "/resources") {
+        return Promise.resolve({ data: { resources: [] }, response: new Response() });
+      }
+      if (path === "/me") {
+        return Promise.resolve({
+          data: { timezone: "America/Argentina/Buenos_Aires" } as never,
+          response: new Response(),
+        });
+      }
+      return Promise.resolve({ data: { items: [] }, response: new Response() });
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const router = routerAt("/aprendizaje");
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ErrorDialogProvider>
+          <RouterProvider router={router} />
+        </ErrorDialogProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: strings.learning.title }),
+    ).toBeTruthy();
+    expect(await screen.findByText(strings.learning.empty)).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/aprendizaje/recursos");
+    // El enlace no es `end`: sigue activo en las rutas hijas, como el detalle de un recurso.
+    expect(
+      screen.getByRole("link", { name: strings.shell.learning }).getAttribute("aria-current"),
+    ).toBe("page");
   });
 
   it("/recordatorios, con sesión, monta la lista bajo el shell", async () => {

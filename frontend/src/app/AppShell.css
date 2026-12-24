@@ -104,6 +104,18 @@
   color: var(--color-heading);
 }
 
+/* El 📘 de Aprendizaje ocupa lo mismo que un ícono SVG de 22 px. */
+.app-nav-emoji {
+  flex: none;
+  box-sizing: content-box;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
 .app-nav .app-nav-item {
   position: relative;
   flex-direction: column;
@@ -252,13 +264,15 @@
   text-align: left;
 }
 
-.app-more svg:first-child {
+.app-more svg:first-child,
+.app-more .app-nav-emoji {
   padding: 0.45rem;
   border-radius: var(--radius);
   background: var(--color-green-soft);
 }
 
-.app-more svg + svg {
+.app-more svg + svg,
+.app-more .app-nav-emoji + svg {
   margin-left: auto;
 }
 

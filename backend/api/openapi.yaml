@@ -1554,6 +1554,147 @@ paths:
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /resources:
+    get:
+      operationId: listResources
+      summary: Recursos de la cuenta, activos y archivados juntos, en orden de creación.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Lista de recursos, vacía si todavía no hay ninguno.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [resources]
+                properties:
+                  resources:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Resource"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: createResource
+      summary: Crea un recurso en la cuenta.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResourceInput"
+      responses:
+        "201":
+          description: Recurso guardado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Resource"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /resources/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Recurso inexistente, ajeno o id inválido devuelve 404 (resource-not-found).
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: updateResource
+      summary: Reemplaza el nombre y la descripción de un recurso propio.
+      description: Por ser un PUT completo, una descripción ausente se guarda como vacía. Editar un recurso archivado lo deja archivado.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResourceInput"
+      responses:
+        "200":
+          description: Recurso guardado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Resource"
+        "404":
+          description: Recurso ajeno, inexistente o con ID inválido. Código resource-not-found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      operationId: deleteResource
+      summary: Elimina de forma permanente un recurso propio, activo o archivado.
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Recurso eliminado. La respuesta no tiene cuerpo.
+        "404":
+          description: Recurso ajeno, inexistente o con ID inválido. Código resource-not-found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /resources/{id}/archive:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: archiveResource
+      summary: Archiva un recurso propio. Repetirlo no cambia nada.
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Recurso archivado. La respuesta no tiene cuerpo.
+        "404":
+          description: Recurso ajeno, inexistente o con ID inválido. Código resource-not-found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      operationId: unarchiveResource
+      summary: Devuelve un recurso propio archivado a la lista activa. Repetirlo no cambia nada.
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Recurso activo. La respuesta no tiene cuerpo.
+        "404":
+          description: Recurso ajeno, inexistente o con ID inválido. Código resource-not-found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /goals:
     get:
       operationId: listGoals
@@ -2361,6 +2502,30 @@ components:
           description: Indica si el área es prioritaria. Al crear o reemplazar el área, omitirlo equivale a false.
         emoji:
           type: string
+    ResourceInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: Entre 1 y 60 puntos de código tras recortar espacios, sin NUL. Los nombres repetidos están permitidos.
+        description:
+          type: string
+          description: Entre 0 y 500 puntos de código tras recortar espacios, sin NUL. Admite saltos de línea. Ausente equivale a vacía.
+    Resource:
+      type: object
+      required: [id, name, description, archived]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        archived:
+          type: boolean
     GoalHorizon:
       type: string
       enum: [quarter, medium_term, long_term]

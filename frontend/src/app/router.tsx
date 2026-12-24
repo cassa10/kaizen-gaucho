@@ -1,4 +1,4 @@
-import { createRoutesFromElements, Outlet, Route } from "react-router";
+import { createRoutesFromElements, Navigate, Outlet, Route } from "react-router";
 import { LoginPage } from "../features/auth/LoginPage";
 import { ErrorDialogProvider } from "../shared/ui/ErrorDialog";
 import { ErrorView } from "./ErrorView";
@@ -44,6 +44,12 @@ const RemindersPage = lazyRoute(() =>
 );
 const HabitsPage = lazyRoute(() =>
   import("../features/habits/HabitsPage").then((module) => module.HabitsPage),
+);
+const ResourcesPage = lazyRoute(() =>
+  import("../features/learning/ResourcesPage").then((module) => module.ResourcesPage),
+);
+const ResourceDetailPage = lazyRoute(() =>
+  import("../features/learning/ResourceDetailPage").then((module) => module.ResourceDetailPage),
 );
 const WeeklyReviewPage = lazyRoute(() =>
   import("../features/review/WeeklyReviewPage").then((module) => module.WeeklyReviewPage),
@@ -103,6 +109,9 @@ export const appRoutes = createRoutesFromElements(
           <Route path="/habitos/archivados/:id" element={<HabitsPage />} />
           <Route path="/habitos/:id" element={<HabitsPage />} />
           <Route path="/habitos/:id/editar" element={<HabitsPage />} />
+          <Route path="/aprendizaje" element={<Navigate to="/aprendizaje/recursos" replace />} />
+          <Route path="/aprendizaje/recursos" element={<ResourcesPage />} />
+          <Route path="/aprendizaje/recursos/:id" element={<ResourceDetailPage />} />
           <Route path="/revision" element={<WeeklyReviewPage />} />
           <Route path="/configuracion" element={<SettingsPage />} />
         </Route>
