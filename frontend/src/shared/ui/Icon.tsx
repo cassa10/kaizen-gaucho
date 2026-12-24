@@ -43,6 +43,7 @@ const paths = {
   bookmark: "M6 3h12v18l-6-4-6 4Z",
   question:
     "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM9.5 9a2.5 2.5 0 1 1 3.5 2.3q-1 .5-1 1.7m0 3.75v.25",
+  swap: "M4 8h16m-4-4 4 4-4 4M20 16H4m4-4-4 4 4 4",
   star: "m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9Z",
 };
 export function Icon({ name }: { name: keyof typeof paths }) {

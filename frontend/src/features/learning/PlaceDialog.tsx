@@ -58,15 +58,16 @@ export function PlaceButton({
   return (
     <button
       type="button"
-      className="resource-button is-outline reading-convert"
+      className={unfiled ? "resource-button is-outline reading-convert" : "reading-icon-button"}
+      data-tooltip={unfiled ? undefined : t.change}
       aria-label={unfiled ? t.chooseFor(note.title) : t.changeFor(note.title)}
       aria-haspopup="dialog"
       onClick={(event) => {
         onClick(event.currentTarget);
       }}
     >
-      <Icon name="pin" />
-      {unfiled ? t.choose : t.change}
+      <Icon name={unfiled ? "pin" : "swap"} />
+      {unfiled && t.choose}
     </button>
   );
 }

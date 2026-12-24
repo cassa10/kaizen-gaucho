@@ -3,7 +3,7 @@ import { Icon } from "../../shared/ui/Icon";
 
 const t = strings.readings;
 
-/** Editar y eliminar de una fila, solo con ícono: el nombre accesible y el tooltip llevan el título. */
+/** Editar y eliminar de una fila, solo con ícono: el nombre accesible lleva el título y el tooltip, la acción. */
 export function RowActions({
   title,
   onEdit,
@@ -19,7 +19,7 @@ export function RowActions({
         type="button"
         className="reading-icon-button"
         aria-label={t.editFor(title)}
-        title={t.editFor(title)}
+        data-tooltip={strings.learning.edit}
         aria-haspopup="dialog"
         onClick={(event) => {
           onEdit(event.currentTarget);
@@ -31,7 +31,7 @@ export function RowActions({
         type="button"
         className="reading-icon-button is-danger"
         aria-label={t.deleteFor(title)}
-        title={t.deleteFor(title)}
+        data-tooltip={t.delete}
         aria-haspopup="dialog"
         onClick={(event) => {
           onDelete(event.currentTarget);

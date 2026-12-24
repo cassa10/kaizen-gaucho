@@ -416,6 +416,7 @@ export const strings = {
     ratingLabel: "Puntaje (opcional)",
     clearRating: "Quitar puntaje",
     create: "Guardar lectura",
+    delete: "Eliminar",
     deleteFor: (title: string) => `Eliminar «${title}»`,
     remove: "Eliminar lectura",
     removeConsequence: "La lectura se elimina de forma definitiva.",

@@ -251,8 +251,8 @@ it("cada fila tiene editar y eliminar con ícono y tooltip; el título es texto 
   renderPage([nota]);
   const edit = await screen.findByRole("button", { name: t.editFor("Hábitos") });
   const remove = button(t.deleteFor("Hábitos"));
-  expect(edit.getAttribute("title")).toBe(t.editFor("Hábitos"));
-  expect(remove.getAttribute("title")).toBe(t.deleteFor("Hábitos"));
+  expect(edit.dataset.tooltip).toBe(strings.learning.edit);
+  expect(remove.dataset.tooltip).toBe(t.delete);
   expect(edit.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
   expect(screen.getByText("Hábitos").closest("button")).toBeNull();
   const dialog = await openEditor("Hábitos");
