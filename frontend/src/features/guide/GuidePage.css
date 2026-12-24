@@ -1,0 +1,32 @@
+.guide-page {
+  max-width: 52.5rem;
+  margin-inline: auto;
+}
+.guide-page h1 {
+  margin: 0;
+  font-size: clamp(2rem, 4vw, 2.625rem);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+.guide-page header p {
+  margin-top: 0.25rem;
+  font: 1.15rem var(--font-display);
+}
+.guide-page dt {
+  color: var(--color-heading);
+  font-weight: 700;
+}
+.guide-page dd {
+  margin: 0 0 0.75rem;
+}
+.guide-page a[target] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: var(--control-height);
+}
+.guide-page a svg {
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+}

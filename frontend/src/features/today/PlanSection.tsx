@@ -112,6 +112,8 @@ interface PlanBodyProps {
 
 function PlanBody({ date, editable, ritualSlot }: PlanBodyProps) {
   const planQuery = useDailyPlan(date);
+  // En paralelo con el plan: así el editor suele abrir ya con el máximo de la cuenta.
+  useSettings(OPTIONAL);
   // Un 404 es un usuario sin fila: se ve como un plan vacío, no como un error.
   const notFound = planQuery.error instanceof HttpError && planQuery.error.status === 404;
   const plan = planQuery.data ?? (notFound ? emptyPlan(date) : undefined);

@@ -158,6 +158,10 @@ test.describe("sesión privada", () => {
     await expect(page).toHaveURL("/");
     await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
     await expect(page.getByRole("contentinfo")).toHaveCount(0);
+    // Va en este test y no en uno propio: cada login de más cuenta para el límite de la API.
+    await page.getByRole("link", { name: "Guía Kaizen" }).click();
+    await expect(page).toHaveURL("/guia");
+    await expect(page.getByRole("heading", { level: 1, name: "Guía Kaizen" })).toBeFocused();
   });
 
   test("login, recarga con refresh silencioso y logout", async ({ page, context }) => {

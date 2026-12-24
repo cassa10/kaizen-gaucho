@@ -15,7 +15,7 @@ const SETTINGS_KEY = ["settings"];
 // Máximo de secundarias que el servidor manda sin preferencias guardadas: el plan lo usa mientras no llega.
 export const DEFAULT_MAX_SECONDARY = 5;
 
-/** El marco la pide con OPTIONAL (el enlace a la guía); la pantalla de Configuración tiene su propio observador. */
+/** Quien no es la pantalla de Configuración la pide con OPTIONAL. */
 export function useSettings(options: OptionalQuery = {}) {
   return useQuery({
     ...options,

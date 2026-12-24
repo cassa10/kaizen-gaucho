@@ -38,10 +38,12 @@ interface ShellOptions {
   inboxCount?: () => number;
 }
 
-function renderShell(
-  notebooklmUrl: string | null = null,
-  { counts, client, path: entry = "/", inboxCount = () => 1 }: ShellOptions = {},
-) {
+function renderShell({
+  counts,
+  client,
+  path: entry = "/",
+  inboxCount = () => 1,
+}: ShellOptions = {}) {
   get.mockImplementation((path) => {
     if (path === "/reminders/counts") {
       return counts
@@ -68,7 +70,7 @@ function renderShell(
           default_segment_id: null,
           weekly_review: null,
           monthly_review: null,
-          notebooklm_url: notebooklmUrl,
+          notebooklm_url: null,
           max_secondaries: 5,
           review_history_weeks: 6,
         },
@@ -174,7 +176,7 @@ describe("AppShell", () => {
       (get.mock.calls as unknown as [string][]).filter(([requested]) => requested === path).length;
 
     it("fuera del Inbox pide solo la cantidad; al volver reusa la de la lista", async () => {
-      renderShell(null, { path: "/hoy", inboxCount: () => 5 });
+      renderShell({ path: "/hoy", inboxCount: () => 5 });
 
       const inbox = await screen.findByRole("link", { name: "Inbox 5" });
       expect([reads("/inbox-items"), reads("/inbox-items/count")]).toEqual([0, 1]);
@@ -196,7 +198,7 @@ describe("AppShell", () => {
         pending += 1;
         return Promise.resolve({ data: { id: "1" }, response: new Response() });
       });
-      renderShell(null, { path: "/hoy", inboxCount: () => pending });
+      renderShell({ path: "/hoy", inboxCount: () => pending });
       await screen.findByRole("link", { name: "Inbox 0" });
 
       fireEvent.click(screen.getByRole("button", { name: strings.shell.capture }));
@@ -215,7 +217,7 @@ describe("AppShell", () => {
 
   describe("badges de Recordatorios (RN-62)", () => {
     it("en el escritorio, el badge suma vencidos y próximos, es rojo si hay vencidos y el nombre desglosa; no pide la lista", async () => {
-      renderShell(null, { counts: resolvedCounts(2, 3) });
+      renderShell({ counts: resolvedCounts(2, 3) });
       const link = await screen.findByRole("link", {
         name: "Recordatorios: 2 vencidos, 3 próximos",
       });
@@ -228,7 +230,7 @@ describe("AppShell", () => {
     });
 
     it("en el escritorio, el tope es 99+ y el nombre dice el número exacto", async () => {
-      renderShell(null, { counts: resolvedCounts(100, 100) });
+      renderShell({ counts: resolvedCounts(100, 100) });
       const link = await screen.findByRole("link", {
         name: "Recordatorios: 100 vencidos, 100 próximos",
       });
@@ -240,12 +242,12 @@ describe("AppShell", () => {
       ["Recordatorios: 1 próximo", 0, 1],
       ["Recordatorios: 1 vencido, 1 próximo", 1, 1],
     ])("en singular el nombre dice %s", async (name, overdue, upcoming) => {
-      renderShell(null, { counts: resolvedCounts(overdue, upcoming) });
+      renderShell({ counts: resolvedCounts(overdue, upcoming) });
       await screen.findByRole("link", { name });
     });
 
     it("sin vencidos, el badge es amarillo con el total de próximos; un cero no se nombra", async () => {
-      renderShell(null, { counts: resolvedCounts(0, 4) });
+      renderShell({ counts: resolvedCounts(0, 4) });
       const link = await screen.findByRole("link", { name: "Recordatorios: 4 próximos" });
       const badge = link.querySelector(".app-reminders-badge");
       expect(badge?.textContent).toBe("4");
@@ -255,7 +257,7 @@ describe("AppShell", () => {
 
     it("con los dos en cero no hay badges y el enlace no lleva aria-label", async () => {
       const client = newClient();
-      renderShell(null, { client, counts: resolvedCounts(0, 0) });
+      renderShell({ client, counts: resolvedCounts(0, 0) });
       await waitFor(() => {
         expect(client.getQueryData(countsKey)).toEqual({ overdue: 0, upcoming: 0 });
       });
@@ -266,7 +268,7 @@ describe("AppShell", () => {
 
     it("si falla el conteo, no muestra badges ni totales y el marco sigue con el Inbox", async () => {
       const client = newClient();
-      renderShell(null, { client, counts: () => Promise.reject(new Error("sin red")) });
+      renderShell({ client, counts: () => Promise.reject(new Error("sin red")) });
       await screen.findByRole("link", { name: "Inbox 1" });
       await waitFor(() => {
         expect(client.getQueryState(countsKey)?.status).toBe("error");
@@ -279,7 +281,7 @@ describe("AppShell", () => {
     it("una mutación de recordatorios (invalidar REMINDERS_KEY) vuelve a pedir los conteos", async () => {
       let overdue = 1;
       const client = newClient();
-      renderShell(null, {
+      renderShell({
         client,
         counts: () => Promise.resolve({ data: { overdue, upcoming: 0 }, response: new Response() }),
       });
@@ -299,7 +301,7 @@ describe("AppShell", () => {
       });
 
       it("el badge va en la esquina superior derecha del ícono, en la barra, y suma vencidos y próximos", async () => {
-        renderShell(null, { counts: resolvedCounts(2, 3) });
+        renderShell({ counts: resolvedCounts(2, 3) });
         const bar = screen.getByRole("navigation", { name: strings.shell.nav });
         // En la barra el nombre incluye "avisos", el texto visible en los anchos angostos (WCAG 2.5.3).
         const link = await within(bar).findByRole("link", {
@@ -311,7 +313,7 @@ describe("AppShell", () => {
       });
 
       it("sin vencidos, el badge del móvil es amarillo", async () => {
-        renderShell(null, { counts: resolvedCounts(0, 3) });
+        renderShell({ counts: resolvedCounts(0, 3) });
         const link = await screen.findByRole("link", {
           name: "Recordatorios (avisos): 3 próximos",
         });
@@ -321,7 +323,7 @@ describe("AppShell", () => {
       });
 
       it("con 100 y 100 el badge topa en 99+ y el nombre dice el número exacto", async () => {
-        renderShell(null, { counts: resolvedCounts(100, 100) });
+        renderShell({ counts: resolvedCounts(100, 100) });
         const link = await screen.findByRole("link", {
           name: "Recordatorios (avisos): 100 vencidos, 100 próximos",
         });
@@ -342,7 +344,7 @@ describe("AppShell", () => {
     });
 
     it("Más conserva el borrador, muestra las secciones y devuelve el foco con Escape", async () => {
-      renderShell("https://example.test/guia");
+      renderShell();
       await screen.findByRole("link", { name: "Inbox 1" });
       const input = screen.getByPlaceholderText(strings.inbox.capturePlaceholder);
       fireEvent.change(input, { target: { value: "Pendiente" } });
@@ -369,7 +371,7 @@ describe("AppShell", () => {
         "/aprendizaje",
         "/revision",
         "/configuracion",
-        "https://example.test/guia",
+        "/guia",
       ]);
       expect(nav.getByRole("button", { name: strings.session.logout })).toBeTruthy();
       fireEvent.keyDown(heading, { key: "Escape" });
@@ -378,98 +380,25 @@ describe("AppShell", () => {
       expect(screen.getByDisplayValue("Pendiente")).toBe(input);
     });
 
-    it("la captura desde Más vuelve al campo del Inbox y la guía sin URL queda deshabilitada", async () => {
-      vi.stubEnv("VITE_GUIDE_URL", "");
-      try {
-        renderShell();
-        await screen.findByRole("link", { name: "Inbox 1" });
-        fireEvent.click(screen.getByRole("button", { name: strings.shell.more }));
-        expect(screen.getByRole("button", { name: strings.shell.guide })).toHaveProperty(
-          "disabled",
-          true,
-        );
-        fireEvent.click(screen.getByRole("button", { name: strings.shell.captureFab }));
-        expect(document.activeElement).toBe(
-          screen.getByPlaceholderText(strings.inbox.capturePlaceholder),
-        );
-      } finally {
-        vi.unstubAllEnvs();
-      }
+    it("la captura desde Más vuelve al campo del Inbox", async () => {
+      renderShell();
+      await screen.findByRole("link", { name: "Inbox 1" });
+      fireEvent.click(screen.getByRole("button", { name: strings.shell.more }));
+      fireEvent.click(screen.getByRole("button", { name: strings.shell.captureFab }));
+      expect(document.activeElement).toBe(
+        screen.getByPlaceholderText(strings.inbox.capturePlaceholder),
+      );
     });
   });
 
-  describe("Guía Kaizen (VITE_GUIDE_URL)", () => {
-    afterEach(() => {
-      vi.unstubAllEnvs();
-    });
+  it("Guía Kaizen es un enlace a /guia, que no abre otra pestaña", async () => {
+    renderShell();
+    await screen.findByRole("link", { name: "Inbox 1" });
 
-    it.each([
-      ["ausente", undefined],
-      ["vacía", ""],
-      ["solo espacios", "   "],
-    ])("con la variable %s queda como botón deshabilitado", async (_caso, value) => {
-      vi.stubEnv("VITE_GUIDE_URL", value);
-      renderShell();
-      await screen.findByRole("link", { name: "Inbox 1" });
-
-      expect(screen.getByRole("button", { name: strings.shell.guide })).toHaveProperty(
-        "disabled",
-        true,
-      );
-      expect(screen.queryByRole("link", { name: strings.shell.guide })).toBeNull();
-    });
-
-    it("con la variable definida es un link que abre en pestaña nueva", async () => {
-      vi.stubEnv("VITE_GUIDE_URL", "https://example.test/guia");
-      renderShell();
-      await screen.findByRole("link", { name: "Inbox 1" });
-
-      const guide = screen.getByRole("link", { name: strings.shell.guide });
-      expect(guide.getAttribute("href")).toBe("https://example.test/guia");
-      expect(guide.getAttribute("target")).toBe("_blank");
-      expect(guide.getAttribute("rel")).toBe("noopener noreferrer");
-      expect(screen.queryByRole("button", { name: strings.shell.guide })).toBeNull();
-    });
-
-    it("con enlace propio en la cuenta, la guía usa ese enlace antes que la variable", async () => {
-      vi.stubEnv("VITE_GUIDE_URL", "https://example.test/guia");
-      renderShell("https://notebooklm.example.test/cuaderno");
-      await screen.findByRole("link", { name: "Inbox 1" });
-
-      await waitFor(() => {
-        expect(screen.getByRole("link", { name: strings.shell.guide }).getAttribute("href")).toBe(
-          "https://notebooklm.example.test/cuaderno",
-        );
-      });
-    });
-
-    it("sin variable, el enlace propio de la cuenta habilita la guía", async () => {
-      vi.stubEnv("VITE_GUIDE_URL", "");
-      renderShell("https://notebooklm.example.test/cuaderno");
-      await screen.findByRole("link", { name: "Inbox 1" });
-
-      await waitFor(() => {
-        expect(screen.getByRole("link", { name: strings.shell.guide }).getAttribute("href")).toBe(
-          "https://notebooklm.example.test/cuaderno",
-        );
-      });
-    });
-
-    it.each([
-      ["nulo", null],
-      ["vacío", ""],
-      ["http, no https", "http://notebooklm.example.test/cuaderno"],
-      ["texto que no es URL", "no es una URL"],
-      ["javascript:", "javascript:alert(1)"],
-    ])("con enlace propio no válido (%s), la guía cae a la variable", async (_caso, url) => {
-      vi.stubEnv("VITE_GUIDE_URL", "https://example.test/guia");
-      renderShell(url);
-      await screen.findByRole("link", { name: "Inbox 1" });
-
-      expect(screen.getByRole("link", { name: strings.shell.guide }).getAttribute("href")).toBe(
-        "https://example.test/guia",
-      );
-    });
+    const guide = screen.getByRole("link", { name: strings.shell.guide });
+    expect(guide.getAttribute("href")).toBe("/guia");
+    expect(guide.getAttribute("target")).toBeNull();
+    expect(guide.classList.contains("app-nav-guide")).toBe(true);
   });
 
   it("el link Configuración lleva a /configuracion", async () => {
@@ -1085,26 +1014,6 @@ describe("AppShell: sus consultas con las reglas reales de queryClient", () => {
     expect(screen.getByRole("link", { name: strings.shell.inbox })).toBeTruthy();
     expect(screen.getByRole("link", { name: strings.shell.today })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
-  });
-
-  it("si falla la configuración, el menú sigue y la guía queda sin enlace propio", async () => {
-    vi.stubEnv("VITE_GUIDE_URL", "");
-    try {
-      renderApp("/settings");
-
-      expect(await screen.findByText("otra pantalla")).toBeTruthy();
-      await waitFor(() => {
-        expect(callsTo("/settings")).toHaveLength(3);
-      });
-      expect(screen.getByRole("link", { name: "Inbox 3" })).toBeTruthy();
-      expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
-      expect(screen.getByRole("button", { name: strings.shell.guide })).toHaveProperty(
-        "disabled",
-        true,
-      );
-    } finally {
-      vi.unstubAllEnvs();
-    }
   });
 
   it("si falla el saludo, el marco dice que no pudo saludar y el menú sigue", async () => {
