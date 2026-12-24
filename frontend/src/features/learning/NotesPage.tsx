@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { strings } from "../../shared/lib/i18n";
 import { Icon } from "../../shared/ui/Icon";
 import { Skeleton } from "../../shared/ui/Skeleton";
-import { Rated, Source } from "./fields";
+import { Rated, TitleRow } from "./fields";
 import { LearningTabs } from "./LearningTabs";
 import { NoteDeleteDialog, NoteEditor } from "./NoteEditor";
 import { useNotes, type Note } from "./noteQueries";
@@ -103,8 +103,10 @@ export function NotesPage() {
               {shown.map((note) => (
                 <li key={note.id}>
                   <div className="reading-main">
-                    <p className="reading-title">{note.title}</p>
-                    <Source url={note.url} author={note.author} />
+                    <TitleRow url={note.url}>
+                      <p className="reading-title">{note.title}</p>
+                    </TitleRow>
+                    {note.author && <p className="reading-source">{note.author}</p>}
                     {note.comment && <p className="note-comment">{note.comment}</p>}
                     {note.rating !== null && (
                       <div className="reading-meta">

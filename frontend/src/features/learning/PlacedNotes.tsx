@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { strings } from "../../shared/lib/i18n";
 import { Icon } from "../../shared/ui/Icon";
 import { OPTIONAL } from "../../state/optionalQuery";
-import { Source } from "./fields";
+import { TitleRow } from "./fields";
 import { useNotes, type Note } from "./noteQueries";
 import { PlaceButton, PlaceDialog, placedMessage } from "./PlaceDialog";
 import "./ReadingsPage.css";
@@ -14,23 +14,25 @@ function NoteText({ note }: { note: Note }) {
   const id = useId();
   return (
     <div className="reading-main">
-      {note.comment ? (
-        <button
-          type="button"
-          className="placed-toggle reading-title"
-          aria-expanded={open}
-          aria-controls={id}
-          onClick={() => {
-            setOpen(!open);
-          }}
-        >
-          <Icon name="next" />
-          <span>{note.title}</span>
-        </button>
-      ) : (
-        <p className="reading-title">{note.title}</p>
-      )}
-      <Source url={note.url} author={note.author} />
+      <TitleRow url={note.url}>
+        {note.comment ? (
+          <button
+            type="button"
+            className="placed-toggle reading-title"
+            aria-expanded={open}
+            aria-controls={id}
+            onClick={() => {
+              setOpen(!open);
+            }}
+          >
+            <Icon name="next" />
+            <span>{note.title}</span>
+          </button>
+        ) : (
+          <p className="reading-title">{note.title}</p>
+        )}
+      </TitleRow>
+      {note.author && <p className="reading-source">{note.author}</p>}
       {note.comment && (
         <p id={id} className="note-comment" hidden={!open}>
           {note.comment}

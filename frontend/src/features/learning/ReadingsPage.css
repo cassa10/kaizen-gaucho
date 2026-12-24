@@ -169,13 +169,54 @@
   color: var(--color-muted);
   font-size: 0.8125rem;
 }
-.reading-source a {
-  display: inline-flex;
+.reading-heading {
+  position: relative;
+  display: flex;
   align-items: center;
-  gap: 0.25rem;
-  min-height: 1.5rem;
+  min-width: 0;
 }
-.reading-source svg,
+.reading-heading > :first-child {
+  min-width: 0;
+}
+.reading-link {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  color: var(--color-green);
+}
+.reading-link svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+.reading-link:hover {
+  background: var(--color-green-soft);
+}
+/* Se ubica respecto de la fila del título: por largo que sea el enlace, no sale de ella. */
+.reading-link:is(:hover, :focus-visible)::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  z-index: 2;
+  display: -webkit-box;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 100%;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--radius);
+  background: var(--color-text);
+  color: var(--color-bg);
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
 .reading-meta svg {
   flex: none;
   width: 1rem;
@@ -377,6 +418,7 @@
   cursor: pointer;
 }
 .placed-notes .placed-toggle.reading-title {
+  width: auto;
   font: bold 1.0625rem/1.3 var(--font-display);
 }
 .placed-notes .placed-toggle:hover {

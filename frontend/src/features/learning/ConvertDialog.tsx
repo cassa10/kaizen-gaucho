@@ -7,7 +7,7 @@ import { Notice } from "../../shared/ui/Notice";
 import { PendingFieldset, SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { HttpError } from "../inbox/queries";
 import { COMMENT_MAX, CommentField } from "./CommentField";
-import { length, Rated, Source } from "./fields";
+import { length, Rated, TitleRow } from "./fields";
 import { useConvertReading } from "./noteQueries";
 import type { Reading } from "./readingQueries";
 import "./ResourcesPage.css";
@@ -62,8 +62,10 @@ export function ConvertDialog({
         }}
       >
         <div className="note-summary">
-          <strong>{reading.title}</strong>
-          <Source url={reading.url} author={reading.author} />
+          <TitleRow url={reading.url}>
+            <strong>{reading.title}</strong>
+          </TitleRow>
+          {reading.author && <p className="reading-source">{reading.author}</p>}
           {reading.rating !== null && <Rated rating={reading.rating} />}
         </div>
         <p className="note-convert-text">{t.convertDetail}</p>
