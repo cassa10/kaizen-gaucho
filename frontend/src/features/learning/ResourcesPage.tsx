@@ -5,6 +5,7 @@ import { ActionError } from "../../shared/ui/ActionError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
 import { Skeleton } from "../../shared/ui/Skeleton";
+import { LearningTabs } from "./LearningTabs";
 import { ResourceEditor } from "./ResourceEditor";
 import { useArchiveResource, useResources } from "./resourceQueries";
 import "./ResourcesPage.css";
@@ -66,11 +67,11 @@ export function ResourcesPage() {
         </h1>
         {data && !empty && add}
       </div>
+      <LearningTabs />
       {isPending ? (
         <Skeleton label={t.loading} rows={3} />
       ) : !data ? null : (
         <>
-          <h2 className="resources-section">{t.resources}</h2>
           <ActionError error={reactivate.error} text={() => t.reactivateError} />
           {empty ? (
             <div className="resources-empty">
@@ -87,7 +88,7 @@ export function ResourcesPage() {
                   <path d="M6 3h12v18l-6-4-6 4Z" />
                 </svg>
               </span>
-              <h3>{t.empty}</h3>
+              <h2>{t.empty}</h2>
               <p>{t.emptyDetail}</p>
               {add}
             </div>
@@ -109,7 +110,7 @@ export function ResourcesPage() {
               )}
               {archived.length > 0 && (
                 <section className="resources-archived">
-                  <h3>
+                  <h2>
                     <button
                       type="button"
                       aria-expanded={archivedOpen}
@@ -121,7 +122,7 @@ export function ResourcesPage() {
                       {t.archived(archived.length)}
                       <Icon name="next" />
                     </button>
-                  </h3>
+                  </h2>
                   <ul
                     id="resources-archived-list"
                     className="resources-archived-list"

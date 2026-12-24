@@ -720,6 +720,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/readings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lecturas de la cuenta, en cualquier estado, de la más nueva a la más vieja. */
+        get: operations["listReadings"];
+        put?: never;
+        /** Guarda una lectura sin empezar y sin puntaje (RN-69). */
+        post: operations["createReading"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/readings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Lectura inexistente, ajena o id inválido devuelve 404 (reading-not-found). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Reemplaza todos los datos de una lectura propia, incluidos el estado y el puntaje.
+         * @description Por ser un PUT completo, un enlace o un autor ausentes quedan vacíos y un puntaje ausente o null lo quita.
+         */
+        put: operations["updateReading"];
+        post?: never;
+        /** Elimina de forma permanente una lectura propia. */
+        delete: operations["deleteReading"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/goals": {
         parameters: {
             query?: never;
@@ -1084,6 +1126,42 @@ export interface components {
             name: string;
             description: string;
             archived: boolean;
+        };
+        /**
+         * @description Sin empezar, en curso o leída.
+         * @enum {string}
+         */
+        ReadingStatus: "unread" | "reading" | "read";
+        ReadingInput: {
+            /** @description Entre 1 y 200 puntos de código tras recortar espacios, sin NUL. Los títulos repetidos están permitidos. */
+            title: string;
+            /** @description URL absoluta http o https, con host y de hasta 2048 puntos de código tras recortar espacios. Ausente o vacía significa sin enlace. */
+            url?: string;
+            /** @description Entre 0 y 100 puntos de código tras recortar espacios, sin NUL. Ausente equivale a vacío. */
+            author?: string;
+        };
+        ReadingUpdate: {
+            /** @description Entre 1 y 200 puntos de código tras recortar espacios, sin NUL. Los títulos repetidos están permitidos. */
+            title: string;
+            /** @description URL absoluta http o https, con host y de hasta 2048 puntos de código tras recortar espacios. Ausente o vacía significa sin enlace. */
+            url?: string;
+            /** @description Entre 0 y 100 puntos de código tras recortar espacios, sin NUL. Ausente equivale a vacío. */
+            author?: string;
+            status: components["schemas"]["ReadingStatus"];
+            /** @description De 1 a 5, en cualquier estado. Null significa sin puntaje. */
+            rating?: number | null;
+        };
+        Reading: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** @description Vacío si no tiene enlace. */
+            url: string;
+            /** @description Vacío si no tiene autor. */
+            author: string;
+            status: components["schemas"]["ReadingStatus"];
+            /** @description De 1 a 5, en cualquier estado. Null significa sin puntaje. */
+            rating: number | null;
         };
         /**
          * @description Trimestral, mediano plazo o largo plazo.
@@ -3918,6 +3996,128 @@ export interface operations {
                 content?: never;
             };
             /** @description Recurso ajeno, inexistente o con ID inválido. Código resource-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listReadings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lista de lecturas, vacía si todavía no hay ninguna. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        readings: components["schemas"]["Reading"][];
+                    };
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createReading: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description UUID nuevo por alta. Durante 24 horas, repetir la clave con el mismo usuario, URI y cuerpo idéntico devuelve el 201 original. Otro pedido con esa clave devuelve 409. Los errores no reservan la clave. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadingInput"];
+            };
+        };
+        responses: {
+            /** @description Lectura guardada. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Reading"];
+                };
+            };
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateReading: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Lectura inexistente, ajena o id inválido devuelve 404 (reading-not-found). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadingUpdate"];
+            };
+        };
+        responses: {
+            /** @description Lectura guardada. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Reading"];
+                };
+            };
+            /** @description Lectura ajena, inexistente o con ID inválido. Código reading-not-found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteReading: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Lectura inexistente, ajena o id inválido devuelve 404 (reading-not-found). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lectura eliminada. La respuesta no tiene cuerpo. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Lectura ajena, inexistente o con ID inválido. Código reading-not-found. */
             404: {
                 headers: {
                     [name: string]: unknown;

@@ -1,0 +1,125 @@
+package http
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/getkin/kin-openapi/openapi3filter"
+
+	app "github.com/cassa10/kaizen-gaucho/backend/internal/app/reading"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
+)
+
+const (
+	readingID      = "10000000-0000-4000-8000-000000000001"
+	readingMissing = "20000000-0000-4000-8000-000000000001"
+)
+
+// fakeReadings responde como el repositorio: solo readingID existe.
+type fakeReadings struct {
+	user string
+	list []reading.Reading
+}
+
+func (f *fakeReadings) List(_ context.Context, user string) ([]reading.Reading, error) {
+	f.user = user
+	return f.list, nil
+}
+
+func (f *fakeReadings) Save(_ context.Context, user string, r reading.Reading) (reading.Reading, error) {
+	f.user = user
+	if r.ID == "" {
+		r.ID = readingID
+	}
+	if r.ID != readingID {
+		return reading.Reading{}, reading.ErrNotFound
+	}
+	return r, nil
+}
+
+func (f *fakeReadings) Delete(_ context.Context, user, id string) error {
+	f.user = user
+	if id != readingID {
+		return reading.ErrNotFound
+	}
+	return nil
+}
+
+func validateReadingResponse(t *testing.T, req *http.Request, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	_, spec := loadSpec(t)
+	route, params, err := spec.FindRoute(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := &openapi3filter.ResponseValidationInput{
+		RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req, Route: route, PathParams: params},
+		Status:                 rec.Code,
+		Header:                 rec.Header(),
+	}
+	output.SetBodyBytes(rec.Body.Bytes())
+	if err := openapi3filter.ValidateResponse(req.Context(), output); err != nil {
+		t.Fatalf("respuesta no cumple el spec: %v (%s)", err, rec.Body)
+	}
+}
+
+func TestReadingRoutes(t *testing.T) {
+	const path = "/api/v1/readings"
+	item := path + "/" + readingID
+	missing := path + "/" + readingMissing
+	valid := `{"title":"Nota","status":"reading"}`
+	for _, tc := range []struct {
+		method, url, body string
+		status            int
+		want              string
+	}{
+		{"GET", path, "", 200, `"readings":[]`},
+		{"POST", path, `{"title":"Nota"}`, 201, `"status":"unread","rating":null`},
+		{"POST", path, `{"title":"Nota","url":"https://a.com","author":"Ana"}`, 201, `"url":"https://a.com","author":"Ana"`},
+		{"POST", path, `{"title":" "}`, 422, `"field":"title"`},
+		{"POST", path, `{"title":"Nota","url":"javascript:alert(1)"}`, 422, `"field":"url"`},
+		{"POST", path, `{"title":"Nota","author":"` + strings.Repeat("a", 101) + `"}`, 422, `"field":"author"`},
+		{"POST", path, `{"title":"Nota","status":"read"}`, 400, ""},
+		{"POST", path, `{"title":"Nota","rating":5}`, 400, ""},
+		{"PUT", item, `{"title":"Nota","status":"read","rating":4}`, 200, `"status":"read","rating":4`},
+		{"PUT", item, valid, 200, `"rating":null`},
+		{"PUT", item, `{"title":"Nota","status":"read","rating":null}`, 200, `"rating":null`},
+		{"PUT", item, `{"title":"","status":"read"}`, 422, `"field":"title"`},
+		{"PUT", item, `{"title":"Nota"}`, 422, `"field":"status"`},
+		{"PUT", item, `{"title":"Nota","status":"otro"}`, 422, `"field":"status"`},
+		{"PUT", item, `{"title":"Nota","status":"read","rating":6}`, 422, `"field":"rating"`},
+		{"PUT", item, `{"title":"Nota","status":"read","rating":0}`, 422, `"field":"rating"`},
+		{"PUT", missing, valid, 404, "reading-not-found"},
+		{"PUT", path + "/bad", valid, 404, "reading-not-found"},
+		{"DELETE", item, "", 204, ""},
+		{"DELETE", missing, "", 404, "reading-not-found"},
+		{"DELETE", path + "/bad", "", 404, "reading-not-found"},
+	} {
+		repo := &fakeReadings{}
+		h := NewRouter(testDeps(RouterDeps{Readings: app.NewService(repo)}))
+		if rec := do(h, tc.method, tc.url, validJSON, tc.body, nil, nil); rec.Code != 401 || repo.user != "" {
+			t.Fatal(tc, rec.Code)
+		}
+		rec := do(h, tc.method, tc.url, validJSON, tc.body, nil, map[string]string{"Authorization": bearerGood})
+		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.want) || (repo.user != "" && repo.user != "user-1") {
+			t.Fatal(tc, rec.Code, rec.Body.String(), repo.user)
+		}
+		validateReadingResponse(t, httptest.NewRequest(tc.method, tc.url, nil), rec)
+	}
+}
+
+// La lista trae todos los campos requeridos del spec, también los vacíos y el puntaje en null.
+func TestReadingListContract(t *testing.T) {
+	const path = "/api/v1/readings"
+	repo := &fakeReadings{list: []reading.Reading{{ID: readingID, Title: "Nota", Status: reading.StatusRead}}}
+	h := NewRouter(testDeps(RouterDeps{Readings: app.NewService(repo)}))
+	rec := do(h, http.MethodGet, path, validJSON, "", nil, map[string]string{"Authorization": bearerGood})
+	want := `{"readings":[{"id":"` + readingID + `","title":"Nota","url":"","author":"","status":"read","rating":null}]}`
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != want {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	validateReadingResponse(t, httptest.NewRequest(http.MethodGet, path, nil), rec)
+}

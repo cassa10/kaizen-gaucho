@@ -45,6 +45,7 @@ type RouterDeps struct {
 	Settings       inbound.Settings
 	Areas          inbound.Areas
 	Resources      inbound.Resources
+	Readings       inbound.Readings
 	Goals          inbound.Goals
 	Habits         *habit.Service
 	Visions        inbound.AnnualVisions
@@ -99,6 +100,7 @@ func newRouter(d RouterDeps) chi.Router {
 		registerVisions(r, logger, d.Visions)
 		registerAreas(r, logger, d.Areas, d.Creations)
 		registerResources(r, logger, d.Resources, d.Creations)
+		registerReadings(r, logger, d.Readings, d.Creations)
 		registerGoals(r, logger, d.Goals, d.Creations)
 		registerHabits(r, logger, d.Habits, d.Creations)
 		registerWeeklyReviews(r, logger, d.WeeklyReviews)

@@ -27,6 +27,8 @@ test("Aprendizaje: crear, editar, archivar, reactivar y eliminar un recurso", as
   const card = (title: string) => page.getByRole("link", { name: new RegExp(title) });
 
   await page.goto("/aprendizaje");
+  await expect(page).toHaveURL(/\/aprendizaje\/para-leer$/);
+  await page.getByRole("link", { name: "Recursos", exact: true }).click();
   await expect(page).toHaveURL(/\/aprendizaje\/recursos$/);
   await button("Nuevo recurso").click();
   await dialog.getByLabel("Nombre").fill(name);
