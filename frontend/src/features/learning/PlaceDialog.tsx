@@ -11,6 +11,7 @@ import { HttpError } from "../inbox/queries";
 import { useAreas } from "../planning/areaQueries";
 import { useProjectsByStatus } from "../projects/queries";
 import { usePlaceNote, type Note } from "./noteQueries";
+import { ParaGuide, placeIcons } from "./ParaGuide";
 import { useResources } from "./resourceQueries";
 import "./ResourcesPage.css";
 import "./ReadingsPage.css";
@@ -19,13 +20,6 @@ import "./PlaceDialog.css";
 const t = strings.notes.place;
 type Type = Note["place"]["type"];
 type Target = "project" | "area" | "resource";
-const icons = {
-  unfiled: "question",
-  project: "projects",
-  area: "planning",
-  resource: "bookmark",
-  archive: "archive",
-} as const;
 
 function placeText({ type, name }: Note["place"]) {
   if (type === "unfiled") return strings.notes.unfiled;
@@ -47,7 +41,7 @@ export function PlaceBadge({
   const unfiled = pending || place.type === "unfiled";
   return (
     <span className={unfiled ? "note-unfiled" : "note-place"}>
-      <Icon name={unfiled ? icons.unfiled : icons[place.type]} />
+      <Icon name={unfiled ? placeIcons.unfiled : placeIcons[place.type]} />
       {pending ? t.closedProject(place.name ?? "") : placeText(place)}
     </span>
   );
@@ -191,7 +185,7 @@ export function PlaceDialog({
           />
           {value !== "unfiled" && (
             <span className="place-option-icon">
-              <Icon name={icons[value]} />
+              <Icon name={placeIcons[value]} />
             </span>
           )}
           <span>
@@ -281,6 +275,7 @@ export function PlaceDialog({
           {t.current} <PlaceBadge note={note} />
         </p>
       )}
+      <ParaGuide link />
       <form
         ref={form}
         onSubmit={(event) => {
