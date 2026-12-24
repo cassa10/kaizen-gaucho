@@ -34,7 +34,7 @@ function RowContext({ context }: { context: Context | undefined }) {
 
 const WAITING_ID = "today-waiting";
 
-/** Recordatorios / En Espera del día que se mira en el plan (recordatorios, delegadas, de la semana y estancadas), en el orden que manda el servidor (RN-36, RN-37, RN-38). Se pliega como el ritual de la mañana: arranca abierto y no se recuerda entre visitas. */
+/** Recordatorios / En Espera del día que se mira en el plan (recordatorios, delegadas, con fecha y estancadas), en el orden que manda el servidor (RN-36, RN-37, RN-38). Se pliega como el ritual de la mañana: arranca abierto y no se recuerda entre visitas. */
 export function TrackedSection({ items }: { items: WaitingItem[] }) {
   const [open, setOpen] = useState(true);
   // El contador avisa lo más grave que hay: con el bloque plegado es la única señal.
@@ -250,7 +250,7 @@ function WaitingRow({
   onReschedule,
   onComplete,
 }: WaitingRowProps) {
-  // Lo que no está vencido (hoy, esta semana o con aviso activo) está próximo a vencer (RN-38).
+  // Lo que no está vencido (hoy, mañana o con aviso activo) está próximo a vencer (RN-38).
   const status = item.due_status === "overdue" ? "overdue" : "upcoming";
 
   return (

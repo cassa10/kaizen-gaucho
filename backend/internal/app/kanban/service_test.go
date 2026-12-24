@@ -2507,16 +2507,16 @@ func addFechada(f *fakeRepo, id, day, code string) {
 	f.addAction(fakeAction{na: inbox.NextAction{ID: id, UserID: userA, Title: id, ContextID: "ctx-" + code, ActionDate: datePtr(day)}, code: code})
 }
 
-// scheduledFixture arma las acciones con fecha de En Espera para hoy martes 2026-12-08 (semana del 7 al 13): estancadas del 1 y del 5 (3 días), el domingo 6 (2 días, de la semana pasada), el lunes 7 (vencida de esta semana), hoy, el domingo 13 y el lunes 14 (semana siguiente: no entra).
+// scheduledFixture arma las acciones con fecha de En Espera para hoy martes 2026-12-08: estancadas del 1 y del 5 (3 días), vencidas del 6 y del 7, la de hoy, la de mañana y la de pasado mañana (no entra en ningún día).
 func scheduledFixture() *fakeRepo {
 	f := fixture()
-	for id, day := range map[string]string{"est-1": "2026-12-01", "est-5": "2026-12-05", "dom-6": "2026-12-06", "sem-lun-7": "2026-12-07", "sem-hoy-8": "2026-12-08", "sem-dom-13": "2026-12-13", "lun-14": "2026-12-14"} {
+	for id, day := range map[string]string{"est-1": "2026-12-01", "est-5": "2026-12-05", "dom-6": "2026-12-06", "lun-7": "2026-12-07", "hoy-8": "2026-12-08", "man-9": "2026-12-09", "pas-10": "2026-12-10"} {
 		addFechada(f, id, day, "computer")
 	}
 	return f
 }
 
-// En Espera suma las acciones de esta semana (lunes a domingo) y las estancadas hace 3 días o más (RN-38). Estancada gana; el domingo anterior, con 2 días, también entra; el lunes siguiente queda fuera del corte. Orden: vencidos primero, después por fecha.
+// En Espera suma las acciones con fecha: en Hoy, las de hasta hoy, estancadas desde 3 días; en Mañana, las de mañana (RN-38). Las posteriores no entran. Orden: vencidos primero, después por fecha.
 func TestTodayWaitingWeekAndStale(t *testing.T) {
 	t.Parallel()
 	svc, _ := newService(scheduledFixture())
@@ -2525,19 +2525,22 @@ func TestTodayWaitingWeekAndStale(t *testing.T) {
 		t.Fatalf("Today: %v", err)
 	}
 	var got []string
-	for _, w := range view.Waiting {
+	for _, w := range append(view.Waiting, view.WaitingTomorrow...) {
 		got = append(got, fmt.Sprintf("%s:%s:%s:%d:%s", w.ID, w.Kind, kanban.LocalDate(w.DateKey, ba), w.DaysPending, w.DueStatus))
 		if w.ActionDate == nil || !w.ActionDate.Equal(w.DateKey) || w.DelegatedTo != nil || w.FollowUpDate != nil || w.UpdatedAt == nil {
 			t.Fatalf("ítem %+v: action_date debe ser la fecha clave, updated_at tiene que venir y lo demás, vacío", w)
 		}
 	}
-	want := "est-1:stale:2026-12-01:7:overdue,est-5:stale:2026-12-05:3:overdue,dom-6:week:2026-12-06:0:overdue,sem-lun-7:week:2026-12-07:0:overdue,sem-hoy-8:week:2026-12-08:0:none,sem-dom-13:week:2026-12-13:0:none"
+	want := "est-1:stale:2026-12-01:7:overdue,est-5:stale:2026-12-05:3:overdue,dom-6:week:2026-12-06:0:overdue,lun-7:week:2026-12-07:0:overdue,hoy-8:week:2026-12-08:0:none,man-9:week:2026-12-09:0:none"
 	if strings.Join(got, ",") != want {
 		t.Fatalf("en espera = %v, want %s", got, want)
 	}
+	if len(view.WaitingTomorrow) != 1 {
+		t.Fatalf("mañana = %+v, want solo man-9", view.WaitingTomorrow)
+	}
 }
 
-// Quedan fuera de las de esta semana y las estancadas: las de Algún día, las delegadas, los recordatorios, las hechas, las ajenas y las sin fecha (RN-45, RN-38).
+// Quedan fuera de las acciones con fecha: las de Algún día, las delegadas, los recordatorios, las hechas, las ajenas y las sin fecha (RN-45, RN-38).
 func TestTodayWaitingScheduledExclusions(t *testing.T) {
 	t.Parallel()
 	f := fixture()
@@ -2573,7 +2576,7 @@ func (r sinFechaRepo) TodayActions(ctx context.Context, userID string, before ti
 	return append([]kanban.TodayAction{{NextAction: inbox.NextAction{ID: "sin-fecha", UserID: userID, Title: "Sin fecha", ContextID: "ctx-compu"}}}, rows...), err
 }
 
-// Una acción sin ActionDate no entra a En Espera y no tumba Today: sin fecha no hay semana ni atraso que medir.
+// Una acción sin ActionDate no entra a En Espera y no tumba Today: sin fecha no hay día ni atraso que medir.
 func TestTodayWaitingSkipsActionWithoutDate(t *testing.T) {
 	t.Parallel()
 	svc := NewService(sinFechaRepo{scheduledFixture()}, &fakeIDs{}, clock.Fake{T: now})
@@ -2585,23 +2588,19 @@ func TestTodayWaitingSkipsActionWithoutDate(t *testing.T) {
 	for _, w := range view.Waiting {
 		got = append(got, w.ID)
 	}
-	if want := "est-1,est-5,dom-6,sem-lun-7,sem-hoy-8,sem-dom-13"; strings.Join(got, ",") != want {
+	if want := "est-1,est-5,dom-6,lun-7,hoy-8"; strings.Join(got, ",") != want {
 		t.Fatalf("en espera = %v, want %s", got, want)
 	}
 }
 
-// Si la consulta de las acciones con fecha o el inicio de la semana siguiente fallan, Today sube el error. No va en paralelo: el seam es global.
+// Si la consulta de las acciones con fecha falla, Today sube el error.
 func TestTodayWaitingScheduledErrors(t *testing.T) {
+	t.Parallel()
 	f := fixture()
 	f.fail["TodayActions#2"] = errBoom
 	svc, _ := newService(f)
 	if _, err := svc.Today(context.Background(), userA); !errors.Is(err, errBoom) {
 		t.Fatalf("listar con fecha: err = %v, want errBoom", err)
-	}
-	failStartOfDay(t, "2026-12-14")
-	svc, _ = newService(fixture())
-	if _, err := svc.Today(context.Background(), userA); !errors.Is(err, errBoom) {
-		t.Fatalf("inicio de la semana siguiente: err = %v, want errBoom", err)
 	}
 }
 
@@ -3436,6 +3435,10 @@ func TestTodayWaitingSplitsTodayAndTomorrow(t *testing.T) {
 			rem("rec-manana-fuera-de-ventana", at(zone.tomorrow, 23), 0)
 			rem("rec-manana-con-aviso", at(zone.tomorrow, 1), 72)
 			rem("rec-pasado-con-aviso", at(zone.after, 1), 72)
+			for id, day := range map[string]string{"zact-hoy": zone.today, "zact-manana": zone.tomorrow, "zact-pasado": zone.after} {
+				start := startOf(day)
+				f.addAction(fakeAction{na: inbox.NextAction{ID: id, UserID: userA, Title: id, ContextID: "ctx-compu", ActionDate: &start}, code: "computer"})
+			}
 			addDelegada(f, "del-hoy", startOf(zone.today))
 			addDelegada(f, "del-manana", startOf(zone.tomorrow))
 			addDelegada(f, "del-pasado", startOf(zone.after))
@@ -3445,25 +3448,13 @@ func TestTodayWaitingSplitsTodayAndTomorrow(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Today: %v", err)
 			}
-			if got, want := waitingIDs(view.Waiting), "rec-vencido:overdue,del-hoy:none,rec-hoy-fuera-de-ventana:none"; got != want {
+			if got, want := waitingIDs(view.Waiting), "rec-vencido:overdue,del-hoy:none,zact-hoy:none,rec-hoy-fuera-de-ventana:none"; got != want {
 				t.Fatalf("hoy = %s, want %s", got, want)
 			}
-			if got, want := waitingIDs(view.WaitingTomorrow), "del-manana:none,rec-manana-con-aviso:upcoming,rec-manana-fuera-de-ventana:none"; got != want {
+			if got, want := waitingIDs(view.WaitingTomorrow), "del-manana:none,zact-manana:none,rec-manana-con-aviso:upcoming,rec-manana-fuera-de-ventana:none"; got != want {
 				t.Fatalf("mañana = %s, want %s", got, want)
 			}
 		})
-	}
-}
-
-// Las acciones de la semana y las estancadas no pasan a Mañana (RN-38).
-func TestTodayWaitingTomorrowHasNoScheduled(t *testing.T) {
-	t.Parallel()
-	f := fixture()
-	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-manana", UserID: userA, Title: "De mañana", ContextID: "ctx-compu", ActionDate: datePtr("2026-12-09")}, code: "computer"})
-	svc, _ := newService(f)
-	view, err := svc.Today(context.Background(), userA)
-	if err != nil || len(view.WaitingTomorrow) != 0 {
-		t.Fatalf("Today = %+v, %v; want Mañana vacío", view.WaitingTomorrow, err)
 	}
 }
 

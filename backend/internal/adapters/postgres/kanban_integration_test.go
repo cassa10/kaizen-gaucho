@@ -2292,7 +2292,7 @@ func TestKanbanToday(t *testing.T) {
 			t.Fatalf("acciones = %+v, want %+v", got, want)
 		}
 	})
-	t.Run("el recordatorio de mañana va a waiting_tomorrow y la delegada de mañana también", func(t *testing.T) {
+	t.Run("el recordatorio, la delegada y la acción de mañana van a waiting_tomorrow", func(t *testing.T) {
 		manana := newAction(t, e, u.ID, "Aviso de mañana", computer, segs[0].ID, nil)
 		if _, err := e.pool.Exec(ctx, `UPDATE next_actions SET is_reminder = true, reminder_at = '2026-12-09T15:00:00Z', warn_before_hours = 0 WHERE id = $1`, manana); err != nil {
 			t.Fatalf("poner recordatorio: %v", err)
@@ -2309,11 +2309,11 @@ func TestKanbanToday(t *testing.T) {
 		for _, w := range view.WaitingTomorrow {
 			got = append(got, w.ID)
 		}
-		if want := []string{delegada, manana}; !slices.Equal(got, want) {
+		if want := []string{futura, delegada, manana}; !slices.Equal(got, want) {
 			t.Fatalf("mañana = %v, want %v", got, want)
 		}
 		for _, w := range view.Waiting {
-			if w.ID == manana || w.ID == delegada {
+			if w.ID == manana || w.ID == delegada || w.ID == futura {
 				t.Fatalf("lo de mañana no va en hoy: %+v", w)
 			}
 		}

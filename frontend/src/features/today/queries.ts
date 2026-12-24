@@ -19,7 +19,7 @@ export type WaitingDelegation = WaitingItem & {
 /** Recordatorio de En Espera con los campos que siempre trae (RN-36). */
 export type WaitingReminder = WaitingItem & { reminder_at: string; warn_before_hours: number };
 
-/** Acción con fecha, de la semana o estancada (RN-38): trae action_date y la versión para editarla. */
+/** Acción con fecha, estancada o no (RN-38): trae action_date y la versión para editarla. */
 export type WaitingScheduled = WaitingItem & { action_date: string; updated_at: string };
 
 /** Acción estancada (RN-38): trae los días de atraso. */

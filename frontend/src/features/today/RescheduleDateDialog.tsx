@@ -15,7 +15,7 @@ interface RescheduleDateDialogProps {
   onClose: () => void;
 }
 
-/** Reprograma la fecha de una acción de la semana o estancada (RN-38, RN-60); vacía, queda sin fecha. El título y la descripción van como estaban. */
+/** Reprograma la fecha de una acción con fecha, estancada o no (RN-38, RN-60); vacía, queda sin fecha. El título y la descripción van como estaban. */
 export function RescheduleDateDialog({
   action,
   timeZone,

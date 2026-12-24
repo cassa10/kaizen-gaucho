@@ -14,7 +14,7 @@ const (
 	WaitingStale     = "stale"
 )
 
-// WaitingItem es un ítem de En Espera en Hoy: una delegada con seguimiento hasta hoy, un recordatorio próximo o vencido (RN-36), o una acción con fecha de esta semana (week) o estancada hace 3 días o más (stale). Kind dice cuál; los campos de la otra clase quedan en nil o en cero. DateKey es el inicio del día local y ordena dentro del grupo: follow_up_date, el día local de reminder_at (la pone el app) o action_date. At es reminder_at y desempata dentro del mismo día; queda en cero para delegadas. DueStatus es none u overdue para una delegada, upcoming u overdue para un recordatorio. Un recordatorio con none no entra: el app lo filtra antes de armar la lista.
+// WaitingItem es un ítem de En Espera en Hoy: una delegada con seguimiento hasta hoy, un recordatorio próximo o vencido (RN-36), o una acción con fecha (week) o estancada hace 3 días o más (stale). Kind dice cuál; los campos de la otra clase quedan en nil o en cero. DateKey es el inicio del día local y ordena dentro del grupo: follow_up_date, el día local de reminder_at (la pone el app) o action_date. At es reminder_at y desempata dentro del mismo día; queda en cero para delegadas. DueStatus es none u overdue para una delegada, upcoming u overdue para un recordatorio. Un recordatorio con none no entra: el app lo filtra antes de armar la lista.
 type WaitingItem struct {
 	ID              string
 	Title           string

@@ -215,25 +215,22 @@ func mustLoad(t *testing.T, name string) *time.Location {
 }
 
 // La semana va de lunes a domingo: el domingo pertenece a la semana que termina, no a la que empieza.
-func TestWeekStartAndNextWeekStart(t *testing.T) {
+func TestWeekStart(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		day, start, next string
+		day, start string
 	}{
-		{day: "2026-12-07", start: "2026-12-07", next: "2026-12-14"}, // lunes
-		{day: "2026-12-08", start: "2026-12-07", next: "2026-12-14"}, // martes
-		{day: "2026-12-13", start: "2026-12-07", next: "2026-12-14"}, // domingo
-		{day: "2026-12-14", start: "2026-12-14", next: "2026-12-21"}, // el lunes siguiente abre otra semana
-		{day: "2026-12-31", start: "2026-12-28", next: "2027-01-04"}, // cruza el año
+		{day: "2026-12-07", start: "2026-12-07"}, // lunes
+		{day: "2026-12-08", start: "2026-12-07"}, // martes
+		{day: "2026-12-13", start: "2026-12-07"}, // domingo
+		{day: "2026-12-14", start: "2026-12-14"}, // el lunes siguiente abre otra semana
+		{day: "2026-12-31", start: "2026-12-28"}, // cruza el año
 	}
 	for _, tt := range tests {
 		t.Run(tt.day, func(t *testing.T) {
 			t.Parallel()
 			if got := WeekStart(tt.day); got != tt.start {
 				t.Fatalf("WeekStart = %q, want %q", got, tt.start)
-			}
-			if got := NextWeekStart(tt.day); got != tt.next {
-				t.Fatalf("NextWeekStart = %q, want %q", got, tt.next)
 			}
 		})
 	}
@@ -293,7 +290,7 @@ func TestScheduledKind(t *testing.T) {
 		{name: "2 días del domingo anterior es week", day: "2026-12-06", today: "2026-12-08", wantKind: WaitingWeek},
 		{name: "lunes de esta semana, vencida, es week", day: "2026-12-07", today: "2026-12-08", wantKind: WaitingWeek},
 		{name: "hoy es week", day: "2026-12-08", today: "2026-12-08", wantKind: WaitingWeek},
-		{name: "domingo de esta semana es week", day: "2026-12-13", today: "2026-12-08", wantKind: WaitingWeek},
+		{name: "mañana es week", day: "2026-12-09", today: "2026-12-08", wantKind: WaitingWeek},
 		{name: "hoy domingo, el lunes anterior de la misma semana es stale", day: "2026-12-07", today: "2026-12-13", wantKind: WaitingStale, wantDays: 6},
 		{name: "hoy domingo, el sábado es week", day: "2026-12-12", today: "2026-12-13", wantKind: WaitingWeek},
 		{name: "hoy lunes, el domingo anterior (1 día) es week", day: "2026-12-06", today: "2026-12-07", wantKind: WaitingWeek},

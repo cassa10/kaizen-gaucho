@@ -87,16 +87,11 @@ func weekDay(day string) time.Time {
 	return t
 }
 
-// WeekStart devuelve el lunes de la semana de day (AAAA-MM-DD). La semana va de lunes a domingo (RN-38).
+// WeekStart devuelve el lunes de la semana de day (AAAA-MM-DD). La semana va de lunes a domingo (RN-48).
 func WeekStart(day string) string {
 	t := weekDay(day)
 	sinceMonday := (int(t.Weekday()) + 6) % 7 // domingo (0) es el 6
 	return t.AddDate(0, 0, -sinceMonday).Format(time.DateOnly)
-}
-
-// NextWeekStart devuelve el lunes siguiente al de la semana de day: el corte, exclusivo, de la semana en curso.
-func NextWeekStart(day string) string {
-	return weekDay(WeekStart(day)).AddDate(0, 0, 7).Format(time.DateOnly)
 }
 
 // DaysBetween cuenta los días de calendario de from a to (AAAA-MM-DD). Se calcula sobre fechas en UTC, no sobre instantes: el cambio horario no mueve la cuenta.
@@ -104,7 +99,7 @@ func DaysBetween(from, to string) int {
 	return int(weekDay(to).Sub(weekDay(from)) / (24 * time.Hour))
 }
 
-// ScheduledKind clasifica una acción con fecha local actionDay en En Espera respecto de today: WaitingStale con 3 días o más de atraso (y los días pendientes) y WaitingWeek el resto. Quien llama corta en el fin de la semana en curso.
+// ScheduledKind clasifica una acción con fecha local actionDay en En Espera respecto de today: WaitingStale con 3 días o más de atraso (y los días pendientes) y WaitingWeek el resto. Quien llama corta en mañana.
 func ScheduledKind(actionDay, today string) (kind string, daysPending int) {
 	if days := DaysBetween(actionDay, today); days >= StaleDays {
 		return WaitingStale, days
