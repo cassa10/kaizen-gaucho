@@ -834,7 +834,7 @@ func (r KanbanRepository) UserTimezone(ctx context.Context, userID string) (stri
 // TodayActions devuelve las abiertas del usuario que no son recordatorios ni Algún día (RN-45) y tienen action_date antes de before (corte exclusivo: el inicio de mañana en la zona del usuario para Para hoy, o el del próximo lunes para En Espera, ADR-0014), por fecha, creación e id. Las del día y las vencidas entran por igual; el app les pone el vencimiento. Las del contexto Delegar no entran: aparecen en En Espera.
 func (r KanbanRepository) TodayActions(ctx context.Context, userID string, before time.Time) ([]kanban.TodayAction, error) {
 	rows, err := r.pool.Query(ctx,
-		nextActionSelect+` WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND NOT na.someday AND na.action_date IS NOT NULL AND na.action_date < $2 AND NOT EXISTS (SELECT 1 FROM contexts c WHERE c.id = na.context_id AND c.user_id = na.user_id AND c.code = $3) ORDER BY na.action_date, na.created_at, na.id`,
+		`SELECT na.id::text, na.user_id::text, na.title, na.context_id::text, na.segment_id::text, s.name, na.project_id::text, na.done, na.is_reminder, na.action_date, na.someday, na.description, na.updated_at FROM next_actions na JOIN segments s ON s.id = na.segment_id AND s.user_id = na.user_id WHERE na.user_id = $1 AND NOT na.done AND NOT na.is_reminder AND NOT na.someday AND na.action_date IS NOT NULL AND na.action_date < $2 AND NOT EXISTS (SELECT 1 FROM contexts c WHERE c.id = na.context_id AND c.user_id = na.user_id AND c.code = $3) ORDER BY na.action_date, na.created_at, na.id`,
 		userID, before, inbox.DelegateContextCode)
 	if err != nil {
 		return nil, fmt.Errorf("listar acciones de hoy: %w", err)
@@ -1129,9 +1129,10 @@ func scanNextAction(row pgx.CollectableRow) (inbox.NextAction, error) {
 	return a, err
 }
 
-// scanTodayAction lee las columnas de TodayActions, las de nextActionSelect. El vencimiento lo pone el app.
+// scanTodayAction lee las columnas de TodayActions: las de nextActionSelect y updated_at. El vencimiento lo pone el app.
 func scanTodayAction(row pgx.CollectableRow) (kanban.TodayAction, error) {
-	a, err := scanNextAction(row)
+	var a inbox.NextAction
+	err := row.Scan(append(actionFields(&a), &a.UpdatedAt)...)
 	return kanban.TodayAction{NextAction: a}, err
 }
 

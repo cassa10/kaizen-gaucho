@@ -3,12 +3,14 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
+import { useModalDialog } from "../../shared/lib/modal";
 import { ActionError } from "../../shared/ui/ActionError";
 import { ContextBadge } from "../../shared/ui/ContextBadge";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
+import { Icon } from "../../shared/ui/Icon";
 import { Skeleton } from "../../shared/ui/Skeleton";
 import { DELEGATE_CONTEXT_CODE } from "../delegation/DelegationFields";
-import { HttpError } from "../inbox/queries";
+import { HttpError, useContexts } from "../inbox/queries";
 import { addDays, formatDay } from "../inbox/time";
 import { ROCK_CONTEXT_CODE, useKanban } from "../kanban/queries";
 import { DEFAULT_MAX_SECONDARY, useSettings } from "../settings/queries";
@@ -20,6 +22,7 @@ import { OPTIONAL } from "../../state/optionalQuery";
 type DailyPlanView = components["schemas"]["DailyPlanView"];
 type DailyPlanInput = components["schemas"]["DailyPlanInput"];
 type DailyPlanItem = components["schemas"]["DailyPlanItem"];
+type Context = components["schemas"]["Context"];
 type Ritual = components["schemas"]["DailyPlanRitual"];
 type RitualStep = keyof Ritual;
 type KanbanFilters = components["schemas"]["KanbanFilters"];
@@ -130,6 +133,8 @@ function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
   const put = usePutDailyPlan(date);
   const showError = useErrorDialog();
   const maxSecondary = useSettings(OPTIONAL).data?.max_secondaries ?? DEFAULT_MAX_SECONDARY;
+  const contexts = useContexts(OPTIONAL).data;
+  const rockContext = contexts?.find((context) => context.code === ROCK_CONTEXT_CODE);
   const [ritualOpen, setRitualOpen] = useState(false);
   const ritualId = useId();
   const completedSteps = RITUAL_STEPS.filter((step) => plan.ritual[step]).length;
@@ -255,7 +260,11 @@ function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
     >
       {!editable && <p className="plan-hint">{copy.readOnly}</p>}
       <div className="plan-block plan-rock">
-        <h3 className="plan-subtitle">{copy.rock(plan.rock ? 1 : 0)}</h3>
+        <h3 className="plan-subtitle">
+          {/* La palabra Roca es la píldora de su contexto (RN-51); sin contextos cargados, texto. */}
+          {rockContext ? <ContextBadge name={copy.rock} color={rockContext.color} /> : copy.rock}{" "}
+          {copy.rockCount(plan.rock ? 1 : 0)}
+        </h3>
         {plan.rock ? (
           <PlanItemRow
             item={plan.rock}
@@ -297,6 +306,7 @@ function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
               <li key={item.id}>
                 <PlanItemRow
                   item={item}
+                  context={contexts?.find((context) => context.id === item.context_id)}
                   disabled={busy}
                   onRemove={
                     editable
@@ -368,24 +378,28 @@ function PlanEditor({ date, editable, plan, ritualSlot }: PlanEditorProps) {
 
 interface PlanItemRowProps {
   item: DailyPlanItem;
+  /** La píldora del contexto; la Roca no la lleva (su encabezado ya lo dice). */
+  context?: Context;
   disabled: boolean;
   onRemove: (() => void) | undefined;
 }
 
-function PlanItemRow({ item, disabled, onRemove }: PlanItemRowProps) {
+function PlanItemRow({ item, context, disabled, onRemove }: PlanItemRowProps) {
   return (
     <div className="plan-item">
       <p className="plan-item-title">{item.title}</p>
+      {context && <ContextBadge name={context.name} color={context.color} />}
       {item.done && <span className="plan-done">{copy.done}</span>}
       {onRemove && (
         <button
           type="button"
-          className="plan-button"
+          className="plan-button plan-icon-button"
           disabled={disabled}
           aria-label={copy.removeFor(item.title)}
+          title={copy.remove}
           onClick={onRemove}
         >
-          {copy.remove}
+          <Icon name="trash" />
         </button>
       )}
     </div>
@@ -417,14 +431,13 @@ function ActionPicker({
   const board = useKanban(ALL_ACTIONS, OPTIONAL);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const id = useId();
+  // Cancelar y Esc cierran aun con un guardado en vuelo: no manda nada.
+  const modal = useModalDialog({ returnFocusTo, onClose: onCancel, pending: false });
 
+  // Después de showModal (el efecto del hook corre antes): el foco arranca en el título.
   useEffect(() => {
-    const opener = returnFocusTo.current;
     headingRef.current?.focus();
-    return () => {
-      opener?.focus();
-    };
-  }, [returnFocusTo]);
+  }, []);
 
   const actions = (board.data ?? [])
     .filter((group) =>
@@ -436,10 +449,10 @@ function ActionPicker({
     .filter(({ action }) => !action.done && !action.is_reminder && !excluded.has(action.id));
 
   return (
-    <div role="group" aria-labelledby={`${id}-heading`} className="plan-picker">
-      <h3 ref={headingRef} tabIndex={-1} id={`${id}-heading`} className="plan-subtitle">
+    <dialog {...modal} className="plan-dialog" aria-labelledby={`${id}-heading`}>
+      <h2 ref={headingRef} tabIndex={-1} id={`${id}-heading`} className="plan-dialog-title">
         {title}
-      </h3>
+      </h2>
       {board.isPending && <Skeleton label={copy.pickerLoading} rows={3} />}
       {board.isError && (
         <p role="alert" className="plan-error">
@@ -458,35 +471,42 @@ function ActionPicker({
         </p>
       )}
       {actions.length > 0 && (
-        <ul className="plan-list">
+        <ul className="plan-list plan-pick-list">
           {actions.map(({ action, context }) => {
             // El nombre de la opción es solo la acción; contexto y segmento van en su descripción.
             const metaId = `${id}-${action.id}`;
             return (
-              <li key={action.id} className="plan-pick-row">
+              <li key={action.id}>
                 <button
                   type="button"
                   className="plan-button plan-pick"
                   disabled={disabled}
+                  aria-labelledby={`${metaId}-title`}
                   aria-describedby={metaId}
                   onClick={() => {
                     onPick(action);
                   }}
                 >
-                  {action.title}
+                  <span id={`${metaId}-title`} className="plan-pick-title">
+                    {action.title}
+                  </span>
+                  <span id={metaId} className="plan-pick-meta">
+                    <ContextBadge name={context.name} color={context.color} />
+                    {action.segment_name && (
+                      <span className="plan-hint">{action.segment_name}</span>
+                    )}
+                  </span>
                 </button>
-                <span id={metaId} className="plan-pick-meta">
-                  <ContextBadge name={context.name} color={context.color} />
-                  {action.segment_name && <span className="plan-hint">{action.segment_name}</span>}
-                </span>
               </li>
             );
           })}
         </ul>
       )}
-      <button type="button" className="plan-button" onClick={onCancel}>
-        {copy.cancel}
-      </button>
-    </div>
+      <div className="plan-dialog-actions">
+        <button type="button" className="plan-button" onClick={onCancel}>
+          {copy.cancel}
+        </button>
+      </div>
+    </dialog>
   );
 }

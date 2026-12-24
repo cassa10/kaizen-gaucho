@@ -20,8 +20,9 @@ var (
 )
 
 const (
-	userA = "user-1"
-	userB = "user-2"
+	rockContext = "ctx-rock"
+	userA       = "user-1"
+	userB       = "user-2"
 )
 
 func ptr(s string) *string { return &s }
@@ -57,7 +58,8 @@ type fakeRepo struct {
 	plans          map[string]dailyplan.Plan // clave: usuario y fecha
 	actions        []inbox.NextAction
 	saved          []savedCall
-	maxSecondaries int // el tope del usuario; por defecto 2, como antes del ajuste
+	maxSecondaries int   // el tope del usuario; por defecto 2, como antes del ajuste
+	failReread     error // lo que falla PlanActions después de guardar
 }
 
 func newFakeRepo() *fakeRepo {
@@ -120,6 +122,9 @@ func (f *fakeRepo) PlanActions(_ context.Context, userID string, ids []string) (
 	if err := f.fail["PlanActions"]; err != nil {
 		return nil, err
 	}
+	if f.failReread != nil && len(f.saved) > 0 {
+		return nil, f.failReread
+	}
 	out := map[string]inbox.NextAction{}
 	for _, a := range f.actions {
 		if a.UserID == userID && slices.Contains(ids, a.ID) {
@@ -135,6 +140,19 @@ func (f *fakeRepo) SavePlan(_ context.Context, userID string, p dailyplan.Plan, 
 		return err
 	}
 	f.saved = append(f.saved, savedCall{userID: userID, plan: p, actionDate: actionDate})
+	// Como la base: las acciones nuevas toman la fecha (RN-53) y la Roca nueva pasa al contexto rock (RN-52).
+	previous := f.plans[planKey(userID, p.Date)]
+	added := p.AddedIDs(previous)
+	newRock := p.RockID != nil && (previous.RockID == nil || *previous.RockID != *p.RockID)
+	for i := range f.actions {
+		a := &f.actions[i]
+		if slices.Contains(added, a.ID) {
+			a.ActionDate = &actionDate
+		}
+		if newRock && a.ID == *p.RockID {
+			a.ContextID = rockContext
+		}
+	}
 	f.putPlan(userID, p)
 	return nil
 }

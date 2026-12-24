@@ -55,8 +55,8 @@ export function SecondRockDialog({
       <p>{copy.question(currentTitle, nextTitle)}</p>
       {secondaryFull && <p className="plan-hint">{copy.secondaryFull}</p>}
       <div className="plan-dialog-actions">
-        <button type="button" className="plan-primary" onClick={onReplace}>
-          {copy.replace}
+        <button ref={cancelRef} type="button" className="plan-button" onClick={onClose}>
+          {copy.cancel}
         </button>
         <button
           type="button"
@@ -66,8 +66,8 @@ export function SecondRockDialog({
         >
           {copy.useSecondary}
         </button>
-        <button ref={cancelRef} type="button" className="plan-button" onClick={onClose}>
-          {copy.cancel}
+        <button type="button" className="plan-primary" onClick={onReplace}>
+          {copy.replace}
         </button>
       </div>
     </dialog>

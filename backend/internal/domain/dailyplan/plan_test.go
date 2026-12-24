@@ -190,7 +190,7 @@ func TestNewViewEnrichesItems(t *testing.T) {
 	found := map[string]inbox.NextAction{
 		"rock":    {ID: "rock", Title: "Roca", Done: true, ActionDate: datePtr(midnight(2026, 12, 1))},
 		"vieja":   {ID: "vieja", Title: "Vieja", ActionDate: datePtr(midnight(2026, 12, 7))},
-		"hoy":     {ID: "hoy", Title: "De hoy", ActionDate: datePtr(midnight(2026, 12, 8))},
+		"hoy":     {ID: "hoy", Title: "De hoy", ContextID: "ctx", ActionDate: datePtr(midnight(2026, 12, 8))},
 		"nofecha": {ID: "nofecha", Title: "Sin fecha"},
 	}
 	plan := Plan{Date: "2026-12-09", RockID: ptr("rock"), SecondaryIDs: []string{"vieja", "hoy"}, Ritual: Ritual{Calendar: true, NextActions: true}}
@@ -198,7 +198,7 @@ func TestNewViewEnrichesItems(t *testing.T) {
 	want := View{
 		Date:      "2026-12-09",
 		Rock:      &Item{ID: "rock", Title: "Roca", Done: true, DueStatus: kanban.DueNone},
-		Secondary: []Item{{ID: "vieja", Title: "Vieja", DueStatus: kanban.DueOverdue}, {ID: "hoy", Title: "De hoy", DueStatus: kanban.DueNone}},
+		Secondary: []Item{{ID: "vieja", Title: "Vieja", DueStatus: kanban.DueOverdue}, {ID: "hoy", Title: "De hoy", ContextID: "ctx", DueStatus: kanban.DueNone}},
 		Ritual:    Ritual{Calendar: true, NextActions: true},
 	}
 	if got.Date != want.Date || got.Ritual != want.Ritual || got.Rock == nil || *got.Rock != *want.Rock || !slices.Equal(got.Secondary, want.Secondary) {

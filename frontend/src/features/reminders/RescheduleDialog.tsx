@@ -125,20 +125,20 @@ export function RescheduleDialog({
         {info?.display === "warning" && <Notice role="alert">{info.message}</Notice>}
         <div className="reminder-dialog-actions">
           <button
-            type="submit"
-            className="reminder-primary"
-            disabled={incomplete || reschedule.isPending}
-          >
-            {reschedule.isPending && <Spinner />}
-            {reschedule.isPending ? strings.inbox.saving : strings.inbox.save}
-          </button>
-          <button
             type="button"
             className="reminder-button"
             disabled={reschedule.isPending}
             onClick={onClose}
           >
             {strings.inbox.cancel}
+          </button>
+          <button
+            type="submit"
+            className="reminder-primary"
+            disabled={incomplete || reschedule.isPending}
+          >
+            {reschedule.isPending && <Spinner />}
+            {reschedule.isPending ? strings.inbox.saving : strings.inbox.save}
           </button>
         </div>
         <SlowNotice pending={reschedule.isPending} />

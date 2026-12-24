@@ -2122,6 +2122,10 @@ func TestKanbanTodayExcludesDelegate(t *testing.T) {
 	for _, a := range got {
 		ids = append(ids, a.ID)
 	}
+	// La pantalla edita la fecha con el updated_at leído (RN-60).
+	if len(got) > 0 && got[0].UpdatedAt.IsZero() {
+		t.Fatalf("TodayActions sin updated_at: %+v", got[0])
+	}
 	if want := []string{propia}; !slices.Equal(ids, want) {
 		t.Fatalf("acciones = %v, want %v", ids, want)
 	}

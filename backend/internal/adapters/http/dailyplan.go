@@ -36,6 +36,7 @@ type dailyPlanBody struct {
 type dailyPlanItemBody struct {
 	ID        string `json:"id"`
 	Title     string `json:"title"`
+	ContextID string `json:"context_id"`
 	Done      bool   `json:"done"`
 	DueStatus string `json:"due_status"`
 }

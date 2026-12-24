@@ -541,7 +541,7 @@ func TestDailyPlanService(t *testing.T) {
 		t.Fatalf("Put = %+v, %v; want la vista con la Roca y una secundaria", view, err)
 	}
 	got, err := svc.Get(ctx, p.user.ID, planDate)
-	if err != nil || got.Rock == nil || got.Rock.ID != rock || len(got.Secondary) != 1 || got.Secondary[0].ID != secondary || !got.Ritual.FreeTime {
+	if err != nil || got.Rock == nil || got.Rock.ID != rock || got.Rock.ContextID == p.ctxID || view.Rock == nil || view.Rock.ContextID != got.Rock.ContextID || len(got.Secondary) != 1 || got.Secondary[0].ContextID != p.ctxID || got.Secondary[0].ID != secondary || !got.Ritual.FreeTime {
 		t.Fatalf("Get = %+v, %v; want el plan guardado", got, err)
 	}
 

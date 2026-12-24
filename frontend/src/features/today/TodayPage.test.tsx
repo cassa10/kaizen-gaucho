@@ -14,7 +14,9 @@ import { findStatusWith, queryStatusWith } from "../../test/status";
 import { throwOnLoadFailure } from "../../state/queryClient";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
-vi.mock("../../api/client", () => ({ api: { GET: vi.fn(), PATCH: vi.fn(), POST: vi.fn() } }));
+vi.mock("../../api/client", () => ({
+  api: { GET: vi.fn(), PATCH: vi.fn(), POST: vi.fn(), PUT: vi.fn() },
+}));
 
 type TodayAction = components["schemas"]["TodayAction"];
 type WaitingItem = components["schemas"]["WaitingItem"];
@@ -25,6 +27,7 @@ const get = vi.mocked(api.GET) as unknown as Mock<
 >;
 const patch = vi.mocked(api.PATCH);
 const post = vi.mocked(api.POST);
+const put = vi.mocked(api.PUT);
 
 const TODAY_DATE = "2026-12-09";
 const ZONE = "America/Argentina/Buenos_Aires";
@@ -32,6 +35,11 @@ const SEGMENT_ID = "50000000-0000-4000-8000-000000000001";
 const CONTEXT_ID = "c0000000-0000-4000-8000-000000000001";
 const DELEGATE_ID = "c0000000-0000-4000-8000-0000000000d1";
 const PERSON = "Ana Pérez";
+const VERSION = "2026-12-08T12:34:56.123456Z";
+const CONTEXTS = [
+  { id: CONTEXT_ID, code: "computer", name: "Compu", color: "celeste", is_system: true },
+  { id: DELEGATE_ID, code: "delegate", name: "Delegar", color: "violet", is_system: true },
+];
 
 function action(
   n: number,
@@ -48,7 +56,9 @@ function action(
     done: false,
     is_reminder: false,
     someday: false,
-    action_date: dueStatus === "overdue" ? "2026-12-07" : TODAY_DATE,
+    // Inicio del día en Buenos Aires (03:00 UTC), como lo manda la API (ADR-0014).
+    action_date: dueStatus === "overdue" ? "2026-12-07T03:00:00Z" : `${TODAY_DATE}T03:00:00Z`,
+    updated_at: VERSION,
     due_status: dueStatus,
   };
 }
@@ -180,6 +190,7 @@ function mockToday(...replies: unknown[]) {
 /** Lo que no es /today ni /me: las metas de la semana, las preferencias y, para el resto, el plan del día vacío. */
 function otherReply(path: string) {
   if (path === "/weekly-reviews") return ok(weeklyReviews);
+  if (path === "/contexts") return ok({ items: CONTEXTS });
   if (path === "/settings") {
     return ok({
       default_segment_id: null,
@@ -269,6 +280,7 @@ describe("TodayPage", () => {
     get.mockReset();
     patch.mockReset();
     post.mockReset();
+    put.mockReset();
     weeklyReviews = EMPTY_REVIEWS;
     startSession("test-token", 900);
   });
@@ -386,39 +398,145 @@ describe("TodayPage", () => {
     expect(overdue.compareDocumentPosition(today) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("Quitar de hoy manda PATCH con today false y la acción sale de la lista", async () => {
-    mockToday(todayReply([CALL]), todayReply([]));
-    patch.mockResolvedValueOnce({ data: undefined, response: new Response(null, { status: 204 }) });
-    renderToday();
+  describe("Reprogramar fecha", () => {
+    async function openDate(target: TodayAction): Promise<HTMLElement> {
+      const button = await screen.findByRole("button", {
+        name: strings.today.reschedule.labelFor(target.title),
+      });
+      // Sin la zona de la cuenta el botón está deshabilitado.
+      await waitFor(() => {
+        expect(button).toHaveProperty("disabled", false);
+      });
+      fireEvent.click(button);
+      return screen.getByRole("dialog", { name: strings.today.reschedule.label });
+    }
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: strings.today.removeFor(CALL.title) }),
-    );
+    const dateIn = (dialog: HTMLElement) =>
+      within(dialog).getByLabelText<HTMLInputElement>(strings.actions.edit.dateLabel);
 
-    await waitFor(() => {
-      expect(screen.getByText(strings.today.empty)).toBeTruthy();
+    const noContent = { data: undefined, response: new Response(null, { status: 204 }) };
+
+    it("abre con el día de la cuenta y manda PUT con la fecha nueva, título y versión", async () => {
+      // 01:00 UTC del 10 todavía es el 9 en Buenos Aires.
+      const late = { ...CALL, action_date: "2026-12-10T01:00:00Z", description: "Nota" };
+      mockToday(todayReply([late]), todayReply([]));
+      put.mockResolvedValueOnce(noContent);
+      renderToday();
+
+      const dialog = await openDate(late);
+      expect(dateIn(dialog).value).toBe(TODAY_DATE);
+      fill(dialog, strings.actions.edit.dateLabel, "2026-12-15");
+      fireEvent.click(saveIn(dialog));
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
+        params: { path: { id: CALL.id } },
+        body: {
+          title: CALL.title,
+          description: "Nota",
+          updated_at: VERSION,
+          action_date: "2026-12-15",
+        },
+      });
+      await waitFor(() => {
+        expect(todayReads()).toHaveLength(2);
+      });
     });
-    expect(patch).toHaveBeenCalledWith("/next-actions/{id}", {
-      params: { path: { id: CALL.id } },
-      body: { today: false },
+
+    it("con la fecha vacía la deja sin fecha", async () => {
+      mockToday(todayReply([CALL]));
+      put.mockResolvedValueOnce(noContent);
+      renderToday();
+
+      const dialog = await openDate(CALL);
+      expect(within(dialog).getByText(strings.today.reschedule.hint)).toBeTruthy();
+      fill(dialog, strings.actions.edit.dateLabel, "");
+      fireEvent.click(saveIn(dialog));
+
+      await waitFor(() => {
+        expect(put).toHaveBeenCalledWith("/next-actions/{id}", {
+          params: { path: { id: CALL.id } },
+          body: { title: CALL.title, description: "", updated_at: VERSION, action_date: null },
+        });
+      });
+    });
+
+    it("con la fecha a medio escribir avisa y no guarda", async () => {
+      mockToday(todayReply([CALL]));
+      renderToday();
+
+      const dialog = await openDate(CALL);
+      // jsdom no calcula badInput: se simula lo que marca el navegador.
+      Object.defineProperty(dateIn(dialog), "validity", { value: { badInput: true } });
+      fireEvent.click(saveIn(dialog));
+
+      expect(within(dialog).getByRole("alert").textContent).toBe(
+        strings.actions.edit.errors.incomplete,
+      );
+      expect(put).not.toHaveBeenCalled();
+    });
+
+    it("Cancelar cierra sin guardar y devuelve el foco al botón", async () => {
+      mockToday(todayReply([CALL]));
+      renderToday();
+
+      const dialog = await openDate(CALL);
+      fireEvent.click(within(dialog).getByRole("button", { name: strings.inbox.cancel }));
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: strings.today.reschedule.labelFor(CALL.title) }),
+      );
+      expect(put).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["409", 409, "action-changed", strings.actions.edit.errors.changed, true],
+      ["422 plan lleno", 422, "plan-full", strings.today.errors.planFull, false],
+    ])("con un %s avisa y el diálogo sigue", async (_caso, status, code, message, disabled) => {
+      mockToday(todayReply([CALL]));
+      put.mockResolvedValueOnce({
+        error: { ...problem(status), code },
+        response: new Response(null, { status }),
+      });
+      renderToday();
+
+      const dialog = await openDate(CALL);
+      fireEvent.click(saveIn(dialog));
+
+      expect(await within(dialog).findByText(message)).toBeTruthy();
+      await waitFor(() => {
+        expect(saveIn(dialog)).toHaveProperty("disabled", disabled);
+      });
+    });
+
+    it("sin la zona de la cuenta el botón queda deshabilitado", async () => {
+      get.mockImplementation((path) => {
+        if (path === "/me") return new Promise<never>(() => undefined);
+        return Promise.resolve(path === "/today" ? todayReply([CALL]) : otherReply(path));
+      });
+      renderToday();
+
+      expect(
+        await screen.findByRole("button", {
+          name: strings.today.reschedule.labelFor(CALL.title),
+        }),
+      ).toHaveProperty("disabled", true);
     });
   });
 
-  it("si falla quitar de hoy abre el diálogo de error y la acción sigue en la lista", async () => {
-    mockToday(todayReply([CALL]));
-    patch.mockResolvedValueOnce({
-      error: problem(500),
-      response: new Response(null, { status: 500 }),
-    });
+  it("las filas muestran la píldora de su contexto y las delegadas la de Delegar", async () => {
+    // El context_id de la delegada no importa: la píldora es la de Delegar.
+    mockToday(todayReply([CALL], [{ ...QUOTE, context_id: CONTEXT_ID }, CALL_BACK]));
     renderToday();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: strings.today.removeFor(CALL.title) }),
-    );
-
-    const failed = await screen.findByRole("alertdialog");
-    expect(within(failed).getByText(strings.today.errors.setTitle)).toBeTruthy();
-    expect(screen.getByText(CALL.title)).toBeTruthy();
+    await waitFor(() => {
+      expect(within(rowOf(CALL.title)).getByText("Compu")).toBeTruthy();
+    });
+    expect(within(rowOf(QUOTE.title)).getByText("Delegar")).toBeTruthy();
+    expect(within(rowOf(CALL_BACK.title)).getByText("Compu")).toBeTruthy();
   });
 
   it("si falla la carga cae en ErrorView, y Reintentar la vuelve a pedir", async () => {
@@ -792,15 +910,15 @@ describe("TodayPage", () => {
         renderToday();
 
         const dialog = await openWaitingReschedule(QUOTE);
-        const cancel = within(dialog).getByRole("button", { name: strings.inbox.cancel });
+        const save = saveIn(dialog);
         const first = dialog.querySelector<HTMLElement>("input");
 
-        cancel.focus();
+        save.focus();
         fireEvent.keyDown(dialog, { key: "Tab" });
         expect(document.activeElement).toBe(first);
 
         fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
-        expect(document.activeElement).toBe(cancel);
+        expect(document.activeElement).toBe(save);
       });
 
       it("con la fecha vacía Guardar queda deshabilitado", async () => {
@@ -836,15 +954,15 @@ describe("TodayPage", () => {
         renderToday();
 
         const dialog = await openWaitingReschedule(CALL_BACK);
-        const cancel = within(dialog).getByRole("button", { name: strings.inbox.cancel });
+        const save = saveIn(dialog);
         const first = dialog.querySelector<HTMLElement>("input");
 
-        cancel.focus();
+        save.focus();
         fireEvent.keyDown(dialog, { key: "Tab" });
         expect(document.activeElement).toBe(first);
 
         fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
-        expect(document.activeElement).toBe(cancel);
+        expect(document.activeElement).toBe(save);
       });
 
       it("manda PATCH con reminder_at y warn_before_hours, y vuelve a pedir Para hoy", async () => {

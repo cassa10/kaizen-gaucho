@@ -244,8 +244,8 @@
 .reminder-primary {
   font-weight: 600;
   color: #fff;
-  background: var(--color-leather);
-  border-color: var(--color-leather);
+  background: var(--color-primary);
+  border-color: var(--color-primary);
 }
 
 .reminder-button:disabled,
@@ -254,31 +254,27 @@
   cursor: not-allowed;
 }
 
-/* Móvil: hoja inferior. Escritorio: centrado. */
+/* Mismas medidas que los modales de Aprendizaje (.resource-dialog). */
 .reminder-dialog {
   box-sizing: border-box;
-  position: fixed;
-  inset: auto 0 0 0;
-  width: auto;
-  max-width: none;
-  max-height: 85dvh;
-  margin: 0;
-  padding: 1.25rem;
+  width: min(33rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: clamp(1rem, 4vw, 1.5rem);
   overflow-y: auto;
+  overflow-wrap: anywhere;
   color: var(--color-text);
   background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-bottom: 0;
-  border-radius: 1.25rem 1.25rem 0 0;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius);
 }
 
 .reminder-dialog::backdrop {
-  background: rgb(30 43 42 / 0.4);
+  background: rgb(8 30 25 / 55%);
 }
 
 .reminder-dialog form {
   display: grid;
-  gap: 0.75rem;
+  gap: 1rem;
 }
 
 .reminder-dialog p {
@@ -287,10 +283,7 @@
 
 .reminder-dialog-title {
   margin: 0;
-  font-family: var(--font-display);
-  font-size: 1.25rem;
-  font-weight: 600;
-  line-height: 1.3;
+  font: bold clamp(1.5rem, 4vw, 1.875rem) / 1.2 var(--font-display);
 }
 
 .reminder-dialog-item {
@@ -314,7 +307,7 @@
   padding: 0.5rem 0.75rem;
   font: inherit;
   color: var(--color-text);
-  background: var(--color-surface);
+  background: var(--color-bg);
   border: 1px solid var(--color-line);
   border-radius: var(--radius);
 }
@@ -327,15 +320,12 @@
 .reminder-dialog-actions {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 0.5rem;
 }
 
-@media (min-width: 48rem) {
-  .reminder-dialog {
-    inset: 12vh auto auto 50%;
-    width: min(32rem, 92vw);
-    translate: -50% 0;
-    border-bottom: 1px solid var(--color-line);
-    border-radius: 1.25rem;
-  }
+.reminder-dialog-actions button {
+  padding: 0.5rem 1rem;
+  font-size: 1rem;
+  font-weight: 600;
 }
