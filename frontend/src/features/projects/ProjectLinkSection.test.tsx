@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider, notifyManager } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { MemoryRouter } from "react-router";
@@ -11,6 +11,7 @@ import type { Goal } from "../planning/goalQueries";
 import { PROJECTS_KEY } from "../kanban/queries";
 import { ProjectLinkSection } from "./ProjectLinkSection";
 import { useProject, type Project } from "./queries";
+import { delayNotifications } from "../../test/notifyDelay";
 import { queryStatusWith, statusWith } from "../../test/status";
 import { throwOnLoadFailure } from "../../state/queryClient";
 
@@ -346,7 +347,7 @@ describe("ProjectLinkSection: editor", () => {
 
   it("al vincular, el foco queda en el botón de editar aunque el padre tarde en recibir el proyecto", async () => {
     // Query avisa a React con un setTimeout: se demora para que el botón cambie después del próximo cuadro.
-    notifyManager.setScheduler((callback) => setTimeout(callback, 100));
+    const restore = delayNotifications(100);
     try {
       let server = PROJECT;
       get.mockImplementation((path) => {
@@ -371,7 +372,7 @@ describe("ProjectLinkSection: editor", () => {
       const edit = await screen.findByRole("button", { name: t.edit });
       expect(document.activeElement).toBe(edit);
     } finally {
-      notifyManager.setScheduler((callback) => setTimeout(callback, 0));
+      restore();
     }
   });
 
