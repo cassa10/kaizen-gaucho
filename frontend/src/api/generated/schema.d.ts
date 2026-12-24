@@ -1483,7 +1483,7 @@ export interface components {
         };
         ProcessInboxItemRequest: {
             /** @enum {string} */
-            outcome: "done_now" | "next_action" | "project" | "reminder" | "discarded";
+            outcome: "done_now" | "next_action" | "project" | "reminder" | "reading" | "note" | "discarded";
             /**
              * Format: uuid
              * @description Obligatorio con next_action, project y reminder; no admitido en los demás. Un segmento ajeno, inexistente o malformado responde 404 (RN-19).
@@ -1513,12 +1513,14 @@ export interface components {
              * @description Solo con next_action en el contexto Delegar, donde es obligatoria (RN-37): fecha de seguimiento en AAAA-MM-DD. Una fecha pasada se acepta.
              */
             follow_up_date?: string;
+            /** @description Opcional, solo con reading y note: el enlace de la lectura o la nota que se crea, con los límites de RN-69. Ausente o vacío significa sin enlace. Un enlace inválido, o mandarlo con otro destino, responde 422 en url. */
+            url?: string;
         };
         ProcessedInboxItem: {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            outcome: "done_now" | "next_action" | "project" | "reminder" | "discarded";
+            outcome: "done_now" | "next_action" | "project" | "reminder" | "reading" | "note" | "discarded";
             /** Format: date-time */
             processed_at: string;
         };

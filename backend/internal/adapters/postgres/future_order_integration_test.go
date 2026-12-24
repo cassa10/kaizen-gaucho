@@ -109,7 +109,7 @@ func TestKanbanFutureAppendOnProcess(t *testing.T) {
 		if err != nil {
 			t.Fatalf("FindItem: %v", err)
 		}
-		d, err := inbox.NewDecision("project", segs[1].ID, "", status, "", nil)
+		d, err := inbox.NewDecision("project", segs[1].ID, "", status, "", nil, "")
 		if err != nil {
 			t.Fatalf("NewDecision: %v", err)
 		}
@@ -122,7 +122,7 @@ func TestKanbanFutureAppendOnProcess(t *testing.T) {
 			t.Fatalf("FindSegment: %v", err)
 		}
 		proj := d.Project(e.newID(), item, chosen)
-		if err := repo.Process(ctx, processed, nil, &proj); err != nil {
+		if err := repo.Process(ctx, processed, nil, &proj, nil); err != nil {
 			t.Fatalf("Process repo: %v", err)
 		}
 		return proj.ID

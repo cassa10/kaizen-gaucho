@@ -5,6 +5,8 @@ import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
 import { ErrorDialogProvider } from "../../shared/ui/ErrorDialog";
 import { endSession, startSession } from "../../state/session";
+import { NOTES_KEY } from "../kanban/queries";
+import { READINGS_KEY } from "../learning/readingQueries";
 import { REMINDERS_KEY } from "../reminders/queries";
 import type { InboxItem } from "./InboxList";
 import { DecisionPanel } from "./DecisionPanel";
@@ -607,6 +609,95 @@ describe("DecisionPanel", () => {
       await waitFor(() => {
         expect(invalidate).toHaveBeenCalledWith({ queryKey: REMINDERS_KEY });
       });
+    });
+  });
+
+  describe.each([
+    { outcome: "reading", label: strings.inbox.outcomes.reading, key: READINGS_KEY },
+    { outcome: "note", label: strings.inbox.outcomes.note, key: NOTES_KEY },
+  ] as const)("destino $outcome", ({ outcome, label, key }) => {
+    const linked = { ...item, title: "Leer esto https://example.com/a." };
+    const field = () => screen.getByLabelText<HTMLInputElement>(strings.readings.url);
+    const type = (value: string) => fireEvent.change(field(), { target: { value } });
+
+    it.each([
+      { name: "precargado", edit: undefined, url: "https://example.com/a" },
+      { name: "editado", edit: "  https://example.com/b  ", url: "https://example.com/b" },
+      { name: "borrado", edit: "", url: undefined },
+    ])("manda el enlace $name y vuelve a pedir su lista", async ({ edit, url }) => {
+      post.mockResolvedValueOnce({
+        data: { ...processed, outcome },
+        response: new Response(null, { status: 200 }),
+      });
+      const { onClose, queryClient } = renderPanel(linked);
+      const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+      choose(label);
+      if (edit !== undefined) type(edit);
+      save();
+
+      await waitFor(() => {
+        expect(onClose).toHaveBeenCalled();
+      });
+      expect(post.mock.calls[0]?.[1]).toStrictEqual({
+        ...processPath(ITEM_ID),
+        body: url === undefined ? { outcome } : { outcome, url },
+      });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: key });
+    });
+
+    it("sin enlace en el texto, el campo queda vacío y no se manda url", async () => {
+      post.mockResolvedValueOnce({
+        data: { ...processed, outcome },
+        response: new Response(null, { status: 200 }),
+      });
+      renderPanel();
+      choose(label);
+      expect(field().value).toBe("");
+      save();
+
+      await waitFor(() => {
+        expect(post).toHaveBeenCalled();
+      });
+      expect(post.mock.calls[0]?.[1]).toStrictEqual({
+        ...processPath(ITEM_ID),
+        body: { outcome },
+      });
+    });
+
+    it("con un enlace inválido muestra el error, lo enfoca y no manda nada", () => {
+      renderPanel();
+      choose(label);
+      type("example.com");
+      expect(screen.queryByRole("alert")).toBeNull();
+      save();
+
+      expect(screen.getByRole("alert").textContent).toBe(strings.readings.urlError);
+      expect(field().getAttribute("aria-invalid")).toBe("true");
+      expect(field().getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
+      expect(document.activeElement).toBe(field());
+      expect(post).not.toHaveBeenCalled();
+    });
+  });
+
+  it("el enlace se conserva al cambiar de destino y los demás no lo mandan", async () => {
+    post.mockResolvedValueOnce({ data: processed, response: new Response(null, { status: 200 }) });
+    renderPanel();
+    choose(strings.inbox.outcomes.reading);
+    fireEvent.change(screen.getByLabelText(strings.readings.url), {
+      target: { value: "mal" },
+    });
+    choose(strings.inbox.outcomes.note);
+    expect(screen.getByLabelText(strings.readings.url)).toHaveProperty("value", "mal");
+    choose(strings.inbox.outcomes.done_now);
+    expect(screen.queryByLabelText(strings.readings.url)).toBeNull();
+    save();
+
+    await waitFor(() => {
+      expect(post).toHaveBeenCalled();
+    });
+    expect(post.mock.calls[0]?.[1]).toStrictEqual({
+      ...processPath(ITEM_ID),
+      body: { outcome: "done_now" },
     });
   });
 

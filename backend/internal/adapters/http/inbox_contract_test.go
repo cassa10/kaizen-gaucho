@@ -10,6 +10,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3filter"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 )
 
 // inboxContract es una petición del Inbox. La respuesta siempre se valida contra el spec; la petición, salvo que sea inválida a propósito.
@@ -73,7 +74,11 @@ func TestContractInbox(t *testing.T) {
 		{name: "procesar 404 segmento ajeno o inexistente", method: http.MethodPost, path: itemPath, ctype: validJSON, body: `{"outcome":"project","segment_id":"` + kanbanSegmentID + `","project_status":"active"}`, fake: &fakeInbox{err: inbox.ErrSegmentNotFound}, wantProb: "segment-not-found", wantStatus: 404},
 		{name: "procesar 422 segmento faltante", method: http.MethodPost, path: itemPath, ctype: validJSON, body: `{"outcome":"project","project_status":"active"}`, fake: &fakeInbox{err: inbox.ErrSegmentRequired}, wantStatus: 422},
 		{name: "procesar 422 segmento no admitido", method: http.MethodPost, path: itemPath, ctype: validJSON, body: `{"outcome":"done_now","segment_id":"` + kanbanSegmentID + `"}`, fake: &fakeInbox{err: inbox.ErrSegmentNotAllowed}, wantStatus: 422},
-		{name: "procesar 422 destino de V1", method: http.MethodPost, path: itemPath, ctype: validJSON, body: `{"outcome":"resource"}`, fake: &fakeInbox{err: inbox.ErrOutcomeNotInMVP}, invalidReq: true, wantStatus: 422},
+		{name: "procesar 422 resource no es un destino", method: http.MethodPost, path: itemPath, ctype: validJSON, body: `{"outcome":"resource"}`, fake: &fakeInbox{err: inbox.ErrInvalidOutcome}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},
+		{name: "procesar 200 lectura con enlace", method: http.MethodPost, path: itemPath, ctype: validJSON, body: `{"outcome":"reading","url":"https://example.com"}`, fake: &fakeInbox{item: processed(inbox.OutcomeReading)}, wantStatus: 200},
+		{name: "procesar 200 nota sin enlace", method: http.MethodPost, path: itemPath, ctype: validJSON, body: `{"outcome":"note"}`, fake: &fakeInbox{item: processed(inbox.OutcomeNote)}, wantStatus: 200},
+		{name: "procesar 422 enlace inválido", method: http.MethodPost, path: itemPath, ctype: validJSON, body: `{"outcome":"reading","url":"nada"}`, fake: &fakeInbox{err: reading.ErrURL}, wantProb: "validation-error", wantStatus: 422},
+		{name: "procesar 422 enlace con otro destino", method: http.MethodPost, path: itemPath, ctype: validJSON, body: `{"outcome":"done_now","url":"https://example.com"}`, fake: &fakeInbox{err: inbox.ErrURLNotAllowed}, wantProb: "validation-error", wantStatus: 422},
 		// RN-37: Delegar lleva persona (200 caracteres como máximo) y fecha de seguimiento en AAAA-MM-DD.
 		{name: "procesar 200 acción siguiente en Delegar", method: http.MethodPost, path: itemPath, ctype: validJSON, body: `{"outcome":"next_action","segment_id":"` + kanbanSegmentID + `","context_id":"` + contextID + `","delegated_to":"Ana","follow_up_date":"2026-12-20"}`, fake: &fakeInbox{item: processed(inbox.OutcomeNextAction)}, wantStatus: 200},
 		{name: "procesar 422 persona de 201 caracteres", method: http.MethodPost, path: itemPath, ctype: validJSON, body: `{"outcome":"next_action","segment_id":"` + kanbanSegmentID + `","context_id":"` + contextID + `","delegated_to":"` + strings.Repeat("a", 201) + `","follow_up_date":"2026-12-20"}`, fake: &fakeInbox{err: inbox.ErrInvalidDelegatedTo}, invalidReq: true, wantProb: "validation-error", wantStatus: 422},

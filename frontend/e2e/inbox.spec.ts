@@ -211,6 +211,44 @@ test.describe("inbox", () => {
     ]);
   });
 
+  test("leer después y nota: aparecen en Aprendizaje con su enlace", async ({ page }) => {
+    const stamp = String(Date.now());
+    const url = `https://example.com/${stamp}`;
+    const reading = `Leer lectura ${stamp} ${url}`;
+    const note = `Anotar idea ${stamp}`;
+    await signIn(page);
+    await capture(page, reading);
+    await capture(page, note);
+    const decision = decisionOf(page);
+    const listItem = (text: string) => page.getByRole("listitem").filter({ hasText: text });
+    const dialog = page.getByRole("dialog");
+
+    await row(page, reading).click();
+    await decision.getByRole("button", { name: "Leer después" }).click();
+    await expect(decision.getByLabel("Enlace (opcional)")).toHaveValue(url);
+    await decision.getByRole("button", { name: "Guardar" }).click();
+    await expect(row(page, reading)).toHaveCount(0);
+    await row(page, note).click();
+    await decision.getByRole("button", { name: "Nota", exact: true }).click();
+    await decision.getByRole("button", { name: "Guardar" }).click();
+    await expect(row(page, note)).toHaveCount(0);
+
+    await page.goto("/aprendizaje/para-leer");
+    await page.getByRole("button", { name: /^Sin empezar \d+$/ }).click();
+    await expect(
+      listItem(reading).getByRole("link", { name: "example.com (se abre en otra pestaña)" }),
+    ).toHaveAttribute("href", url);
+    await page.getByRole("button", { name: `Eliminar «${reading}»` }).click();
+    await page.getByRole("button", { name: "Eliminar lectura", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+
+    await page.goto("/aprendizaje/notas");
+    await expect(listItem(note)).toContainText("Sin clasificar");
+    await page.getByRole("button", { name: `Eliminar «${note}»` }).click();
+    await page.getByRole("button", { name: "Eliminar nota", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+  });
+
   test("descartar: pide confirmación, Cancelar no manda nada y Descartar sí", async ({ page }) => {
     const title = `Mirar una serie ${String(Date.now())}`;
     await signIn(page);

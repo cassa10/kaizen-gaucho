@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
@@ -74,6 +75,7 @@ type processRequest struct {
 	WarnBeforeHours *int    `json:"warn_before_hours"` // opcional: ausente llega nil y el dominio decide (reminder: 24; otro destino: 422)
 	DelegatedTo     *string `json:"delegated_to"`      // opcional: solo Delegar (RN-37); ausente llega nil
 	FollowUpDate    *string `json:"follow_up_date"`    // opcional: AAAA-MM-DD, solo Delegar (RN-37); ausente llega nil
+	URL             string  `json:"url"`               // opcional: solo reading y note
 }
 
 func (h *inboxHandler) list(w http.ResponseWriter, r *http.Request) {
@@ -125,6 +127,7 @@ func (h *inboxHandler) process(w http.ResponseWriter, r *http.Request) {
 		WarnBeforeHours: body.WarnBeforeHours,
 		DelegatedTo:     body.DelegatedTo,
 		FollowUpDate:    body.FollowUpDate,
+		URL:             body.URL,
 	}
 	item, err := h.svc.Process(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"), cmd)
 	if err != nil {
@@ -155,8 +158,6 @@ func inboxFieldError(err error) (fieldError, bool) {
 		return fieldError{Field: "title", Message: "Escribí entre 1 y 200 caracteres."}, true
 	case errors.Is(err, inbox.ErrInvalidOutcome):
 		return fieldError{Field: "outcome", Message: "Elegí un destino válido."}, true
-	case errors.Is(err, inbox.ErrOutcomeNotInMVP):
-		return fieldError{Field: "outcome", Message: "Ese destino todavía no está disponible."}, true
 	case errors.Is(err, inbox.ErrSegmentRequired):
 		return fieldError{Field: "segment_id", Message: "Elegí un segmento."}, true
 	case errors.Is(err, inbox.ErrSegmentNotAllowed):
@@ -193,12 +194,17 @@ func inboxFieldError(err error) (fieldError, bool) {
 		return fieldError{Field: "delegated_to", Message: "Escribí entre 1 y 200 caracteres."}, true
 	case errors.Is(err, inbox.ErrInvalidFollowUpDate):
 		return fieldError{Field: "follow_up_date", Message: "La fecha de seguimiento tiene que ser AAAA-MM-DD."}, true
+	case errors.Is(err, inbox.ErrURLNotAllowed):
+		return fieldError{Field: "url", Message: "Este destino no lleva enlace."}, true
+	case errors.Is(err, reading.ErrURL):
+		return fieldError{Field: "url", Message: readingURLMessage}, true
 	}
 	return fieldError{}, false
 }
 
-// Mensajes de reminder_at y warn_before_hours: los comparten /process y el PATCH de recordatorios.
+// Mensajes de reminder_at y warn_before_hours (los comparten /process y el PATCH de recordatorios) y del enlace (lecturas, notas y /process).
 const (
+	readingURLMessage      = "El enlace tiene que empezar con http:// o https://, tener un sitio y no pasar de 2048 caracteres."
 	reminderAtMessage      = "La fecha y hora tiene que estar en RFC 3339 con offset, por ejemplo 2026-12-15T10:30:00-03:00."
 	warnBeforeHoursMessage = "Las horas de aviso tienen que ser un entero de 0 a 720."
 )

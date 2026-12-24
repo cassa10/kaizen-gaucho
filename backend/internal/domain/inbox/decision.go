@@ -1,8 +1,11 @@
 package inbox
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
-// Outcome es el destino que elige el Usuario al procesar un ítem. En MVP son estos cinco (RN-01.a).
+// Outcome es el destino que elige el Usuario al procesar un ítem (RN-01.a).
 type Outcome string
 
 const (
@@ -10,28 +13,30 @@ const (
 	OutcomeNextAction Outcome = "next_action"
 	OutcomeProject    Outcome = "project"
 	OutcomeReminder   Outcome = "reminder"
+	OutcomeReading    Outcome = "reading"
+	OutcomeNote       Outcome = "note"
 	OutcomeDiscarded  Outcome = "discarded"
 )
 
-// ParseOutcome acepta los destinos de MVP. resource y note son de V1: responden ErrOutcomeNotInMVP.
+// ParseOutcome acepta los destinos conocidos.
 func ParseOutcome(raw string) (Outcome, error) {
 	switch o := Outcome(raw); o {
-	case OutcomeDoneNow, OutcomeNextAction, OutcomeProject, OutcomeReminder, OutcomeDiscarded:
+	case OutcomeDoneNow, OutcomeNextAction, OutcomeProject, OutcomeReminder, OutcomeReading, OutcomeNote, OutcomeDiscarded:
 		return o, nil
-	case "resource", "note":
-		return "", ErrOutcomeNotInMVP
 	}
 	return "", ErrInvalidOutcome
 }
 
-// outcomeFields dice qué campos admite cada outcome. Un campo admitido es obligatorio; uno no admitido no puede venir.
-type outcomeFields struct{ segment, context, projectStatus, reminder bool }
+// outcomeFields dice qué campos admite cada outcome. Un campo admitido es obligatorio, salvo url; uno no admitido no puede venir.
+type outcomeFields struct{ segment, context, projectStatus, reminder, url bool }
 
 var outcomeFieldRules = map[Outcome]outcomeFields{
 	OutcomeDoneNow:    {},
 	OutcomeNextAction: {segment: true, context: true},
 	OutcomeProject:    {segment: true, projectStatus: true},
 	OutcomeReminder:   {segment: true, context: true, reminder: true},
+	OutcomeReading:    {url: true},
+	OutcomeNote:       {url: true},
 	OutcomeDiscarded:  {},
 }
 
@@ -49,10 +54,11 @@ type Decision struct {
 	ProjectStatus   ProjectStatus // solo en project
 	ReminderAt      time.Time     // solo en reminder; cero en los demás
 	WarnBeforeHours int           // solo en reminder; cero en los demás
+	URL             string        // solo en reading y note, opcional; vacío es sin enlace
 }
 
-// NewDecision valida el outcome y los campos según lo que admite cada outcome (RN-01). reminderAt va en RFC 3339 con offset; warnBeforeHours nil es ausente (en reminder vale DefaultWarnBeforeHours).
-func NewDecision(outcome, segmentID, contextID, projectStatus, reminderAt string, warnBeforeHours *int) (Decision, error) {
+// NewDecision valida el outcome y los campos según lo que admite cada outcome (RN-01). reminderAt va en RFC 3339 con offset; warnBeforeHours nil es ausente (en reminder vale DefaultWarnBeforeHours). url solo se valida como enlace al armar lo que se crea.
+func NewDecision(outcome, segmentID, contextID, projectStatus, reminderAt string, warnBeforeHours *int, url string) (Decision, error) {
 	o, err := ParseOutcome(outcome)
 	if err != nil {
 		return Decision{}, err
@@ -74,7 +80,12 @@ func NewDecision(outcome, segmentID, contextID, projectStatus, reminderAt string
 	if warnBeforeHours != nil && !rules.reminder {
 		return Decision{}, ErrWarnBeforeHoursNotAllowed
 	}
-	d := Decision{Outcome: o, SegmentID: segmentID, ContextID: contextID}
+	// Un enlace en blanco es un campo ausente.
+	url = strings.TrimSpace(url)
+	if url != "" && !rules.url {
+		return Decision{}, ErrURLNotAllowed
+	}
+	d := Decision{Outcome: o, SegmentID: segmentID, ContextID: contextID, URL: url}
 	if projectStatus != "" {
 		ps, err := ParseProjectStatus(projectStatus)
 		if err != nil {
@@ -157,4 +168,9 @@ func (d Decision) NextAction(id string, item Item, seg Segment, c Context) NextA
 // Project arma el Proyecto que crea el procesamiento: título del ítem, segmento dado y el estado elegido. Solo vale si CreatesProject.
 func (d Decision) Project(id string, item Item, seg Segment) Project {
 	return Project{ID: id, UserID: item.UserID, SegmentID: seg.ID, Title: item.Title, Status: d.ProjectStatus}
+}
+
+// CreatesSavedItem indica si el outcome crea una lectura o una nota (RN-01).
+func (d Decision) CreatesSavedItem() bool {
+	return d.Outcome == OutcomeReading || d.Outcome == OutcomeNote
 }

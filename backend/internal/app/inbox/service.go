@@ -9,6 +9,7 @@ import (
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 )
@@ -65,9 +66,9 @@ func (s *Service) Capture(ctx context.Context, userID, rawTitle string) (inbox.I
 	return item, nil
 }
 
-// Process aplica RN-01: valida la decisión, busca el ítem del usuario, lo pasa a procesado y crea lo que el outcome pide (Acción Siguiente o Proyecto).
+// Process aplica RN-01: valida la decisión, busca el ítem del usuario, lo pasa a procesado y crea lo que el outcome pide (Acción Siguiente, Proyecto, lectura o nota).
 func (s *Service) Process(ctx context.Context, userID, itemID string, cmd inbound.ProcessCommand) (inbox.Item, error) {
-	d, err := inbox.NewDecision(cmd.Outcome, cmd.SegmentID, cmd.ContextID, cmd.ProjectStatus, cmd.ReminderAt, cmd.WarnBeforeHours)
+	d, err := inbox.NewDecision(cmd.Outcome, cmd.SegmentID, cmd.ContextID, cmd.ProjectStatus, cmd.ReminderAt, cmd.WarnBeforeHours, cmd.URL)
 	if err != nil {
 		return inbox.Item{}, err
 	}
@@ -86,11 +87,15 @@ func (s *Service) Process(ctx context.Context, userID, itemID string, cmd inboun
 	if err != nil {
 		return inbox.Item{}, err
 	}
+	saved, err := savedItem(item, d)
+	if err != nil {
+		return inbox.Item{}, err
+	}
 	processed, err := item.Process(d, s.clock.Now())
 	if err != nil {
 		return inbox.Item{}, err
 	}
-	if err := s.repo.Process(ctx, processed, next, proj); err != nil {
+	if err := s.repo.Process(ctx, processed, next, proj, saved); err != nil {
 		return inbox.Item{}, fmt.Errorf("guardar procesamiento: %w", err)
 	}
 	return processed, nil
@@ -115,7 +120,7 @@ func (s *Service) seed(ctx context.Context, userID string) error {
 	return nil
 }
 
-// creations arma lo que crea el procesamiento: una Acción Siguiente para next_action y reminder, un Proyecto para project. done_now y discarded no crean nada. La delegación (RN-37) se valida después del contexto y del segmento: lo ajeno responde 404 antes que la validación.
+// creations arma lo que crea el procesamiento: una Acción Siguiente para next_action y reminder, un Proyecto para project. done_now y discarded no crean nada; lectura y nota se arman en savedItem. La delegación (RN-37) se valida después del contexto y del segmento: lo ajeno responde 404 antes que la validación.
 func (s *Service) creations(ctx context.Context, userID string, item inbox.Item, d inbox.Decision, cmd inbound.ProcessCommand) (*inbox.NextAction, *inbox.Project, error) {
 	var c inbox.Context
 	if d.CreatesNextAction() {
@@ -154,6 +159,18 @@ func (s *Service) creations(ctx context.Context, userID string, item inbox.Item,
 	na := d.NextAction(id, item, seg, c)
 	na.Delegation = delegation
 	return &na, nil, nil
+}
+
+// savedItem arma la lectura o la nota con el título del ítem (RN-01); el enlace se valida con las reglas de las lecturas (RN-69). nil si el outcome no crea ninguna.
+func savedItem(item inbox.Item, d inbox.Decision) (*reading.Reading, error) {
+	if !d.CreatesSavedItem() {
+		return nil, nil
+	}
+	r, err := reading.Reading{Title: item.Title, URL: d.URL, Status: reading.StatusUnread}.Validate()
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
 }
 
 // delegation valida la delegación (RN-37) y cambia su fecha de seguimiento por el inicio de ese día en la zona del usuario (ADR-0014). El parser del dominio la deja a medianoche UTC: ese valor no llega al repo.

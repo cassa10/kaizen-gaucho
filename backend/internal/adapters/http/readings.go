@@ -64,7 +64,7 @@ func registerReadings(mux chi.Router, logger *slog.Logger, svc inbound.Readings,
 		case errors.Is(err, reading.ErrTitle):
 			writeValidation(w, r, []fieldError{{Field: "title", Message: "Escribí entre 1 y 200 caracteres, sin caracteres NUL."}})
 		case errors.Is(err, reading.ErrURL):
-			writeValidation(w, r, []fieldError{{Field: "url", Message: "El enlace tiene que empezar con http:// o https://, tener un sitio y no pasar de 2048 caracteres."}})
+			writeValidation(w, r, []fieldError{{Field: "url", Message: readingURLMessage}})
 		case errors.Is(err, reading.ErrAuthor):
 			writeValidation(w, r, []fieldError{{Field: "author", Message: "El autor admite hasta 100 caracteres, sin caracteres NUL."}})
 		case errors.Is(err, reading.ErrStatus):
