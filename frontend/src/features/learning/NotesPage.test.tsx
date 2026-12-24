@@ -23,6 +23,7 @@ const nota: Note = {
   comment: "Uno\nDos",
   rating: 4,
   place: { type: "unfiled", id: null, name: null },
+  pending: false,
 };
 const manual: Note = {
   id: "2",
@@ -32,6 +33,7 @@ const manual: Note = {
   comment: "",
   rating: null,
   place: { type: "unfiled", id: null, name: null },
+  pending: false,
 };
 
 beforeEach(() => vi.resetAllMocks());
@@ -182,4 +184,21 @@ it("un 404 al eliminar es éxito", async () => {
   vi.mocked(api.DELETE).mockResolvedValueOnce(reply(undefined, 404));
   fireEvent.click(button(t.remove));
   await screen.findByText(t.empty);
+});
+
+it("una nota pendiente entra en Sin clasificar, en su contador y en Proyectos, con su aviso", async () => {
+  const pendiente: Note = {
+    ...nota,
+    id: "3",
+    title: "Riego",
+    place: { type: "project", id: "p1", name: "Huerto" },
+    pending: true,
+  };
+  renderPage([pendiente, manual]);
+  const badge = await screen.findByText(t.place.closedProject("Huerto"));
+  expect(badge.className).toBe("note-unfiled");
+  fireEvent.click(button(`${t.filters.unfiled} 2`));
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  fireEvent.click(button(`${t.filters.project} 1`));
+  expect(screen.getByText("Riego")).toBeTruthy();
 });

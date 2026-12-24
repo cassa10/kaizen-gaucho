@@ -13,6 +13,7 @@ import (
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 )
@@ -85,8 +86,14 @@ func (s *Service) ProjectDetail(ctx context.Context, userID string, projectID st
 }
 
 // UpdateProjectStatus cambia el estado del proyecto. El sello lo pone el repo después de bloquear el proyecto. Lo ajeno o inexistente es inbox.ErrProjectNotFound (RN-19); el cierre bloqueado (RN-31) sube tal cual, envuelto, como kanban.OpenActionsError.
-func (s *Service) UpdateProjectStatus(ctx context.Context, userID string, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error) {
-	p, err := s.repo.UpdateProjectStatus(ctx, userID, projectID, status, closeOpen)
+func (s *Service) UpdateProjectStatus(ctx context.Context, userID string, projectID string, status inbox.ProjectStatus, closeOpen bool, moves []reading.NoteMove) (inbox.Project, error) {
+	if err := reading.ValidateMoves(moves); err != nil {
+		return inbox.Project{}, err
+	}
+	if len(moves) > 0 && !kanban.IsClosing(status) {
+		return inbox.Project{}, reading.ErrNoteMoves
+	}
+	p, err := s.repo.UpdateProjectStatus(ctx, userID, projectID, status, closeOpen, moves)
 	if errors.Is(err, kanban.ErrNotFound) {
 		return inbox.Project{}, inbox.ErrProjectNotFound
 	}

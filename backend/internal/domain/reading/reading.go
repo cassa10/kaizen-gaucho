@@ -44,6 +44,7 @@ var (
 	ErrComment      = errors.New("comentario de nota inválido")
 	ErrPlaceType    = errors.New("tipo de lugar de nota inválido")
 	ErrPlaceID      = errors.New("destino de nota inválido")
+	ErrNoteMoves    = errors.New("cambio de lugar de notas inválido")
 )
 
 // Validate recorta los espacios de los extremos y aplica los límites de RN-69. No mira ID.

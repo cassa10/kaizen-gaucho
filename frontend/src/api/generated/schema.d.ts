@@ -265,7 +265,7 @@ export interface paths {
         delete: operations["deleteProject"];
         options?: never;
         head?: never;
-        /** Cambia el estado del proyecto del usuario. Cerrar (completed o archived) con acciones abiertas exige close_open_actions true, si no responde 409 open-actions. Exige Content-Type application/json. */
+        /** Cambia el estado del proyecto del usuario. Cerrar (completed o archived) con acciones abiertas exige close_open_actions true, si no responde 409 open-actions. Al cerrar puede cambiar de lugar las notas del proyecto en la misma operación (RN-72). Exige Content-Type application/json. */
         patch: operations["updateProject"];
         trace?: never;
     };
@@ -1301,6 +1301,8 @@ export interface components {
             /** @description El que tenía la lectura al convertirla. Null si no tenía o si la nota se creó a mano. */
             rating: number | null;
             place: components["schemas"]["NotePlace"];
+            /** @description True si su lugar es un proyecto completado o archivado: está pendiente de clasificar (RN-72). Una archivada nunca lo está. */
+            pending: boolean;
         };
         /**
          * @description Trimestral, mediano plazo o largo plazo.
@@ -1622,6 +1624,24 @@ export interface components {
              * @default false
              */
             close_open_actions: boolean;
+            /** @description Notas del proyecto que cambian de lugar en la misma operación (RN-72). Solo con completed o archived. Las que no figuran siguen vinculadas y quedan pendientes. */
+            notes?: components["schemas"]["ProjectNoteMove"][];
+        };
+        ProjectNoteMove: {
+            /**
+             * Format: uuid
+             * @description Una nota sin archivar de este proyecto, sin repetir.
+             */
+            id: string;
+            place: {
+                /** @enum {string} */
+                type: "area" | "resource" | "archive";
+                /**
+                 * Format: uuid
+                 * @description El área o el recurso propio. Con archive se omite o va en null.
+                 */
+                id?: string | null;
+            };
         };
         EditProjectRequest: {
             /** @description Se recortan los espacios de los extremos. Tras recortar, de 1 a 200 caracteres y sin NUL; si no, 422. */
@@ -2989,7 +3009,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description status no es active, paused, future, completed ni archived. */
+            /** @description Código validation-error. En status, uno que no es active, paused, future, completed ni archived. En notes, notas con un estado que no cierra, una nota repetida, archivada o que no es de este proyecto, o un lugar inválido o ajeno (RN-72): no se guarda nada. */
             422: {
                 headers: {
                     [name: string]: unknown;

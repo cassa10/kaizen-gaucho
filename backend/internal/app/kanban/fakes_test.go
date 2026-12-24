@@ -11,6 +11,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/platform/clock"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
 )
@@ -77,6 +78,7 @@ type statusCall struct {
 	userID, projectID string
 	status            inbox.ProjectStatus
 	closeOpen         bool
+	moves             []reading.NoteMove
 }
 
 // projectEditCall es lo que el servicio le pide al repo para reemplazar título y descripción de un proyecto (RN-67).
@@ -264,11 +266,11 @@ func (f *fakeRepo) FindProjectDetail(_ context.Context, userID, id string) (inbo
 }
 
 // UpdateProjectStatus guarda la llamada y cambia el estado del proyecto del usuario. La regla de cierre vive en domain (CheckClosure) y la aplica el adaptador: aquí el error se inyecta con fail. Lo ajeno o inexistente es kanban.ErrNotFound.
-func (f *fakeRepo) UpdateProjectStatus(_ context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error) {
+func (f *fakeRepo) UpdateProjectStatus(_ context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, moves []reading.NoteMove) (inbox.Project, error) {
 	if err := f.err("UpdateProjectStatus"); err != nil {
 		return inbox.Project{}, err
 	}
-	f.statusSets = append(f.statusSets, statusCall{userID: userID, projectID: projectID, status: status, closeOpen: closeOpen})
+	f.statusSets = append(f.statusSets, statusCall{userID: userID, projectID: projectID, status: status, closeOpen: closeOpen, moves: moves})
 	for i, p := range f.projects {
 		if p.ID == projectID && p.UserID == userID {
 			f.projects[i].Status = status

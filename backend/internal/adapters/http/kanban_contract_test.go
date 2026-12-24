@@ -17,6 +17,7 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/dailyplan"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 )
 
@@ -65,6 +66,7 @@ type fakeKanban struct {
 	gotProjectID string
 	gotTarget    inbox.ProjectStatus
 	gotCloseOpen bool
+	gotMoves     []reading.NoteMove
 	gotCreate    inbound.CreateNextActionCommand
 	gotInput     inbound.UpdateInput
 	gotEdit      inbound.EditInput
@@ -119,9 +121,9 @@ func (f *fakeKanban) ProjectDetail(_ context.Context, userID, projectID string) 
 	return f.detail, f.err
 }
 
-func (f *fakeKanban) UpdateProjectStatus(_ context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool) (inbox.Project, error) {
+func (f *fakeKanban) UpdateProjectStatus(_ context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, moves []reading.NoteMove) (inbox.Project, error) {
 	f.calls++
-	f.gotUser, f.gotProjectID, f.gotTarget, f.gotCloseOpen = userID, projectID, status, closeOpen
+	f.gotUser, f.gotProjectID, f.gotTarget, f.gotCloseOpen, f.gotMoves = userID, projectID, status, closeOpen, moves
 	return f.project, f.err
 }
 

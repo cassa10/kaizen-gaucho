@@ -14,6 +14,7 @@ import { useContexts } from "../inbox/queries";
 import { ProjectLinkSection } from "./ProjectLinkSection";
 import { ProjectProgress } from "./ProjectProgress";
 import { useSegments } from "../kanban/queries";
+import { useNotes } from "../learning/noteQueries";
 import { PlacedNotes } from "../learning/PlacedNotes";
 import { CloseProjectDialog } from "./CloseProjectDialog";
 import { DeleteProjectDialog } from "./DeleteProjectDialog";
@@ -63,7 +64,9 @@ export function ProjectDetailPage() {
   const statusRef = useRef<HTMLSelectElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const [adding, setAdding] = useState(false);
-  // Cierre que espera confirmación: lo abre el 409 del PATCH, con el conteo que manda el servidor.
+  const allNotes = useNotes(OPTIONAL).data?.notes ?? [];
+  const notes = allNotes.filter((note) => note.place.type === "project" && note.place.id === id);
+  // Cierre que espera confirmación: lo abren las notas del proyecto o el 409 del PATCH, con el conteo del servidor.
   const [closing, setClosing] = useState<PendingClose | null>(null);
   // Un 404 al refrescar deja los datos viejos en caché: el proyecto ya no existe, así que no se muestran.
   const detail = isProjectGone(project.error) ? undefined : project.data;
@@ -83,18 +86,16 @@ export function ProjectDetailPage() {
   // Sin close_open_actions, el servidor responde 409 solo al cerrar con acciones abiertas.
   function changeTo(status: ProjectStatus) {
     setChoosingClose(false);
+    // Con notas se pregunta antes de mandar nada (RN-72). El servidor cuenta todas las no hechas, también Algún día.
+    if ((status === "completed" || status === "archived") && notes.length > 0) {
+      const openActions = detail?.actions.filter((action) => !action.done).length ?? 0;
+      setClosing({ status, openActions });
+      return;
+    }
     failedStatus(() =>
       changeStatus.mutateAsync({ status, close_open_actions: false }).catch((failure: unknown) => {
         if (!(failure instanceof OpenActionsError)) throw failure;
         setClosing({ status, openActions: failure.openActions });
-      }),
-    );
-  }
-
-  function confirmClose(status: ProjectStatus) {
-    failedStatus(() =>
-      changeStatus.mutateAsync({ status, close_open_actions: true }).finally(() => {
-        setClosing(null);
       }),
     );
   }
@@ -342,12 +343,11 @@ export function ProjectDetailPage() {
           </div>
           {closing && (
             <CloseProjectDialog
+              projectId={id}
+              status={closing.status}
               openActions={closing.openActions}
-              pending={changeStatus.isPending}
+              notes={notes}
               returnFocusTo={statusRef}
-              onConfirm={() => {
-                confirmClose(closing.status);
-              }}
               onClose={() => {
                 setClosing(null);
               }}

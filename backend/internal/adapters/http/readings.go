@@ -34,7 +34,8 @@ type noteBody struct {
 	Comment string `json:"comment"`
 	Rating  *int   `json:"rating"`
 
-	Place placeBody `json:"place"`
+	Place   placeBody `json:"place"`
+	Pending bool      `json:"pending"`
 }
 
 type placeBody struct {
@@ -44,7 +45,7 @@ type placeBody struct {
 }
 
 func toNoteBody(n reading.Note) noteBody {
-	return noteBody{ID: n.ID, Title: n.Title, URL: n.URL, Author: n.Author, Comment: n.Comment, Rating: n.Rating, Place: placeBody(n.Place)}
+	return noteBody{ID: n.ID, Title: n.Title, URL: n.URL, Author: n.Author, Comment: n.Comment, Rating: n.Rating, Place: placeBody(n.Place), Pending: n.Pending}
 }
 
 type noteInput struct {

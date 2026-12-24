@@ -492,6 +492,7 @@ export const strings = {
         archive: "¿Ya no la usás, pero querés conservarla?",
       },
       archivedFrom: (name: string) => `Archivo · antes en ${name}`,
+      closedProject: (name: string) => `Proyecto cerrado · ${name}`,
       leaves: (name: string) => `Deja de aparecer en ${name}. Guardamos de dónde vino.`,
       pick: { project: "Elegí un proyecto", area: "Elegí un área", resource: "Elegí un recurso" },
       required: {
@@ -858,6 +859,11 @@ export const strings = {
         open === 1
           ? "Este proyecto tiene 1 acción abierta. Si lo cerrás, pasa a hechas."
           : `Este proyecto tiene ${String(open)} acciones abiertas. Si lo cerrás, pasan a hechas.`,
+      notesQuestion: (n: number) =>
+        n === 1 ? "¿Qué hacemos con su nota?" : `¿Qué hacemos con sus ${String(n)} notas?`,
+      archiveAll: "Archivar todas",
+      later: "Decidir después",
+      laterHint: "Las que dejes para después quedan en «Sin clasificar».",
       confirm: "Cerrar proyecto",
     },
     errors: {

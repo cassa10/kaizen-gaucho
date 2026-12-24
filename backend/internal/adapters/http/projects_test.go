@@ -3,10 +3,13 @@ package http
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/inbox"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/reading"
 )
 
 // El id sale de la ruta y el user_id del token; la respuesta no se guarda en caché.
@@ -137,5 +140,33 @@ func TestUpdateProjectInvalidStatusIs422(t *testing.T) {
 				t.Fatalf("code = %q, want validation-error", got)
 			}
 		})
+	}
+}
+
+// Las notas llegan al caso de uso con los uuid canónicos; uno que no es uuid llega vacío y lo rechaza el dominio (RN-72).
+func TestUpdateProjectPassesNotes(t *testing.T) {
+	t.Parallel()
+	fake := &fakeKanban{project: inbox.Project{ID: kanbanProjectID, Status: inbox.ProjectCompleted}}
+	h := NewRouter(testDeps(RouterDeps{Kanban: fake}))
+	body := `{"status":"completed","notes":[{"id":"` + strings.ToUpper(readingID) + `","place":{"type":"area","id":"urn:uuid:` + readingID + `"}},{"id":"mala","place":{"type":"resource","id":"mala"}},{"id":"` + readingID + `","place":{"type":"archive","id":null}}]}`
+	rec := do(h, http.MethodPatch, "/api/v1/projects/"+kanbanProjectID, validJSON, body, nil, map[string]string{"Authorization": bearerGood})
+	id, empty := readingID, ""
+	want := []reading.NoteMove{
+		{ID: readingID, Place: reading.Place{Type: reading.PlaceArea, ID: &id}},
+		{ID: "", Place: reading.Place{Type: reading.PlaceResource, ID: &empty}},
+		{ID: readingID, Place: reading.Place{Type: reading.PlaceArchive}},
+	}
+	if rec.Code != http.StatusOK || !reflect.DeepEqual(fake.gotMoves, want) {
+		t.Fatalf("status = %d, notas = %+v (%s)", rec.Code, fake.gotMoves, rec.Body.String())
+	}
+}
+
+func TestUpdateProjectInvalidNotesIs422(t *testing.T) {
+	t.Parallel()
+	fake := &fakeKanban{err: reading.ErrNoteMoves}
+	h := NewRouter(testDeps(RouterDeps{Kanban: fake}))
+	rec := do(h, http.MethodPatch, "/api/v1/projects/"+kanbanProjectID, validJSON, `{"status":"completed"}`, nil, map[string]string{"Authorization": bearerGood})
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"field":"notes"`) || problemCode(t, rec) != "validation-error" {
+		t.Fatalf("status = %d, want 422 en notes (%s)", rec.Code, rec.Body.String())
 	}
 }
