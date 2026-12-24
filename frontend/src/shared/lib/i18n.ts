@@ -352,6 +352,34 @@ export const strings = {
   learning: {
     title: "Aprendizaje",
     resources: "Recursos",
+    guide: {
+      open: "Guía P.A.R.A.",
+      link: "¿No sabés cuál elegir?",
+      title: "¿Dónde va cada cosa?",
+      intro: "P.A.R.A. ordena todo en cuatro lugares: proyectos, áreas, recursos y archivo.",
+      example: "Ejemplo:",
+      levels: {
+        project: {
+          detail: "Algo que estás haciendo y tiene un final.",
+          example: "Pintar el living: cuando está pintado, se terminó.",
+        },
+        area: {
+          detail: "Algo que cuidás siempre, sin fecha de fin.",
+          example: "La casa: siempre hay algo que mantener.",
+        },
+        resource: {
+          detail: "Un tema que te interesa y querés tener a mano.",
+          example: "Decoración: ideas y colores para cuando los necesites.",
+        },
+        archive: {
+          detail: "Lo que ya no usás, pero querés conservar.",
+          example: "Los presupuestos del living ya pintado.",
+        },
+      },
+      helpLead: "Si dudás, empezá por arriba.",
+      help: "¿Sirve para un proyecto? Si no, ¿para un área? Si no, ¿es un tema que te interesa? Si ya no lo usás, va al archivo.",
+      close: "Entendido",
+    },
     loading: "Cargando recursos…",
     add: "Nuevo recurso",
     empty: "Todavía no tenés recursos",

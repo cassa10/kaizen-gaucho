@@ -7,6 +7,7 @@ import { Rated, TitleRow } from "./fields";
 import { LearningTabs } from "./LearningTabs";
 import { NoteDeleteDialog, NoteEditor } from "./NoteEditor";
 import { isUnfiled, useNotes, type Note } from "./noteQueries";
+import { ParaGuide } from "./ParaGuide";
 import { PlaceBadge, PlaceButton, PlaceDialog, placedMessage } from "./PlaceDialog";
 import { RowActions } from "./RowActions";
 import "./ResourcesPage.css";
@@ -71,6 +72,7 @@ export function NotesPage() {
         <h1 tabIndex={-1} ref={heading}>
           {strings.learning.title}
         </h1>
+        <ParaGuide />
         {data && !empty && add}
       </div>
       <LearningTabs />

@@ -681,7 +681,8 @@ func TestProcessRollsBackOnFailedInsert(t *testing.T) {
 		if err != nil {
 			t.Fatalf("FindItem: %v", err)
 		}
-		ctxRow := e.contextByCode(t, repo, u.ID, "computer")
+		// Propio: la base no deja borrar uno del sistema.
+		ctxRow := newCustomContext(t, e, NewKanbanRepository(e.pool, ids.Generator{}), u.ID, "Taller")
 		d, err := inbox.NewDecision("next_action", e.segmentID(t, repo, u.ID), ctxRow.ID, "", "", nil, "")
 		if err != nil {
 			t.Fatalf("NewDecision: %v", err)
