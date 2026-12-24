@@ -8,36 +8,30 @@ import { useNotes, type Note } from "./noteQueries";
 import { PlaceButton, PlaceDialog, placedMessage } from "./PlaceDialog";
 import "./ReadingsPage.css";
 
-/** El título y el enlace siempre a la vista; el comentario, al tocar el título. Sin comentario no hay nada que abrir. */
+/** El título y el enlace siempre a la vista; el comentario, al tocar el título. */
 function NoteText({ note }: { note: Note }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
     <div className="reading-main">
       <TitleRow url={note.url}>
-        {note.comment ? (
-          <button
-            type="button"
-            className="placed-toggle reading-title"
-            aria-expanded={open}
-            aria-controls={id}
-            onClick={() => {
-              setOpen(!open);
-            }}
-          >
-            <Icon name="next" />
-            <span>{note.title}</span>
-          </button>
-        ) : (
-          <p className="reading-title">{note.title}</p>
-        )}
+        <button
+          type="button"
+          className="placed-toggle reading-title"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => {
+            setOpen(!open);
+          }}
+        >
+          <Icon name="next" />
+          <span>{note.title}</span>
+        </button>
       </TitleRow>
       {note.author && <p className="reading-source">{note.author}</p>}
-      {note.comment && (
-        <p id={id} className="note-comment" hidden={!open}>
-          {note.comment}
-        </p>
-      )}
+      <p id={id} className={note.comment ? "note-comment" : "note-comment is-empty"} hidden={!open}>
+        {note.comment || strings.notes.noComment}
+      </p>
     </div>
   );
 }

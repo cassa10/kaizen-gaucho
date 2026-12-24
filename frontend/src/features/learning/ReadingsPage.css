@@ -250,10 +250,6 @@
   gap: 0.5rem;
   min-width: 0;
 }
-.reading-convert {
-  flex: none;
-  width: fit-content;
-}
 /* Dos clases: le gana al estilo general de los botones de Áreas. */
 .reading-actions .reading-icon-button {
   position: relative;
@@ -311,6 +307,9 @@
   font-size: 0.875rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.note-comment.is-empty {
+  color: var(--color-muted);
 }
 .note-unfiled,
 .note-place {
@@ -387,6 +386,11 @@
   .reading-actions {
     justify-content: flex-start;
     margin-top: 0.5rem;
+  }
+  /* Los botones arrancan en el borde izquierdo: centrado, el tooltip se saldría de la pantalla. */
+  .reading-icon-button:is(:hover, :focus-visible)::after {
+    left: 0;
+    transform: none;
   }
 }
 .placed-notes {

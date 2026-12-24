@@ -131,7 +131,8 @@ export function ReadingsPage() {
                     {reading.status === "read" && (
                       <button
                         type="button"
-                        className="resource-button is-outline reading-convert"
+                        className="reading-icon-button"
+                        data-tooltip={strings.notes.convert}
                         aria-label={strings.notes.convertFor(reading.title)}
                         aria-haspopup="dialog"
                         onClick={(event) => {
@@ -142,7 +143,6 @@ export function ReadingsPage() {
                         }}
                       >
                         <Icon name="note" />
-                        {strings.notes.convert}
                       </button>
                     )}
                     <RowActions
