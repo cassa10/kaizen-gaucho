@@ -71,7 +71,8 @@
   }
 }
 
-.plan-block .plan-subtitle {
+.plan-block .plan-subtitle,
+.plan-waiting .plan-subtitle {
   color: var(--color-heading);
   font-size: 1.25rem;
   font-style: italic;

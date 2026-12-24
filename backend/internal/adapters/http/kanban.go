@@ -190,11 +190,12 @@ type reminderCountsBody struct {
 	Upcoming int `json:"upcoming"`
 }
 
-// todayBody es la vista "Para hoy": la fecha local del usuario, sus acciones y En Espera.
+// todayBody es la vista "Para hoy": la fecha local del usuario, sus acciones y Recordatorios / En Espera de hoy y de mañana.
 type todayBody struct {
-	Date    string            `json:"date"`
-	Actions []todayActionBody `json:"actions"`
-	Waiting []waitingBody     `json:"waiting"`
+	Date            string            `json:"date"`
+	Actions         []todayActionBody `json:"actions"`
+	Waiting         []waitingBody     `json:"waiting"`
+	WaitingTomorrow []waitingBody     `json:"waiting_tomorrow"`
 }
 
 // todayActionBody suma el vencimiento a la acción (embebida: el mapeo JSON es el mismo).
@@ -572,12 +573,15 @@ func (h *kanbanHandler) today(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	body := todayBody{Date: view.Date, Actions: make([]todayActionBody, 0, len(view.Actions)), Waiting: make([]waitingBody, 0, len(view.Waiting))}
+	body := todayBody{Date: view.Date, Actions: make([]todayActionBody, 0, len(view.Actions)), Waiting: make([]waitingBody, 0, len(view.Waiting)), WaitingTomorrow: make([]waitingBody, 0, len(view.WaitingTomorrow))}
 	for _, a := range view.Actions {
 		body.Actions = append(body.Actions, todayActionBody{nextActionBody: toNextActionBody(a.NextAction), UpdatedAt: a.UpdatedAt.UTC(), DueStatus: a.DueStatus})
 	}
 	for _, wi := range view.Waiting {
 		body.Waiting = append(body.Waiting, toWaitingBody(wi))
+	}
+	for _, wi := range view.WaitingTomorrow {
+		body.WaitingTomorrow = append(body.WaitingTomorrow, toWaitingBody(wi))
 	}
 	writeJSON(w, http.StatusOK, body)
 }

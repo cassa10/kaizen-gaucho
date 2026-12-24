@@ -935,7 +935,7 @@ export const strings = {
         "Esa acción no se puede marcar: las delegadas y las de Algún día/Tal vez no van al plan.",
     },
     waiting: {
-      title: "En Espera",
+      title: "Recordatorios / En Espera",
       delegatedTo: (person: string, followUp: string) =>
         `Delegado a ${person} · seguimiento ${followUp}`,
       // stale arranca en 3 días: nunca hay singular.
@@ -993,7 +993,7 @@ export const strings = {
         calendar: "Mirar el calendario de hoy y de mañana",
         free_time: "¿Cuánto tiempo libre tenés?",
         inbox: "Procesar el Inbox",
-        waiting: "Mirar En Espera",
+        waiting: "Mirar Recordatorios / En Espera",
         weekly_priorities: "Mirar las prioridades semanales",
         next_actions: "Mirar Acciones Siguientes y elegir la Roca y las otras según el tiempo",
       },

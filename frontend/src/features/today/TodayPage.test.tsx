@@ -171,8 +171,12 @@ function failure(status: number) {
   return { error: problem(status), response: new Response(null, { status }) };
 }
 
-function todayReply(actions: TodayAction[], waiting: WaitingItem[] = []) {
-  return ok({ date: TODAY_DATE, actions, waiting });
+function todayReply(
+  actions: TodayAction[],
+  waiting: WaitingItem[] = [],
+  waitingTomorrow: WaitingItem[] = [],
+) {
+  return ok({ date: TODAY_DATE, actions, waiting, waiting_tomorrow: waitingTomorrow });
 }
 
 /** Cada GET /today responde el siguiente turno; el último se repite. El plan del día llega vacío. */
@@ -587,48 +591,102 @@ describe("TodayPage", () => {
     expect(screen.queryByRole("heading", { name: strings.errors.view.title })).toBeNull();
   });
 
-  describe("Recordatorios", () => {
-    const reminders = () => screen.getByRole("region", { name: strings.reminders.title });
+  describe("Recordatorios / En Espera", () => {
+    const TITLE = strings.today.waiting.title;
+    const findBlock = () => screen.findByRole("region", { name: TITLE });
+    const day = (name: string) =>
+      within(screen.getByRole("group", { name: strings.today.plan.day })).getByRole("button", {
+        name,
+      });
 
-    it("muestra los vencidos primero y después los próximos, con el estado en texto", async () => {
+    it("es un solo bloque dentro del Plan del día, entre la Roca y las Secundarias", async () => {
+      mockToday(todayReply([CALL], [QUOTE, CALL_BACK]));
+      renderToday();
+
+      const block = await findBlock();
+      const plan = screen.getByRole("region", { name: strings.today.plan.title });
+      expect(plan.contains(block)).toBe(true);
+      const headings = within(plan)
+        .getAllByRole("heading", { level: 3 })
+        .map((heading) => heading.textContent);
+      expect(headings[0]).toMatch(/^Roca/);
+      expect(headings[1]).toContain(TITLE);
+      expect(headings[2]).toMatch(/^Secundarias/);
+      expect(screen.getAllByRole("region", { name: TITLE })).toHaveLength(1);
+      expect(screen.queryByRole("region", { name: strings.reminders.title })).toBeNull();
+      expect(within(block).getAllByRole("listitem")).toHaveLength(2);
+    });
+
+    it("sigue el filtro: Mañana muestra lo de mañana y Hoy vuelve a lo de hoy", async () => {
+      mockToday(todayReply([], [QUOTE], [CALL_BACK]));
+      renderToday();
+
+      await findBlock();
+      expect(screen.queryByText(CALL_BACK.title)).toBeNull();
+
+      fireEvent.click(day(strings.today.plan.tomorrow));
+      expect(await within(await findBlock()).findByText(CALL_BACK.title)).toBeTruthy();
+      expect(screen.queryByText(QUOTE.title)).toBeNull();
+
+      fireEvent.click(day(strings.today.plan.today));
+      expect(within(await findBlock()).getByText(QUOTE.title)).toBeTruthy();
+    });
+
+    it("sin ítems para el día elegido no muestra el bloque", async () => {
+      mockToday(todayReply([], [QUOTE]));
+      renderToday();
+
+      await findBlock();
+      fireEvent.click(day(strings.today.plan.tomorrow));
+      expect(
+        await screen.findByRole("button", { name: strings.today.plan.chooseRock }),
+      ).toBeTruthy();
+      expect(screen.queryByRole("region", { name: TITLE })).toBeNull();
+    });
+
+    it("con solo ítems de mañana dice que no hay nada para hoy", async () => {
+      mockToday(todayReply([], [], [CALL_BACK]));
+      renderToday();
+
+      expect(await screen.findByText(strings.today.empty)).toBeTruthy();
+      expect(
+        await screen.findByRole("button", { name: strings.today.plan.chooseRock }),
+      ).toBeTruthy();
+      expect(screen.queryByRole("region", { name: TITLE })).toBeNull();
+    });
+
+    it("en Mañana se reprograma y se completa desde el bloque", async () => {
+      mockToday(todayReply([], [], [CALL_BACK]));
+      post.mockResolvedValueOnce({ data: {} as never, response: new Response() });
+      renderToday();
+
+      await screen.findByRole("button", { name: strings.today.plan.chooseRock });
+      fireEvent.click(day(strings.today.plan.tomorrow));
+      const dialog = await openWaitingReschedule(CALL_BACK);
+      fireEvent.click(within(dialog).getByRole("button", { name: strings.inbox.cancel }));
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: strings.today.waiting.completeFor(CALL_BACK.title),
+        }),
+      );
+
+      await waitFor(() => {
+        expect(post).toHaveBeenCalledWith("/next-actions/{id}/done", {
+          params: { path: { id: CALL_BACK.id } },
+        });
+      });
+    });
+
+    it("muestra los vencidos y los próximos con el estado en texto", async () => {
       mockToday(todayReply([], [RENEW, REPORT, CALL_BACK]));
       renderToday();
 
-      await screen.findByRole("region", { name: strings.reminders.title });
-      const rows = within(reminders()).getAllByRole("listitem");
-      expect(rows).toHaveLength(2);
+      const rows = within(await findBlock()).getAllByRole("listitem");
+      expect(rows).toHaveLength(3);
       expect(await within(rows[0]).findByText(strings.reminders.overdue)).toBeTruthy();
       expect(rows[0].textContent).toContain(RENEW.title);
-      expect(await within(rows[1]).findByText(strings.reminders.upcoming)).toBeTruthy();
-      expect(rows[1].textContent).toContain(CALL_BACK.title);
-    });
-
-    it("va antes del plan y sus ítems no se repiten en En Espera", async () => {
-      mockToday(todayReply([], [QUOTE, CALL_BACK]));
-      renderToday();
-
-      const block = await screen.findByRole("region", { name: strings.reminders.title });
-      const plan = await screen.findByRole("region", { name: strings.today.plan.title });
-      expect(block.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(screen.getAllByText(CALL_BACK.title)).toHaveLength(1);
-      expect(within(waitingSection()).queryByText(CALL_BACK.title)).toBeNull();
-    });
-
-    it("se pliega y se despliega, y plegado muestra cuántos hay", async () => {
-      mockToday(todayReply([], [RENEW, CALL_BACK]));
-      renderToday();
-
-      const toggle = await screen.findByRole("button", {
-        name: `${strings.reminders.title} 2 ${strings.reminders.overdue}`,
-      });
-      expect(toggle.getAttribute("aria-expanded")).toBe("true");
-
-      fireEvent.click(toggle);
-      expect(toggle.getAttribute("aria-expanded")).toBe("false");
-      expect(within(reminders()).queryAllByRole("listitem")).toHaveLength(0);
-
-      fireEvent.click(toggle);
-      expect(within(reminders()).getAllByRole("listitem")).toHaveLength(2);
+      expect(await within(rows[2]).findByText(strings.reminders.upcoming)).toBeTruthy();
+      expect(rows[2].textContent).toContain(CALL_BACK.title);
     });
 
     it("sin vencidos el contador avisa como próximo", async () => {
@@ -636,38 +694,10 @@ describe("TodayPage", () => {
       renderToday();
 
       const toggle = await screen.findByRole("button", {
-        name: `${strings.reminders.title} 1 ${strings.reminders.upcoming}`,
+        name: `${TITLE} 1 ${strings.reminders.upcoming}`,
       });
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
       expect(toggle.querySelector(".reminder-badge-upcoming")?.textContent).toBe("1");
-    });
-
-    it("sin recordatorios no muestra el bloque", async () => {
-      mockToday(todayReply([], [QUOTE]));
-      renderToday();
-
-      await screen.findByRole("region", { name: strings.today.waiting.title });
-      expect(screen.queryByRole("region", { name: strings.reminders.title })).toBeNull();
-    });
-
-    it("con solo recordatorios no muestra En Espera ni dice que no hay nada", async () => {
-      mockToday(todayReply([], [CALL_BACK]));
-      renderToday();
-
-      await screen.findByRole("region", { name: strings.reminders.title });
-      expect(screen.queryByRole("region", { name: strings.today.waiting.title })).toBeNull();
-      expect(screen.queryByText(strings.today.empty)).toBeNull();
-    });
-  });
-
-  describe("En Espera", () => {
-    it("va después de Para hoy", async () => {
-      mockToday(todayReply([CALL], [QUOTE]));
-      renderToday();
-
-      const today = await screen.findByRole("region", { name: strings.today.label });
-      expect(
-        today.compareDocumentPosition(waitingSection()) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
     });
 
     it("con En Espera y sin Para hoy no dice que no hay nada para hoy", async () => {
@@ -742,7 +772,7 @@ describe("TodayPage", () => {
       mockToday(todayReply([], [CALL_BACK]));
       renderToday();
 
-      await screen.findByRole("region", { name: strings.reminders.title });
+      await screen.findByRole("region", { name: strings.today.waiting.title });
       expect(await within(rowOf(CALL_BACK.title)).findByText(/12.*dic.*2026, 17:00/)).toBeTruthy();
     });
 

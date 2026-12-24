@@ -562,7 +562,7 @@ func (s *Service) editDay(ctx context.Context, userID string, stored *time.Time,
 	return &change, nil
 }
 
-// Today arma la vista "Para hoy": las acciones abiertas, propias y con fecha hasta hoy, cada una con su estado de vencimiento, y En Espera (RN-38).
+// Today arma la vista "Para hoy": las acciones abiertas, propias y con fecha hasta hoy, cada una con su estado de vencimiento, y Recordatorios / En Espera de hoy y de mañana (RN-38).
 func (s *Service) Today(ctx context.Context, userID string) (kanban.TodayView, error) {
 	loc, err := s.userLocation(ctx, userID)
 	if err != nil {
@@ -582,25 +582,30 @@ func (s *Service) Today(ctx context.Context, userID string) (kanban.TodayView, e
 	for i := range actions {
 		actions[i].DueStatus = kanban.DueStatus(actions[i].ActionDate, today, loc)
 	}
-	waiting, err := s.waiting(ctx, userID, now, loc, before)
+	waiting, waitingTomorrow, err := s.waiting(ctx, userID, now, loc, before)
 	if err != nil {
 		return kanban.TodayView{}, err
 	}
-	return kanban.TodayView{Date: today, Actions: actions, Waiting: waiting}, nil
+	return kanban.TodayView{Date: today, Actions: actions, Waiting: waiting, WaitingTomorrow: waitingTomorrow}, nil
 }
 
-// waiting arma En Espera (RN-38): las delegadas con seguimiento antes de before (el inicio de mañana), los recordatorios próximos o vencidos (RN-36) y las acciones con fecha de esta semana (lunes a domingo) o estancadas (3 días o más). La fecha clave es el inicio del día de follow_up_date, del día local de reminder_at o action_date (ADR-0014); SortWaiting ordena.
-func (s *Service) waiting(ctx context.Context, userID string, now time.Time, loc *time.Location, before time.Time) ([]kanban.WaitingItem, error) {
+// waiting arma Recordatorios / En Espera (RN-38), por fecha local. ws es el de hoy: las delegadas con seguimiento hasta hoy, los recordatorios de hoy o vencidos y las acciones con fecha de esta semana (lunes a domingo) o estancadas (3 días o más). next es el de mañana: delegadas y recordatorios de esa fecha. La fecha clave es el inicio del día de follow_up_date, del día local de reminder_at o action_date (ADR-0014); SortWaiting ordena. beforeToday es el inicio de mañana.
+func (s *Service) waiting(ctx context.Context, userID string, now time.Time, loc *time.Location, beforeToday time.Time) (ws, next []kanban.WaitingItem, err error) {
 	today := kanban.LocalDate(now, loc)
-	delegated, err := s.repo.DelegatedDue(ctx, userID, before)
+	tomorrow := kanban.Tomorrow(now, loc)
+	// Las delegadas se piden hasta el inicio de pasado mañana, para que entren las de mañana.
+	beforeTomorrow, err := startOfDay(kanban.Tomorrow(beforeToday, loc), loc)
 	if err != nil {
-		return nil, fmt.Errorf("listar delegadas: %w", err)
+		return nil, nil, fmt.Errorf("inicio de pasado mañana: %w", err)
+	}
+	delegated, err := s.repo.DelegatedDue(ctx, userID, beforeTomorrow)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listar delegadas: %w", err)
 	}
 	reminders, err := s.repo.OpenReminders(ctx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("listar recordatorios: %w", err)
+		return nil, nil, fmt.Errorf("listar recordatorios: %w", err)
 	}
-	var ws []kanban.WaitingItem
 	for _, a := range delegated {
 		// La base no devuelve una delegada sin Delegation (el filtro exige follow_up_date y la CHECK de par, migración 00009, pone delegated_to con él). Si llega, no se muestra: sin persona ni fecha no hay ítem que mostrar.
 		if a.Delegation == nil {
@@ -608,27 +613,39 @@ func (s *Service) waiting(ctx context.Context, userID string, now time.Time, loc
 		}
 		key := a.Delegation.FollowUp
 		to := a.Delegation.To
-		ws = append(ws, kanban.WaitingItem{ID: a.ID, Title: a.Title, ContextID: a.ContextID, Kind: kanban.WaitingDelegated, DelegatedTo: &to, FollowUpDate: &key, DateKey: key, DueStatus: kanban.DueStatus(&key, today, loc)})
+		item := kanban.WaitingItem{ID: a.ID, Title: a.Title, ContextID: a.ContextID, Kind: kanban.WaitingDelegated, DelegatedTo: &to, FollowUpDate: &key, DateKey: key, DueStatus: kanban.DueStatus(&key, today, loc)}
+		if kanban.LocalDate(key, loc) <= today {
+			ws = append(ws, item)
+		} else {
+			next = append(next, item)
+		}
 	}
 	for _, r := range reminders {
-		due := kanban.ReminderDueStatus(now, r.ReminderAt, r.WarnBeforeHours)
-		if due == kanban.DueNone {
+		// Manda la fecha, no la ventana de aviso: el de hoy entra aunque todavía no avise.
+		day := kanban.LocalDate(r.ReminderAt, loc)
+		if day > tomorrow {
 			continue
 		}
-		key, err := startOfDay(kanban.LocalDate(r.ReminderAt, loc), loc)
+		key, err := startOfDay(day, loc)
 		if err != nil {
-			return nil, fmt.Errorf("inicio del día del recordatorio: %w", err)
+			return nil, nil, fmt.Errorf("inicio del día del recordatorio: %w", err)
 		}
-		ws = append(ws, kanban.WaitingItem{ID: r.ID, Title: r.Title, ContextID: r.ContextID, Kind: kanban.WaitingReminder, DateKey: key, At: r.ReminderAt, WarnBeforeHours: r.WarnBeforeHours, DueStatus: due})
+		due := kanban.ReminderDueStatus(now, r.ReminderAt, r.WarnBeforeHours)
+		item := kanban.WaitingItem{ID: r.ID, Title: r.Title, ContextID: r.ContextID, Kind: kanban.WaitingReminder, DateKey: key, At: r.ReminderAt, WarnBeforeHours: r.WarnBeforeHours, DueStatus: due}
+		if day <= today {
+			ws = append(ws, item)
+		} else {
+			next = append(next, item)
+		}
 	}
 	// Las acciones con fecha de esta semana o estancadas: el corte es el inicio del próximo lunes (exclusivo). TodayActions trae todo lo anterior, incluidas las más viejas que el lunes, y ScheduledKind separa estancadas y de la semana (una estancada puede ser de esta semana) y descarta el resto.
 	weekEnd, err := startOfDay(kanban.NextWeekStart(today), loc)
 	if err != nil {
-		return nil, fmt.Errorf("inicio de la semana siguiente: %w", err)
+		return nil, nil, fmt.Errorf("inicio de la semana siguiente: %w", err)
 	}
 	scheduled, err := s.repo.TodayActions(ctx, userID, weekEnd)
 	if err != nil {
-		return nil, fmt.Errorf("listar acciones con fecha: %w", err)
+		return nil, nil, fmt.Errorf("listar acciones con fecha: %w", err)
 	}
 	for _, a := range scheduled {
 		if a.ActionDate == nil { // la base filtra action_date < corte, así que no llega; sin fecha no hay semana ni atraso que medir
@@ -641,7 +658,8 @@ func (s *Service) waiting(ctx context.Context, userID string, now time.Time, loc
 		ws = append(ws, kanban.WaitingItem{ID: a.ID, Title: a.Title, ContextID: a.ContextID, Kind: kind, ActionDate: a.ActionDate, DaysPending: days, DateKey: *a.ActionDate, DueStatus: kanban.DueStatus(a.ActionDate, today, loc)})
 	}
 	kanban.SortWaiting(ws)
-	return ws, nil
+	kanban.SortWaiting(next)
+	return ws, next, nil
 }
 
 // Reminders lista los recordatorios abiertos del usuario con su vencimiento respecto del reloj (ADR-0011) y en el orden de la lista: vencidos, próximos y el resto.

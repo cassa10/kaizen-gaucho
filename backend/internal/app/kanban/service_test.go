@@ -1686,7 +1686,7 @@ func waitingFixture() *fakeRepo {
 	return f
 }
 
-// En Espera trae las delegadas con seguimiento hasta hoy (la vencida con badge overdue, la de hoy sin badge) y los recordatorios próximos o vencidos. La futura, el recordatorio con none, el hecho y el ajeno no entran (RN-36, RN-37).
+// En Espera de hoy trae las delegadas con seguimiento hasta hoy (la vencida con badge overdue, la de hoy sin badge) y los recordatorios de hoy o vencidos, también el que todavía no avisa. La futura, el recordatorio de otro día, el hecho y el ajeno no entran (RN-36, RN-37, RN-38).
 func TestTodayWaitingListsDueDelegationsAndReminders(t *testing.T) {
 	t.Parallel()
 	svc, _ := newService(waitingFixture())
@@ -1698,7 +1698,7 @@ func TestTodayWaitingListsDueDelegationsAndReminders(t *testing.T) {
 	for _, w := range view.Waiting {
 		got = append(got, w.ID+":"+kanban.LocalDate(w.DateKey, ba)+":"+w.DueStatus)
 	}
-	if want := "del-vencida:2026-12-05:overdue,rec-vencido:2026-12-08:overdue,del-hoy:2026-12-08:none,rec-proximo:2026-12-08:upcoming"; strings.Join(got, ",") != want {
+	if want := "del-vencida:2026-12-05:overdue,rec-vencido:2026-12-08:overdue,del-hoy:2026-12-08:none,rec-sin-aviso:2026-12-08:none,rec-proximo:2026-12-08:upcoming"; strings.Join(got, ",") != want {
 		t.Fatalf("en espera = %v, want %s", got, want)
 	}
 }
@@ -1787,7 +1787,7 @@ func TestTodayWaitingSkipsDelegationWithoutFields(t *testing.T) {
 	for _, w := range view.Waiting {
 		got = append(got, w.ID)
 	}
-	if want := "del-vencida,rec-vencido,del-hoy,rec-proximo"; strings.Join(got, ",") != want {
+	if want := "del-vencida,rec-vencido,del-hoy,rec-sin-aviso,rec-proximo"; strings.Join(got, ",") != want {
 		t.Fatalf("en espera = %v, want %s", got, want)
 	}
 }
@@ -3384,5 +3384,94 @@ func TestUpdateProjectStatusNoteMoves(t *testing.T) {
 	}
 	if len(f.statusSets) != 1 {
 		t.Fatalf("llamadas al repo = %+v, want ninguna nueva", f.statusSets)
+	}
+}
+
+// waitingIDs resume un bloque de Recordatorios / En Espera: id y vencimiento, en orden.
+func waitingIDs(ws []kanban.WaitingItem) string {
+	var out []string
+	for _, w := range ws {
+		out = append(out, w.ID+":"+w.DueStatus)
+	}
+	return strings.Join(out, ",")
+}
+
+// Hoy y Mañana se separan por fecha local, no por la ventana de aviso ni por UTC (RN-38). Santiago salta de 00:00 a 01:00 el 6/9/2026: el corte de pasado mañana y la fecha de cada recordatorio tienen que respetar la zona.
+func TestTodayWaitingSplitsTodayAndTomorrow(t *testing.T) {
+	t.Parallel()
+	for _, zone := range []struct{ name, today, tomorrow, after string }{
+		{name: "America/Argentina/Buenos_Aires", today: "2026-12-08", tomorrow: "2026-12-09", after: "2026-12-10"},
+		{name: "America/Santiago", today: "2026-09-04", tomorrow: "2026-09-05", after: "2026-09-06"},
+		{name: "America/Santiago", today: "2026-09-05", tomorrow: "2026-09-06", after: "2026-09-07"},
+		{name: "Pacific/Kiritimati", today: "2026-12-08", tomorrow: "2026-12-09", after: "2026-12-10"},
+	} {
+		t.Run(zone.name+" "+zone.today, func(t *testing.T) {
+			t.Parallel()
+			loc, err := time.LoadLocation(zone.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := func(day string, hour int) time.Time {
+				d, err := time.Parse(time.DateOnly, day) // en UTC: la medianoche de Santiago puede no existir
+				if err != nil {
+					t.Fatal(err)
+				}
+				return time.Date(d.Year(), d.Month(), d.Day(), hour, 30, 0, 0, loc)
+			}
+			startOf := func(day string) time.Time {
+				s, err := kanban.StartOfDay(day, loc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return s
+			}
+			f := fixture()
+			f.timezones[userA] = zone.name
+			f.addContext(userA, inbox.Context{ID: "ctx-delegar", Code: inbox.DelegateContextCode, Name: "Delegar", IsSystem: true})
+			rem := func(id string, when time.Time, warn int) {
+				f.addAction(fakeAction{na: inbox.NextAction{ID: id, UserID: userA, Title: id, ContextID: "ctx-compu", IsReminder: true, ReminderAt: &when, WarnBeforeHours: warn}, code: "computer"})
+			}
+			rem("rec-vencido", at(zone.today, 8), 0)
+			rem("rec-hoy-fuera-de-ventana", at(zone.today, 23), 0)
+			rem("rec-manana-fuera-de-ventana", at(zone.tomorrow, 23), 0)
+			rem("rec-manana-con-aviso", at(zone.tomorrow, 1), 72)
+			rem("rec-pasado-con-aviso", at(zone.after, 1), 72)
+			addDelegada(f, "del-hoy", startOf(zone.today))
+			addDelegada(f, "del-manana", startOf(zone.tomorrow))
+			addDelegada(f, "del-pasado", startOf(zone.after))
+			svc := NewService(f, &fakeIDs{}, clock.Fake{T: at(zone.today, 12)})
+
+			view, err := svc.Today(context.Background(), userA)
+			if err != nil {
+				t.Fatalf("Today: %v", err)
+			}
+			if got, want := waitingIDs(view.Waiting), "rec-vencido:overdue,del-hoy:none,rec-hoy-fuera-de-ventana:none"; got != want {
+				t.Fatalf("hoy = %s, want %s", got, want)
+			}
+			if got, want := waitingIDs(view.WaitingTomorrow), "del-manana:none,rec-manana-con-aviso:upcoming,rec-manana-fuera-de-ventana:none"; got != want {
+				t.Fatalf("mañana = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// Las acciones de la semana y las estancadas no pasan a Mañana (RN-38).
+func TestTodayWaitingTomorrowHasNoScheduled(t *testing.T) {
+	t.Parallel()
+	f := fixture()
+	f.addAction(fakeAction{na: inbox.NextAction{ID: "act-manana", UserID: userA, Title: "De mañana", ContextID: "ctx-compu", ActionDate: datePtr("2026-12-09")}, code: "computer"})
+	svc, _ := newService(f)
+	view, err := svc.Today(context.Background(), userA)
+	if err != nil || len(view.WaitingTomorrow) != 0 {
+		t.Fatalf("Today = %+v, %v; want Mañana vacío", view.WaitingTomorrow, err)
+	}
+}
+
+// El corte de pasado mañana que no se calcula sube como error. No va en paralelo: el seam es global.
+func TestTodayWaitingStartOfDayAfterTomorrowError(t *testing.T) {
+	failStartOfDay(t, "2026-12-10")
+	svc, _ := newService(fixture())
+	if _, err := svc.Today(context.Background(), userA); !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want errBoom", err)
 	}
 }

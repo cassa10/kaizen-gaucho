@@ -345,7 +345,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Para hoy del usuario: sus Acciones Siguientes abiertas, que no son recordatorios ni Algún día, con action_date hasta la fecha de hoy en su zona horaria (ADR-0011). Las de fecha anterior salen overdue. waiting suma, además de delegadas y recordatorios, las acciones con fecha de esta semana (week) y las estancadas hace 3 días o más (stale). */
+        /** Para hoy del usuario: sus Acciones Siguientes abiertas, que no son recordatorios ni Algún día, con action_date hasta la fecha de hoy en su zona horaria (ADR-0011). Las de fecha anterior salen overdue. waiting suma, además de delegadas y recordatorios, las acciones con fecha de esta semana (week) y las estancadas hace 3 días o más (stale). waiting_tomorrow trae las delegadas y los recordatorios de mañana. */
         get: operations["getToday"];
         put?: never;
         post?: never;
@@ -1749,8 +1749,10 @@ export interface components {
             date: string;
             /** @description Acciones para hoy, por action_date, created_at e id. Sin acciones, []. */
             actions: components["schemas"]["TodayAction"][];
-            /** @description En Espera: delegadas con seguimiento hasta hoy, recordatorios próximos o vencidos, acciones con fecha de esta semana (lunes a domingo, en la zona del usuario) y acciones estancadas (fecha local 3 días o más antes de hoy), ya ordenada (vencidos primero). Una acción es de un solo tipo: stale gana sobre week. Las de Algún día no entran. Sin ítems, []. */
+            /** @description Recordatorios / En Espera de hoy (RN-38): delegadas con seguimiento hasta hoy, recordatorios de hoy (con o sin aviso activo) o vencidos, acciones con fecha de esta semana (lunes a domingo, en la zona del usuario) y acciones estancadas (fecha local 3 días o más antes de hoy), ya ordenada (vencidos primero). Una acción es de un solo tipo: stale gana sobre week. Las de Algún día no entran. Sin ítems, []. */
             waiting: components["schemas"]["WaitingItem"][];
+            /** @description Recordatorios / En Espera de mañana (RN-38): delegadas con seguimiento mañana y recordatorios con reminder_at mañana (fecha local), aunque su aviso no haya empezado. Sin week ni stale. Mismo orden que waiting. Sin ítems, []. */
+            waiting_tomorrow: components["schemas"]["WaitingItem"][];
         };
         TodayAction: components["schemas"]["NextAction"] & {
             /**
@@ -1797,7 +1799,7 @@ export interface components {
             /** @description Días de calendario entre action_date y hoy, en la zona del usuario. Solo en stale; null en el resto. */
             days_pending: number | null;
             /**
-             * @description delegated: overdue si follow_up_date es anterior a hoy; none si es hoy. reminder: upcoming u overdue (RN-36). week y stale: overdue si action_date es anterior a hoy; none si es hoy o posterior.
+             * @description delegated: overdue si follow_up_date es anterior a hoy; none si es hoy o mañana. reminder: overdue, upcoming o, si su aviso no empezó, none (RN-36). week y stale: overdue si action_date es anterior a hoy; none si es hoy o posterior.
              * @enum {string}
              */
             due_status: "none" | "upcoming" | "overdue";
@@ -1857,7 +1859,7 @@ export interface components {
             free_time: boolean;
             /** @description Procesar el Inbox. */
             inbox: boolean;
-            /** @description Mirar En Espera. */
+            /** @description Mirar Recordatorios / En Espera. */
             waiting: boolean;
             /** @description Mirar las prioridades semanales. */
             weekly_priorities: boolean;

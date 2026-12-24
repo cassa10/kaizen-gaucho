@@ -422,21 +422,27 @@ func checkTodayBody(t *testing.T, f *fakeKanban, body string) {
 		t.Fatalf("acciones = %+v, want %+v", got.Actions, want)
 	}
 	// En Espera: la delegada trae persona y fecha de seguimiento; el recordatorio, su hora y sus horas de aviso. Lo de la otra clase va en null.
-	wantWaiting := make([]waitingBody, 0, len(f.today.Waiting))
-	for _, w := range f.today.Waiting {
-		b := waitingBody{ID: w.ID, Title: w.Title, ContextID: w.ContextID, Kind: w.Kind, DelegatedTo: w.DelegatedTo, FollowUpDate: rfc3339Ptr(w.FollowUpDate), ActionDate: rfc3339Ptr(w.ActionDate), DueStatus: w.DueStatus}
-		if w.Kind == kanban.WaitingReminder {
-			at, warn := w.At, w.WarnBeforeHours
-			b.ReminderAt, b.WarnBeforeHours = &at, &warn
+	wantBodies := func(items []kanban.WaitingItem) []waitingBody {
+		out := make([]waitingBody, 0, len(items))
+		for _, w := range items {
+			b := waitingBody{ID: w.ID, Title: w.Title, ContextID: w.ContextID, Kind: w.Kind, DelegatedTo: w.DelegatedTo, FollowUpDate: rfc3339Ptr(w.FollowUpDate), ActionDate: rfc3339Ptr(w.ActionDate), DueStatus: w.DueStatus}
+			if w.Kind == kanban.WaitingReminder {
+				at, warn := w.At, w.WarnBeforeHours
+				b.ReminderAt, b.WarnBeforeHours = &at, &warn
+			}
+			if w.Kind == kanban.WaitingStale {
+				days := w.DaysPending
+				b.DaysPending = &days
+			}
+			out = append(out, b)
 		}
-		if w.Kind == kanban.WaitingStale {
-			days := w.DaysPending
-			b.DaysPending = &days
-		}
-		wantWaiting = append(wantWaiting, b)
+		return out
 	}
-	if !reflect.DeepEqual(got.Waiting, wantWaiting) {
-		t.Fatalf("en espera = %+v, want %+v", got.Waiting, wantWaiting)
+	if want := wantBodies(f.today.Waiting); !reflect.DeepEqual(got.Waiting, want) {
+		t.Fatalf("en espera = %+v, want %+v", got.Waiting, want)
+	}
+	if want := wantBodies(f.today.WaitingTomorrow); !reflect.DeepEqual(got.WaitingTomorrow, want) {
+		t.Fatalf("mañana = %+v, want %+v", got.WaitingTomorrow, want)
 	}
 	// Lo de la otra clase va en null en el JSON crudo: se compara con el literal null, sin repetir la regla de toWaitingBody. La clave tiene que estar (RawMessage ausente queda vacío).
 	var raw struct {
@@ -855,6 +861,7 @@ func TestContractKanban(t *testing.T) {
 		{name: "actualizar 422 context_id y today a la vez", method: http.MethodPatch, path: actionPath, ctype: validJSON, body: `{"context_id":"` + contextID + `","today":true}`, fake: &fakeKanban{err: kanban.ErrInvalidUpdate}, wantProb: "validation-error", wantStatus: 422, check: checkBothInput},
 		{name: "hoy 200 vacío", method: http.MethodGet, path: "/api/v1/today", fake: &fakeKanban{today: kanban.TodayView{Date: today}}, wantStatus: 200, check: checkTodayBody},
 		{name: "hoy 200 con vencida", method: http.MethodGet, path: "/api/v1/today", fake: &fakeKanban{today: todayWithOverdue}, wantStatus: 200, check: checkTodayBody},
+		{name: "hoy 200 con Mañana", method: http.MethodGet, path: "/api/v1/today", fake: &fakeKanban{today: kanban.TodayView{Date: today, WaitingTomorrow: waiting}}, wantStatus: 200, check: checkTodayBody},
 		{name: "hoy 200 con En Espera", method: http.MethodGet, path: "/api/v1/today", fake: &fakeKanban{today: kanban.TodayView{Date: today, Waiting: waiting}}, wantStatus: 200, check: checkTodayBody},
 		{name: "hoy 404 usuario sin fila", method: http.MethodGet, path: "/api/v1/today", fake: &fakeKanban{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
 		{name: "recordatorios 200", method: http.MethodGet, path: "/api/v1/reminders", fake: &fakeKanban{reminders: reminders}, wantStatus: 200, check: checkRemindersBody},
