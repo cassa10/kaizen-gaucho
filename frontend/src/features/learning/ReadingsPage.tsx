@@ -6,6 +6,7 @@ import { Skeleton } from "../../shared/ui/Skeleton";
 import { ConvertDialog } from "./ConvertDialog";
 import { Rated, TitleRow } from "./fields";
 import { LearningTabs } from "./LearningTabs";
+import { ParaGuide } from "./ParaGuide";
 import { ReadingDeleteDialog } from "./ReadingDeleteDialog";
 import { ReadingEditor } from "./ReadingEditor";
 import { RowActions } from "./RowActions";
@@ -64,6 +65,7 @@ export function ReadingsPage() {
         <h1 tabIndex={-1} ref={heading}>
           {strings.learning.title}
         </h1>
+        <ParaGuide />
         {data && !empty && add}
       </div>
       <LearningTabs />

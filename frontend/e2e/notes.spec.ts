@@ -56,12 +56,28 @@ test("Aprendizaje: crear, editar y eliminar notas y convertir una lectura", asyn
   await button("Crear recurso").click();
   await expect(dialog).toHaveCount(0);
   await page.goto("/aprendizaje/notas");
+  // La guía P.A.R.A. abre desde la sección y Esc devuelve el foco a su botón.
+  const guide = page.getByRole("dialog", { name: "¿Dónde va cada cosa?" });
+  await button("Guía P.A.R.A.", true).click();
+  await expect(guide.getByRole("listitem")).toHaveCount(4);
+  await page.keyboard.press("Escape");
+  await expect(guide).toHaveCount(0);
+  await expect(button("Guía P.A.R.A.", true)).toBeFocused();
+
   await button(`Elegir lugar de «${title}»`).click();
   await expect(dialog.getByRole("radio", { checked: true })).toHaveCount(0);
   await dialog.getByRole("radio", { name: "Recurso", exact: true }).check();
   await button("Guardar lugar").click();
   await expect(dialog.getByRole("alert")).toHaveText("Elegí un recurso para guardar.");
-  await dialog.getByRole("combobox", { name: "Recurso" }).selectOption({ label: resource });
+  const picker = dialog.getByRole("combobox", { name: "Recurso" });
+  await picker.selectOption({ label: resource });
+  // Abrirla desde el diálogo de lugar no pierde lo elegido.
+  await button("¿No sabés cuál elegir?").click();
+  await page.keyboard.press("Escape");
+  await expect(guide).toHaveCount(0);
+  await expect(button("¿No sabés cuál elegir?")).toBeFocused();
+  await expect(dialog.getByRole("radio", { name: "Recurso", exact: true })).toBeChecked();
+  await expect(picker.locator("option:checked")).toHaveText(resource);
   await button("Guardar lugar").click();
   await expect(dialog).toHaveCount(0);
   await expect(row(title)).toContainText(`Recurso · ${resource}`);

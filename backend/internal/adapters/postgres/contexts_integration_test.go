@@ -233,3 +233,37 @@ func TestContextsColorCheckConstraint(t *testing.T) {
 	_, err := e.pool.Exec(ctx, `UPDATE contexts SET color = 'pink' WHERE id = $1`, propio.ID)
 	requireSQLState(t, err, "23514")
 }
+
+// El trigger de la base protege los predefinidos aunque no se pase por el repo: ni DELETE ni cambio de code o is_system. El color sí cambia y borrar la cuenta se lleva todos sus contextos (RN-42, RN-51).
+func TestContextsSystemProtectedByDatabase(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	u := e.newUser(identidad.RoleMember)
+	repo, _ := seededKanban(t, e, u.ID)
+	rockID := e.contextID(t, repo, u.ID, "rock")
+	propio := newCustomContext(t, e, repo, u.ID, "Taller")
+
+	for _, q := range []string{
+		`DELETE FROM contexts WHERE id = $1`,
+		`UPDATE contexts SET is_system = false WHERE id = $1`,
+		`UPDATE contexts SET code = 'otro' WHERE id = $1`,
+	} {
+		_, err := e.pool.Exec(ctx, q, rockID)
+		requireSQLState(t, err, "23001")
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE contexts SET color = 'green' WHERE id = $1`, rockID); err != nil {
+		t.Fatalf("cambiar color: %v", err)
+	}
+	if _, err := e.pool.Exec(ctx, `DELETE FROM contexts WHERE id = $1`, propio.ID); err != nil {
+		t.Fatalf("borrar contexto propio: %v", err)
+	}
+
+	e.deleteUser(u.ID)
+	var n int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM contexts WHERE user_id = $1`, u.ID).Scan(&n); err != nil {
+		t.Fatalf("contar contextos: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("quedaron %d contextos tras borrar la cuenta", n)
+	}
+}

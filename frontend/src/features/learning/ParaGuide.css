@@ -1,0 +1,79 @@
+.guide-open {
+  margin-left: auto;
+}
+.guide-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: var(--control-height);
+  margin: -0.5rem 0 0.25rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-green);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.guide-link svg {
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+}
+.guide-intro {
+  margin: -0.5rem 0 1rem;
+  color: var(--color-muted);
+}
+.guide-levels {
+  display: grid;
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guide-levels li {
+  display: flex;
+  gap: 0.75rem;
+}
+.guide-levels h3 {
+  margin: 0;
+  color: var(--color-heading);
+  font-size: 1.0625rem;
+}
+.guide-levels p {
+  margin: 0;
+}
+.guide-levels .guide-example {
+  color: var(--color-muted);
+  font-size: 0.9375rem;
+}
+.guide-help {
+  margin: 1.25rem 0;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius);
+  background: var(--color-sunken);
+}
+.guide-help p {
+  margin: 0;
+}
+
+@media (max-width: 47.99rem) {
+  .para-guide .resource-editor-actions .resource-button {
+    grid-column: 1 / -1;
+  }
+  /* Tres clases: gana al ancho completo de ResourcesPage.css sin depender del orden de carga. */
+  .resources-title .resource-button.guide-open {
+    width: var(--control-height);
+    padding: 0;
+  }
+  /* El texto se oculta a la vista pero sigue siendo el nombre del botón. */
+  .guide-open span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}

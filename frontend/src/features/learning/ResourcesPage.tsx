@@ -7,6 +7,7 @@ import { Icon } from "../../shared/ui/Icon";
 import { Skeleton } from "../../shared/ui/Skeleton";
 import { OPTIONAL } from "../../state/optionalQuery";
 import { LearningTabs } from "./LearningTabs";
+import { ParaGuide } from "./ParaGuide";
 import { useNotes } from "./noteQueries";
 import { ResourceEditor } from "./ResourceEditor";
 import { useArchiveResource, useResources } from "./resourceQueries";
@@ -68,6 +69,7 @@ export function ResourcesPage() {
         <h1 tabIndex={-1} ref={heading}>
           {t.title}
         </h1>
+        <ParaGuide />
         {data && !empty && add}
       </div>
       <LearningTabs />
