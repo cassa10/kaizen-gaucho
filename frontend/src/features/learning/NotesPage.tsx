@@ -92,7 +92,7 @@ export function NotesPage() {
                   setFilter(value);
                 }}
               >
-                {t.filters[value]} {byFilter(value).length}
+                {t.filters[value]} <span className="reading-count">{byFilter(value).length}</span>
               </button>
             ))}
           </div>

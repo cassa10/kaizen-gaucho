@@ -99,7 +99,8 @@ export function ReadingsPage() {
                   setFilter(value);
                 }}
               >
-                {value === "all" ? t.all : t.filters[value]} {byFilter(value).length}
+                {value === "all" ? t.all : t.filters[value]}{" "}
+                <span className="reading-count">{byFilter(value).length}</span>
               </button>
             ))}
           </div>

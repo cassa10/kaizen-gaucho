@@ -53,6 +53,25 @@
   background: var(--color-green-soft);
   font-weight: 700;
 }
+.reading-segmented button {
+  gap: 0.375rem;
+}
+/* Círculo con una cifra; con más, se estira en píldora. */
+.reading-count {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  padding: 0 0.375rem;
+  border-radius: 999px;
+  background: var(--color-green-soft);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+[aria-pressed="true"] > .reading-count {
+  background: var(--color-surface);
+}
 /* El radio cubre su etiqueta sin verse; el foco se dibuja en la etiqueta. */
 .reading-choice input {
   position: absolute;
