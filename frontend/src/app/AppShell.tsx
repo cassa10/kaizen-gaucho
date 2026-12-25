@@ -12,6 +12,7 @@ import { CAPTURE_INPUT_ID } from "../features/inbox/CaptureForm";
 import { useInboxCount, useInboxItems } from "../features/inbox/queries";
 import { useReminderCounts, type ReminderCounts } from "../features/reminders/queries";
 import { ReviewDrafts } from "../features/review/ReviewDrafts";
+import { ReviewReturn, type ReviewReturnState } from "../features/review/ReviewReturn";
 import { strings } from "../shared/lib/i18n";
 import { OfflineNotice } from "./OfflineNotice";
 import "../shared/ui/brand.css";
@@ -28,6 +29,9 @@ const secondary = [
   ["settings", "/configuracion"],
   ["guide", "/guia"],
 ] as const;
+
+// Entrar por el menú no es venir de la Revisión semanal: el botón de volver no se muestra.
+const FROM_MENU: ReviewReturnState = { reviewReturn: null };
 
 const mobileSecondary = secondary.filter(([name]) => name !== "habits" && name !== "reminders");
 
@@ -128,6 +132,7 @@ export function AppShell() {
         <NavLink
           key={name}
           to={to}
+          state={FROM_MENU}
           className={name === "guide" ? "app-nav-item app-nav-guide" : "app-nav-item"}
           aria-label={name === "reminders" ? remindersName : undefined}
         >
@@ -152,7 +157,7 @@ export function AppShell() {
           {strings.shell.capture}
         </button>
         <nav aria-label={strings.shell.nav} className="app-nav">
-          <NavLink to="/" end className="app-nav-item">
+          <NavLink to="/" end state={FROM_MENU} className="app-nav-item">
             <Icon name="inbox" />
             {strings.shell.inbox}
             {inboxCount !== undefined && (
@@ -162,12 +167,17 @@ export function AppShell() {
               </>
             )}
           </NavLink>
-          <NavLink to="/hoy" className="app-nav-item">
+          <NavLink to="/hoy" state={FROM_MENU} className="app-nav-item">
             <Icon name="today" />
             {strings.shell.today}
           </NavLink>
           {!desktop && (
-            <NavLink to="/recordatorios" className="app-nav-item" aria-label={remindersBarName}>
+            <NavLink
+              to="/recordatorios"
+              state={FROM_MENU}
+              className="app-nav-item"
+              aria-label={remindersBarName}
+            >
               <RemindersIcon counts={counts} />
               <span className="app-reminders-label">{strings.shell.reminders}</span>
               <span className="app-reminders-short">{strings.shell.remindersShort}</span>
@@ -181,12 +191,12 @@ export function AppShell() {
           >
             <Icon name="plus" />
           </button>
-          <NavLink to="/kanban" className="app-nav-item">
+          <NavLink to="/kanban" state={FROM_MENU} className="app-nav-item">
             <Icon name="kanban" />
             {strings.shell.kanban}
           </NavLink>
           {!desktop && (
-            <NavLink to="/habitos" className="app-nav-item">
+            <NavLink to="/habitos" state={FROM_MENU} className="app-nav-item">
               <Icon name="habits" />
               {strings.shell.habits}
             </NavLink>
@@ -241,6 +251,7 @@ export function AppShell() {
         {/* Conservamos el formulario y lo sacamos del recorrido del teclado mientras se ve Más. */}
         <div hidden={moreOpen}>
           <OfflineNotice />
+          <ReviewReturn />
           <ReviewDrafts>
             <Suspense fallback={<Skeleton label={strings.shell.loadingScreen} />}>
               <Outlet />

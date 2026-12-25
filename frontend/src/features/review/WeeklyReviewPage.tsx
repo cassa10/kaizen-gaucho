@@ -1,5 +1,5 @@
-import { useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Link } from "react-router";
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Link, NavigationType, useLocation, useNavigationType } from "react-router";
 import { classifyError } from "../../shared/lib/classifyError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
 import { Icon } from "../../shared/ui/Icon";
@@ -13,9 +13,10 @@ import { formatDay, wallClock } from "../inbox/time";
 import { hasNextAction, useProjectsByStatus } from "../projects/queries";
 import { useReminders } from "../reminders/queries";
 import { useFocusInvalid } from "../settings/useFocusInvalid";
-import { isWaitingDelegation, useToday } from "../today/queries";
+import { isWaitingDelegation, useToday, WAITING_ID } from "../today/queries";
 import { useNotes, isUnfiled } from "../learning/noteQueries";
 import { useDrafts, type Draft, type GoalDraft } from "./ReviewDrafts";
+import type { ReviewReturnState } from "./ReviewReturn";
 import {
   reviewFailure,
   usePutWeeklyReview,
@@ -79,7 +80,20 @@ function ReviewWeeks({ list }: ReviewWeeksProps) {
   const { current_week_start: current, next_week_start: next } = list;
   // La semana que se mira se queda aunque la actual avance (pestaña abierta de una semana a otra): pasa a solo lectura.
   const { selected, select, drafts } = useDrafts();
-  const [weekStart, setWeekStart] = useState(selected === next && drafts[next] ? next : current);
+  const returned = (useLocation().state as ReviewReturnState | null)?.reviewReturn;
+  const [weekStart, setWeekStart] = useState(() => {
+    // Con «Volver a Revisión semanal» sigue la semana elegida, tenga o no borrador; tras recargar solo queda la del botón.
+    const week = returned ? (selected ?? returned.week) : drafts[next] && selected;
+    return week === next ? next : current;
+  });
+  const sectionRef = useRef<HTMLElement>(null);
+  const navigation = useNavigationType();
+  // Al volver, el foco va al enlace del paso del que se salió. Recargar o usar Atrás no lo mueve.
+  const focusStep = navigation === NavigationType.Pop ? undefined : returned?.step;
+  useEffect(() => {
+    if (focusStep)
+      sectionRef.current?.querySelector<HTMLElement>(`[data-step="${focusStep}"]`)?.focus();
+  }, [focusStep]);
 
   function chooseWeek(week: string) {
     select(week);
@@ -117,7 +131,7 @@ function ReviewWeeks({ list }: ReviewWeeksProps) {
         </button>
       </div>
       <div className="review-banner" aria-hidden="true" />
-      <section aria-labelledby={`${id}-week`}>
+      <section ref={sectionRef} aria-labelledby={`${id}-week`}>
         {/* La clave reinicia los avisos al cambiar de semana. Las sugerencias quedan afuera para que alternar no las vuelva a pedir. */}
         {weekStart === current || weekStart === next ? (
           <WithStepHints nextWeekStart={next}>
@@ -229,13 +243,13 @@ function WithStepHints({ nextWeekStart, children }: WithStepHintsProps) {
       count: inbox.data && copy.counts.inbox(inbox.data.count),
     },
     projects_next_action: {
-      to: "/proyectos",
+      to: "/proyectos?filtro=no_next_action",
       link: copy.links.projects,
       count:
         active.data && copy.counts.projects(active.data.filter((p) => !hasNextAction(p)).length),
     },
     waiting_reviewed: {
-      to: "/hoy",
+      to: `/hoy#${WAITING_ID}`,
       link: copy.links.waiting,
       count:
         today.data && copy.counts.waiting(today.data.waiting.filter(isWaitingDelegation).length),
@@ -253,7 +267,7 @@ function WithStepHints({ nextWeekStart, children }: WithStepHintsProps) {
         ),
     },
     paused_reviewed: {
-      to: "/proyectos",
+      to: "/proyectos?vista=paused",
       link: copy.links.paused,
       count: paused.data && copy.counts.paused(paused.data.length),
     },
@@ -285,7 +299,7 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
   const formRef = useRef<HTMLFormElement>(null);
   const save = usePutWeeklyReview(weekStart);
   const showError = useErrorDialog();
-  const { drafts, setDrafts } = useDrafts();
+  const { select, drafts, setDrafts } = useDrafts();
   const draft = editable ? drafts[weekStart] : undefined;
   const checklist = draft?.checklist ?? saved?.checklist ?? EMPTY_CHECKLIST;
   const steps = editable ? STEPS : stepsOf(checklist);
@@ -374,7 +388,18 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
             </span>
           </label>
           {hint && (
-            <Link to={hint.to} className="review-link" aria-label={hint.link} title={hint.link}>
+            <Link
+              to={hint.to}
+              state={{ reviewReturn: { step, week: weekStart } } satisfies ReviewReturnState}
+              data-step={step}
+              // La semana elegida puede ser de una visita anterior: se vuelve a la que se está mirando.
+              onClick={() => {
+                select(weekStart);
+              }}
+              className="review-link"
+              aria-label={hint.link}
+              title={hint.link}
+            >
               <Icon name="arrow" />
             </Link>
           )}

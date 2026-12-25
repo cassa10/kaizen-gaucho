@@ -10,6 +10,7 @@ import { endSession, startSession } from "../../state/session";
 import { formatDay } from "../inbox/time";
 import { WEEKLY_REVIEWS_KEY, type WeekReview, type WeekReviewInput } from "./queries";
 import { ReviewDrafts } from "./ReviewDrafts";
+import { ReviewReturn } from "./ReviewReturn";
 import { WeeklyReviewPage } from "./WeeklyReviewPage";
 import { findStatusWith } from "../../test/status";
 import { queryStatusWith, statusWith } from "../../test/status";
@@ -132,10 +133,12 @@ function renderPage() {
     <QueryClientProvider client={queryClient}>
       <ErrorDialogProvider>
         <MemoryRouter initialEntries={["/revision"]}>
+          <ReviewReturn />
           <ReviewDrafts>
             <Routes>
               <Route path="/revision" element={<WeeklyReviewPage />} />
               <Route path="/" element={<Link to="/revision">Volver</Link>} />
+              <Route path="/recordatorios" element={null} />
             </Routes>
           </ReviewDrafts>
         </MemoryRouter>
@@ -414,6 +417,33 @@ describe("WeeklyReviewPage", () => {
     expect(screen.getByDisplayValue("Nueva")).toBeTruthy();
   });
 
+  it("al volver con el botón conserva la semana sin cambios y pone el foco en el paso del que se salió", async () => {
+    mockApi();
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: copy.nextWeek }));
+    fireEvent.click(screen.getByRole("link", { name: copy.links.inbox }));
+    fireEvent.click(screen.getByRole("link", { name: copy.back }));
+
+    expect(weekButton(copy.nextWeek).getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("link", { name: copy.links.inbox }));
+    // Cambiar de semana después no devuelve el foco al paso.
+    weekButton(copy.thisWeek).focus();
+    fireEvent.click(weekButton(copy.thisWeek));
+    expect(document.activeElement).toBe(weekButton(copy.thisWeek));
+  });
+
+  it("vuelve a la semana de la que se salió, no a una elegida en otra visita", async () => {
+    mockApi();
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: copy.nextWeek }));
+    fireEvent.click(screen.getByRole("link", { name: copy.links.inbox }));
+    fireEvent.click(screen.getByRole("link", { name: "Volver" }));
+    expect(weekButton(copy.thisWeek).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("link", { name: copy.links.reminders }));
+    fireEvent.click(screen.getByRole("link", { name: copy.back }));
+    expect(weekButton(copy.thisWeek).getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("cada paso muestra cuánto hay por revisar y enlaza a su pantalla", async () => {
     mockApi();
     renderPage();
@@ -421,10 +451,15 @@ describe("WeeklyReviewPage", () => {
 
     const rows = [
       ["inbox_empty", copy.counts.inbox(3), copy.links.inbox, "/"],
-      ["projects_next_action", copy.counts.projects(2), copy.links.projects, "/proyectos"],
-      ["waiting_reviewed", copy.counts.waiting(2), copy.links.waiting, "/hoy"],
+      [
+        "projects_next_action",
+        copy.counts.projects(2),
+        copy.links.projects,
+        "/proyectos?filtro=no_next_action",
+      ],
+      ["waiting_reviewed", copy.counts.waiting(2), copy.links.waiting, "/hoy#today-waiting"],
       ["reminders_reviewed", copy.counts.reminders(2), copy.links.reminders, "/recordatorios"],
-      ["paused_reviewed", copy.counts.paused(1), copy.links.paused, "/proyectos"],
+      ["paused_reviewed", copy.counts.paused(1), copy.links.paused, "/proyectos?vista=paused"],
       ["notes_placed", copy.counts.notes(2), copy.links.notes, "/aprendizaje/notas?filtro=unfiled"],
     ] as const;
     for (const [name, count, link, href] of rows) {

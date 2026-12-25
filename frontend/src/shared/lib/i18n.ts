@@ -1092,6 +1092,9 @@ export const strings = {
   },
   review: {
     title: "Revisión semanal",
+    back: "Volver a Revisión semanal",
+    dismissBack: "Ocultar el botón de volver",
+    backDismissed: "Botón de volver oculto",
     loading: "Cargando tu revisión semanal…",
     week: "Semana de la revisión",
     thisWeek: "Esta semana",

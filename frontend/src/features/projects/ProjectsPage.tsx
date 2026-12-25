@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { announce } from "@atlaskit/pragmatic-drag-and-drop-live-region";
 import { strings } from "../../shared/lib/i18n";
 import { ActionError } from "../../shared/ui/ActionError";
@@ -183,8 +183,14 @@ function ProjectRow({ project, segmentName, area, goal, flagged, sort }: Project
 }
 
 export function ProjectsPage() {
-  const [tab, setTab] = useState<Tab>("active");
-  const [onlyNoNextAction, setOnlyNoNextAction] = useState(false);
+  const [params] = useSearchParams();
+  // La URL solo elige la pestaña y el filtro iniciales (la usan los enlaces de la Revisión semanal): después manda el estado local.
+  const [tab, setTab] = useState<Tab>(
+    () => TABS.find((value) => value === params.get("vista")) ?? "active",
+  );
+  const [onlyNoNextAction, setOnlyNoNextAction] = useState(
+    () => params.get("filtro") === "no_next_action",
+  );
   const [creating, setCreating] = useState(false);
   const projects = useProjectsByStatus(tab);
   const visible =

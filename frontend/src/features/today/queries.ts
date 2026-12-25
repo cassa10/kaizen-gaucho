@@ -10,6 +10,9 @@ import type { OptionalQuery } from "../../state/optionalQuery";
 
 type WaitingItem = components["schemas"]["WaitingItem"];
 
+/** Id del bloque Recordatorios / En Espera: la Revisión semanal lo enlaza con /hoy#today-waiting. */
+export const WAITING_ID = "today-waiting";
+
 /** Delegada de En Espera con los campos que siempre trae (RN-37): el contrato los deja nulos. */
 export type WaitingDelegation = WaitingItem & {
   delegated_to: string;
