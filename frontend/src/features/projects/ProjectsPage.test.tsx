@@ -387,15 +387,32 @@ describe("ProjectsPage: listado", () => {
         expect(document.activeElement).toBe(button);
       });
 
-      it("al cerrar, el botón desaparece si el título ya entra", async () => {
+      it("al cerrar con teclado, si el título ya entra, el botón sigue con foco hasta salir de él", async () => {
+        overflowing(true);
+        withGoal();
+        const button = await screen.findByRole("button", { name: strings.projects.showGoal });
+        button.focus();
+        fireEvent.click(button);
+        overflowing(false);
+        fireEvent.click(button);
+        expect(button.isConnected).toBe(true);
+        expect(document.activeElement).toBe(button);
+        // Alt-tab: blur con el foco todavía en el botón.
+        fireEvent.blur(button);
+        expect(button.isConnected).toBe(true);
+        expect(document.activeElement).toBe(button);
+        act(() => {
+          button.blur();
+        });
+        expect(more()).toBeNull();
+      });
+
+      it("al cerrar sin foco, el botón desaparece si el título ya entra", async () => {
         overflowing(true);
         withGoal();
         const button = await screen.findByRole("button", { name: strings.projects.showGoal });
         fireEvent.click(button);
         overflowing(false);
-        act(() => {
-          resized([], {} as ResizeObserver);
-        });
         fireEvent.click(button);
         expect(more()).toBeNull();
       });
@@ -540,6 +557,26 @@ describe("ProjectsPage: listado", () => {
       fireEvent.click(button);
       expect(button.isConnected).toBe(true);
       expect(document.activeElement).toBe(button);
+    });
+
+    it("tras replegar la lista, si el título entra al cerrar con teclado, el botón sigue con foco hasta perderlo", async () => {
+      const row = await renderRow(AREAS, GOALS, undefined, true);
+      const goalButton = () => within(row).getByRole("button", { name: strings.projects.showGoal });
+      fireEvent.click(goalButton());
+      fireEvent.click(
+        within(row).getByRole("button", { name: `Ver 2 áreas y 3 objetivos más${suffix}` }),
+      );
+      fireEvent.click(within(row).getByRole("button", { name: `Ver menos${suffix}` }));
+      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(100);
+      const button = goalButton();
+      button.focus();
+      fireEvent.click(button);
+      expect(button.isConnected).toBe(true);
+      expect(document.activeElement).toBe(button);
+      act(() => {
+        button.blur();
+      });
+      expect(within(row).queryByRole("button", { name: strings.projects.showGoal })).toBeNull();
     });
 
     it.each([
