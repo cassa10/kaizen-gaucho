@@ -60,11 +60,14 @@ function RowGoal({
   onToggle: () => void;
 }) {
   const textRef = useRef<HTMLSpanElement>(null);
-  const [clipped, setClipped] = useState(false);
+  // Montado ya abierto (la fila se replegó y desplegó) no se midió: abrirlo solo es posible si estaba recortado.
+  const [clipped, setClipped] = useState(open);
   useEffect(() => {
     const element = textRef.current;
     if (!element) return;
+    // Abierto, el texto ya no se recorta: medirlo daría "no recortado" y desmontaría el botón con foco.
     const check = () => {
+      if (open) return;
       setClipped(element.scrollWidth > element.clientWidth);
     };
     check();
@@ -74,7 +77,7 @@ function RowGoal({
     return () => {
       observer.disconnect();
     };
-  }, [title]);
+  }, [title, open]);
 
   return (
     <span className={`projects-row-goal${open ? " is-open" : ""}`}>
