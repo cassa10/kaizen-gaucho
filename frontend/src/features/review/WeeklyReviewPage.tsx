@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router";
 import { classifyError } from "../../shared/lib/classifyError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
@@ -51,6 +51,8 @@ const EMPTY_CHECKLIST: Checklist = {
 /** Una revisión guardada antes de que existiera un paso lo trae en null: en solo lectura ese paso no se muestra ni cuenta. */
 const stepsOf = (checklist: Checklist) => STEPS.filter((step) => checklist[step] !== null);
 const MAX_GOALS = 3;
+/** Ángulo de salida de cada papelito del festejo, en abanico hacia arriba. */
+const CONFETTI = [-78, -66, -54, -42, -30, -18, -6, 6, 18, 30, 42, 54, 66, 78];
 
 const copy = strings.review;
 
@@ -287,6 +289,9 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
   const draft = editable ? drafts[weekStart] : undefined;
   const checklist = draft?.checklist ?? saved?.checklist ?? EMPTY_CHECKLIST;
   const steps = editable ? STEPS : stepsOf(checklist);
+  const stepsDone = steps.filter((step) => checklist[step]).length;
+  // Se prende solo al tildar el último paso: abrir una revisión ya completa no festeja.
+  const [celebrating, setCelebrating] = useState(false);
   const goals =
     draft?.goals ??
     (saved?.goals ?? []).map((goal) => ({
@@ -329,6 +334,7 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
     // La respuesta puede llegar en otra pantalla o después de una edición nueva. Si falla, el borrador queda disponible para reintentar.
     const run = () =>
       save.mutateAsync(body).then(() => {
+        setCelebrating(false);
         if (!draft) return;
         setDrafts((previous) => {
           if (previous[weekStart] !== draft) return previous;
@@ -353,7 +359,9 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
               checked={checklist[step] === true}
               disabled={!editable}
               onChange={(event) => {
-                edit({ checklist: { ...checklist, [step]: event.target.checked } });
+                const next = { ...checklist, [step]: event.target.checked };
+                edit({ checklist: next });
+                setCelebrating(steps.every((s) => next[s]));
               }}
             />
             <span>
@@ -391,11 +399,27 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
           <span className="review-subtitle">
             <span>{copy.checklist.legend}</span>
             <span className="review-count" aria-live="polite">
-              {steps.filter((step) => checklist[step]).length} / {steps.length}
+              {stepsDone} / {steps.length}
             </span>
           </span>
         </legend>
+        <progress max={steps.length} value={stepsDone} aria-hidden="true" />
         {renderSteps(hints)}
+        <div role="status">
+          {celebrating && (
+            <p className="review-celebration">
+              <Icon name="check" />
+              {copy.completed}
+              {CONFETTI.map((angle) => (
+                <i
+                  key={angle}
+                  aria-hidden="true"
+                  style={{ "--angle": `${String(angle)}deg` } as CSSProperties}
+                />
+              ))}
+            </p>
+          )}
+        </div>
       </fieldset>
       <fieldset
         className="review-group"

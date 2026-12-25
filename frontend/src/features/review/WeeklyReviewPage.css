@@ -204,6 +204,10 @@
 
 .review-goal progress {
   grid-area: 2 / 1;
+}
+
+.review progress {
+  display: block;
   width: 100%;
   height: 0.75rem;
   border: 0;
@@ -213,16 +217,95 @@
   background: var(--color-green-soft);
 }
 
-.review-goal progress::-webkit-progress-bar {
+.review progress::-webkit-progress-bar {
   background: var(--color-green-soft);
 }
-.review-goal progress::-webkit-progress-value {
+.review progress::-webkit-progress-value {
   background: var(--color-green);
   border-radius: 1rem;
 }
-.review-goal progress::-moz-progress-bar {
+.review progress::-moz-progress-bar {
   background: var(--color-green);
   border-radius: 1rem;
+}
+
+.review-celebration {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  font-weight: 600;
+  background: var(--color-green-soft);
+  border-radius: var(--radius);
+}
+
+.review-celebration svg {
+  flex: none;
+}
+
+/* Papelitos: invisibles fuera de la animación. Salen de atrás del mensaje, sin tapar su texto ni los controles. */
+.review-celebration i {
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: 50%;
+  width: 0.4rem;
+  height: 0.7rem;
+  border-radius: 1px;
+  pointer-events: none;
+  opacity: 0;
+  background: var(--color-yellow);
+}
+
+.review-celebration i:nth-of-type(3n) {
+  background: var(--color-celeste);
+}
+
+.review-celebration i:nth-of-type(3n + 1) {
+  background: var(--color-green);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .review-celebration {
+    animation: review-celebration-pop 400ms ease-out;
+  }
+
+  .review-celebration i {
+    --reach: -8rem;
+    animation: review-celebration-burst 1.2s ease-out;
+  }
+
+  .review-celebration i:nth-of-type(even) {
+    --reach: -5.5rem;
+  }
+}
+
+@keyframes review-celebration-pop {
+  from {
+    transform: scale(0.96);
+  }
+
+  60% {
+    transform: scale(1.02);
+  }
+}
+
+@keyframes review-celebration-burst {
+  from {
+    opacity: 1;
+    transform: rotate(var(--angle)) translateY(0);
+  }
+
+  60% {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+    transform: rotate(var(--angle)) translateY(var(--reach)) rotate(270deg);
+  }
 }
 
 .review-check .review-hint {
@@ -235,7 +318,8 @@
 }
 
 .review-error:empty,
-.review-form [role="status"]:empty {
+/* Solo los hijos directos: la región del festejo tiene que existir vacía para que el mensaje se anuncie. */
+.review-form > [role="status"]:empty {
   display: none;
 }
 
