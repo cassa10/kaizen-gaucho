@@ -1946,13 +1946,15 @@ export interface components {
             goal_ids?: string[] | null;
             /** @description Mismas reglas que el título de una acción (RN-50): hasta 200 caracteres contados antes de recortar, sin NUL y sin quedar vacío al recortar los espacios de los extremos. */
             title: string;
-            /** @description Avance que edita el usuario a mano, de 0 a 100. */
+            /** @description Avance de 0 a 100 cargado a mano antes de que las metas tuvieran acciones. La interfaz ya no lo edita: lo muestra solo en semanas pasadas. */
             progress: number;
         };
         WeekReviewGoalAction: {
             /** Format: uuid */
             id: string;
             title: string;
+            /** @description Título del proyecto de la acción. null si no tiene. */
+            project_title: string | null;
             /** @description true si se completó hasta el último día de la semana de la meta, en la zona del usuario. */
             done: boolean;
         };
@@ -1964,7 +1966,7 @@ export interface components {
             id: string;
             /** @description Título recortado. */
             title: string;
-            /** @description Avance que edita el usuario a mano, de 0 a 100. */
+            /** @description Avance de 0 a 100 cargado a mano antes de que las metas tuvieran acciones. La interfaz ya no lo edita: lo muestra solo en semanas pasadas. */
             progress: number;
             /** @description Acciones siguientes vinculadas, por id. Sin ninguna, []. */
             actions: components["schemas"]["WeekReviewGoalAction"][];

@@ -3990,17 +3990,20 @@ components:
           type: integer
           minimum: 0
           maximum: 100
-          description: "Avance que edita el usuario a mano, de 0 a 100."
+          description: "Avance de 0 a 100 cargado a mano antes de que las metas tuvieran acciones. La interfaz ya no lo edita: lo muestra solo en semanas pasadas."
     WeekReviewGoalAction:
       type: object
       additionalProperties: false
-      required: [id, title, done]
+      required: [id, title, project_title, done]
       properties:
         id:
           type: string
           format: uuid
         title:
           type: string
+        project_title:
+          type: [string, "null"]
+          description: "Título del proyecto de la acción. null si no tiene."
         done:
           type: boolean
           description: "true si se completó hasta el último día de la semana de la meta, en la zona del usuario."
@@ -4022,7 +4025,7 @@ components:
           type: integer
           minimum: 0
           maximum: 100
-          description: "Avance que edita el usuario a mano, de 0 a 100."
+          description: "Avance de 0 a 100 cargado a mano antes de que las metas tuvieran acciones. La interfaz ya no lo edita: lo muestra solo en semanas pasadas."
         actions:
           type: array
           description: "Acciones siguientes vinculadas, por id. Sin ninguna, []."

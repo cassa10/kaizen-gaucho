@@ -21,12 +21,13 @@ type Checklist struct {
 
 // GoalAction es una acción siguiente vinculada a una meta. Al guardar solo cuenta el ID.
 type GoalAction struct {
-	ID    string
-	Title string
-	Done  bool // hecha hasta el último día de la semana de la meta
+	ID           string
+	Title        string
+	ProjectTitle *string // nil: sin proyecto
+	Done         bool    // hecha hasta el último día de la semana de la meta
 }
 
-// Goal es una meta de la semana. Progress es un entero de 0 a 100 que edita el usuario (RN-50). ID vacío: meta nueva.
+// Goal es una meta de la semana. Progress es un entero de 0 a 100 que la interfaz ya no edita: el avance son las acciones hechas sobre el total (RN-50). ID vacío: meta nueva.
 type Goal struct {
 	ID       string
 	Title    string

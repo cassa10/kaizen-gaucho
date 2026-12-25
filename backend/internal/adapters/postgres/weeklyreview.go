@@ -57,8 +57,9 @@ func (r WeeklyReviewRepository) ListReviews(ctx context.Context, userID, current
    ) END)
  )
  SELECT r.id::text, to_char(r.week_start, 'YYYY-MM-DD'), r.inbox_empty, r.projects_next_action, r.waiting_reviewed, r.reminders_reviewed, r.paused_reviewed, r.notes_placed, r.goals_reviewed, g.id::text, g.title, g.progress,
- COALESCE((SELECT jsonb_agg(jsonb_build_object('id', a.id, 'title', a.title, 'done', a.done AND a.done_at < ((r.week_start + 7)::timestamp AT TIME ZONE u.timezone)) ORDER BY a.id)
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('id', a.id, 'title', a.title, 'projectTitle', p.title, 'done', a.done AND a.done_at < ((r.week_start + 7)::timestamp AT TIME ZONE u.timezone)) ORDER BY a.id)
    FROM weekly_goal_actions wa JOIN next_actions a ON a.id = wa.action_id AND a.user_id = wa.user_id
+   LEFT JOIN projects p ON p.id = a.project_id AND p.user_id = a.user_id
    WHERE wa.weekly_goal_id = g.id AND wa.user_id = $1), '[]'),
  ARRAY(SELECT area_id::text FROM weekly_goal_areas WHERE weekly_goal_id = g.id AND user_id = $1 ORDER BY area_id),
  ARRAY(SELECT goal_id::text FROM weekly_goal_goals WHERE weekly_goal_id = g.id AND user_id = $1 ORDER BY area_id, goal_id)
