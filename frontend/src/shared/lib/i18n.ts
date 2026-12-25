@@ -802,7 +802,6 @@ export const strings = {
     },
     progress: (pct: number, total: number) =>
       `${String(pct)} % · ${total === 1 ? "1 acción" : `${String(total)} acciones`}`,
-    showGoal: "Ver objetivo completo",
     showMore: (areas: number, goals: number) => {
       const parts = [
         areas > 0 && (areas === 1 ? "1 área" : `${String(areas)} áreas`),
@@ -812,7 +811,7 @@ export const strings = {
     },
     showLess: "Ver menos",
     showMoreSuffix: (project: string) => `de "${project}"`,
-    goalOfArea: (area: string, goal: string) => `${area}: ${goal}`,
+    goalsOf: (area: string) => `Objetivos de ${area}`,
     focusNote: (n: number) =>
       `Tenés ${String(n)} proyectos activos. Si buscás foco, podés pasar uno a Bolsa.`,
     noNextAction: "Sin próxima acción",
@@ -868,7 +867,6 @@ export const strings = {
       count === 1
         ? `También se desmarcó 1 objetivo de ${area}.`
         : `También se desmarcaron ${String(count)} objetivos de ${area}.`,
-    noGoals: "Esta área no tiene objetivos.",
     noAreas: "Todavía no tenés áreas.",
     unlink: "Quitar vínculo",
     save: "Guardar",

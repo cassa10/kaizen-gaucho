@@ -296,7 +296,7 @@ describe("ProjectLinkSection: editor", () => {
     put.mockReset();
   });
 
-  it("muestra una casilla por área con sus objetivos, y avisa la que no tiene", async () => {
+  it("muestra una casilla por área con sus objetivos, sin aviso para la que no tiene", async () => {
     serve();
     renderSection(PROJECT);
     await openEditor(t.link);
@@ -305,10 +305,41 @@ describe("ProjectLinkSection: editor", () => {
     expect(within(areaGroup(SALUD)).getAllByRole("checkbox")).toHaveLength(3);
     expect(within(areaGroup(CARRERA)).getAllByRole("checkbox")).toHaveLength(2);
     expect(within(areaGroup(VACIA)).getAllByRole("checkbox")).toHaveLength(1);
-    expect(within(areaGroup(VACIA)).getByText(t.noGoals)).toBeTruthy();
+    expect(screen.queryByText("Esta área no tiene objetivos.")).toBeNull();
     expect(screen.getAllByRole<HTMLInputElement>("checkbox").some((box) => box.checked)).toBe(
       false,
     );
+  });
+
+  it("el plazo del objetivo va en su propia línea, sin el punto", async () => {
+    serve();
+    renderSection(PROJECT);
+    await openEditor(t.link);
+
+    const term = (name: RegExp) =>
+      goalBox(name).closest("label")?.querySelector(".project-link-term")?.textContent;
+    expect(term(/Comer mejor/)).toBe(strings.goals.horizons.medium_term);
+    expect(term(/Correr/)).toBe(t.quarter(1, 2027));
+    expect(
+      screen.getByRole("checkbox", { name: `Comer mejor ${strings.goals.horizons.medium_term}` }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/ · /)).toBeNull();
+  });
+
+  it("las áreas ya vinculadas van primero, y tildar no las reordena", async () => {
+    serve();
+    renderSection({ ...PROJECT, area_ids: [CARRERA.id] });
+    await openEditor(t.edit);
+
+    const order = () =>
+      within(screen.getByRole("group", { name: t.intro }))
+        .getAllByRole("group")
+        .map((group) => group.getAttribute("aria-label"));
+    expect(order()).toEqual([CARRERA.name, SALUD.name, VACIA.name]);
+
+    fireEvent.click(areaBox(VACIA));
+    fireEvent.click(areaBox(SALUD));
+    expect(order()).toEqual([CARRERA.name, SALUD.name, VACIA.name]);
   });
 
   it("marcar un objetivo marca su área y avisa; otro cambio borra el aviso", async () => {

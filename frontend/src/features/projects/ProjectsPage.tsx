@@ -49,90 +49,22 @@ interface ProjectRowProps {
   sort?: RowSort;
 }
 
-/** Objetivo en la línea de meta: se recorta si no entra y, solo entonces, un botón "…" lo expande en el mismo lugar. */
-function RowGoal({
-  title,
-  open,
-  onToggle,
-}: {
-  title: string;
-  open: boolean;
-  onToggle: () => void;
-}) {
-  const textRef = useRef<HTMLSpanElement>(null);
-  // Montado ya abierto (la fila se replegó y desplegó) no se midió: abrirlo solo es posible si estaba recortado.
-  const [clipped, setClipped] = useState(open);
-  // Con foco el botón se queda aunque el título ya entre: desmontarlo tiraría el foco al body.
-  const [focused, setFocused] = useState(false);
-  useEffect(() => {
-    const element = textRef.current;
-    if (!element) return;
-    // Abierto, el texto ya no se recorta: medirlo daría "no recortado" y desmontaría el botón con foco.
-    const check = () => {
-      if (open) return;
-      setClipped(element.scrollWidth > element.clientWidth);
-    };
-    check();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(check);
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-    };
-  }, [title, open]);
-
-  return (
-    <span className={`projects-row-goal${open ? " is-open" : ""}`}>
-      {/* El 🎯 queda fuera del texto recortado para que se vea siempre. */}
-      <span aria-hidden="true" className="projects-row-goal-mark">
-        🎯
-      </span>
-      <span className="visually-hidden">{strings.projectLink.goalPrefix}</span>
-      {/* Con recorte, el degradé reemplaza a los puntos suspensivos: así no se duplican con el botón. */}
-      <span
-        ref={textRef}
-        className={`projects-row-goal-text${clipped && !open ? " is-clipped" : ""}`}
-        title={clipped && !open ? title : undefined}
-      >
-        {title}
-      </span>
-      {(clipped || open || focused) && (
-        <button
-          type="button"
-          className="projects-row-goal-more"
-          aria-label={strings.projects.showGoal}
-          aria-expanded={open}
-          onClick={onToggle}
-          onFocus={() => {
-            setFocused(true);
-          }}
-          onBlur={(event) => {
-            // Alt-tab también dispara blur con el foco todavía en el botón: solo suelta si el foco salió de él.
-            if (document.activeElement !== event.currentTarget) {
-              setFocused(false);
-            }
-          }}
-        >
-          <Icon name="more" />
-        </button>
-      )}
-    </span>
-  );
-}
-
 /** Fila de un proyecto. Con sort (solo en la Bolsa) se arrastra desde su asa y tiene Subir y Bajar como vía de teclado. */
 function ProjectRow({ project, segmentName, links, flagged, sort }: ProjectRowProps) {
   const rowRef = useRef<HTMLLIElement>(null);
   const handleRef = useRef<HTMLSpanElement>(null);
   const [dragging, setDragging] = useState(false);
-  const [goalOpen, setGoalOpen] = useState(false);
   const [linksOpen, setLinksOpen] = useState(false);
   const goalCount = links.reduce((total, link) => total + link.goals.length, 0);
+  // Cerrada, se ve el primer objetivo de las áreas visibles, bajo su área.
+  const closedLinks = links.slice(0, ROW_AREAS);
+  const closedGoals = closedLinks.flatMap((link) => link.goals).slice(0, 1);
   const hiddenAreas = Math.max(0, links.length - ROW_AREAS);
-  const hiddenGoals = Math.max(0, goalCount - 1);
+  const hiddenGoals = goalCount - closedGoals.length;
   const hasHidden = hiddenAreas > 0 || hiddenGoals > 0;
   const open = hasHidden && linksOpen;
-  const shown = links.find((link) => link.goals.length > 0);
+  const shownLinks = open ? links : closedLinks;
+  const hasActions = project.actions_total > 0;
   useSortableRow(
     rowRef,
     handleRef,
@@ -150,7 +82,7 @@ function ProjectRow({ project, segmentName, links, flagged, sort }: ProjectRowPr
       // Tras mover, el foco vuelve a la fila: su botón pudo quedar deshabilitado.
       tabIndex={sort ? -1 : undefined}
       data-project-id={sort ? project.id : undefined}
-      className={`projects-row${sort ? " is-sortable" : ""}${dragging ? " is-dragging" : ""}`}
+      className={`projects-row${sort ? " is-sortable" : ""}${hasActions ? " has-progress" : ""}${dragging ? " is-dragging" : ""}`}
     >
       {/* Asa solo visual: el arrastre sale de acá. Subir y Bajar son la vía de teclado. */}
       {sort && <span ref={handleRef} aria-hidden="true" className="projects-grip" />}
@@ -158,47 +90,31 @@ function ProjectRow({ project, segmentName, links, flagged, sort }: ProjectRowPr
         <Link to={`/proyectos/${project.id}`} className="projects-row-title">
           {project.title}
         </Link>
-        <span
-          className={`projects-row-meta${links.length > 1 || goalCount > 1 ? " is-multi" : ""}`}
-        >
+        <span className="projects-row-meta">
           {segmentName}
-          {!open &&
-            links.slice(0, ROW_AREAS).map(({ area }) => <AreaMark key={area.id} area={area} />)}
-          {!open && shown && (
-            <RowGoal
-              // El objetivo de otra área que la primera dice de cuál es.
-              title={
-                shown === links[0]
-                  ? shown.goals[0].title
-                  : strings.projects.goalOfArea(shown.area.name, shown.goals[0].title)
-              }
-              open={goalOpen}
-              onToggle={() => {
-                setGoalOpen(!goalOpen);
-              }}
-            />
-          )}
+          {flagged && <span className="projects-row-flag">{strings.projects.noNextAction}</span>}
         </span>
-        {open && (
+        {shownLinks.length > 0 && (
           <ul className="projects-row-areas">
-            {links.map(({ area, goals }) => (
-              <li key={area.id}>
-                <AreaMark area={area} />
-                {goals.length > 0 && (
-                  <ul>
-                    {goals.map((goal) => (
-                      <li key={goal.id}>
-                        <span aria-hidden="true" className="projects-row-goal-mark">
-                          🎯
-                        </span>
-                        <span className="visually-hidden">{strings.projectLink.goalPrefix}</span>
-                        {goal.title}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </li>
-            ))}
+            {shownLinks.map(({ area, goals }) => {
+              const shownGoals = open ? goals : goals.filter((goal) => closedGoals.includes(goal));
+              return (
+                <li key={area.id} className="projects-row-area">
+                  <AreaMark area={area} />
+                  {shownGoals.length > 0 && (
+                    // Lista anidada: el lector de pantalla asocia cada objetivo con su área.
+                    <ul
+                      className="projects-row-goals"
+                      aria-label={strings.projects.goalsOf(area.name)}
+                    >
+                      {shownGoals.map((goal) => (
+                        <li key={goal.id}>{goal.title}</li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
         {hasHidden && (
@@ -217,9 +133,9 @@ function ProjectRow({ project, segmentName, links, flagged, sort }: ProjectRowPr
             </span>
           </button>
         )}
-        {flagged && <span className="projects-row-flag">{strings.projects.noNextAction}</span>}
       </div>
-      <ProjectProgress project={project} />
+      {/* Sin acciones no hay avance que mostrar: ni barra ni "0 %". */}
+      {hasActions && <ProjectProgress project={project} />}
       <Icon name="next" />
       {sort && (
         <div className="projects-row-controls">

@@ -57,9 +57,9 @@ test("Proyectos: vincular a varias áreas y objetivos, sacar un área y quitar e
   const section = page.locator(".project-link");
   await expect(section.getByText("Todavía no está vinculado a un área.")).toBeVisible();
   await button("Vincular").click();
-  await dialog.getByRole("checkbox", { name: `${goalA} · Largo plazo` }).check();
+  await dialog.getByRole("checkbox", { name: goalA }).check();
   await expect(dialog.getByText(`También se marcó el área ${areaA}.`)).toBeVisible();
-  await dialog.getByRole("checkbox", { name: `${goalB} · Largo plazo` }).check();
+  await dialog.getByRole("checkbox", { name: goalB }).check();
   await button("Guardar").click();
   await expect(dialog).toHaveCount(0);
   for (const text of [areaA, areaB, `${goalA} · Largo plazo`, `${goalB} · Largo plazo`]) {
