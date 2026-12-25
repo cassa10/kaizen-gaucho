@@ -1107,6 +1107,7 @@ export const strings = {
       inbox_empty: "Inbox vacío",
       projects_next_action: "Proyectos activos con próxima acción",
       waiting_reviewed: "En Espera revisado",
+      reminders_reviewed: "Recordatorios revisados",
       paused_reviewed: "Proyectos En Pausa revisados",
       notes_placed: "Notas sin lugar",
       goals_reviewed: "Metas de la semana",
@@ -1115,6 +1116,7 @@ export const strings = {
       inbox: "Ver Inbox",
       projects: "Ver proyectos activos",
       waiting: "Ver En Espera",
+      reminders: "Ver recordatorios",
       paused: "Ver proyectos En Pausa",
       notes: "Ver notas sin clasificar",
     },
@@ -1123,6 +1125,8 @@ export const strings = {
       projects: (n: number) =>
         n === 1 ? "1 sin próxima acción" : `${String(n)} sin próxima acción`,
       waiting: (n: number) => (n === 1 ? "1 en espera" : `${String(n)} en espera`),
+      reminders: (n: number) =>
+        n === 1 ? "1 vencido o de esta semana" : `${String(n)} vencidos o de esta semana`,
       paused: (n: number) => (n === 1 ? "1 en pausa" : `${String(n)} en pausa`),
       notes: (n: number) => `${String(n)} sin clasificar`,
     },

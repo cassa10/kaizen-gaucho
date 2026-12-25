@@ -67,6 +67,8 @@ function review(
   };
 }
 
+const delegated = { kind: "delegated", delegated_to: "Ana", follow_up_date: CURRENT };
+
 /** Proyecto con lo que mira hasNextAction (RN-43). */
 function project(done: number, total: number) {
   return { actions_done: done, actions_total: total, actions_someday: 0 };
@@ -94,8 +96,24 @@ function mockApi({ reviews = [], current = CURRENT, next = NEXT }: Server = {}) 
     }
     if (path === "/today") {
       return Promise.resolve(
-        ok({ date: CURRENT, actions: [], waiting: [{}, {}], waiting_tomorrow: [] }),
+        ok({
+          date: CURRENT,
+          actions: [],
+          // En Espera cuenta solo las delegadas: los recordatorios tienen su paso.
+          waiting: [delegated, delegated, { kind: "reminder" }, { kind: "week" }],
+          waiting_tomorrow: [],
+        }),
       );
+    }
+    if (path === "/me") return Promise.resolve(ok({ timezone: "America/Argentina/Buenos_Aires" }));
+    if (path === "/reminders") {
+      // Uno vencido, el último minuto de la semana en Buenos Aires (ya es lunes en UTC) y el primero de la próxima, que no cuenta.
+      const items = [
+        { reminder_at: "2026-12-01T12:00:00Z" },
+        { reminder_at: "2026-12-14T02:59:00Z" },
+        { reminder_at: "2026-12-14T03:00:00Z" },
+      ];
+      return Promise.resolve(ok({ items }));
     }
     // Cuentan la sin clasificar y la pendiente; las otras ya tienen lugar.
     if (path === "/notes") {
@@ -217,13 +235,13 @@ describe("WeeklyReviewPage", () => {
   it("actualiza el avance al editar y al cambiar de semana", async () => {
     mockApi({ reviews: [review(NEXT, STEP_NAMES)] });
     renderPage();
-    await screen.findByText("0 / 6");
+    await screen.findByText("0 / 7");
     fireEvent.click(step(copy.checklist.inbox_empty));
-    expect(screen.getByText("1 / 6")).toBeTruthy();
+    expect(screen.getByText("1 / 7")).toBeTruthy();
     addGoal("Terminar el informe", "65", 1);
     expect(screen.getByRole("progressbar", { hidden: true })).toHaveProperty("value", 65);
     fireEvent.click(weekButton(copy.nextWeek));
-    expect(screen.getByText("6 / 6")).toBeTruthy();
+    expect(screen.getByText("7 / 7")).toBeTruthy();
     expect(screen.queryByRole("progressbar", { hidden: true })).toBeNull();
   });
 
@@ -341,6 +359,7 @@ describe("WeeklyReviewPage", () => {
       ["inbox_empty", copy.counts.inbox(3), copy.links.inbox, "/"],
       ["projects_next_action", copy.counts.projects(2), copy.links.projects, "/proyectos"],
       ["waiting_reviewed", copy.counts.waiting(2), copy.links.waiting, "/hoy"],
+      ["reminders_reviewed", copy.counts.reminders(2), copy.links.reminders, "/recordatorios"],
       ["paused_reviewed", copy.counts.paused(1), copy.links.paused, "/proyectos"],
       ["notes_placed", copy.counts.notes(2), copy.links.notes, "/aprendizaje/notas?filtro=unfiled"],
     ] as const;
@@ -360,7 +379,7 @@ describe("WeeklyReviewPage", () => {
     mockApi();
     const withHints = get.getMockImplementation();
     get.mockImplementation((path, ...rest) => {
-      if (["/inbox-items/count", "/projects", "/today", "/notes"].includes(path)) {
+      if (["/inbox-items/count", "/projects", "/today", "/reminders", "/notes"].includes(path)) {
         return Promise.resolve({ error: undefined, response: new Response(null, { status: 500 }) });
       }
       return withHints?.(path, ...rest) ?? Promise.reject(new Error("sin mock"));
@@ -376,6 +395,7 @@ describe("WeeklyReviewPage", () => {
       ["inbox_empty", copy.links.inbox],
       ["projects_next_action", copy.links.projects],
       ["waiting_reviewed", copy.links.waiting],
+      ["reminders_reviewed", copy.links.reminders],
       ["paused_reviewed", copy.links.paused],
       ["notes_placed", copy.links.notes],
     ] as const) {
@@ -414,6 +434,8 @@ describe("WeeklyReviewPage", () => {
     "/projects?active": 1,
     "/projects?paused": 1,
     "/today": 1,
+    "/reminders": 1,
+    "/me": 1,
     "/notes": 1,
   };
 
@@ -475,6 +497,7 @@ describe("WeeklyReviewPage", () => {
             inbox_empty: true,
             projects_next_action: false,
             waiting_reviewed: false,
+            reminders_reviewed: false,
             paused_reviewed: false,
             notes_placed: true,
             goals_reviewed: true,
@@ -658,8 +681,8 @@ describe("WeeklyReviewPage", () => {
     fireEvent.click(date);
     expect(date.closest("details")).toHaveProperty("open", true);
     expect(within(history).getAllByText("(" + copy.done + ")")).toHaveLength(2);
-    expect(within(history).getAllByText("(" + copy.pending + ")")).toHaveLength(4);
-    expect(within(history).getByText(new RegExp(copy.history.stepsDone(2, 6)))).toBeTruthy();
+    expect(within(history).getAllByText("(" + copy.pending + ")")).toHaveLength(5);
+    expect(within(history).getByText(new RegExp(copy.history.stepsDone(2, 7)))).toBeTruthy();
     expect(within(history).getByText(copy.history.goal("Cerrar el informe", 40))).toBeTruthy();
     // Sin campos ni botones: no hay cómo editarla. La semana actual no entra al historial.
     expect(within(history).queryByRole("textbox")).toBeNull();
@@ -671,52 +694,59 @@ describe("WeeklyReviewPage", () => {
     expect(step(copy.checklist.inbox_empty)).toHaveProperty("checked", true);
   });
 
-  /** Revisión guardada con el paso de notas en `value`; los otros cinco, hechos. */
-  function withNotes(weekStart: string, value: boolean | null): WeekReview {
+  /** Revisión guardada con los pasos agregados después (recordatorios y notas) en `value`; los otros cinco, hechos. */
+  function withAdded(weekStart: string, value: boolean | null): WeekReview {
     const full = review(weekStart, STEP_NAMES);
-    return { ...full, checklist: { ...full.checklist, notes_placed: value } };
+    return {
+      ...full,
+      checklist: { ...full.checklist, reminders_reviewed: value, notes_placed: value },
+    };
   }
 
   it.each([
-    ["en null no muestra el paso de notas", null, 5, 0],
-    ["en false lo muestra pendiente", false, 6, 1],
-  ] as const)("una semana pasada con el paso %s", async (_, value, total, pending) => {
-    mockApi({ reviews: [withNotes(PAST, value)] });
+    ["en null no los muestra", null, 5, 0],
+    ["en false los muestra pendientes", false, 7, 2],
+  ] as const)("una semana pasada con los pasos agregados %s", async (_, value, total, pending) => {
+    mockApi({ reviews: [withAdded(PAST, value)] });
     renderPage();
 
     const history = await screen.findByRole("region", { name: copy.history.title });
     expect(within(history).getByText(new RegExp(copy.history.stepsDone(5, total)))).toBeTruthy();
-    expect(within(history).queryAllByText(copy.checklist.notes_placed)).toHaveLength(pending);
+    for (const name of [copy.checklist.reminders_reviewed, copy.checklist.notes_placed]) {
+      expect(within(history).queryAllByText(name)).toHaveLength(pending / 2);
+    }
     expect(within(history).queryAllByText("(" + copy.pending + ")")).toHaveLength(pending);
   });
 
-  it("una semana que pasa a solo lectura con el paso de notas en null cuenta sobre 5", async () => {
-    mockApi({ reviews: [withNotes(CURRENT, null)] });
+  it("una semana que pasa a solo lectura con los pasos agregados en null cuenta sobre 5", async () => {
+    mockApi({ reviews: [withAdded(CURRENT, null)] });
     const queryClient = renderPage();
-    await screen.findByText("5 / 6");
+    await screen.findByText("5 / 7");
 
-    mockApi({ reviews: [withNotes(CURRENT, null)], current: NEXT, next: "2026-12-21" });
+    mockApi({ reviews: [withAdded(CURRENT, null)], current: NEXT, next: "2026-12-21" });
     await act(async () => {
       await queryClient.invalidateQueries({ queryKey: WEEKLY_REVIEWS_KEY });
     });
 
     expect(await screen.findByText("5 / 5")).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: copy.checklist.reminders_reviewed })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: copy.checklist.notes_placed })).toBeNull();
   });
 
-  it("la semana actual guardada sin el paso de notas lo muestra sin tildar y guarda false", async () => {
-    mockApi({ reviews: [withNotes(CURRENT, null)] });
-    put.mockResolvedValueOnce(ok(withNotes(CURRENT, false)));
+  it("la semana actual guardada sin los pasos agregados los muestra sin tildar y guarda false", async () => {
+    mockApi({ reviews: [withAdded(CURRENT, null)] });
+    put.mockResolvedValueOnce(ok(withAdded(CURRENT, false)));
     renderPage();
 
     const notes = await screen.findByRole("checkbox", { name: copy.checklist.notes_placed });
     expect(notes).toHaveProperty("checked", false);
+    expect(step(copy.checklist.reminders_reviewed)).toHaveProperty("checked", false);
     fireEvent.click(saveButton());
 
     await waitFor(() => {
       expect(put).toHaveBeenCalledWith("/weekly-reviews/{week_start}", {
         params: { path: { week_start: CURRENT } },
-        body: { checklist: withNotes(CURRENT, false).checklist, goals: [] },
+        body: { checklist: withAdded(CURRENT, false).checklist, goals: [] },
       });
     });
   });

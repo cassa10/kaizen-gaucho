@@ -1,4 +1,4 @@
-// Package weeklyreview tiene las reglas de la revisión semanal (RN-48 a RN-50): la semana, los seis pasos y hasta tres metas. Sin imports de infraestructura.
+// Package weeklyreview tiene las reglas de la revisión semanal (RN-48 a RN-50): la semana, los siete pasos y hasta tres metas. Sin imports de infraestructura.
 package weeklyreview
 
 import (
@@ -8,11 +8,12 @@ import (
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 )
 
-// Checklist son los seis pasos de la revisión, tildados a mano (RN-49).
+// Checklist son los siete pasos de la revisión, tildados a mano (RN-49).
 type Checklist struct {
 	InboxEmpty         bool
 	ProjectsNextAction bool
 	WaitingReviewed    bool
+	RemindersReviewed  *bool // nil: la revisión es anterior al paso
 	PausedReviewed     bool
 	NotesPlaced        *bool // nil: la revisión es anterior al paso
 	GoalsReviewed      bool
