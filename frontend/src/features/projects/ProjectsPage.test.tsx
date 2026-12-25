@@ -353,6 +353,53 @@ describe("ProjectsPage: listado", () => {
       expect(button.getAttribute("aria-expanded")).toBe("false");
       expect(text.classList.contains("is-clipped")).toBe(true);
     });
+
+    describe("con el objetivo abierto y la ventana redimensionada", () => {
+      let resized: ResizeObserverCallback;
+      beforeEach(() => {
+        class FakeResizeObserver {
+          constructor(callback: ResizeObserverCallback) {
+            resized = callback;
+          }
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        }
+        vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+      });
+      afterEach(() => {
+        vi.unstubAllGlobals();
+      });
+
+      it("al cerrar con teclado el botón sigue montado y con foco", async () => {
+        overflowing(true);
+        withGoal();
+        const button = await screen.findByRole("button", { name: strings.projects.showGoal });
+        button.focus();
+        fireEvent.click(button);
+        overflowing(false);
+        act(() => {
+          resized([], {} as ResizeObserver);
+        });
+        overflowing(true);
+        fireEvent.click(button);
+        expect(button.isConnected).toBe(true);
+        expect(document.activeElement).toBe(button);
+      });
+
+      it("al cerrar, el botón desaparece si el título ya entra", async () => {
+        overflowing(true);
+        withGoal();
+        const button = await screen.findByRole("button", { name: strings.projects.showGoal });
+        fireEvent.click(button);
+        overflowing(false);
+        act(() => {
+          resized([], {} as ResizeObserver);
+        });
+        fireEvent.click(button);
+        expect(more()).toBeNull();
+      });
+    });
   });
 
   describe("varias áreas y objetivos en la fila", () => {
@@ -383,8 +430,9 @@ describe("ProjectsPage: listado", () => {
       areas: Area[],
       goals: Goal[],
       loaded = { areas: AREAS, goals: GOALS },
+      clipped = false,
     ) {
-      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(100);
+      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(clipped ? 300 : 100);
       vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
       mockGets(
         {
@@ -477,6 +525,21 @@ describe("ProjectsPage: listado", () => {
       expect(document.activeElement).toBe(button);
       expect(row.querySelector(".projects-row-areas")).toBeNull();
       expect(shownGoals(row)).toEqual([COMER.title]);
+    });
+
+    it("con el objetivo abierto, al plegar y desplegar la lista y cerrar con teclado el botón sigue con foco", async () => {
+      const row = await renderRow(AREAS, GOALS, undefined, true);
+      const goalButton = () => within(row).getByRole("button", { name: strings.projects.showGoal });
+      fireEvent.click(goalButton());
+      fireEvent.click(
+        within(row).getByRole("button", { name: `Ver 2 áreas y 3 objetivos más${suffix}` }),
+      );
+      fireEvent.click(within(row).getByRole("button", { name: `Ver menos${suffix}` }));
+      const button = goalButton();
+      button.focus();
+      fireEvent.click(button);
+      expect(button.isConnected).toBe(true);
+      expect(document.activeElement).toBe(button);
     });
 
     it.each([
