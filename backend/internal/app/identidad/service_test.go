@@ -284,15 +284,37 @@ func TestRefresh(t *testing.T) {
 			wantRevoke: true,
 		},
 		{
-			name: "carrera: otra rotación ganó (ErrAlreadyRotated)",
+			name: "carrera perdida en todos los intentos no revoca",
 			raw:  "r1",
 			setup: func(f *fixture) {
 				f.seedUser(userA, email, goodPw, identidad.RoleMember, identidad.StatusActive)
 				f.seedToken("r1", userA, familyX, future, nil)
-				f.tokens.rotateErr = identidad.ErrAlreadyRotated
+				f.tokens.races = maxRefreshAttempts
+			},
+			wantErr: identidad.ErrAlreadyRotated,
+		},
+		{
+			name: "revocado por logout dentro de la ventana no renueva",
+			raw:  "r1",
+			setup: func(f *fixture) {
+				f.seedUser(userA, email, goodPw, identidad.RoleMember, identidad.StatusActive)
+				f.seedToken("r1", userA, familyX, future, nil)
+				if err := f.svc.Logout(context.Background(), "r1"); err != nil {
+					panic(err)
+				}
 			},
 			wantErr:    identidad.ErrInvalidRefresh,
 			wantRevoke: true,
+		},
+		{
+			name: "error al buscar el vigente",
+			raw:  "r1",
+			setup: func(f *fixture) {
+				f.seedToken("r1", userA, familyX, future, &now)
+				f.seedToken("r2", userA, familyX, future, nil)
+				f.tokens.activeErr = errBoom
+			},
+			wantErr: errBoom,
 		},
 		{
 			name: "error inesperado al rotar",
@@ -371,6 +393,55 @@ func TestRefresh(t *testing.T) {
 			}
 			if !got.FamilyExpiresAt.Equal(future) {
 				t.Fatalf("FamilyExpiresAt = %s, want %s (no se extiende)", got.FamilyExpiresAt, future)
+			}
+		})
+	}
+}
+
+// Dentro de la ventana de gracia el token viejo renueva y la familia queda con un solo token vivo (ADR-0026).
+func TestRefreshGrace(t *testing.T) {
+	t.Parallel()
+	future := now.Add(time.Hour)
+	inside := now.Add(-identidad.RotationGrace)
+	tests := []struct {
+		name      string
+		revokedAt *time.Time // nil: r1 está vigente
+		races     int
+		times     int // veces que se presenta r1
+	}{
+		{name: "reuso dentro de la ventana", revokedAt: &inside, times: 1},
+		{name: "el mismo token viejo varias veces", times: 4},
+		{name: "carrera perdida una vez", races: 1, times: 1},
+		{name: "carrera perdida dos veces", races: 2, times: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.seedUser(userA, email, goodPw, identidad.RoleMember, identidad.StatusActive)
+			f.seedToken("r1", userA, familyX, future, tt.revokedAt)
+			if tt.revokedAt != nil {
+				f.seedToken("r2", userA, familyX, future, nil)
+			}
+			f.tokens.races = tt.races
+			for range tt.times {
+				got, err := f.svc.Refresh(context.Background(), "r1", "agente")
+				if err != nil {
+					t.Fatalf("Refresh: %v", err)
+				}
+				live, err := f.tokens.FindActive(context.Background(), userA, familyX)
+				if err != nil || live.TokenHash != "h:"+got.RefreshToken {
+					t.Fatalf("vigente = %+v, %v; want el recién emitido", live, err)
+				}
+				alive := 0
+				for _, row := range f.tokens.rows {
+					if !row.Revoked() {
+						alive++
+					}
+				}
+				if alive != 1 {
+					t.Fatalf("tokens vivos = %d, want 1", alive)
+				}
 			}
 		})
 	}

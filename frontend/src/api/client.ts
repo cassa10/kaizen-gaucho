@@ -14,7 +14,7 @@ const AUTH_PATH_PREFIX = "/api/v1/auth/";
 // Renovar antes de vencer evita un 401 de ida y vuelta.
 const REFRESH_MARGIN_MS = 30_000;
 // Un refresh colgado no bloquea la app: vencido el plazo, la llamada falla y la sesión se conserva.
-// Tiene que superar el WriteTimeout del servidor (15 s): abortar una rotación ya confirmada parece reuso y revoca la familia.
+// Tiene que superar el WriteTimeout del servidor (15 s): abortar una rotación ya confirmada parece reuso y, pasada la ventana de 10 s, revoca la familia (ADR-0026).
 const REFRESH_TIMEOUT_MS = 20_000;
 
 // Absoluta: openapi-fetch arma un Request y Node no acepta URLs relativas (en tests). Mismo origen en el navegador.

@@ -331,6 +331,31 @@ func TestRefreshTokenRepository(t *testing.T) {
 		}
 	})
 
+	t.Run("FindActive devuelve el vigente de la familia del usuario", func(t *testing.T) {
+		mine := e.newID()
+		old := e.newToken(owner.ID, mine, "hash-active-1")
+		if err := e.tokens.Insert(ctx, old); err != nil {
+			t.Fatalf("Insert: %v", err)
+		}
+		next := e.newToken(owner.ID, mine, "hash-active-2")
+		if err := e.tokens.Rotate(ctx, owner.ID, old.ID, next); err != nil {
+			t.Fatalf("Rotate: %v", err)
+		}
+		got, err := e.tokens.FindActive(ctx, owner.ID, mine)
+		if err != nil || got.ID != next.ID {
+			t.Fatalf("FindActive = %+v, %v; want la fila nueva", got, err)
+		}
+		if _, err := e.tokens.FindActive(ctx, other.ID, mine); !errors.Is(err, identidad.ErrNotFound) {
+			t.Fatalf("FindActive ajeno err = %v, want ErrNotFound", err)
+		}
+		if err := e.tokens.RevokeFamily(ctx, owner.ID, mine); err != nil {
+			t.Fatalf("RevokeFamily: %v", err)
+		}
+		if _, err := e.tokens.FindActive(ctx, owner.ID, mine); !errors.Is(err, identidad.ErrNotFound) {
+			t.Fatalf("FindActive tras revocar err = %v, want ErrNotFound", err)
+		}
+	})
+
 	t.Run("borrar la cuenta borra sus refresh (cascada)", func(t *testing.T) {
 		doomed := e.newUser(identidad.RoleMember)
 		if err := e.tokens.Insert(ctx, e.newToken(doomed.ID, e.newID(), "hash-cascade")); err != nil {

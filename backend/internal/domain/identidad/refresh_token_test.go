@@ -35,6 +35,31 @@ func TestRefreshTokenState(t *testing.T) {
 	}
 }
 
+func TestRefreshTokenInGrace(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) *time.Time { v := now.Add(d); return &v }
+	tests := []struct {
+		name      string
+		revokedAt *time.Time
+		want      bool
+	}{
+		{name: "sin revocar"},
+		{name: "recién revocado", revokedAt: at(0), want: true},
+		{name: "10 s exactos", revokedAt: at(-10 * time.Second), want: true},
+		{name: "10 s y 1 ns", revokedAt: at(-10*time.Second - time.Nanosecond)},
+		{name: "revocado apenas después", revokedAt: at(time.Second), want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := (RefreshToken{RevokedAt: tt.revokedAt}).InGrace(now); got != tt.want {
+				t.Fatalf("InGrace() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestFamilyLifetimeIs30Days(t *testing.T) {
 	t.Parallel()
 	if FamilyLifetime != 30*24*time.Hour {
