@@ -156,7 +156,7 @@ func TestListFailsWhenListingFails(t *testing.T) {
 	}
 }
 
-// Put guarda la semana actual y la próxima, con los seis pasos y las metas con el título recortado, y devuelve lo guardado sin id: el repo conserva el que ya tenía y el generado puede no ser el persistido.
+// Put guarda la semana actual y la próxima, con los siete pasos y las metas con el título recortado, y devuelve lo guardado sin id: el repo conserva el que ya tenía y el generado puede no ser el persistido.
 func TestPutSavesEditableWeeks(t *testing.T) {
 	t.Parallel()
 	for _, week := range []string{"2026-12-07", "2026-12-14"} {

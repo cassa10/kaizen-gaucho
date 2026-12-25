@@ -21,10 +21,10 @@ const (
 	reviewWeek  = "2026-12-14"
 	reviewPath  = reviewsPath + "/" + reviewWeek
 	// reviewChecklistJSON alterna true y false en los pasos vecinos: un campo mal mapeado falla.
-	reviewChecklistJSON = `{"inbox_empty":true,"projects_next_action":false,"waiting_reviewed":true,"paused_reviewed":false,"notes_placed":true,"goals_reviewed":true}`
+	reviewChecklistJSON = `{"inbox_empty":true,"projects_next_action":false,"waiting_reviewed":true,"reminders_reviewed":false,"paused_reviewed":true,"notes_placed":false,"goals_reviewed":true}`
 	// reviewFull trae dos metas, la primera con espacios en los extremos para ver que se mandan sin recortar (las recorta el caso de uso).
 	reviewFull  = `{"checklist":` + reviewChecklistJSON + `,"goals":[{"title":"  Terminar el informe  ","progress":40},{"title":"Salir a correr","progress":0}]}`
-	reviewEmpty = `{"checklist":{"inbox_empty":false,"projects_next_action":false,"waiting_reviewed":false,"paused_reviewed":false,"notes_placed":false,"goals_reviewed":false},"goals":[]}`
+	reviewEmpty = `{"checklist":{"inbox_empty":false,"projects_next_action":false,"waiting_reviewed":false,"reminders_reviewed":false,"paused_reviewed":false,"notes_placed":false,"goals_reviewed":false},"goals":[]}`
 )
 
 // fakeWeeklyReviews graba lo que recibe y devuelve lo configurado.
@@ -67,7 +67,7 @@ type weeklyReviewContract struct {
 }
 
 // fullChecklist son los pasos de reviewChecklistJSON.
-var fullChecklist = weeklyreview.Checklist{InboxEmpty: true, WaitingReviewed: true, NotesPlaced: new(true), GoalsReviewed: true}
+var fullChecklist = weeklyreview.Checklist{InboxEmpty: true, WaitingReviewed: true, RemindersReviewed: new(false), PausedReviewed: true, NotesPlaced: new(false), GoalsReviewed: true}
 
 // fullReview es la revisión que devuelve el caso de uso para reviewFull: los títulos ya recortados.
 func fullReview() weeklyreview.Review {
@@ -78,7 +78,7 @@ func fullReview() weeklyreview.Review {
 func fullReviewBody() reviewBody {
 	return reviewBody{
 		WeekStart: reviewWeek,
-		Checklist: reviewChecklistBody{InboxEmpty: true, WaitingReviewed: true, NotesPlaced: new(true), GoalsReviewed: true},
+		Checklist: reviewChecklistBody{InboxEmpty: true, WaitingReviewed: true, RemindersReviewed: new(false), PausedReviewed: true, NotesPlaced: new(false), GoalsReviewed: true},
 		Goals:     []reviewGoalBody{{Title: "Terminar el informe", Progress: 40}, {Title: "Salir a correr"}},
 	}
 }
@@ -136,10 +136,10 @@ func checkReviewInput(t *testing.T, f *fakeWeeklyReviews, _ string) {
 	}
 }
 
-// checkEmptyReviewInput exige que la revisión vacía llegue con los seis pasos sin tildar y sin metas.
+// checkEmptyReviewInput exige que la revisión vacía llegue con los siete pasos sin tildar y sin metas.
 func checkEmptyReviewInput(t *testing.T, f *fakeWeeklyReviews, _ string) {
 	t.Helper()
-	if !reflect.DeepEqual(f.gotIn.Checklist, weeklyreview.Checklist{NotesPlaced: new(false)}) || len(f.gotIn.Goals) != 0 {
+	if !reflect.DeepEqual(f.gotIn.Checklist, weeklyreview.Checklist{RemindersReviewed: new(false), NotesPlaced: new(false)}) || len(f.gotIn.Goals) != 0 {
 		t.Fatalf("entrada = %+v, want vacía", f.gotIn)
 	}
 }
@@ -230,12 +230,14 @@ func TestContractWeeklyReviews(t *testing.T) {
 		{name: "guardar 422 falta goals", method: http.MethodPut, path: reviewPath, body: `{"checklist":` + reviewChecklistJSON + `}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("goals")},
 		{name: "guardar 422 goals null", method: http.MethodPut, path: reviewPath, body: `{"checklist":` + reviewChecklistJSON + `,"goals":null}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("goals")},
 		{name: "guardar 422 falta todo", method: http.MethodPut, path: reviewPath, body: `{}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("checklist", "goals")},
-		// El spec exige los seis pasos: uno ausente (o en null) no se toma como false.
-		{name: "guardar 422 checklist parcial", method: http.MethodPut, path: reviewPath, body: `{"checklist":{"inbox_empty":true,"projects_next_action":false,"waiting_reviewed":true,"notes_placed":true,"goals_reviewed":true},"goals":[]}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("checklist.paused_reviewed")},
-		{name: "guardar 422 paso en null", method: http.MethodPut, path: reviewPath, body: `{"checklist":{"inbox_empty":null,"projects_next_action":false,"waiting_reviewed":true,"paused_reviewed":false,"notes_placed":false,"goals_reviewed":true},"goals":[]}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("checklist.inbox_empty")},
-		{name: "guardar 422 falta notes_placed", method: http.MethodPut, path: reviewPath, body: `{"checklist":{"inbox_empty":true,"projects_next_action":false,"waiting_reviewed":true,"paused_reviewed":false,"goals_reviewed":true},"goals":[]}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("checklist.notes_placed")},
-		{name: "guardar 422 notes_placed en null", method: http.MethodPut, path: reviewPath, body: `{"checklist":{"inbox_empty":true,"projects_next_action":false,"waiting_reviewed":true,"paused_reviewed":false,"notes_placed":null,"goals_reviewed":true},"goals":[]}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("checklist.notes_placed")},
-		{name: "guardar 422 checklist vacío", method: http.MethodPut, path: reviewPath, body: `{"checklist":{},"goals":[]}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("checklist.inbox_empty", "checklist.projects_next_action", "checklist.waiting_reviewed", "checklist.paused_reviewed", "checklist.notes_placed", "checklist.goals_reviewed")},
+		// El spec exige los siete pasos: uno ausente (o en null) no se toma como false.
+		{name: "guardar 422 checklist parcial", method: http.MethodPut, path: reviewPath, body: `{"checklist":{"inbox_empty":true,"projects_next_action":false,"waiting_reviewed":true,"reminders_reviewed":true,"notes_placed":true,"goals_reviewed":true},"goals":[]}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("checklist.paused_reviewed")},
+		{name: "guardar 422 paso en null", method: http.MethodPut, path: reviewPath, body: `{"checklist":{"inbox_empty":null,"projects_next_action":false,"waiting_reviewed":true,"reminders_reviewed":true,"paused_reviewed":false,"notes_placed":false,"goals_reviewed":true},"goals":[]}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("checklist.inbox_empty")},
+		{name: "guardar 422 falta notes_placed", method: http.MethodPut, path: reviewPath, body: `{"checklist":{"inbox_empty":true,"projects_next_action":false,"waiting_reviewed":true,"reminders_reviewed":true,"paused_reviewed":false,"goals_reviewed":true},"goals":[]}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("checklist.notes_placed")},
+		{name: "guardar 422 falta reminders_reviewed", method: http.MethodPut, path: reviewPath, body: `{"checklist":{"inbox_empty":true,"projects_next_action":false,"waiting_reviewed":true,"paused_reviewed":false,"notes_placed":false,"goals_reviewed":true},"goals":[]}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("checklist.reminders_reviewed")},
+		{name: "guardar 422 notes_placed en null", method: http.MethodPut, path: reviewPath, body: `{"checklist":{"inbox_empty":true,"projects_next_action":false,"waiting_reviewed":true,"reminders_reviewed":true,"paused_reviewed":false,"notes_placed":null,"goals_reviewed":true},"goals":[]}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("checklist.notes_placed")},
+		{name: "guardar 422 reminders_reviewed en null", method: http.MethodPut, path: reviewPath, body: `{"checklist":{"inbox_empty":true,"projects_next_action":false,"waiting_reviewed":true,"reminders_reviewed":null,"paused_reviewed":false,"notes_placed":false,"goals_reviewed":true},"goals":[]}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("checklist.reminders_reviewed")},
+		{name: "guardar 422 checklist vacío", method: http.MethodPut, path: reviewPath, body: `{"checklist":{},"goals":[]}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("checklist.inbox_empty", "checklist.projects_next_action", "checklist.waiting_reviewed", "checklist.reminders_reviewed", "checklist.paused_reviewed", "checklist.notes_placed", "checklist.goals_reviewed")},
 		{name: "guardar 422 meta sin título", method: http.MethodPut, path: reviewPath, body: `{"checklist":` + reviewChecklistJSON + `,"goals":[{"progress":10}]}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("goals")},
 		{name: "guardar 422 meta sin avance", method: http.MethodPut, path: reviewPath, body: `{"checklist":` + reviewChecklistJSON + `,"goals":[{"title":"a"}]}`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("goals")},
 		{name: "guardar 400 JSON malformado", method: http.MethodPut, path: reviewPath, body: `{"checklist":`, fake: &fakeWeeklyReviews{}, invalidReq: true, wantProb: "bad-request", wantStatus: 400, check: wantsNoReviewCall},
@@ -310,7 +312,7 @@ func TestWeeklyReviewFields(t *testing.T) {
 	t.Parallel()
 	const want = `{"current_week_start":"2026-12-07","next_week_start":"2026-12-14","reviews":[` +
 		`{"week_start":"2026-12-14","checklist":` + reviewChecklistJSON + `,"goals":[{"title":"Terminar el informe","progress":40},{"title":"Salir a correr","progress":0}]},` +
-		`{"week_start":"2026-12-07","checklist":{"inbox_empty":false,"projects_next_action":false,"waiting_reviewed":false,"paused_reviewed":false,"notes_placed":null,"goals_reviewed":false},"goals":[]}]}`
+		`{"week_start":"2026-12-07","checklist":{"inbox_empty":false,"projects_next_action":false,"waiting_reviewed":false,"reminders_reviewed":null,"paused_reviewed":false,"notes_placed":null,"goals_reviewed":false},"goals":[]}]}`
 	h := NewRouter(testDeps(RouterDeps{WeeklyReviews: &fakeWeeklyReviews{list: listWithReviews()}}))
 	rec := do(h, http.MethodGet, reviewsPath, "", "", nil, map[string]string{"Authorization": bearerGood})
 	if rec.Code != http.StatusOK {
