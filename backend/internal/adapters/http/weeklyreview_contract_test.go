@@ -25,7 +25,19 @@ const (
 	// reviewFull trae dos metas, la primera con espacios en los extremos para ver que se mandan sin recortar (las recorta el caso de uso).
 	reviewFull  = `{"checklist":` + reviewChecklistJSON + `,"goals":[{"title":"  Terminar el informe  ","progress":40},{"title":"Salir a correr","progress":0}]}`
 	reviewEmpty = `{"checklist":{"inbox_empty":false,"projects_next_action":false,"waiting_reviewed":false,"reminders_reviewed":false,"paused_reviewed":false,"notes_placed":false,"goals_reviewed":false},"goals":[]}`
+
+	goalUUID   = "11111111-1111-4111-8111-111111111111"
+	actionUUID = "22222222-2222-4222-8222-222222222222"
+	areaUUID   = "33333333-3333-4333-8333-333333333333"
+	objUUID    = "44444444-4444-4444-8444-444444444444"
+	// reviewLinked manda una meta existente con sus vínculos (ids en mayúsculas, que el borde canonicaliza) y una nueva con id null y listas en null.
+	reviewLinked = `{"checklist":` + reviewChecklistJSON + `,"goals":[{"id":"` + goalUUID + `","title":"a","progress":1,"action_ids":["` + actionUUID + `","no-uuid"],"area_ids":["` + areaUUID + `"],"goal_ids":["` + objUUID + `"]},{"id":null,"title":"b","progress":2,"action_ids":null,"area_ids":null,"goal_ids":null}]}`
 )
+
+// reviewGoalJSON arma el cuerpo con una sola meta con esos campos de más.
+func reviewGoalJSON(extra string) string {
+	return `{"checklist":` + reviewChecklistJSON + `,"goals":[{"title":"a","progress":1,` + extra + `}]}`
+}
 
 // fakeWeeklyReviews graba lo que recibe y devuelve lo configurado.
 type fakeWeeklyReviews struct {
@@ -71,7 +83,10 @@ var fullChecklist = weeklyreview.Checklist{InboxEmpty: true, WaitingReviewed: tr
 
 // fullReview es la revisión que devuelve el caso de uso para reviewFull: los títulos ya recortados.
 func fullReview() weeklyreview.Review {
-	return weeklyreview.Review{WeekStart: reviewWeek, Checklist: fullChecklist, Goals: []weeklyreview.Goal{{Title: "Terminar el informe", Progress: 40}, {Title: "Salir a correr"}}}
+	return weeklyreview.Review{WeekStart: reviewWeek, Checklist: fullChecklist, Goals: []weeklyreview.Goal{
+		{ID: goalUUID, Title: "Terminar el informe", Progress: 40, Actions: []weeklyreview.GoalAction{{ID: actionUUID, Title: "Escribir", Done: true}, {ID: objUUID, Title: "Revisar"}}, AreaIDs: []string{areaUUID}, GoalIDs: []string{objUUID}},
+		{ID: areaUUID, Title: "Salir a correr"},
+	}}
 }
 
 // fullReviewBody es la respuesta esperada para fullReview, campo por campo.
@@ -79,7 +94,10 @@ func fullReviewBody() reviewBody {
 	return reviewBody{
 		WeekStart: reviewWeek,
 		Checklist: reviewChecklistBody{InboxEmpty: true, WaitingReviewed: true, RemindersReviewed: new(false), PausedReviewed: true, NotesPlaced: new(false), GoalsReviewed: true},
-		Goals:     []reviewGoalBody{{Title: "Terminar el informe", Progress: 40}, {Title: "Salir a correr"}},
+		Goals: []reviewGoalBody{
+			{ID: goalUUID, Title: "Terminar el informe", Progress: 40, Actions: []reviewActionBody{{ID: actionUUID, Title: "Escribir", Done: true}, {ID: objUUID, Title: "Revisar"}}, ActionsDone: 1, ActionsTotal: 2, AreaIDs: []string{areaUUID}, GoalIDs: []string{objUUID}},
+			{ID: areaUUID, Title: "Salir a correr", Actions: []reviewActionBody{}, AreaIDs: []string{}, GoalIDs: []string{}},
+		},
 	}
 }
 
@@ -130,7 +148,7 @@ func checkEmptyReviewList(t *testing.T, _ *fakeWeeklyReviews, body string) {
 // checkReviewInput exige que el caso de uso reciba el user_id del token, la semana de la ruta y el cuerpo sin recortar los títulos.
 func checkReviewInput(t *testing.T, f *fakeWeeklyReviews, _ string) {
 	t.Helper()
-	want := inbound.WeeklyReviewInput{Checklist: fullChecklist, Goals: []weeklyreview.Goal{{Title: "  Terminar el informe  ", Progress: 40}, {Title: "Salir a correr"}}}
+	want := inbound.WeeklyReviewInput{Checklist: fullChecklist, Goals: []weeklyreview.Goal{{Title: "  Terminar el informe  ", Progress: 40, Actions: []weeklyreview.GoalAction{}}, {Title: "Salir a correr", Actions: []weeklyreview.GoalAction{}}}}
 	if f.gotUser != "user-1" || f.gotWeek != reviewWeek || !reflect.DeepEqual(f.gotIn, want) {
 		t.Fatalf("user = %q, semana = %q, entrada = %+v; want user-1, %s y %+v", f.gotUser, f.gotWeek, f.gotIn, reviewWeek, want)
 	}
@@ -213,6 +231,22 @@ func TestContractWeeklyReviews(t *testing.T) {
 				t.Fatalf("body = %s, want goals en []", body)
 			}
 		}},
+		// Listas ausentes o en null son vacías; un id de lista que no es uuid llega como "" y lo rechaza el caso de uso.
+		{name: "guardar 200 con vínculos", method: http.MethodPut, path: reviewPath, body: reviewLinked, fake: &fakeWeeklyReviews{review: fullReview()}, wantStatus: 200, check: func(t *testing.T, f *fakeWeeklyReviews, _ string) {
+			want := []weeklyreview.Goal{
+				{ID: goalUUID, Title: "a", Progress: 1, Actions: []weeklyreview.GoalAction{{ID: actionUUID}, {ID: ""}}, AreaIDs: []string{areaUUID}, GoalIDs: []string{objUUID}},
+				{Title: "b", Progress: 2, Actions: []weeklyreview.GoalAction{}},
+			}
+			if !reflect.DeepEqual(f.gotIn.Goals, want) {
+				t.Fatalf("metas = %#v, want %#v", f.gotIn.Goals, want)
+			}
+		}},
+		{name: "guardar 422 id de meta mal formado", method: http.MethodPut, path: reviewPath, body: reviewGoalJSON(`"id":"meta-1"`), fake: &fakeWeeklyReviews{}, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("goals.id")},
+		{name: "guardar 422 id de meta vacío", method: http.MethodPut, path: reviewPath, body: reviewGoalJSON(`"id":""`), fake: &fakeWeeklyReviews{}, wantProb: "validation-error", wantStatus: 422, check: rejectedAtEdge("goals.id")},
+		{name: "guardar 422 id de meta ajeno", method: http.MethodPut, path: reviewPath, body: reviewGoalJSON(`"id":"` + goalUUID + `"`), fake: &fakeWeeklyReviews{err: weeklyreview.ErrInvalidGoalID}, wantProb: "validation-error", wantStatus: 422, check: checkReviewFieldErrors("goals.id")},
+		{name: "guardar 422 acciones inválidas", method: http.MethodPut, path: reviewPath, body: reviewGoalJSON(`"action_ids":["` + actionUUID + `"]`), fake: &fakeWeeklyReviews{err: weeklyreview.ErrInvalidGoalActions}, wantProb: "validation-error", wantStatus: 422, check: checkReviewFieldErrors("goals.action_ids")},
+		{name: "guardar 422 áreas inválidas", method: http.MethodPut, path: reviewPath, body: reviewGoalJSON(`"area_ids":["` + areaUUID + `"]`), fake: &fakeWeeklyReviews{err: weeklyreview.ErrInvalidGoalAreas}, wantProb: "validation-error", wantStatus: 422, check: checkReviewFieldErrors("goals.area_ids")},
+		{name: "guardar 422 objetivos inválidos", method: http.MethodPut, path: reviewPath, body: reviewGoalJSON(`"goal_ids":["` + objUUID + `"]`), fake: &fakeWeeklyReviews{err: weeklyreview.ErrInvalidGoalObjectives}, wantProb: "validation-error", wantStatus: 422, check: checkReviewFieldErrors("goals.goal_ids")},
 		{name: "guardar 404 usuario sin fila", method: http.MethodPut, path: reviewPath, body: reviewFull, fake: &fakeWeeklyReviews{err: kanban.ErrNotFound}, wantProb: "not-found", wantStatus: 404},
 		// La semana pasada o dos adelante: el caso de uso la rechaza (RN-49).
 		{name: "guardar 422 semana no editable", method: http.MethodPut, path: reviewPath, body: reviewFull, fake: &fakeWeeklyReviews{err: weeklyreview.ErrWeekNotEditable}, wantProb: "week-not-editable", wantStatus: 422},
@@ -307,11 +341,11 @@ func TestContractWeeklyReviews(t *testing.T) {
 	}
 }
 
-// Los campos van en snake_case y siempre presentes: goals [] sin metas; una meta lleva title y progress, y la revisión week_start, checklist y goals.
+// Los campos van en snake_case y siempre presentes: goals [] sin metas; una meta lleva todos sus campos, con las listas en [] sin vínculos, y la revisión week_start, checklist y goals.
 func TestWeeklyReviewFields(t *testing.T) {
 	t.Parallel()
 	const want = `{"current_week_start":"2026-12-07","next_week_start":"2026-12-14","reviews":[` +
-		`{"week_start":"2026-12-14","checklist":` + reviewChecklistJSON + `,"goals":[{"title":"Terminar el informe","progress":40},{"title":"Salir a correr","progress":0}]},` +
+		`{"week_start":"2026-12-14","checklist":` + reviewChecklistJSON + `,"goals":[{"id":"` + goalUUID + `","title":"Terminar el informe","progress":40,"actions":[{"id":"` + actionUUID + `","title":"Escribir","done":true},{"id":"` + objUUID + `","title":"Revisar","done":false}],"actions_done":1,"actions_total":2,"area_ids":["` + areaUUID + `"],"goal_ids":["` + objUUID + `"]},{"id":"` + areaUUID + `","title":"Salir a correr","progress":0,"actions":[],"actions_done":0,"actions_total":0,"area_ids":[],"goal_ids":[]}]},` +
 		`{"week_start":"2026-12-07","checklist":{"inbox_empty":false,"projects_next_action":false,"waiting_reviewed":false,"reminders_reviewed":null,"paused_reviewed":false,"notes_placed":null,"goals_reviewed":false},"goals":[]}]}`
 	h := NewRouter(testDeps(RouterDeps{WeeklyReviews: &fakeWeeklyReviews{list: listWithReviews()}}))
 	rec := do(h, http.MethodGet, reviewsPath, "", "", nil, map[string]string{"Authorization": bearerGood})

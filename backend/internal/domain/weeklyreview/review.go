@@ -19,10 +19,32 @@ type Checklist struct {
 	GoalsReviewed      bool
 }
 
-// Goal es una meta de la semana. Progress es un entero de 0 a 100 que edita el usuario (RN-50).
+// GoalAction es una acción siguiente vinculada a una meta. Al guardar solo cuenta el ID.
+type GoalAction struct {
+	ID    string
+	Title string
+	Done  bool // hecha hasta el último día de la semana de la meta
+}
+
+// Goal es una meta de la semana. Progress es un entero de 0 a 100 que edita el usuario (RN-50). ID vacío: meta nueva.
 type Goal struct {
+	ID       string
 	Title    string
 	Progress int
+	Actions  []GoalAction
+	AreaIDs  []string
+	GoalIDs  []string // objetivos de esas áreas
+}
+
+// ActionsDone cuenta las acciones hechas de la meta.
+func (g Goal) ActionsDone() int {
+	n := 0
+	for _, a := range g.Actions {
+		if a.Done {
+			n++
+		}
+	}
+	return n
 }
 
 // Review es la revisión guardada de un usuario para una semana. ID lo genera la app y el repo lo usa solo al crear.
@@ -36,12 +58,32 @@ type Review struct {
 // maxGoals es el tope de metas de una revisión.
 const maxGoals = 3
 
-// Validate exige hasta tres metas, cada una con título válido como el de una acción (inbox.NormalizeTitle) y avance de 0 a 100 (RN-50). No reescribe los títulos: quien guarda los recorta.
+// Validate exige hasta tres metas, cada una con título válido como el de una acción (inbox.NormalizeTitle) y avance de 0 a 100 (RN-50). No reescribe los títulos: quien guarda los recorta. Los ids de meta no se repiten y cada lista de vínculos va sin vacíos ni repetidos; los objetivos exigen áreas. Un id "" en una lista es uno que el borde HTTP no pudo canonicalizar.
 func Validate(goals []Goal) error {
 	if len(goals) > maxGoals {
 		return ErrTooManyGoals
 	}
+	seen := map[string]bool{}
 	for _, g := range goals {
+		if g.ID != "" {
+			if seen[g.ID] {
+				return ErrInvalidGoalID
+			}
+			seen[g.ID] = true
+		}
+		actionIDs := make([]string, len(g.Actions))
+		for i, a := range g.Actions {
+			actionIDs[i] = a.ID
+		}
+		if !distinctIDs(actionIDs) {
+			return ErrInvalidGoalActions
+		}
+		if !distinctIDs(g.AreaIDs) {
+			return ErrInvalidGoalAreas
+		}
+		if !distinctIDs(g.GoalIDs) || len(g.GoalIDs) > 0 && len(g.AreaIDs) == 0 {
+			return ErrInvalidGoalObjectives
+		}
 		if _, err := inbox.NormalizeTitle(g.Title); err != nil {
 			return ErrInvalidGoalTitle
 		}
@@ -50,6 +92,18 @@ func Validate(goals []Goal) error {
 		}
 	}
 	return nil
+}
+
+// distinctIDs indica que no hay ids vacíos ni repetidos.
+func distinctIDs(ids []string) bool {
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
 }
 
 // day parsea una fecha AAAA-MM-DD en UTC. Las fechas salen de kanban.LocalDate, siempre válidas, así que no hay error que manejar.

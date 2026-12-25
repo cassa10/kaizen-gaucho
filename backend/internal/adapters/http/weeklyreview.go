@@ -47,10 +47,22 @@ type reviewChecklistBody struct {
 	GoalsReviewed      bool  `json:"goals_reviewed"`
 }
 
-// reviewGoalBody va en el mismo orden que weeklyreview.Goal: se convierten con un cast.
 type reviewGoalBody struct {
-	Title    string `json:"title"`
-	Progress int    `json:"progress"`
+	ID           string             `json:"id"`
+	Title        string             `json:"title"`
+	Progress     int                `json:"progress"`
+	Actions      []reviewActionBody `json:"actions"`
+	ActionsDone  int                `json:"actions_done"`
+	ActionsTotal int                `json:"actions_total"`
+	AreaIDs      []string           `json:"area_ids"`
+	GoalIDs      []string           `json:"goal_ids"`
+}
+
+// reviewActionBody va en el mismo orden que weeklyreview.GoalAction: se convierten con un cast.
+type reviewActionBody struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Done  bool   `json:"done"`
 }
 
 // reviewRequest: los dos campos son obligatorios (el PUT es la revisión completa de la semana).
@@ -70,10 +82,29 @@ type reviewChecklistRequest struct {
 	GoalsReviewed      *bool `json:"goals_reviewed"`
 }
 
-// reviewGoalRequest: título y avance son obligatorios; los punteros distinguen el ausente del "" y del 0.
+// reviewGoalRequest: título y avance son obligatorios; los punteros distinguen el ausente del "" y del 0. Sin id (o null) la meta es nueva; una lista ausente o null es vacía.
 type reviewGoalRequest struct {
-	Title    *string `json:"title"`
-	Progress *int    `json:"progress"`
+	ID        *string  `json:"id"`
+	Title     *string  `json:"title"`
+	Progress  *int     `json:"progress"`
+	ActionIDs []string `json:"action_ids"`
+	AreaIDs   []string `json:"area_ids"`
+	GoalIDs   []string `json:"goal_ids"`
+}
+
+// toGoal arma la meta con los ids en forma canónica (linkIDs). Devuelve false si trae un id de meta que no es un uuid: no puede pasar por meta nueva.
+func (g reviewGoalRequest) toGoal() (weeklyreview.Goal, bool) {
+	out := weeklyreview.Goal{Title: *g.Title, Progress: *g.Progress, AreaIDs: linkIDs(g.AreaIDs), GoalIDs: linkIDs(g.GoalIDs)}
+	actionIDs := linkIDs(g.ActionIDs)
+	out.Actions = make([]weeklyreview.GoalAction, len(actionIDs))
+	for i, id := range actionIDs {
+		out.Actions[i].ID = id
+	}
+	ok := true
+	if g.ID != nil {
+		out.ID, ok = canonicalUUID(*g.ID)
+	}
+	return out, ok
 }
 
 // toChecklist copia los pasos y suma un error por cada uno que falte.
@@ -145,7 +176,12 @@ func (h *weeklyReviewHandler) putWeeklyReview(w http.ResponseWriter, r *http.Req
 			errs = append(errs, fieldError{Field: "goals", Message: "Mandá el título y el avance de cada meta."})
 			break
 		}
-		in.Goals = append(in.Goals, weeklyreview.Goal{Title: *g.Title, Progress: *g.Progress})
+		goal, ok := g.toGoal()
+		if !ok {
+			errs = append(errs, fieldError{Field: "goals.id", Message: invalidGoalIDMessage})
+			break
+		}
+		in.Goals = append(in.Goals, goal)
 	}
 	if len(errs) > 0 {
 		writeValidation(w, r, errs)
@@ -163,10 +199,20 @@ func (h *weeklyReviewHandler) putWeeklyReview(w http.ResponseWriter, r *http.Req
 func toReviewBody(rev weeklyreview.Review) reviewBody {
 	b := reviewBody{WeekStart: rev.WeekStart, Checklist: reviewChecklistBody(rev.Checklist), Goals: make([]reviewGoalBody, 0, len(rev.Goals))}
 	for _, g := range rev.Goals {
-		b.Goals = append(b.Goals, reviewGoalBody(g))
+		actions := make([]reviewActionBody, 0, len(g.Actions))
+		for _, a := range g.Actions {
+			actions = append(actions, reviewActionBody(a))
+		}
+		b.Goals = append(b.Goals, reviewGoalBody{
+			ID: g.ID, Title: g.Title, Progress: g.Progress,
+			Actions: actions, ActionsDone: g.ActionsDone(), ActionsTotal: len(g.Actions),
+			AreaIDs: append([]string{}, g.AreaIDs...), GoalIDs: append([]string{}, g.GoalIDs...),
+		})
 	}
 	return b
 }
+
+const invalidGoalIDMessage = "Esa meta no es de esta semana. Recargá y probá de nuevo."
 
 // weeklyReviewFieldError dice qué campo causó un error de validación de la revisión semanal (422). Devuelve false si el error no es de validación. La semana no editable no está acá: tiene problem propio (fail).
 func weeklyReviewFieldError(err error) (fieldError, bool) {
@@ -179,6 +225,14 @@ func weeklyReviewFieldError(err error) (fieldError, bool) {
 		return fieldError{Field: "goals.title", Message: "Escribí entre 1 y 200 caracteres."}, true
 	case errors.Is(err, weeklyreview.ErrInvalidProgress):
 		return fieldError{Field: "goals.progress", Message: "El avance tiene que ser un entero de 0 a 100."}, true
+	case errors.Is(err, weeklyreview.ErrInvalidGoalID):
+		return fieldError{Field: "goals.id", Message: invalidGoalIDMessage}, true
+	case errors.Is(err, weeklyreview.ErrInvalidGoalActions):
+		return fieldError{Field: "goals.action_ids", Message: "Elegí acciones tuyas, sin repetir."}, true
+	case errors.Is(err, weeklyreview.ErrInvalidGoalAreas):
+		return fieldError{Field: "goals.area_ids", Message: "Elegí áreas tuyas, sin repetir."}, true
+	case errors.Is(err, weeklyreview.ErrInvalidGoalObjectives):
+		return fieldError{Field: "goals.goal_ids", Message: "Elegí objetivos tuyos de las áreas de esa meta, sin repetir."}, true
 	}
 	return fieldError{}, false
 }

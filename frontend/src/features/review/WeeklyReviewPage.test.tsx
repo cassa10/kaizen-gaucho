@@ -54,17 +54,31 @@ function note(type: string, pending = false) {
   return { place: { type }, pending };
 }
 
+/** Completa los campos que la pantalla todavía no usa. */
+function savedGoals(goals: { title: string; progress: number }[]): WeekReview["goals"] {
+  return goals.map(({ title, progress }, index) => ({
+    id: `goal-${String(index + 1)}`,
+    title,
+    progress,
+    actions: [],
+    actions_done: 0,
+    actions_total: 0,
+    area_ids: [],
+    goal_ids: [],
+  }));
+}
+
 function review(
   weekStart: string,
   checked: string[] = [],
-  goals: WeekReview["goals"] = [],
+  goals: { title: string; progress: number }[] = [],
 ): WeekReview {
   return {
     week_start: weekStart,
     checklist: Object.fromEntries(
       STEP_NAMES.map((step) => [step, checked.includes(step)]),
     ) as WeekReview["checklist"],
-    goals,
+    goals: savedGoals(goals),
   };
 }
 
@@ -635,7 +649,7 @@ describe("WeeklyReviewPage", () => {
     mockApi({ reviews });
     // El servidor guarda y desde ahí responde con la revisión nueva.
     put.mockImplementationOnce(((_path: string, { body }: { body: WeekReviewInput }) => {
-      const saved = { week_start: CURRENT, ...body };
+      const saved = { week_start: CURRENT, ...body, goals: savedGoals(body.goals) };
       reviews.push(saved);
       return Promise.resolve(ok(saved));
     }) as never);

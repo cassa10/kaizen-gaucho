@@ -29,6 +29,19 @@ func TestValidate(t *testing.T) {
 		{name: "segunda meta inválida", goals: []Goal{{Title: "a"}, {Title: " "}}, want: ErrInvalidGoalTitle},
 		{name: "avance negativo", goals: []Goal{{Title: "a", Progress: -1}}, want: ErrInvalidProgress},
 		{name: "avance mayor a 100", goals: []Goal{{Title: "a", Progress: 101}}, want: ErrInvalidProgress},
+		{name: "ids de meta distintos y vacíos repetidos", goals: []Goal{{ID: "g1", Title: "a"}, {Title: "b"}, {Title: "c"}}},
+		{name: "id de meta repetido", goals: []Goal{{ID: "g1", Title: "a"}, {ID: "g1", Title: "b"}}, want: ErrInvalidGoalID},
+		{name: "vínculos completos, la misma acción en dos metas", goals: []Goal{
+			{Title: "a", Actions: []GoalAction{{ID: "x"}, {ID: "y"}}, AreaIDs: []string{"a1", "a2"}, GoalIDs: []string{"o1", "o2"}},
+			{Title: "b", Actions: []GoalAction{{ID: "x"}}, AreaIDs: []string{"a1"}},
+		}},
+		{name: "acción repetida en una meta", goals: []Goal{{Title: "a", Actions: []GoalAction{{ID: "x"}, {ID: "x"}}}}, want: ErrInvalidGoalActions},
+		{name: "acción con id vacío", goals: []Goal{{Title: "a", Actions: []GoalAction{{ID: ""}}}}, want: ErrInvalidGoalActions},
+		{name: "área repetida", goals: []Goal{{Title: "a", AreaIDs: []string{"a1", "a1"}}}, want: ErrInvalidGoalAreas},
+		{name: "área con id vacío", goals: []Goal{{Title: "a", AreaIDs: []string{""}}}, want: ErrInvalidGoalAreas},
+		{name: "objetivo repetido", goals: []Goal{{Title: "a", AreaIDs: []string{"a1"}, GoalIDs: []string{"o1", "o1"}}}, want: ErrInvalidGoalObjectives},
+		{name: "objetivo con id vacío", goals: []Goal{{Title: "a", AreaIDs: []string{"a1"}, GoalIDs: []string{""}}}, want: ErrInvalidGoalObjectives},
+		{name: "objetivo sin áreas", goals: []Goal{{Title: "a", GoalIDs: []string{"o1"}}}, want: ErrInvalidGoalObjectives},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -37,6 +50,17 @@ func TestValidate(t *testing.T) {
 				t.Fatalf("Validate() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestActionsDone(t *testing.T) {
+	t.Parallel()
+	g := Goal{Actions: []GoalAction{{ID: "a", Done: true}, {ID: "b"}, {ID: "c", Done: true}}}
+	if got := g.ActionsDone(); got != 2 {
+		t.Fatalf("ActionsDone() = %d, want 2", got)
+	}
+	if got := (Goal{}).ActionsDone(); got != 0 {
+		t.Fatalf("ActionsDone() sin acciones = %d, want 0", got)
 	}
 }
 

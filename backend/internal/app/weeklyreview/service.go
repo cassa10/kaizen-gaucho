@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/weeklyreview"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/inbound"
 	"github.com/cassa10/kaizen-gaucho/backend/internal/ports/outbound"
@@ -38,7 +39,7 @@ func (s *Service) List(ctx context.Context, userID string, currentOnly bool) (in
 	return inbound.WeeklyReviewList{CurrentWeekStart: current, NextWeekStart: next, Reviews: reviews}, nil
 }
 
-// Put reemplaza la revisión de la semana. Valida en orden: fecha, que sea la semana actual o la próxima del usuario (RN-49) y las metas (RN-50). Guarda los títulos sin los espacios de los extremos. Devuelve la revisión sin id: el repo conserva el del primer guardado y no lo informa; para verlo, List.
+// Put reemplaza la revisión de la semana. Valida en orden: fecha, que sea la semana actual o la próxima del usuario (RN-49) y las metas (RN-50). Guarda los títulos sin los espacios de los extremos. Devuelve la semana releída del repo, con los ids de meta persistidos y el título y estado de las acciones vinculadas.
 func (s *Service) Put(ctx context.Context, userID, weekStart string, in inbound.WeeklyReviewInput) (weeklyreview.Review, error) {
 	if _, err := time.Parse(time.DateOnly, weekStart); err != nil {
 		return weeklyreview.Review{}, weeklyreview.ErrInvalidWeekStart
@@ -55,7 +56,8 @@ func (s *Service) Put(ctx context.Context, userID, weekStart string, in inbound.
 	}
 	goals := make([]weeklyreview.Goal, len(in.Goals))
 	for i, g := range in.Goals {
-		goals[i] = weeklyreview.Goal{Title: strings.TrimSpace(g.Title), Progress: g.Progress}
+		g.Title = strings.TrimSpace(g.Title)
+		goals[i] = g
 	}
 	review := weeklyreview.Review{WeekStart: weekStart, Checklist: in.Checklist, Goals: goals}
 	if review.ID, err = s.ids.New(); err != nil {
@@ -64,8 +66,15 @@ func (s *Service) Put(ctx context.Context, userID, weekStart string, in inbound.
 	if err := s.repo.Upsert(ctx, userID, review); err != nil {
 		return weeklyreview.Review{}, fmt.Errorf("guardar revisión: %w", err)
 	}
-	review.ID = "" // Si la semana ya existía, el repo conservó otro id: el generado no es el persistido.
-	return review, nil
+	// La relectura va después del commit: si falla, la revisión ya quedó guardada, y un guardado simultáneo de la misma semana puede ser el que se devuelve.
+	saved, err := s.repo.ListReviews(ctx, userID, weekStart, weekStart, true)
+	if err != nil {
+		return weeklyreview.Review{}, fmt.Errorf("leer revisión guardada: %w", err)
+	}
+	if len(saved) == 0 {
+		return weeklyreview.Review{}, kanban.ErrNotFound
+	}
+	return saved[0], nil
 }
 
 // weeks calcula el inicio de la semana actual y de la próxima del usuario. La próxima es 7 días después: se suma sobre la fecha de calendario, no sobre el instante, así el cambio horario no la mueve.
