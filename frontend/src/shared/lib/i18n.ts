@@ -803,6 +803,16 @@ export const strings = {
     progress: (pct: number, total: number) =>
       `${String(pct)} % · ${total === 1 ? "1 acción" : `${String(total)} acciones`}`,
     showGoal: "Ver objetivo completo",
+    showMore: (areas: number, goals: number) => {
+      const parts = [
+        areas > 0 && (areas === 1 ? "1 área" : `${String(areas)} áreas`),
+        goals > 0 && (goals === 1 ? "1 objetivo" : `${String(goals)} objetivos`),
+      ];
+      return `Ver ${parts.filter(Boolean).join(" y ")} más`;
+    },
+    showLess: "Ver menos",
+    showMoreSuffix: (project: string) => `de "${project}"`,
+    goalOfArea: (area: string, goal: string) => `${area}: ${goal}`,
     focusNote: (n: number) =>
       `Tenés ${String(n)} proyectos activos. Si buscás foco, podés pasar uno a Bolsa.`,
     noNextAction: "Sin próxima acción",

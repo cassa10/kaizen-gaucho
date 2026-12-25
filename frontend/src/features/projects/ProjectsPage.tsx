@@ -29,6 +29,8 @@ type Tab = "active" | "future" | "paused";
 const TABS: Tab[] = ["active", "future", "paused"];
 // Más de 5 proyectos activos dispara el aviso de foco (RN-33). Solo avisa: nunca bloquea.
 const FOCUS_LIMIT = 5;
+// Con la fila cerrada se ven hasta 2 áreas y 1 objetivo; el resto se abre con un botón.
+const ROW_AREAS = 2;
 
 // Orden de la Bolsa: botones y arrastre pasan por las mismas callbacks. null: no hay hacia dónde mover.
 interface RowSort {
@@ -41,8 +43,7 @@ interface RowSort {
 interface ProjectRowProps {
   project: Project;
   segmentName: string;
-  area?: Area;
-  goal?: Goal;
+  links: { area: Area; goals: Goal[] }[];
   flagged: boolean;
   sort?: RowSort;
 }
@@ -105,11 +106,18 @@ function RowGoal({
 }
 
 /** Fila de un proyecto. Con sort (solo en la Bolsa) se arrastra desde su asa y tiene Subir y Bajar como vía de teclado. */
-function ProjectRow({ project, segmentName, area, goal, flagged, sort }: ProjectRowProps) {
+function ProjectRow({ project, segmentName, links, flagged, sort }: ProjectRowProps) {
   const rowRef = useRef<HTMLLIElement>(null);
   const handleRef = useRef<HTMLSpanElement>(null);
   const [dragging, setDragging] = useState(false);
   const [goalOpen, setGoalOpen] = useState(false);
+  const [linksOpen, setLinksOpen] = useState(false);
+  const goalCount = links.reduce((total, link) => total + link.goals.length, 0);
+  const hiddenAreas = Math.max(0, links.length - ROW_AREAS);
+  const hiddenGoals = Math.max(0, goalCount - 1);
+  const hasHidden = hiddenAreas > 0 || hiddenGoals > 0;
+  const open = hasHidden && linksOpen;
+  const shown = links.find((link) => link.goals.length > 0);
   useSortableRow(
     rowRef,
     handleRef,
@@ -135,12 +143,20 @@ function ProjectRow({ project, segmentName, area, goal, flagged, sort }: Project
         <Link to={`/proyectos/${project.id}`} className="projects-row-title">
           {project.title}
         </Link>
-        <span className="projects-row-meta">
+        <span
+          className={`projects-row-meta${links.length > 1 || goalCount > 1 ? " is-multi" : ""}`}
+        >
           {segmentName}
-          {area && <AreaMark area={area} />}
-          {area && goal && (
+          {!open &&
+            links.slice(0, ROW_AREAS).map(({ area }) => <AreaMark key={area.id} area={area} />)}
+          {!open && shown && (
             <RowGoal
-              title={goal.title}
+              // El objetivo de otra área que la primera dice de cuál es.
+              title={
+                shown === links[0]
+                  ? shown.goals[0].title
+                  : strings.projects.goalOfArea(shown.area.name, shown.goals[0].title)
+              }
               open={goalOpen}
               onToggle={() => {
                 setGoalOpen(!goalOpen);
@@ -148,6 +164,44 @@ function ProjectRow({ project, segmentName, area, goal, flagged, sort }: Project
             />
           )}
         </span>
+        {open && (
+          <ul className="projects-row-areas">
+            {links.map(({ area, goals }) => (
+              <li key={area.id}>
+                <AreaMark area={area} />
+                {goals.length > 0 && (
+                  <ul>
+                    {goals.map((goal) => (
+                      <li key={goal.id}>
+                        <span aria-hidden="true" className="projects-row-goal-mark">
+                          🎯
+                        </span>
+                        <span className="visually-hidden">{strings.projectLink.goalPrefix}</span>
+                        {goal.title}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {hasHidden && (
+          <button
+            type="button"
+            className="projects-row-more"
+            aria-expanded={open}
+            onClick={() => {
+              setLinksOpen(!open);
+            }}
+          >
+            {open ? strings.projects.showLess : strings.projects.showMore(hiddenAreas, hiddenGoals)}
+            {/* El espacio va afuera: dentro del span oculto se pierde en el nombre accesible. */}{" "}
+            <span className="visually-hidden">
+              {strings.projects.showMoreSuffix(project.title)}
+            </span>
+          </button>
+        )}
         {flagged && <span className="projects-row-flag">{strings.projects.noNextAction}</span>}
       </div>
       <ProjectProgress project={project} />
@@ -303,11 +357,18 @@ export function ProjectsPage() {
                 segments.data?.find((segment) => segment.id === project.segment_id)?.name ??
                 strings.projects.segmentUnknown
               }
-              area={areas.data?.areas.find((area) => area.id === project.area_ids[0])}
-              goal={goals.data?.goals.find(
-                (goal) =>
-                  project.goal_ids.includes(goal.id) && goal.area_id === project.area_ids[0],
-              )}
+              // Lo que no llegó no se muestra ni se cuenta.
+              links={project.area_ids.flatMap((areaId) => {
+                const area = areas.data?.areas.find((item) => item.id === areaId);
+                if (!area) return [];
+                const linked = project.goal_ids.flatMap(
+                  (goalId) =>
+                    goals.data?.goals.find(
+                      (goal) => goal.id === goalId && goal.area_id === areaId,
+                    ) ?? [],
+                );
+                return [{ area, goals: linked }];
+              })}
               flagged={tab === "active" && !hasNextAction(project)}
               sort={
                 tab === "future"
