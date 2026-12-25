@@ -992,7 +992,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Guarda la revisión completa de la semana que empieza en week_start (RN-49 y RN-50). Es idempotente: reemplaza los siete pasos y las metas. Solo se edita la semana actual y la próxima del usuario. Exige Content-Type application/json. */
+        /** Guarda la revisión completa de la semana que empieza en week_start (RN-49 y RN-50). Reemplaza los siete pasos y las metas; es idempotente salvo por el id de las metas enviadas sin id, que reciben uno nuevo en cada guardado. Solo se edita la semana actual y la próxima del usuario. Exige Content-Type application/json. */
         put: operations["putWeeklyReview"];
         post?: never;
         delete?: never;
@@ -1931,16 +1931,56 @@ export interface components {
             /** @description Metas de la semana. */
             goals_reviewed: boolean;
         };
-        WeekReviewGoal: {
+        /** @description Meta a guardar (RN-50). */
+        WeekReviewGoalInput: {
+            /**
+             * Format: uuid
+             * @description Id de una meta ya guardada de esta semana, que se conserva. Ausente o null: meta nueva.
+             */
+            id?: string | null;
+            /** @description Acciones siguientes propias vinculadas, sin repetir. Ausente o null: ninguna. */
+            action_ids?: string[] | null;
+            /** @description Áreas propias vinculadas, sin repetir. Ausente o null: ninguna. */
+            area_ids?: string[] | null;
+            /** @description Objetivos propios de las áreas de area_ids, sin repetir. Ausente o null: ninguno. */
+            goal_ids?: string[] | null;
             /** @description Mismas reglas que el título de una acción (RN-50): hasta 200 caracteres contados antes de recortar, sin NUL y sin quedar vacío al recortar los espacios de los extremos. */
             title: string;
             /** @description Avance que edita el usuario a mano, de 0 a 100. */
             progress: number;
         };
+        WeekReviewGoalAction: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** @description true si se completó hasta el último día de la semana de la meta, en la zona del usuario. */
+            done: boolean;
+        };
+        WeekReviewGoal: {
+            /**
+             * Format: uuid
+             * @description Id estable: se conserva entre guardados.
+             */
+            id: string;
+            /** @description Título recortado. */
+            title: string;
+            /** @description Avance que edita el usuario a mano, de 0 a 100. */
+            progress: number;
+            /** @description Acciones siguientes vinculadas, por id. Sin ninguna, []. */
+            actions: components["schemas"]["WeekReviewGoalAction"][];
+            /** @description Cantidad de actions con done en true. */
+            actions_done: number;
+            /** @description Cantidad de actions. */
+            actions_total: number;
+            /** @description Áreas vinculadas, por orden de creación. Sin ninguna, []. */
+            area_ids: string[];
+            /** @description Objetivos vinculados, por área y orden de creación. Sin ninguno, []. */
+            goal_ids: string[];
+        };
         WeekReviewInput: {
             checklist: components["schemas"]["WeekReviewChecklistInput"];
             /** @description Metas de la semana, hasta 3, en el orden en que se guardan. Sin metas, []. */
-            goals: components["schemas"]["WeekReviewGoal"][];
+            goals: components["schemas"]["WeekReviewGoalInput"][];
         };
         WeekReview: {
             /**
@@ -4835,7 +4875,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description code validation-error con errors[]: week_start no es AAAA-MM-DD válida; falta checklist, alguno de sus siete pasos o goals; una meta sin title o sin progress; hay más de tres metas, un título vacío, de más de 200 caracteres o con NUL, o un avance fuera de 0 a 100. code week-not-editable: week_start no es la semana actual ni la próxima. */
+            /** @description code validation-error con errors[]: week_start no es AAAA-MM-DD válida; falta checklist, alguno de sus siete pasos o goals; una meta sin title o sin progress; hay más de tres metas, un título vacío, de más de 200 caracteres o con NUL, o un avance fuera de 0 a 100; en goals.id, un id de meta que no es un uuid, repetido o que no es de esta semana; en goals.action_ids, goals.area_ids o goals.goal_ids, un id ajeno, inexistente, repetido o que no es un uuid, y en goals.goal_ids además un objetivo cuya área no está en area_ids de la misma meta. No se guarda nada. code week-not-editable: week_start no es la semana actual ni la próxima. */
             422: {
                 headers: {
                     [name: string]: unknown;

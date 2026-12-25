@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/cassa10/kaizen-gaucho/backend/internal/domain/kanban"
@@ -37,6 +38,8 @@ type fakeRepo struct {
 	weekdays  map[string]*time.Weekday
 	reviews   map[string][]weeklyreview.Review // por usuario
 	saved     []savedCall
+	goalIDs   int  // ids de meta que ya puso Upsert
+	lose      bool // Upsert no guarda: la relectura no encuentra la semana
 }
 
 func newFakeRepo() *fakeRepo {
@@ -72,7 +75,16 @@ func (f *fakeRepo) ListReviews(_ context.Context, userID, current, next string, 
 	if err := f.fail["ListReviews"]; err != nil {
 		return nil, err
 	}
-	return f.reviews[userID], nil
+	if !currentOnly {
+		return f.reviews[userID], nil
+	}
+	var out []weeklyreview.Review
+	for _, r := range f.reviews[userID] {
+		if r.WeekStart == current {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // Upsert guarda la llamada y reemplaza la revisión del usuario en esa semana, como el upsert de la base.
@@ -81,6 +93,16 @@ func (f *fakeRepo) Upsert(_ context.Context, userID string, r weeklyreview.Revie
 		return err
 	}
 	f.saved = append(f.saved, savedCall{userID: userID, review: r})
+	if f.lose {
+		return nil
+	}
+	r.Goals = slices.Clone(r.Goals) // como la base: pone id a las metas nuevas sin tocar lo recibido
+	for i := range r.Goals {
+		if r.Goals[i].ID == "" {
+			f.goalIDs++
+			r.Goals[i].ID = fmt.Sprintf("goal-%d", f.goalIDs)
+		}
+	}
 	kept := f.reviews[userID][:0:0]
 	for _, old := range f.reviews[userID] {
 		if old.WeekStart != r.WeekStart {

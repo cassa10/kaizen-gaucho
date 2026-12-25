@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -156,7 +157,7 @@ func TestListFailsWhenListingFails(t *testing.T) {
 	}
 }
 
-// Put guarda la semana actual y la próxima, con los siete pasos y las metas con el título recortado, y devuelve lo guardado sin id: el repo conserva el que ya tenía y el generado puede no ser el persistido.
+// Put guarda la semana actual y la próxima, con los siete pasos, las metas con el título recortado y sus vínculos, y devuelve lo que se relee del repo, con los ids de meta persistidos.
 func TestPutSavesEditableWeeks(t *testing.T) {
 	t.Parallel()
 	for _, week := range []string{"2026-12-07", "2026-12-14"} {
@@ -166,23 +167,25 @@ func TestPutSavesEditableWeeks(t *testing.T) {
 			svc, _ := newService(f)
 			in := inbound.WeeklyReviewInput{
 				Checklist: weeklyreview.Checklist{InboxEmpty: true, GoalsReviewed: true},
-				Goals:     []weeklyreview.Goal{{Title: "  Cerrar el informe  ", Progress: 30}, {Title: "Correr", Progress: 100}},
+				Goals:     []weeklyreview.Goal{{Title: "  Cerrar el informe  ", Progress: 30, Actions: []weeklyreview.GoalAction{{ID: "x"}}, AreaIDs: []string{"a1"}, GoalIDs: []string{"o1"}}, {ID: "kept", Title: "Correr", Progress: 100}},
 			}
 			got, err := svc.Put(context.Background(), userA, week, in)
 			if err != nil {
 				t.Fatalf("Put: %v", err)
 			}
 			want := weeklyreview.Review{
+				ID:        "new-1",
 				WeekStart: week,
 				Checklist: in.Checklist,
-				Goals:     []weeklyreview.Goal{{Title: "Cerrar el informe", Progress: 30}, {Title: "Correr", Progress: 100}},
+				Goals:     []weeklyreview.Goal{{ID: "goal-1", Title: "Cerrar el informe", Progress: 30, Actions: []weeklyreview.GoalAction{{ID: "x"}}, AreaIDs: []string{"a1"}, GoalIDs: []string{"o1"}}, {ID: "kept", Title: "Correr", Progress: 100}},
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("Put = %+v, want %+v", got, want)
 			}
-			// Al repo sí le llega el id generado: lo usa solo si crea la fila.
+			// Al repo le llega la meta nueva sin id.
 			saved := want
-			saved.ID = "new-1"
+			saved.Goals = slices.Clone(want.Goals)
+			saved.Goals[0].ID = ""
 			if len(f.saved) != 1 || f.saved[0].userID != userA || !reflect.DeepEqual(f.saved[0].review, saved) {
 				t.Fatalf("guardado = %+v, want una llamada de %s con %+v", f.saved, userA, saved)
 			}
@@ -220,7 +223,8 @@ func TestPutReplacesTheWeek(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if len(list.Reviews) != 1 || list.Reviews[0].Checklist != second.Checklist || !reflect.DeepEqual(list.Reviews[0].Goals, second.Goals) {
+	want := []weeklyreview.Goal{{ID: "goal-3", Title: "Tres", Progress: 10}}
+	if len(list.Reviews) != 1 || list.Reviews[0].Checklist != second.Checklist || !reflect.DeepEqual(list.Reviews[0].Goals, want) {
 		t.Fatalf("Reviews = %+v, want una sola con %+v", list.Reviews, second)
 	}
 }
@@ -335,6 +339,28 @@ func TestPutFailsWhenIDOrSaveFails(t *testing.T) {
 			t.Fatalf("Put: err = %v, want errBoom", err)
 		}
 	})
+}
+
+// La relectura después de guardar: su error sube, y si la semana no aparece es ErrNotFound.
+func TestPutFailsWhenReadingBackFails(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		setup func(f *fakeRepo)
+		want  error
+	}{
+		"error al releer": {setup: func(f *fakeRepo) { f.fail["ListReviews"] = errBoom }, want: errBoom},
+		"no aparece":      {setup: func(f *fakeRepo) { f.lose = true }, want: kanban.ErrNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture()
+			tt.setup(f)
+			svc, _ := newService(f)
+			if _, err := svc.Put(context.Background(), userA, "2026-12-07", inbound.WeeklyReviewInput{}); !errors.Is(err, tt.want) {
+				t.Fatalf("Put: err = %v, want %v", err, tt.want)
+			}
+		})
+	}
 }
 
 // La revisión de un usuario no pisa la de otro en la misma semana (RN-19).
