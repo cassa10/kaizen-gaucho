@@ -61,7 +61,11 @@
     var(--color-sunken);
 }
 .projects-filter[aria-pressed="true"]::before {
-  background: radial-gradient(circle at right 0.75rem center, white 0.54rem, transparent 0.58rem)
+  background: radial-gradient(
+      circle at calc(100% - 0.75rem) center,
+      white 0.54rem,
+      transparent 0.58rem
+    )
     var(--color-primary);
 }
 
