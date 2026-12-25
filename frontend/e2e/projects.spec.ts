@@ -109,3 +109,22 @@ test("Proyectos: crear, editar, recargar, eliminar y la acción sigue en el tabl
   await page.goto("/kanban");
   await expect(page.getByText(action, { exact: true })).toBeVisible();
 });
+
+test("Proyectos: el filtro activo muestra su indicador de estado", async ({ page }) => {
+  const email = process.env.E2E_EMAIL ?? "";
+  const password = process.env.E2E_PASSWORD ?? "";
+  test.skip(!process.env.CI && (!email || !password), "Faltan credenciales de E2E.");
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Contraseña").fill(password);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await page.getByPlaceholder("¿Qué tenés en la cabeza?").waitFor();
+
+  await page.goto("/proyectos");
+  const filter = page.getByRole("button", { name: "Solo sin próxima acción", exact: true });
+  await filter.click();
+  await expect(filter).toHaveAttribute("aria-pressed", "true");
+  // Un gradiente inválido se descarta en silencio: el indicador desaparece sin error visible.
+  const image = await filter.evaluate((el) => getComputedStyle(el, "::before").backgroundImage);
+  expect(image).not.toBe("none");
+});
