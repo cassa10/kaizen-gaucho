@@ -40,7 +40,7 @@ func (r GoalRepository) List(ctx context.Context, userID string) ([]goal.Goal, e
 	return goals, nil
 }
 
-// Save crea el objetivo si g.ID está vacío y si no lo reemplaza. Un área ajena o inexistente choca con la FK compuesta goals_area_id_user_id_fkey (23503): goal.ErrArea. Un objetivo ajeno o inexistente es goal.ErrNotFound (RN-19). Al reemplazar, los proyectos vinculados al objetivo que quedan en otra área pierden el objetivo y conservan su área, en la misma transacción (RN-57).
+// Save crea el objetivo si g.ID está vacío y si no lo reemplaza. Un área ajena o inexistente choca con la FK compuesta goals_area_id_user_id_fkey (23503): goal.ErrArea. Un objetivo ajeno o inexistente es goal.ErrNotFound (RN-19). Al reemplazar, si el objetivo cambia de área, lo conservan solo los proyectos que también tienen vinculada el área nueva, en la misma transacción; las áreas de los proyectos no cambian (RN-57).
 func (r GoalRepository) Save(ctx context.Context, userID string, g goal.Goal) (goal.Goal, error) {
 	tx, err := creationDBFor(ctx, r.pool).Begin(ctx)
 	if err != nil {
@@ -53,12 +53,14 @@ func (r GoalRepository) Save(ctx context.Context, userID string, g goal.Goal) (g
 		row = tx.QueryRow(ctx, `INSERT INTO goals (user_id,area_id,title,horizon,quarter,year) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
 			userID, g.AreaID, g.Title, string(g.Horizon), g.Quarter, g.Year)
 	} else {
-		// FOR UPDATE espera a un LinkProject en curso (su KEY SHARE por FK): el UPDATE de abajo ya ve el vínculo. Si el objetivo es ajeno no devuelve fila y el UPDATE de goals da ErrNotFound.
+		// FOR UPDATE espera a un LinkProject en curso (su KEY SHARE): el DELETE de abajo ya ve el vínculo. Si el objetivo es ajeno no devuelve fila y el UPDATE de goals da ErrNotFound.
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM goals WHERE user_id = $1 AND id = $2 FOR UPDATE`, userID, g.ID); err != nil {
 			return goal.Goal{}, fmt.Errorf("bloquear objetivo: %w", err)
 		}
-		// La FK de projects (objetivo, área, usuario) no admite cambiar el área de un objetivo con proyectos: se desvinculan antes. Si el objetivo es ajeno, no toca nada.
-		if _, err := tx.Exec(ctx, `UPDATE projects SET goal_id = NULL WHERE user_id = $1 AND goal_id = $2 AND area_id <> $3`, userID, g.ID, g.AreaID); err != nil {
+		// Los vínculos que quedan siguen al objetivo por la FK (ON UPDATE CASCADE), que exige el área nueva en el proyecto: los demás se quitan antes. Si el objetivo es ajeno, no toca nada.
+		// shortcut: borrar a la vez un proyecto que conserva el objetivo puede dar 40P01 (500, sin cambios), subir a bloquear antes esos proyectos si aparece.
+		if _, err := tx.Exec(ctx, `DELETE FROM project_goals pg WHERE pg.user_id = $1 AND pg.goal_id = $2 AND pg.area_id <> $3
+ AND NOT EXISTS (SELECT 1 FROM project_areas pa WHERE pa.project_id = pg.project_id AND pa.area_id = $3)`, userID, g.ID, g.AreaID); err != nil {
 			return goal.Goal{}, fmt.Errorf("desvincular proyectos: %w", err)
 		}
 		row = tx.QueryRow(ctx, `UPDATE goals SET area_id=$3,title=$4,horizon=$5,quarter=$6,year=$7 WHERE user_id=$1 AND id=$2 RETURNING id`,

@@ -59,8 +59,9 @@ func (r KanbanRepository) OpenActions(ctx context.Context, userID string, f kanb
 }
 
 // projectsSelect es la proyección de un proyecto con el conteo de sus acciones: actions_total cuenta todas (hechas o no) y actions_done las hechas (RN-32); actions_someday cuenta las abiertas en Algún día (RN-45).
+// Las áreas vinculadas van por orden de creación, y los objetivos por área y orden de creación (RN-57).
 // ListProjects y FindProjectDetail la comparten para que el conteo sea el mismo. El agregado filtra por user_id igual que projects (RN-19).
-const projectsSelect = `SELECT p.id::text, p.segment_id::text, p.title, p.status, p.description, p.area_id::text, p.goal_id::text, p.target_date, COALESCE(a.total, 0), COALESCE(a.done, 0), COALESCE(a.someday, 0) FROM projects p LEFT JOIN (SELECT project_id, count(*) AS total, count(*) FILTER (WHERE done) AS done, count(*) FILTER (WHERE someday AND NOT done) AS someday FROM next_actions WHERE user_id = $1 AND project_id IS NOT NULL GROUP BY project_id) a ON a.project_id = p.id`
+const projectsSelect = `SELECT p.id::text, p.segment_id::text, p.title, p.status, p.description, ARRAY(SELECT pa.area_id::text FROM project_areas pa WHERE pa.project_id = p.id AND pa.user_id = $1 ORDER BY pa.area_id), ARRAY(SELECT pg.goal_id::text FROM project_goals pg WHERE pg.project_id = p.id AND pg.user_id = $1 ORDER BY pg.area_id, pg.goal_id), p.target_date, COALESCE(a.total, 0), COALESCE(a.done, 0), COALESCE(a.someday, 0) FROM projects p LEFT JOIN (SELECT project_id, count(*) AS total, count(*) FILTER (WHERE done) AS done, count(*) FILTER (WHERE someday AND NOT done) AS someday FROM next_actions WHERE user_id = $1 AND project_id IS NOT NULL GROUP BY project_id) a ON a.project_id = p.id`
 
 // ListProjects devuelve los proyectos del usuario con el conteo de sus acciones (RN-32). Con status future van por position (RN-44); con cualquier otro filtro, o sin filtro, por título. Un status nil no filtra.
 func (r KanbanRepository) ListProjects(ctx context.Context, userID string, status *inbox.ProjectStatus) ([]inbox.Project, error) {
@@ -180,7 +181,6 @@ func clockAfterLock(ctx context.Context, tx pgx.Tx) (time.Time, error) {
 
 // UpdateProjectStatus cambia el estado en una transacción. El FOR UPDATE bloquea el proyecto: ninguna acción abierta aparece entre el conteo y el cierre. El conteo es el de las acciones abiertas bloqueadas por id: una que se hace a la vez espera al commit. kanban.CheckClosure decide con ese conteo; si bloquea, el rollback deja todo como estaba (RN-31). Lo ajeno o inexistente es kanban.ErrNotFound (RN-19). El sello (updated_at del proyecto, y done_at y updated_at de las acciones que cierra) es el mismo instante, leído después de todos los bloqueos.
 // Orden de locks: el proyecto y, al cerrar, sus acciones abiertas por id, como BatchDone y SavePlan; después, las notas de moves y la FK de su destino.
-// shortcut: eliminar a la vez el área vinculada al proyecto y destino de una nota puede dar 40P01 (500, sin cambios), subir a bloquear antes los destinos si aparece.
 func (r KanbanRepository) UpdateProjectStatus(ctx context.Context, userID, projectID string, status inbox.ProjectStatus, closeOpen bool, moves []reading.NoteMove) (inbox.Project, error) {
 	cid, ok := canonicalID(projectID)
 	if !ok {
@@ -1156,7 +1156,7 @@ func scanReminder(row pgx.CollectableRow) (kanban.ReminderView, error) {
 func scanProject(row pgx.CollectableRow) (inbox.Project, error) {
 	var p inbox.Project
 	var status string
-	if err := row.Scan(&p.ID, &p.SegmentID, &p.Title, &status, &p.Description, &p.AreaID, &p.GoalID, &p.TargetDate, &p.ActionsTotal, &p.ActionsDone, &p.ActionsSomeday); err != nil {
+	if err := row.Scan(&p.ID, &p.SegmentID, &p.Title, &status, &p.Description, &p.AreaIDs, &p.GoalIDs, &p.TargetDate, &p.ActionsTotal, &p.ActionsDone, &p.ActionsSomeday); err != nil {
 		return inbox.Project{}, err
 	}
 	p.Status = inbox.ProjectStatus(status)
@@ -1176,8 +1176,8 @@ func scanActionSnapshot(row pgx.CollectableRow) (kanban.ActionSnapshot, error) {
 	return s, err
 }
 
-// LinkProject reemplaza el vínculo del proyecto en una transacción (RN-57). Bloquea la fila del proyecto; comprueba que el área sea del usuario y que el objetivo sea suyo y de esa área, y junta los dos errores si fallan los dos. Las FK compuestas son la red de seguridad ante un borrado concurrente. Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
-func (r KanbanRepository) LinkProject(ctx context.Context, userID, projectID string, areaID, goalID *string) (inbox.Project, error) {
+// LinkProject reemplaza el vínculo completo del proyecto en una transacción (RN-57). Bloquea la fila del proyecto y después las áreas y los objetivos pedidos; junta los dos errores si fallan los dos. Lo ajeno o inexistente es kanban.ErrNotFound (RN-19).
+func (r KanbanRepository) LinkProject(ctx context.Context, userID, projectID string, areaIDs, goalIDs []string) (inbox.Project, error) {
 	cid, ok := canonicalID(projectID)
 	if !ok {
 		return inbox.Project{}, kanban.ErrNotFound
@@ -1196,24 +1196,24 @@ func (r KanbanRepository) LinkProject(ctx context.Context, userID, projectID str
 	if err != nil {
 		return inbox.Project{}, fmt.Errorf("bloquear proyecto: %w", err)
 	}
-	var areaErr, goalErr error
-	if areaID != nil {
-		var found bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM areas WHERE id = $2 AND user_id = $1)`, userID, *areaID).Scan(&found); err != nil {
-			return inbox.Project{}, fmt.Errorf("buscar área: %w", err)
-		}
-		if !found {
-			areaErr = kanban.ErrInvalidLinkArea
-		}
+	// FOR KEY SHARE espera a un borrado o a un cambio de área en curso y los frena hasta el commit: lo que se comprueba acá sigue valiendo al insertar. Va antes de tocar las tablas de unión para no trabarse con esos borrados; por eso también se bloquean las áreas que el proyecto ya tenía.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM areas WHERE user_id = $1 AND id IN (SELECT area_id FROM project_areas WHERE user_id = $1 AND project_id = $2) ORDER BY id FOR KEY SHARE`, userID, cid); err != nil {
+		return inbox.Project{}, fmt.Errorf("bloquear áreas vinculadas: %w", err)
 	}
-	if goalID != nil {
-		var found bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM goals WHERE id = $2 AND area_id = $3 AND user_id = $1)`, userID, *goalID, areaID).Scan(&found); err != nil {
-			return inbox.Project{}, fmt.Errorf("buscar objetivo: %w", err)
-		}
-		if !found {
-			goalErr = kanban.ErrInvalidLinkGoal
-		}
+	areas, err := tx.Exec(ctx, `SELECT 1 FROM areas WHERE user_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR KEY SHARE`, userID, areaIDs)
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("buscar áreas: %w", err)
+	}
+	goals, err := tx.Exec(ctx, `SELECT 1 FROM goals WHERE user_id = $1 AND id = ANY($2::uuid[]) AND area_id = ANY($3::uuid[]) ORDER BY id FOR KEY SHARE`, userID, goalIDs, areaIDs)
+	if err != nil {
+		return inbox.Project{}, fmt.Errorf("buscar objetivos: %w", err)
+	}
+	var areaErr, goalErr error
+	if areas.RowsAffected() != int64(len(areaIDs)) {
+		areaErr = kanban.ErrInvalidLinkArea
+	}
+	if goals.RowsAffected() != int64(len(goalIDs)) {
+		goalErr = kanban.ErrInvalidLinkGoal
 	}
 	if err := errors.Join(areaErr, goalErr); err != nil {
 		return inbox.Project{}, err
@@ -1222,14 +1222,19 @@ func (r KanbanRepository) LinkProject(ctx context.Context, userID, projectID str
 	if err != nil {
 		return inbox.Project{}, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE projects SET area_id = $3, goal_id = $4, updated_at = $5 WHERE id = $2 AND user_id = $1`, userID, cid, areaID, goalID, at); err != nil {
-		switch {
-		case violates(err, pgForeignKeyViolation, "projects_area_id_user_id_fkey"):
-			return inbox.Project{}, kanban.ErrInvalidLinkArea
-		case violates(err, pgForeignKeyViolation, "projects_goal_id_area_id_user_id_fkey"):
-			return inbox.Project{}, kanban.ErrInvalidLinkGoal
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`DELETE FROM project_goals WHERE user_id = $1 AND project_id = $2`, []any{userID, cid}},
+		{`DELETE FROM project_areas WHERE user_id = $1 AND project_id = $2`, []any{userID, cid}},
+		{`INSERT INTO project_areas (project_id, area_id, user_id) SELECT $2, id, user_id FROM areas WHERE user_id = $1 AND id = ANY($3::uuid[])`, []any{userID, cid, areaIDs}},
+		{`INSERT INTO project_goals (project_id, goal_id, area_id, user_id) SELECT $2, id, area_id, user_id FROM goals WHERE user_id = $1 AND id = ANY($3::uuid[])`, []any{userID, cid, goalIDs}},
+		{`UPDATE projects SET updated_at = $3 WHERE user_id = $1 AND id = $2`, []any{userID, cid, at}},
+	} {
+		if _, err := tx.Exec(ctx, q.sql, q.args...); err != nil {
+			return inbox.Project{}, fmt.Errorf("vincular proyecto: %w", err)
 		}
-		return inbox.Project{}, fmt.Errorf("vincular proyecto: %w", err)
 	}
 	rows, err := tx.Query(ctx, projectsSelect+` WHERE p.user_id = $1 AND p.id = $2`, userID, cid)
 	if err != nil {

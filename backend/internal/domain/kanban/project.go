@@ -127,14 +127,25 @@ func CheckFutureOrder(requested, current []string) error {
 	return nil
 }
 
-// ValidateProjectLink aplica lo que se ve sin consultar la base del vínculo de un proyecto (RN-57): un id vacío es uno que el borde no pudo canonizar, y un objetivo exige área. Junta los errores de los dos campos. Que el área y el objetivo sean propios y del mismo área lo resuelve el repositorio.
-func ValidateProjectLink(areaID, goalID *string) error {
+// ValidateProjectLink aplica lo que se ve sin consultar la base del vínculo de un proyecto (RN-57). Cada lista es obligatoria (nil: no vino) y no repite ids; un id vacío es uno que el borde no pudo canonizar, y un objetivo exige al menos un área. Junta los errores de los dos campos. Que las áreas y los objetivos sean propios, y cada objetivo de una de esas áreas, lo resuelve el repositorio.
+func ValidateProjectLink(areaIDs, goalIDs []string) error {
 	var areaErr, goalErr error
-	if areaID != nil && *areaID == "" {
+	if !validLinkIDs(areaIDs) {
 		areaErr = ErrInvalidLinkArea
 	}
-	if goalID != nil && (*goalID == "" || areaID == nil) {
+	if !validLinkIDs(goalIDs) || (len(goalIDs) > 0 && len(areaIDs) == 0) {
 		goalErr = ErrInvalidLinkGoal
 	}
 	return errors.Join(areaErr, goalErr)
+}
+
+func validLinkIDs(ids []string) bool {
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if _, repeated := seen[id]; repeated || id == "" {
+			return false
+		}
+		seen[id] = struct{}{}
+	}
+	return ids != nil
 }

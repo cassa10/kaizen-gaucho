@@ -23,7 +23,7 @@ func projectKept(t *testing.T, e *testEnv, userID, projectID string) string {
 	t.Helper()
 	var state string
 	if err := e.pool.QueryRow(context.Background(),
-		`SELECT jsonb_build_object('segment_id', segment_id, 'status', status, 'target_date', target_date, 'area_id', area_id, 'goal_id', goal_id, 'position', position)::text FROM projects WHERE id = $1 AND user_id = $2`,
+		`SELECT jsonb_build_object('segment_id', segment_id, 'status', status, 'target_date', target_date, 'areas', ARRAY(SELECT area_id FROM project_areas WHERE project_id = projects.id ORDER BY area_id), 'goals', ARRAY(SELECT goal_id FROM project_goals WHERE project_id = projects.id ORDER BY goal_id), 'position', position)::text FROM projects WHERE id = $1 AND user_id = $2`,
 		projectID, userID).Scan(&state); err != nil {
 		t.Fatalf("leer proyecto: %v", err)
 	}
@@ -87,7 +87,7 @@ func lockSettingsRow(t *testing.T, e *testEnv, userID string) (pgx.Tx, int32) {
 // Editar cambia título, descripción y updated_at, y nada más: estado, fechas, vínculo, segmento y posición quedan como estaban, en cualquier estado (RN-67).
 func TestProjectEditChangesOnlyTextAndVersion(t *testing.T) {
 	l := newLinkEnv(t)
-	l.link(t, l.project, strPtr(l.area1), strPtr(l.goal1))
+	l.link(t, l.project, idList(l.area1), idList(l.goal1))
 	if _, err := l.repo.UpdateProjectStatus(l.ctx, l.user, l.project, inbox.ProjectFuture, false, nil); err != nil {
 		t.Fatalf("pasar a la Bolsa: %v", err)
 	}
@@ -255,7 +255,7 @@ func TestProjectDeleteRemovesPostponements(t *testing.T) {
 // Borrar el proyecto no toca su área, su objetivo ni su segmento (RN-67).
 func TestProjectDeleteKeepsAreaGoalAndSegment(t *testing.T) {
 	l := newLinkEnv(t)
-	l.link(t, l.project, strPtr(l.area1), strPtr(l.goal1))
+	l.link(t, l.project, idList(l.area1), idList(l.goal1))
 	if err := l.repo.DeleteProject(l.ctx, l.user, l.project); err != nil {
 		t.Fatalf("DeleteProject: %v", err)
 	}

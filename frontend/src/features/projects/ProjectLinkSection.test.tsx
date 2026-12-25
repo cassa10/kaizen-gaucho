@@ -73,8 +73,8 @@ const PORTFOLIO: Goal = {
 const PROJECT: Project = {
   id: "c0000000-0000-4000-8000-000000000001",
   segment_id: "50000000-0000-4000-8000-000000000001",
-  area_id: null,
-  goal_id: null,
+  area_ids: [],
+  goal_ids: [],
   title: "Huerta de verano",
   status: "active",
   description: null,
@@ -83,7 +83,7 @@ const PROJECT: Project = {
   actions_done: 0,
   actions_someday: 0,
 };
-const LINKED: Project = { ...PROJECT, area_id: SALUD.id, goal_id: COMER.id };
+const LINKED: Project = { ...PROJECT, area_ids: [SALUD.id], goal_ids: [COMER.id] };
 
 function ok(data: unknown) {
   return { data: data as never, response: new Response() };
@@ -176,17 +176,25 @@ describe("ProjectLinkSection: vista", () => {
 
   it("un objetivo trimestral lleva el trimestre y el año", async () => {
     serve();
-    renderSection({ ...LINKED, goal_id: CORRER.id });
+    renderSection({ ...LINKED, goal_ids: [CORRER.id] });
 
     expect(await screen.findByText("Correr 10 km · T1 2027")).toBeTruthy();
   });
 
   it("con área y sin objetivo no muestra segunda línea", async () => {
     serve();
-    renderSection({ ...LINKED, goal_id: null });
+    renderSection({ ...LINKED, goal_ids: [] });
 
     expect(await screen.findByText(SALUD.name)).toBeTruthy();
     expect(screen.queryByText(/ · /)).toBeNull();
+  });
+
+  it("con varias áreas muestra la primera con un objetivo suyo, no el de otra", async () => {
+    serve();
+    renderSection({ ...LINKED, area_ids: [SALUD.id, CARRERA.id], goal_ids: [PORTFOLIO.id] });
+
+    expect(await screen.findByText(SALUD.name)).toBeTruthy();
+    expect(screen.queryByText(/Publicar portfolio/)).toBeNull();
   });
 
   it("sin vínculo muestra el aviso y Vincular", async () => {
@@ -262,7 +270,7 @@ describe("ProjectLinkSection: editor", () => {
 
   it("un objetivo que no está en la lista no se elige ni se manda", async () => {
     serve([SALUD, CARRERA, VACIA], [CORRER]);
-    put.mockResolvedValue(ok({ ...LINKED, goal_id: null }));
+    put.mockResolvedValue(ok({ ...LINKED, goal_ids: [] }));
     renderSection(LINKED);
     await openEditor(t.edit);
 
@@ -273,14 +281,14 @@ describe("ProjectLinkSection: editor", () => {
     await waitFor(() => {
       expect(put).toHaveBeenCalledWith("/projects/{id}/link", {
         params: { path: { id: LINKED.id } },
-        body: { area_id: SALUD.id, goal_id: null },
+        body: { area_ids: [SALUD.id], goal_ids: [] },
       });
     });
   });
 
   it("un objetivo de otra área que la del proyecto no se elige", async () => {
     serve();
-    renderSection({ ...LINKED, goal_id: PORTFOLIO.id });
+    renderSection({ ...LINKED, goal_ids: [PORTFOLIO.id] });
     await openEditor(t.edit);
 
     expect(areaSelect().value).toBe(SALUD.id);
@@ -327,7 +335,7 @@ describe("ProjectLinkSection: editor", () => {
 
   it("guardar manda el área y el objetivo, refresca los proyectos y cierra", async () => {
     serve();
-    put.mockResolvedValue(ok({ ...PROJECT, area_id: SALUD.id, goal_id: COMER.id }));
+    put.mockResolvedValue(ok({ ...PROJECT, area_ids: [SALUD.id], goal_ids: [COMER.id] }));
     const { invalidate } = renderSection(PROJECT);
     await openEditor(t.link);
 
@@ -340,7 +348,7 @@ describe("ProjectLinkSection: editor", () => {
     });
     expect(put).toHaveBeenCalledWith("/projects/{id}/link", {
       params: { path: { id: PROJECT.id } },
-      body: { area_id: SALUD.id, goal_id: COMER.id },
+      body: { area_ids: [SALUD.id], goal_ids: [COMER.id] },
     });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: PROJECTS_KEY });
   });
@@ -376,9 +384,9 @@ describe("ProjectLinkSection: editor", () => {
     }
   });
 
-  it("guardar con solo el área manda goal_id null", async () => {
+  it("guardar con solo el área manda goal_ids vacía", async () => {
     serve();
-    put.mockResolvedValue(ok({ ...PROJECT, area_id: CARRERA.id }));
+    put.mockResolvedValue(ok({ ...PROJECT, area_ids: [CARRERA.id] }));
     renderSection(PROJECT);
     await openEditor(t.link);
 
@@ -388,7 +396,7 @@ describe("ProjectLinkSection: editor", () => {
     await waitFor(() => {
       expect(put).toHaveBeenCalledWith("/projects/{id}/link", {
         params: { path: { id: PROJECT.id } },
-        body: { area_id: CARRERA.id, goal_id: null },
+        body: { area_ids: [CARRERA.id], goal_ids: [] },
       });
     });
   });
@@ -404,7 +412,7 @@ describe("ProjectLinkSection: editor", () => {
     await waitFor(() => {
       expect(put).toHaveBeenCalledWith("/projects/{id}/link", {
         params: { path: { id: LINKED.id } },
-        body: { area_id: null, goal_id: null },
+        body: { area_ids: [], goal_ids: [] },
       });
     });
     await waitFor(() => {
@@ -423,7 +431,7 @@ describe("ProjectLinkSection: editor", () => {
   it("un 422 muestra el motivo junto a su campo y deja el diálogo abierto", async () => {
     serve();
     put.mockResolvedValue(
-      validation([{ field: "goal_id", message: "El objetivo es de otra área." }]),
+      validation([{ field: "goal_ids", message: "El objetivo es de otra área." }]),
     );
     renderSection(PROJECT);
     await openEditor(t.link);
@@ -442,7 +450,7 @@ describe("ProjectLinkSection: editor", () => {
 
   it("un 422 del área la enlaza a su error con aria-describedby", async () => {
     serve();
-    put.mockResolvedValue(validation([{ field: "area_id", message: "El área no existe." }]));
+    put.mockResolvedValue(validation([{ field: "area_ids", message: "El área no existe." }]));
     renderSection(PROJECT);
     await openEditor(t.link);
 

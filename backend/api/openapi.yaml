@@ -782,7 +782,7 @@ paths:
   /projects/{id}/link:
     put:
       operationId: linkProject
-      summary: Reemplaza el vínculo del proyecto del usuario con un área y, opcionalmente, un objetivo de esa área (RN-57). Con area_id y goal_id null quita el vínculo. Exige Content-Type application/json.
+      summary: Reemplaza el vínculo completo del proyecto del usuario con sus áreas y, opcionalmente, objetivos de esas áreas (RN-57). Con area_ids y goal_ids vacías quita el vínculo. Exige Content-Type application/json.
       security:
         - bearerAuth: []
       parameters:
@@ -809,7 +809,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "422":
-          description: "code validation-error con errors[]: un elemento por campo inválido. area_id ajena, inexistente o que no es un uuid. goal_id ajeno, inexistente, que no es un uuid, de otra área o con area_id null."
+          description: "code validation-error con errors[]: un elemento por campo inválido. area_ids ausente o con un id ajeno, inexistente, repetido o que no es un uuid. goal_ids ausente o con un id ajeno, inexistente, repetido, que no es un uuid o de un área que no está en area_ids."
           content:
             application/problem+json:
               schema:
@@ -3411,7 +3411,7 @@ components:
       description: "paused es En Pausa (RN-46): se pasa a él a mano y vuelve a active al crearle una acción o al pasarlo a active."
     Project:
       type: object
-      required: [id, segment_id, title, status, description, target_date, area_id, goal_id, actions_total, actions_done, actions_someday]
+      required: [id, segment_id, title, status, description, target_date, area_ids, goal_ids, actions_total, actions_done, actions_someday]
       properties:
         id:
           type: string
@@ -3419,14 +3419,18 @@ components:
         segment_id:
           type: string
           format: uuid
-        area_id:
-          type: [string, "null"]
-          format: uuid
-          description: "Área propia a la que aporta el proyecto (RN-57). Null: sin vínculo."
-        goal_id:
-          type: [string, "null"]
-          format: uuid
-          description: "Objetivo propio de esa misma área (RN-57). Null: sin objetivo. Nunca tiene valor si area_id es null."
+        area_ids:
+          type: array
+          description: "Áreas propias a las que aporta el proyecto (RN-57), por orden de creación. Vacía: sin vínculo."
+          items:
+            type: string
+            format: uuid
+        goal_ids:
+          type: array
+          description: "Objetivos propios de esas áreas (RN-57), por área y orden de creación. Vacía: sin objetivos."
+          items:
+            type: string
+            format: uuid
         title:
           type: string
         status:
@@ -3541,16 +3545,20 @@ components:
     ProjectLinkRequest:
       type: object
       additionalProperties: false
-      required: [area_id, goal_id]
+      required: [area_ids, goal_ids]
       properties:
-        area_id:
-          type: [string, "null"]
-          format: uuid
-          description: "Área propia. Null: quita el vínculo. Una ajena, inexistente o que no es un uuid responde 422 en area_id."
-        goal_id:
-          type: [string, "null"]
-          format: uuid
-          description: "Objetivo propio de esa misma área. Null: sin objetivo. Con area_id null, uno ajeno, inexistente, de otra área o que no es un uuid responde 422 en goal_id."
+        area_ids:
+          type: array
+          description: "Áreas propias, sin repetir. Vacía: quita el vínculo. Una ajena, inexistente, repetida o que no es un uuid responde 422 en area_ids."
+          items:
+            type: string
+            format: uuid
+        goal_ids:
+          type: array
+          description: "Objetivos propios de las áreas de area_ids, sin repetir. Vacía: sin objetivos. Uno ajeno, inexistente, repetido, de un área que no está en la lista o que no es un uuid responde 422 en goal_ids."
+          items:
+            type: string
+            format: uuid
     Postponement:
       type: object
       required: [id, previous_date, new_date, reason, postponed_at]

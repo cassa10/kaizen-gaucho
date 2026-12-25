@@ -507,22 +507,25 @@ func TestGroupByContext(t *testing.T) {
 }
 
 func TestValidateProjectLink(t *testing.T) {
-	area, goal, empty := "a", "g", ""
+	none := []string{}
 	for _, tc := range []struct {
-		name       string
-		area, goal *string
-		want       []error
+		name         string
+		areas, goals []string
+		want         []error
 	}{
-		{"sin vínculo", nil, nil, nil},
-		{"solo área", &area, nil, nil},
-		{"área y objetivo", &area, &goal, nil},
-		{"objetivo sin área", nil, &goal, []error{ErrInvalidLinkGoal}},
-		{"área malformada", &empty, nil, []error{ErrInvalidLinkArea}},
-		{"objetivo malformado", &area, &empty, []error{ErrInvalidLinkGoal}},
-		{"los dos malformados", &empty, &empty, []error{ErrInvalidLinkArea, ErrInvalidLinkGoal}},
+		{"sin vínculo", none, none, nil},
+		{"solo áreas", []string{"a", "b"}, none, nil},
+		{"áreas y objetivos", []string{"a", "b"}, []string{"g", "h"}, nil},
+		{"objetivo sin área", none, []string{"g"}, []error{ErrInvalidLinkGoal}},
+		{"área malformada", []string{"a", ""}, none, []error{ErrInvalidLinkArea}},
+		{"objetivo malformado", []string{"a"}, []string{""}, []error{ErrInvalidLinkGoal}},
+		{"área repetida", []string{"a", "a"}, none, []error{ErrInvalidLinkArea}},
+		{"objetivo repetido", []string{"a"}, []string{"g", "g"}, []error{ErrInvalidLinkGoal}},
+		{"faltan las dos listas", nil, nil, []error{ErrInvalidLinkArea, ErrInvalidLinkGoal}},
+		{"las dos malformadas", []string{""}, []string{""}, []error{ErrInvalidLinkArea, ErrInvalidLinkGoal}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := ValidateProjectLink(tc.area, tc.goal)
+			err := ValidateProjectLink(tc.areas, tc.goals)
 			if len(tc.want) == 0 {
 				if err != nil {
 					t.Fatal(err)

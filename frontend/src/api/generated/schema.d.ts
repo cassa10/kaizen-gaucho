@@ -294,7 +294,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Reemplaza el vínculo del proyecto del usuario con un área y, opcionalmente, un objetivo de esa área (RN-57). Con area_id y goal_id null quita el vínculo. Exige Content-Type application/json. */
+        /** Reemplaza el vínculo completo del proyecto del usuario con sus áreas y, opcionalmente, objetivos de esas áreas (RN-57). Con area_ids y goal_ids vacías quita el vínculo. Exige Content-Type application/json. */
         put: operations["linkProject"];
         post?: never;
         delete?: never;
@@ -1572,16 +1572,10 @@ export interface components {
             id: string;
             /** Format: uuid */
             segment_id: string;
-            /**
-             * Format: uuid
-             * @description Área propia a la que aporta el proyecto (RN-57). Null: sin vínculo.
-             */
-            area_id: string | null;
-            /**
-             * Format: uuid
-             * @description Objetivo propio de esa misma área (RN-57). Null: sin objetivo. Nunca tiene valor si area_id es null.
-             */
-            goal_id: string | null;
+            /** @description Áreas propias a las que aporta el proyecto (RN-57), por orden de creación. Vacía: sin vínculo. */
+            area_ids: string[];
+            /** @description Objetivos propios de esas áreas (RN-57), por área y orden de creación. Vacía: sin objetivos. */
+            goal_ids: string[];
             title: string;
             status: components["schemas"]["ProjectStatus"];
             /** @description Null: el proyecto no tiene descripción. */
@@ -1661,16 +1655,10 @@ export interface components {
             reason: string;
         };
         ProjectLinkRequest: {
-            /**
-             * Format: uuid
-             * @description Área propia. Null: quita el vínculo. Una ajena, inexistente o que no es un uuid responde 422 en area_id.
-             */
-            area_id: string | null;
-            /**
-             * Format: uuid
-             * @description Objetivo propio de esa misma área. Null: sin objetivo. Con area_id null, uno ajeno, inexistente, de otra área o que no es un uuid responde 422 en goal_id.
-             */
-            goal_id: string | null;
+            /** @description Áreas propias, sin repetir. Vacía: quita el vínculo. Una ajena, inexistente, repetida o que no es un uuid responde 422 en area_ids. */
+            area_ids: string[];
+            /** @description Objetivos propios de las áreas de area_ids, sin repetir. Vacía: sin objetivos. Uno ajeno, inexistente, repetido, de un área que no está en la lista o que no es un uuid responde 422 en goal_ids. */
+            goal_ids: string[];
         };
         Postponement: {
             /** Format: uuid */
@@ -3153,7 +3141,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description code validation-error con errors[]: un elemento por campo inválido. area_id ajena, inexistente o que no es un uuid. goal_id ajeno, inexistente, que no es un uuid, de otra área o con area_id null. */
+            /** @description code validation-error con errors[]: un elemento por campo inválido. area_ids ausente o con un id ajeno, inexistente, repetido o que no es un uuid. goal_ids ausente o con un id ajeno, inexistente, repetido, que no es un uuid o de un área que no está en area_ids. */
             422: {
                 headers: {
                     [name: string]: unknown;

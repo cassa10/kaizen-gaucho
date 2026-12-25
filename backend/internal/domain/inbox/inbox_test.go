@@ -2,6 +2,7 @@ package inbox
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -304,7 +305,7 @@ func TestDecisionProject(t *testing.T) {
 
 	got := d.Project("proj-1", item, seg)
 	want := Project{ID: "proj-1", UserID: "user-1", SegmentID: "seg-trabajo", Title: "Migrar la base", Status: ProjectFuture}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Project = %+v, want %+v", got, want)
 	}
 }

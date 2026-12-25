@@ -58,8 +58,8 @@ type KanbanRepository interface {
 	EditProject(ctx context.Context, userID, projectID, title string, description *string) (inbox.Project, error)
 	// DeleteProject borra el proyecto del usuario en una transacción que bloquea sus filas en el orden que documenta el adaptador (RN-67). Devuelve kanban.ErrNotFound si no existe o es de otro usuario.
 	DeleteProject(ctx context.Context, userID, projectID string) error
-	// LinkProject reemplaza el vínculo del proyecto del usuario en una transacción (RN-57): comprueba que el área y el objetivo sean del usuario y el objetivo de esa área, y si no devuelve kanban.ErrInvalidLinkArea y kanban.ErrInvalidLinkGoal (juntos, errors.Join) sin escribir. Devuelve kanban.ErrNotFound si el proyecto no existe o es de otro usuario.
-	LinkProject(ctx context.Context, userID, projectID string, areaID, goalID *string) (inbox.Project, error)
+	// LinkProject reemplaza el vínculo completo del proyecto del usuario en una transacción (RN-57): comprueba que las áreas y los objetivos sean del usuario y cada objetivo de una de esas áreas, y si no devuelve kanban.ErrInvalidLinkArea y kanban.ErrInvalidLinkGoal (juntos, errors.Join) sin escribir. Las listas llegan sin repetidos. Devuelve kanban.ErrNotFound si el proyecto no existe o es de otro usuario.
+	LinkProject(ctx context.Context, userID, projectID string, areaIDs, goalIDs []string) (inbox.Project, error)
 	// ReorderFutureProjects guarda el orden de la Bolsa del usuario en una transacción que bloquea sus proyectos future y llama a kanban.CheckFutureOrder: ids tiene que ser exactamente esos proyectos. Si no, devuelve kanban.ErrInvalidFutureOrder y no escribe.
 	ReorderFutureProjects(ctx context.Context, userID string, ids []string) error
 	// FindAction devuelve kanban.ErrNotFound si la acción no existe o es de otro usuario.

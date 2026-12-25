@@ -683,11 +683,11 @@ func TestKanbanListProjects(t *testing.T) {
 	}
 	// Sin estado ni descripción ni fecha en el INSERT: active por defecto, sin descripción, sin fecha y sin acciones.
 	want := []inbox.Project{
-		{ID: alpha, SegmentID: segs[0].ID, Title: "Alfa", Status: inbox.ProjectActive},
-		{ID: beta, SegmentID: segs[1].ID, Title: "beta", Status: inbox.ProjectActive},
-		{ID: gamma, SegmentID: segs[0].ID, Title: "gamma", Status: inbox.ProjectActive},
+		{ID: alpha, SegmentID: segs[0].ID, Title: "Alfa", Status: inbox.ProjectActive, AreaIDs: []string{}, GoalIDs: []string{}},
+		{ID: beta, SegmentID: segs[1].ID, Title: "beta", Status: inbox.ProjectActive, AreaIDs: []string{}, GoalIDs: []string{}},
+		{ID: gamma, SegmentID: segs[0].ID, Title: "gamma", Status: inbox.ProjectActive, AreaIDs: []string{}, GoalIDs: []string{}},
 	}
-	if !slices.Equal(got, want) {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("proyectos = %+v, want %+v", got, want)
 	}
 
@@ -837,8 +837,8 @@ func TestKanbanFindProjectDetail(t *testing.T) {
 	}
 
 	t.Run("proyecto con el conteo de ListProjects", func(t *testing.T) {
-		wantProject := inbox.Project{ID: proj, SegmentID: work, Title: "Proyecto de prueba", Status: inbox.ProjectActive, ActionsTotal: 3, ActionsDone: 1}
-		if got.Project != wantProject {
+		wantProject := inbox.Project{ID: proj, SegmentID: work, Title: "Proyecto de prueba", Status: inbox.ProjectActive, AreaIDs: []string{}, GoalIDs: []string{}, ActionsTotal: 3, ActionsDone: 1}
+		if !reflect.DeepEqual(got.Project, wantProject) {
 			t.Fatalf("proyecto = %+v, want %+v", got.Project, wantProject)
 		}
 	})

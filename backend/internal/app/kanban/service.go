@@ -910,12 +910,12 @@ func (s *Service) seed(ctx context.Context, userID string) error {
 	return nil
 }
 
-// LinkProject reemplaza el vínculo del proyecto con un área y un objetivo (RN-57). Valida el formato (errors.Join por campo); que el área y el objetivo sean propios y del mismo área lo comprueba el repo. Lo ajeno o inexistente es inbox.ErrProjectNotFound (RN-19).
-func (s *Service) LinkProject(ctx context.Context, userID, projectID string, areaID, goalID *string) (inbox.Project, error) {
-	if err := kanban.ValidateProjectLink(areaID, goalID); err != nil {
+// LinkProject reemplaza el vínculo del proyecto con sus áreas y objetivos (RN-57). Valida el formato (errors.Join por campo); que sean propios y cada objetivo de una de esas áreas lo comprueba el repo. Lo ajeno o inexistente es inbox.ErrProjectNotFound (RN-19).
+func (s *Service) LinkProject(ctx context.Context, userID, projectID string, areaIDs, goalIDs []string) (inbox.Project, error) {
+	if err := kanban.ValidateProjectLink(areaIDs, goalIDs); err != nil {
 		return inbox.Project{}, err
 	}
-	p, err := s.repo.LinkProject(ctx, userID, projectID, areaID, goalID)
+	p, err := s.repo.LinkProject(ctx, userID, projectID, areaIDs, goalIDs)
 	if errors.Is(err, kanban.ErrNotFound) {
 		return inbox.Project{}, inbox.ErrProjectNotFound
 	}
