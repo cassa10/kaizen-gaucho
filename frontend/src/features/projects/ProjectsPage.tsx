@@ -62,6 +62,8 @@ function RowGoal({
   const textRef = useRef<HTMLSpanElement>(null);
   // Montado ya abierto (la fila se replegó y desplegó) no se midió: abrirlo solo es posible si estaba recortado.
   const [clipped, setClipped] = useState(open);
+  // Con foco el botón se queda aunque el título ya entre: desmontarlo tiraría el foco al body.
+  const [focused, setFocused] = useState(false);
   useEffect(() => {
     const element = textRef.current;
     if (!element) return;
@@ -94,13 +96,22 @@ function RowGoal({
       >
         {title}
       </span>
-      {(clipped || open) && (
+      {(clipped || open || focused) && (
         <button
           type="button"
           className="projects-row-goal-more"
           aria-label={strings.projects.showGoal}
           aria-expanded={open}
           onClick={onToggle}
+          onFocus={() => {
+            setFocused(true);
+          }}
+          onBlur={(event) => {
+            // Alt-tab también dispara blur con el foco todavía en el botón: solo suelta si el foco salió de él.
+            if (document.activeElement !== event.currentTarget) {
+              setFocused(false);
+            }
+          }}
         >
           <Icon name="more" />
         </button>
