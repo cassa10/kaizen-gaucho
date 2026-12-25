@@ -147,7 +147,7 @@ export function useChangeArea() {
       });
       // Las notas muestran el nombre del área, y al eliminarla quedan sin clasificar.
       void client.invalidateQueries({ queryKey: NOTES_KEY });
-      // Eliminar un área elimina sus objetivos y deja sus proyectos sin vínculo en el servidor (RN-57).
+      // Eliminar un área elimina sus objetivos y los quita, junto con el área, de sus proyectos en el servidor (RN-57).
       if (!saved) {
         void client.invalidateQueries({ queryKey: GOALS_KEY });
         void client.invalidateQueries({ queryKey: PROJECTS_KEY });

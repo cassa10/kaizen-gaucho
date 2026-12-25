@@ -105,7 +105,8 @@
 .project-detail summary::-webkit-details-marker {
   display: none;
 }
-.project-detail summary.project-section-title::after {
+.project-detail summary.project-section-title::after,
+.project-link-toggle::after {
   content: "";
   width: 0.55rem;
   height: 0.55rem;
@@ -114,7 +115,8 @@
   transform: rotate(45deg);
   margin-inline: auto 0.5rem;
 }
-.project-detail details[open] > summary.project-section-title::after {
+.project-detail details[open] > summary.project-section-title::after,
+.project-link-toggle[aria-expanded="true"]::after {
   transform: rotate(225deg);
 }
 .project-detail summary.project-cancel,
@@ -284,6 +286,24 @@
 }
 
 /* "Contribuye a": mismo aspecto que la tarjeta de un objetivo. */
+.project-link-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0;
+  font: inherit;
+  text-align: start;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.project-link-card[hidden] {
+  display: none;
+}
 .project-link-card {
   position: relative;
   display: grid;
@@ -302,7 +322,14 @@
 .project-link-card .project-area-emoji {
   font-size: 1.5rem;
 }
+.project-link-area {
+  display: grid;
+  justify-items: start;
+  gap: 0.25rem;
+  min-width: 0;
+}
 .project-link-goal {
+  margin: 0;
   font: bold 1.125rem/1.25 var(--font-display);
   overflow-wrap: anywhere;
   padding-inline-end: 3rem;
@@ -370,11 +397,26 @@
   font-size: 1.75rem;
   line-height: 1.6;
 }
-.project-link-dialog .project-field {
-  gap: 0.375rem;
+/* Casillas del editor: una por área, sus objetivos con sangría y una línea entre áreas. */
+.project-link-options {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
 }
-.project-link-dialog .project-field select {
-  background: var(--color-bg);
+.project-link-options > * + * {
+  border-top: 1px solid var(--color-divider);
+}
+.project-link-options input {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  accent-color: var(--color-green);
+}
+.project-link-options .project-area-mark {
+  min-width: 0;
+}
+.project-link-goals {
+  padding-inline-start: 1.875rem;
 }
 @media (min-width: 48rem) {
   .project-dialog.project-link-dialog {

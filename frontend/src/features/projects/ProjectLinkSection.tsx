@@ -10,6 +10,7 @@ import { PendingFieldset, SlowNotice, Spinner } from "../../shared/ui/Pending";
 import { HttpError } from "../inbox/queries";
 import { useAreas, type Area } from "../planning/areaQueries";
 import { useGoals, type Goal } from "../planning/goalQueries";
+import { areaLinks } from "./areaLinks";
 import { AreaMark } from "./AreaMark";
 import { isProjectGone, useLinkProject, type LinkProjectBody, type Project } from "./queries";
 import { OPTIONAL } from "../../state/optionalQuery";
@@ -24,7 +25,6 @@ const goalLabel = (goal: Goal) =>
       : strings.goals.horizons[goal.horizon],
   );
 
-// shortcut: la API ya guarda varias áreas y objetivos (RN-57), pero acá se ven y se guardan el primero de cada uno; cambia con #325 y #326.
 interface EditorProps {
   project: Pick<Project, "id" | "area_ids" | "goal_ids">;
   areas: Area[];
@@ -40,20 +40,57 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
   const pending = link.isPending;
   const dialog = useModalDialog({ returnFocusTo, onClose, pending });
   // Un vínculo a un área que ya no está en la lista queda sin elegir: no se muestra una opción que no existe.
-  const initialArea = areas.find((area) => area.id === project.area_ids[0])?.id ?? "";
-  const [areaId, setAreaId] = useState(initialArea);
-  // Un objetivo que no está en la lista o es de otra área queda sin elegir: no se manda un id viejo.
-  const [goalId, setGoalId] = useState(
-    goals.find((goal) => project.goal_ids.includes(goal.id) && goal.area_id === initialArea)?.id ??
-      "",
+  const [areaIds, setAreaIds] = useState(() =>
+    project.area_ids.filter((areaId) => areas.some((area) => area.id === areaId)),
   );
-  const [reset, setReset] = useState(false);
-  const areaGoals = goals.filter((goal) => goal.area_id === areaId);
+  // Un objetivo que no está en la lista o es de un área sin elegir queda sin elegir: no se manda un id viejo.
+  const [goalIds, setGoalIds] = useState(() =>
+    areaLinks(project, areas, goals).flatMap((item) => item.goals.map((goal) => goal.id)),
+  );
+  const [notice, setNotice] = useState("");
   const error = link.error;
   const fields: Partial<Record<string, string>> = error instanceof HttpError ? error.fields : {};
   const info = error ? classifyError(error) : undefined;
   const gone = isProjectGone(error);
-  const blocked = pending || gone || areaId === "";
+  const blocked = pending || gone || areas.length === 0;
+  const isChecked = (goal: Goal) => goalIds.includes(goal.id) && areaIds.includes(goal.area_id);
+
+  // Al marcar un área se olvidan sus ids guardados: una recarga pudo mover acá un objetivo marcado en otra y no se marca solo.
+  const goalIdsOutside = (area: Area) =>
+    goalIds.filter((goalId) => !goals.some((g) => g.id === goalId && g.area_id === area.id));
+
+  function toggleArea(area: Area, checked: boolean) {
+    if (checked) {
+      setAreaIds([...areaIds, area.id]);
+      setGoalIds(goalIdsOutside(area));
+      setNotice("");
+      return;
+    }
+    const dropped = goals.filter((goal) => goal.area_id === area.id && isChecked(goal));
+    setAreaIds(areaIds.filter((areaId) => areaId !== area.id));
+    setGoalIds(goalIds.filter((goalId) => !dropped.some((goal) => goal.id === goalId)));
+    setNotice(dropped.length > 0 ? t.goalsUnchecked(dropped.length, area.name) : "");
+  }
+
+  // Un objetivo nunca va sin su área: marcarlo marca también el área.
+  function toggleGoal(area: Area, goal: Goal, checked: boolean) {
+    const addArea = checked && !areaIds.includes(area.id);
+    if (addArea) setAreaIds([...areaIds, area.id]);
+    const kept = addArea ? goalIdsOutside(area) : goalIds;
+    setGoalIds(checked ? [...kept, goal.id] : kept.filter((goalId) => goalId !== goal.id));
+    setNotice(addArea ? t.areaChecked(area.name) : "");
+  }
+
+  // Solo viaja lo que sigue en las listas, y objetivos solo de áreas elegidas.
+  function selection(): LinkProjectBody {
+    const selected = areas.filter((area) => areaIds.includes(area.id));
+    return {
+      area_ids: selected.map((area) => area.id),
+      goal_ids: goals
+        .filter(isChecked)
+        .flatMap((goal) => (selected.some((area) => area.id === goal.area_id) ? [goal.id] : [])),
+    };
+  }
 
   // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
   function save(body: LinkProjectBody) {
@@ -72,7 +109,7 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (!blocked) save({ area_ids: [areaId], goal_ids: goalId ? [goalId] : [] });
+          if (!blocked) save(selection());
         }}
       >
         <h2 id={`${id}-title`} className="project-dialog-title">
@@ -84,73 +121,68 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
           </p>
         ) : (
           <PendingFieldset pending={pending} hasLiveRegions>
-            <div className="project-field">
-              <label htmlFor={`${id}-area`}>{t.area}</label>
-              <select
-                id={`${id}-area`}
-                value={areaId}
-                disabled={pending}
-                aria-invalid={fields.area_ids !== undefined}
-                aria-describedby={fields.area_ids ? `${id}-area-error` : undefined}
-                onChange={(event) => {
-                  setAreaId(event.target.value);
-                  setGoalId("");
-                  setReset(goalId !== "");
-                }}
-              >
-                <option value="" disabled>
-                  {t.areaPlaceholder}
-                </option>
-                {areas.map((area) => (
-                  <option key={area.id} value={area.id}>
-                    {`${area.emoji} ${area.name}`.trim()}
-                    {area.priority ? " ★" : ""}
-                  </option>
-                ))}
-              </select>
-              {fields.area_ids && (
-                <p id={`${id}-area-error`} role="alert">
-                  {fields.area_ids}
-                </p>
-              )}
+            <p id={`${id}-intro`} className="project-hint">
+              {t.intro}
+            </p>
+            <div
+              role="group"
+              aria-labelledby={`${id}-intro`}
+              aria-describedby={
+                [fields.area_ids && `${id}-area-error`, fields.goal_ids && `${id}-goal-error`]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
+              className="project-field project-link-options"
+            >
+              {areas.map((area) => {
+                const areaGoals = goals.filter((goal) => goal.area_id === area.id);
+                return (
+                  <div key={area.id} role="group" aria-label={area.name}>
+                    <label className="project-choice">
+                      <input
+                        type="checkbox"
+                        checked={areaIds.includes(area.id)}
+                        disabled={pending}
+                        onChange={(event) => {
+                          toggleArea(area, event.target.checked);
+                        }}
+                      />
+                      <AreaMark area={area} />
+                    </label>
+                    <div className="project-link-goals">
+                      {areaGoals.map((goal) => (
+                        <label key={goal.id} className="project-choice">
+                          <input
+                            type="checkbox"
+                            checked={isChecked(goal)}
+                            disabled={pending}
+                            onChange={(event) => {
+                              toggleGoal(area, goal, event.target.checked);
+                            }}
+                          />
+                          <span>{goalLabel(goal)}</span>
+                        </label>
+                      ))}
+                      {areaGoals.length === 0 && <p className="project-hint">{t.noGoals}</p>}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-            <div className="project-field">
-              <label htmlFor={`${id}-goal`}>{t.goal}</label>
-              <select
-                id={`${id}-goal`}
-                value={goalId}
-                disabled={pending || areaGoals.length === 0}
-                aria-invalid={fields.goal_ids !== undefined}
-                aria-describedby={fields.goal_ids ? `${id}-goal-error` : undefined}
-                onChange={(event) => {
-                  setGoalId(event.target.value);
-                  setReset(false);
-                }}
-              >
-                <option value="">{t.noGoal}</option>
-                {areaGoals.map((goal) => (
-                  <option key={goal.id} value={goal.id}>
-                    {goalLabel(goal)}
-                  </option>
-                ))}
-              </select>
-              {areaId !== "" && areaGoals.length === 0 ? (
-                <p className="project-hint">
-                  {t.noGoals} <Link to="/planificacion/objetivos">{strings.goals.create}</Link>
-                </p>
-              ) : (
-                <p className="project-hint">{t.goalHint}</p>
-              )}
-              {fields.goal_ids && (
-                <p id={`${id}-goal-error`} role="alert">
-                  {fields.goal_ids}
-                </p>
-              )}
-              {/* La región vive siempre: una que aparece ya llena no se anuncia. */}
-              <p role="status" className="project-hint">
-                {reset ? t.goalReset : ""}
+            {fields.area_ids && (
+              <p id={`${id}-area-error`} role="alert">
+                {fields.area_ids}
               </p>
-            </div>
+            )}
+            {fields.goal_ids && (
+              <p id={`${id}-goal-error`} role="alert">
+                {fields.goal_ids}
+              </p>
+            )}
+            {/* La región vive siempre: una que aparece ya llena no se anuncia. */}
+            <p role="status" className="project-hint">
+              {notice}
+            </p>
           </PendingFieldset>
         )}
         {info?.display === "form" && !fields.area_ids && !fields.goal_ids && (
@@ -184,37 +216,55 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
   );
 }
 
-/** Sección "Contribuye a" del detalle: el área y el objetivo del proyecto, y el diálogo para cambiarlos (RN-57). */
+/** Sección "Contribuye a" del detalle: las áreas y los objetivos del proyecto, y el diálogo para cambiarlos (RN-57). */
 export function ProjectLinkSection({ project }: { project: Project }) {
   const areas = useAreas(OPTIONAL);
   const goals = useGoals(OPTIONAL);
   const [editing, setEditing] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
-  const area = areas.data?.areas.find((item) => item.id === project.area_ids[0]);
-  const goal = goals.data?.goals.find(
-    (item) => project.goal_ids.includes(item.id) && item.area_id === area?.id,
-  );
+  const [collapsed, setCollapsed] = useState(false);
+  const cardId = useId();
+  const links = areaLinks(project, areas.data?.areas, goals.data?.goals);
   const loaded = areas.data !== undefined && goals.data !== undefined;
   // Con las listas cargadas, un área que no está (ya no existe) se trata como sin vínculo.
-  const linked = project.area_ids.length > 0 && (!loaded || area !== undefined);
+  const linked = project.area_ids.length > 0 && (!loaded || links.length > 0);
 
   return (
     <section className="project-section project-link">
-      <h2 className="project-section-title">{t.title}</h2>
-      <div className="project-link-card">
+      <h2 className="project-section-title">
+        {linked ? (
+          <button
+            type="button"
+            className="project-link-toggle"
+            aria-expanded={!collapsed}
+            aria-controls={cardId}
+            onClick={() => {
+              setCollapsed(!collapsed);
+            }}
+          >
+            {t.title}
+          </button>
+        ) : (
+          t.title
+        )}
+      </h2>
+      {/* Sin vínculo no hay botón para desplegar: la tarjeta se ve siempre. */}
+      <div id={cardId} className="project-link-card" hidden={linked && collapsed}>
         {!linked ? (
           <p className="project-hint">{t.empty}</p>
         ) : (
-          <>
-            {area && <AreaMark area={area} />}
-            {goal && (
-              <p className="project-link-goal">
-                <span aria-hidden="true">🎯</span>{" "}
-                <span className="visually-hidden">{t.goalPrefix}</span>
-                {goalLabel(goal)}
-              </p>
-            )}
-          </>
+          links.map((item) => (
+            <div key={item.area.id} className="project-link-area">
+              <AreaMark area={item.area} />
+              {item.goals.map((goal) => (
+                <p key={goal.id} className="project-link-goal">
+                  <span aria-hidden="true">🎯</span>{" "}
+                  <span className="visually-hidden">{t.goalPrefix}</span>
+                  {goalLabel(goal)}
+                </p>
+              ))}
+            </div>
+          ))
         )}
         {/* Un solo botón para Vincular y el lápiz: al guardar el padre recibe el proyecto después del cierre, y si el botón se reemplazara el foco quedaría en el body. */}
         <button
@@ -225,6 +275,8 @@ export function ProjectLinkSection({ project }: { project: Project }) {
           aria-haspopup="dialog"
           disabled={!loaded}
           onClick={() => {
+            // Si el vínculo se quitó con la tarjeta plegada, al vincular de nuevo tiene que verse el lápiz que recibe el foco.
+            setCollapsed(false);
             setEditing(true);
           }}
         >

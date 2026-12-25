@@ -151,7 +151,7 @@ it("avisa que se eliminan los objetivos del área y los vuelve a pedir, junto co
   client.setQueryData(["projects"], { projects: [] });
   fireEvent.click(await screen.findByRole("button", { name: t.options(saved.name) }));
   fireEvent.click(button(t.remove));
-  expect(screen.getByText(/sus proyectos quedan sin vínculo/)).toBeTruthy();
+  expect(screen.getByText(/sus proyectos pierden solo el vínculo con esta área/)).toBeTruthy();
   vi.mocked(api.DELETE).mockResolvedValueOnce({
     data: undefined,
     response: new Response(null, { status: 204 }),

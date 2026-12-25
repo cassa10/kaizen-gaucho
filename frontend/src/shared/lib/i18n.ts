@@ -389,7 +389,7 @@ export const strings = {
     create: "Crear área",
     remove: "Eliminar área",
     confirm: (name: string) =>
-      `¿Querés eliminar «${name}»? También se eliminan sus objetivos y sus proyectos quedan sin vínculo. Sus notas no se borran: vuelven a Sin clasificar. Esta acción es permanente.`,
+      `¿Querés eliminar «${name}»? También se eliminan sus objetivos, y sus proyectos pierden solo el vínculo con esta área y sus objetivos. Sus notas no se borran: vuelven a Sin clasificar. Esta acción es permanente.`,
     loading: "Cargando tus áreas…",
     missing: "Esta área ya no existe.",
     errorTitle: "No pudimos aplicar el cambio",
@@ -604,7 +604,7 @@ export const strings = {
     remove: "Eliminar objetivo",
     removeFor: (title: string) => `Eliminar objetivo · ${title}`,
     confirm: (title: string) =>
-      `¿Querés eliminar «${title}»? Sus proyectos conservan el área y quedan sin objetivo. Esta acción es permanente.`,
+      `¿Querés eliminar «${title}»? Sus proyectos conservan sus áreas y sus otros objetivos. Esta acción es permanente.`,
     removed: "Objetivo eliminado.",
     removeErrorTitle: "No pudimos eliminar el objetivo",
     removeError: "No pudimos eliminar el objetivo. Volvé a intentarlo.",
@@ -862,12 +862,12 @@ export const strings = {
     link: "Vincular",
     edit: "Editar vínculo",
     dialogTitle: "Vincular proyecto",
-    area: "Área",
-    areaPlaceholder: "Elegí un área",
-    goal: "Objetivo (opcional)",
-    noGoal: "Ninguno",
-    goalHint: "Solo aparecen los objetivos del área elegida.",
-    goalReset: "El objetivo anterior era de otra área y se quitó.",
+    intro: "Elegí las áreas y los objetivos a los que aporta.",
+    areaChecked: (area: string) => `También se marcó el área ${area}.`,
+    goalsUnchecked: (count: number, area: string) =>
+      count === 1
+        ? `También se desmarcó 1 objetivo de ${area}.`
+        : `También se desmarcaron ${String(count)} objetivos de ${area}.`,
     noGoals: "Esta área no tiene objetivos.",
     noAreas: "Todavía no tenés áreas.",
     unlink: "Quitar vínculo",
