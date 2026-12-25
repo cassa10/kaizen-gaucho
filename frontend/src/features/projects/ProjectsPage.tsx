@@ -11,6 +11,7 @@ import { ProjectsHeading } from "./ProjectsHeading";
 import { useSegments } from "../kanban/queries";
 import { useAreas, type Area } from "../planning/areaQueries";
 import { useGoals, type Goal } from "../planning/goalQueries";
+import { areaLinks } from "./areaLinks";
 import { AreaMark } from "./AreaMark";
 import { NewProjectDialog } from "./NewProjectDialog";
 import {
@@ -358,17 +359,7 @@ export function ProjectsPage() {
                 strings.projects.segmentUnknown
               }
               // Lo que no llegó no se muestra ni se cuenta.
-              links={project.area_ids.flatMap((areaId) => {
-                const area = areas.data?.areas.find((item) => item.id === areaId);
-                if (!area) return [];
-                const linked = project.goal_ids.flatMap(
-                  (goalId) =>
-                    goals.data?.goals.find(
-                      (goal) => goal.id === goalId && goal.area_id === areaId,
-                    ) ?? [],
-                );
-                return [{ area, goals: linked }];
-              })}
+              links={areaLinks(project, areas.data?.areas, goals.data?.goals)}
               flagged={tab === "active" && !hasNextAction(project)}
               sort={
                 tab === "future"

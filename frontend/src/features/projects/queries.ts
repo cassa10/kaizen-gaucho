@@ -18,6 +18,7 @@ import {
 } from "../kanban/queries";
 import { RESOURCES_KEY } from "../learning/resourceQueries";
 import { AREAS_KEY } from "../planning/areaQueries";
+import { GOALS_KEY } from "../planning/goalQueries";
 import { REMINDERS_KEY } from "../reminders/queries";
 import type { OptionalQuery } from "../../state/optionalQuery";
 import { retryLoad, throwUnlessNotFound } from "../../state/queryClient";
@@ -320,7 +321,7 @@ export function postponeFailure(error: unknown): string {
     : strings.projectDetail.postpone.error;
 }
 
-/** Vincula el proyecto a un área y un objetivo, o quita el vínculo con nulls (RN-57). */
+/** Vincula el proyecto a varias áreas y objetivos, o quita el vínculo con listas vacías (RN-57). */
 export function useLinkProject(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -333,8 +334,15 @@ export function useLinkProject(id: string) {
       return data;
     },
     // También tras un error: un 404 significa que el proyecto que se ve está viejo.
-    onSettled: (_, error) =>
-      refreshAfterWrite(error, queryClient.invalidateQueries({ queryKey: PROJECTS_KEY })),
+    onSettled: (_, error) => {
+      // Un 422 de estos campos es un área u objetivo borrado en otro lado: se recargan las listas para que su casilla desaparezca.
+      if (error instanceof HttpError && (error.fields.area_ids || error.fields.goal_ids)) {
+        for (const queryKey of [AREAS_KEY, GOALS_KEY]) {
+          void queryClient.invalidateQueries({ queryKey });
+        }
+      }
+      return refreshAfterWrite(error, queryClient.invalidateQueries({ queryKey: PROJECTS_KEY }));
+    },
   });
 }
 

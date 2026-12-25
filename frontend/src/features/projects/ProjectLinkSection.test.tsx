@@ -125,7 +125,7 @@ function renderUi(ui: ReactElement) {
       </ErrorDialogProvider>
     </QueryClientProvider>,
   );
-  return { invalidate };
+  return { client, invalidate };
 }
 
 function renderSection(project: Project) {
@@ -147,12 +147,20 @@ async function openEditor(name: string) {
   return screen.getByRole("dialog");
 }
 
-const areaSelect = () => screen.getByRole<HTMLSelectElement>("combobox", { name: t.area });
-const goalSelect = () => screen.getByRole<HTMLSelectElement>("combobox", { name: t.goal });
-const optionNames = (select: HTMLElement) =>
-  within(select)
-    .getAllByRole("option")
-    .map((option) => option.textContent);
+const areaGroup = (area: Area) => screen.getByRole("group", { name: area.name });
+const areaBox = (area: Area) =>
+  within(areaGroup(area)).getAllByRole<HTMLInputElement>("checkbox")[0];
+const goalBox = (name: RegExp) => screen.getByRole<HTMLInputElement>("checkbox", { name });
+const saveButton = () => screen.getByRole<HTMLButtonElement>("button", { name: t.save });
+
+async function expectSaved(body: { area_ids: string[]; goal_ids: string[] }) {
+  await waitFor(() => {
+    expect(put).toHaveBeenCalledWith("/projects/{id}/link", {
+      params: { path: { id: PROJECT.id } },
+      body,
+    });
+  });
+}
 
 describe("ProjectLinkSection: vista", () => {
   beforeEach(() => {
@@ -189,12 +197,24 @@ describe("ProjectLinkSection: vista", () => {
     expect(screen.queryByText(/ · /)).toBeNull();
   });
 
-  it("con varias áreas muestra la primera con un objetivo suyo, no el de otra", async () => {
+  it("con varias áreas muestra todas, en el orden del proyecto y con sus objetivos", async () => {
     serve();
-    renderSection({ ...LINKED, area_ids: [SALUD.id, CARRERA.id], goal_ids: [PORTFOLIO.id] });
+    renderSection({
+      ...LINKED,
+      area_ids: [CARRERA.id, SALUD.id, VACIA.id],
+      goal_ids: [COMER.id, CORRER.id, PORTFOLIO.id],
+    });
 
-    expect(await screen.findByText(SALUD.name)).toBeTruthy();
-    expect(screen.queryByText(/Publicar portfolio/)).toBeNull();
+    await screen.findByText(SALUD.name);
+    const blocks = [...document.querySelectorAll(".project-link-area")].map(
+      (block) => block.textContent,
+    );
+    expect(blocks).toEqual([
+      "💼Carrera🎯 Objetivo: Publicar portfolio · Largo plazo",
+      "🌱Salud★🎯 Objetivo: Comer mejor · Mediano plazo🎯 Objetivo: Correr 10 km · T1 2027",
+      "🌱Hogar",
+    ]);
+    expect(screen.getAllByRole("button", { name: t.edit })).toHaveLength(1);
   });
 
   it("sin vínculo muestra el aviso y Vincular", async () => {
@@ -231,93 +251,164 @@ describe("ProjectLinkSection: editor", () => {
     put.mockReset();
   });
 
-  it("filtra los objetivos por el área elegida", async () => {
+  it("muestra una casilla por área con sus objetivos, y avisa la que no tiene", async () => {
     serve();
     renderSection(PROJECT);
     await openEditor(t.link);
 
-    expect(optionNames(areaSelect())).toEqual([
-      t.areaPlaceholder,
-      "🌱 Salud ★",
-      "💼 Carrera",
-      "🌱 Hogar",
-    ]);
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: t.save }).disabled).toBe(true);
-
-    fireEvent.change(areaSelect(), { target: { value: SALUD.id } });
-    expect(optionNames(goalSelect())).toEqual([
-      t.noGoal,
-      "Comer mejor · Mediano plazo",
-      "Correr 10 km · T1 2027",
-    ]);
-    expect(screen.getByText(t.goalHint)).toBeTruthy();
-
-    fireEvent.change(areaSelect(), { target: { value: CARRERA.id } });
-    expect(optionNames(goalSelect())).toEqual([t.noGoal, "Publicar portfolio · Largo plazo"]);
+    expect(screen.getByRole("group", { name: t.intro })).toBeTruthy();
+    expect(within(areaGroup(SALUD)).getAllByRole("checkbox")).toHaveLength(3);
+    expect(within(areaGroup(CARRERA)).getAllByRole("checkbox")).toHaveLength(2);
+    expect(within(areaGroup(VACIA)).getAllByRole("checkbox")).toHaveLength(1);
+    expect(within(areaGroup(VACIA)).getByText(t.noGoals)).toBeTruthy();
+    expect(screen.getAllByRole<HTMLInputElement>("checkbox").some((box) => box.checked)).toBe(
+      false,
+    );
   });
 
-  it("al cambiar de área con un objetivo elegido lo quita y avisa", async () => {
+  it("marcar un objetivo marca su área y avisa; otro cambio borra el aviso", async () => {
+    serve();
+    renderSection(PROJECT);
+    await openEditor(t.link);
+
+    fireEvent.click(goalBox(/Comer mejor/));
+    expect(areaBox(SALUD).checked).toBe(true);
+    expect(statusWith(t.areaChecked(SALUD.name)).textContent).toBe(t.areaChecked(SALUD.name));
+
+    fireEvent.click(goalBox(/Correr/));
+    expect(queryStatusWith(t.areaChecked(SALUD.name))).toBeNull();
+  });
+
+  it("desmarcar un área desmarca sus objetivos y avisa en singular", async () => {
     serve();
     renderSection(LINKED);
     await openEditor(t.edit);
-    expect(goalSelect().value).toBe(COMER.id);
 
-    fireEvent.change(areaSelect(), { target: { value: CARRERA.id } });
+    fireEvent.click(areaBox(SALUD));
 
-    expect(goalSelect().value).toBe("");
-    expect(statusWith(t.goalReset).textContent).toBe(t.goalReset);
+    expect(goalBox(/Comer mejor/).checked).toBe(false);
+    const message = "También se desmarcó 1 objetivo de Salud.";
+    expect(statusWith(message).textContent).toBe(message);
   });
 
-  it("un objetivo que no está en la lista no se elige ni se manda", async () => {
-    serve([SALUD, CARRERA, VACIA], [CORRER]);
-    put.mockResolvedValue(ok({ ...LINKED, goal_ids: [] }));
-    renderSection(LINKED);
+  it("desmarcar un área con varios objetivos avisa en plural", async () => {
+    serve();
+    renderSection({ ...LINKED, goal_ids: [COMER.id, CORRER.id] });
     await openEditor(t.edit);
 
-    expect(areaSelect().value).toBe(SALUD.id);
-    expect(goalSelect().value).toBe("");
-    fireEvent.click(screen.getByRole("button", { name: t.save }));
+    fireEvent.click(areaBox(SALUD));
 
+    const message = "También se desmarcaron 2 objetivos de Salud.";
+    expect(statusWith(message).textContent).toBe(message);
+    fireEvent.click(areaBox(SALUD));
+    expect(queryStatusWith(message)).toBeNull();
+    expect(goalBox(/Comer mejor/).checked).toBe(false);
+  });
+
+  it("desmarcar un objetivo deja su área y los demás, y borra el aviso", async () => {
+    serve();
+    put.mockResolvedValue(ok(PROJECT));
+    renderSection(PROJECT);
+    await openEditor(t.link);
+
+    fireEvent.click(goalBox(/Comer mejor/));
+    fireEvent.click(goalBox(/Correr/));
+    fireEvent.click(goalBox(/Publicar portfolio/));
+    fireEvent.click(goalBox(/Comer mejor/));
+
+    expect(areaBox(SALUD).checked).toBe(true);
+    expect(queryStatusWith(t.areaChecked(CARRERA.name))).toBeNull();
+    fireEvent.click(saveButton());
+    await expectSaved({ area_ids: [SALUD.id, CARRERA.id], goal_ids: [CORRER.id, PORTFOLIO.id] });
+  });
+
+  it.each([
+    ["marcar el área", () => areaBox(CARRERA)],
+    ["marcar otro objetivo del área", () => goalBox(/Publicar portfolio/)],
+  ])("un objetivo movido a un área sin elegir no se marca solo al %s", async (_, box) => {
+    serve();
+    const { client } = renderSection(LINKED);
+    await openEditor(t.edit);
+
+    serve(undefined, [{ ...COMER, area_id: CARRERA.id }, PORTFOLIO]);
+    await client.invalidateQueries({ queryKey: ["goals"] });
     await waitFor(() => {
-      expect(put).toHaveBeenCalledWith("/projects/{id}/link", {
-        params: { path: { id: LINKED.id } },
-        body: { area_ids: [SALUD.id], goal_ids: [] },
-      });
+      expect(
+        within(areaGroup(CARRERA)).getByRole("checkbox", { name: /Comer mejor/ }),
+      ).toBeTruthy();
+    });
+    fireEvent.click(box());
+
+    expect(areaBox(CARRERA).checked).toBe(true);
+    expect(goalBox(/Comer mejor/).checked).toBe(false);
+  });
+
+  it("guardar manda todas las áreas y los objetivos elegidos", async () => {
+    serve();
+    put.mockResolvedValue(ok(PROJECT));
+    renderSection(PROJECT);
+    await openEditor(t.link);
+
+    fireEvent.click(goalBox(/Comer mejor/));
+    fireEvent.click(goalBox(/Publicar portfolio/));
+    fireEvent.click(areaBox(VACIA));
+    expect(put).not.toHaveBeenCalled();
+    fireEvent.click(saveButton());
+
+    await expectSaved({
+      area_ids: [SALUD.id, CARRERA.id, VACIA.id],
+      goal_ids: [COMER.id, PORTFOLIO.id],
     });
   });
 
-  it("un objetivo de otra área que la del proyecto no se elige", async () => {
+  it("Cancelar no manda nada", async () => {
+    serve();
+    renderSection(LINKED);
+    await openEditor(t.edit);
+
+    fireEvent.click(areaBox(CARRERA));
+    fireEvent.click(screen.getByRole("button", { name: strings.projects.cancel }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("guardar sin nada marcado quita el vínculo", async () => {
+    serve();
+    put.mockResolvedValue(ok(PROJECT));
+    renderSection(LINKED);
+    await openEditor(t.edit);
+
+    fireEvent.click(areaBox(SALUD));
+    fireEvent.click(saveButton());
+
+    await expectSaved({ area_ids: [], goal_ids: [] });
+  });
+
+  it("los ids que ya no están en las listas no se eligen ni se mandan", async () => {
+    serve([SALUD, VACIA], [CORRER, PORTFOLIO]);
+    put.mockResolvedValue(ok(PROJECT));
+    renderSection({
+      ...LINKED,
+      area_ids: [SALUD.id, CARRERA.id],
+      goal_ids: [COMER.id, PORTFOLIO.id],
+    });
+    await openEditor(t.edit);
+
+    expect(areaBox(SALUD).checked).toBe(true);
+    expect(goalBox(/Correr/).checked).toBe(false);
+    fireEvent.click(saveButton());
+
+    await expectSaved({ area_ids: [SALUD.id], goal_ids: [] });
+  });
+
+  it("un objetivo de un área que el proyecto no tiene no se elige", async () => {
     serve();
     renderSection({ ...LINKED, goal_ids: [PORTFOLIO.id] });
     await openEditor(t.edit);
 
-    expect(areaSelect().value).toBe(SALUD.id);
-    expect(goalSelect().value).toBe("");
-  });
-
-  it("el aviso de objetivo quitado vive siempre y solo se llena al cambiar de área", async () => {
-    serve();
-    renderSection(LINKED);
-    await openEditor(t.edit);
-    expect(queryStatusWith(t.goalReset)).toBeNull();
-
-    fireEvent.change(areaSelect(), { target: { value: CARRERA.id } });
-    expect(statusWith(t.goalReset).textContent).toBe(t.goalReset);
-  });
-
-  it("un área sin objetivos deshabilita el objetivo y ofrece crear uno", async () => {
-    serve();
-    renderSection(PROJECT);
-    await openEditor(t.link);
-
-    fireEvent.change(areaSelect(), { target: { value: VACIA.id } });
-
-    expect(goalSelect().disabled).toBe(true);
-    expect(screen.getByText(t.noGoals)).toBeTruthy();
-    expect(screen.getByRole("link", { name: strings.goals.create }).getAttribute("href")).toBe(
-      "/planificacion/objetivos",
-    );
-    expect(screen.queryByText(t.goalHint)).toBeNull();
+    expect(areaBox(CARRERA).checked).toBe(false);
+    expect(goalBox(/Publicar portfolio/).checked).toBe(false);
   });
 
   it("sin áreas explica y lleva a crear una", async () => {
@@ -329,26 +420,21 @@ describe("ProjectLinkSection: editor", () => {
     expect(screen.getByRole("link", { name: strings.goals.createArea }).getAttribute("href")).toBe(
       "/planificacion/areas",
     );
-    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.getByRole<HTMLButtonElement>("button", { name: t.save }).disabled).toBe(true);
   });
 
-  it("guardar manda el área y el objetivo, refresca los proyectos y cierra", async () => {
+  it("guardar refresca los proyectos y cierra", async () => {
     serve();
-    put.mockResolvedValue(ok({ ...PROJECT, area_ids: [SALUD.id], goal_ids: [COMER.id] }));
+    put.mockResolvedValue(ok(LINKED));
     const { invalidate } = renderSection(PROJECT);
     await openEditor(t.link);
 
-    fireEvent.change(areaSelect(), { target: { value: SALUD.id } });
-    fireEvent.change(goalSelect(), { target: { value: COMER.id } });
-    fireEvent.click(screen.getByRole("button", { name: t.save }));
+    fireEvent.click(goalBox(/Comer mejor/));
+    fireEvent.click(saveButton());
 
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
-    });
-    expect(put).toHaveBeenCalledWith("/projects/{id}/link", {
-      params: { path: { id: PROJECT.id } },
-      body: { area_ids: [SALUD.id], goal_ids: [COMER.id] },
     });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: PROJECTS_KEY });
   });
@@ -370,9 +456,9 @@ describe("ProjectLinkSection: editor", () => {
       });
       renderUi(<LinkedProject />);
       await openEditor(t.link);
-      const select = areaSelect();
-      select.focus();
-      fireEvent.change(select, { target: { value: SALUD.id } });
+      const box = areaBox(SALUD);
+      box.focus();
+      fireEvent.click(box);
       fireEvent.click(screen.getByRole("button", { name: t.save }));
       await waitFor(() => {
         expect(screen.queryByRole("dialog")).toBeNull();
@@ -384,24 +470,7 @@ describe("ProjectLinkSection: editor", () => {
     }
   });
 
-  it("guardar con solo el área manda goal_ids vacía", async () => {
-    serve();
-    put.mockResolvedValue(ok({ ...PROJECT, area_ids: [CARRERA.id] }));
-    renderSection(PROJECT);
-    await openEditor(t.link);
-
-    fireEvent.change(areaSelect(), { target: { value: CARRERA.id } });
-    fireEvent.click(screen.getByRole("button", { name: t.save }));
-
-    await waitFor(() => {
-      expect(put).toHaveBeenCalledWith("/projects/{id}/link", {
-        params: { path: { id: PROJECT.id } },
-        body: { area_ids: [CARRERA.id], goal_ids: [] },
-      });
-    });
-  });
-
-  it("Quitar vínculo manda nulls y solo aparece con vínculo", async () => {
+  it("Quitar vínculo manda listas vacías y solo aparece con vínculo", async () => {
     serve();
     put.mockResolvedValue(ok(PROJECT));
     renderSection(LINKED);
@@ -428,39 +497,57 @@ describe("ProjectLinkSection: editor", () => {
     expect(screen.queryByRole("button", { name: t.unlink })).toBeNull();
   });
 
-  it("un 422 muestra el motivo junto a su campo y deja el diálogo abierto", async () => {
+  it("un 422 muestra el motivo, lo asocia a la lista y conserva la selección", async () => {
     serve();
     put.mockResolvedValue(
-      validation([{ field: "goal_ids", message: "El objetivo es de otra área." }]),
+      validation([
+        { field: "area_ids", message: "El área no existe." },
+        { field: "goal_ids", message: "El objetivo es de otra área." },
+      ]),
     );
     renderSection(PROJECT);
     await openEditor(t.link);
 
-    fireEvent.change(areaSelect(), { target: { value: SALUD.id } });
-    fireEvent.click(screen.getByRole("button", { name: t.save }));
+    fireEvent.click(goalBox(/Comer mejor/));
+    fireEvent.click(saveButton());
 
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("El objetivo es de otra área.");
-    expect(alert.closest("[aria-busy]")).toBeNull();
-    expect(goalSelect().getAttribute("aria-invalid")).toBe("true");
-    expect(goalSelect().getAttribute("aria-describedby")).toBe(alert.id);
-    expect(areaSelect().getAttribute("aria-describedby")).toBeNull();
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.map((alert) => alert.textContent)).toEqual([
+      "El área no existe.",
+      "El objetivo es de otra área.",
+    ]);
+    expect(alerts[0].closest("[aria-busy]")).toBeNull();
+    expect(screen.getByRole("group", { name: t.intro }).getAttribute("aria-describedby")).toBe(
+      alerts.map((alert) => alert.id).join(" "),
+    );
+    expect(areaBox(SALUD).checked).toBe(true);
+    expect(goalBox(/Comer mejor/).checked).toBe(true);
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
-  it("un 422 del área la enlaza a su error con aria-describedby", async () => {
-    serve();
-    put.mockResolvedValue(validation([{ field: "area_ids", message: "El área no existe." }]));
-    renderSection(PROJECT);
-    await openEditor(t.link);
+  it.each(["area_ids", "goal_ids"])(
+    "un 422 de %s recarga las listas, saca lo borrado y conserva el resto y el mensaje",
+    async (field) => {
+      serve();
+      put.mockImplementation(() => {
+        serve([SALUD, VACIA], [COMER, CORRER]);
+        return Promise.resolve(validation([{ field, message: "Ya no existe." }]));
+      });
+      renderSection(PROJECT);
+      await openEditor(t.link);
 
-    fireEvent.change(areaSelect(), { target: { value: SALUD.id } });
-    fireEvent.click(screen.getByRole("button", { name: t.save }));
+      fireEvent.click(goalBox(/Comer mejor/));
+      fireEvent.click(areaBox(CARRERA));
+      fireEvent.click(saveButton());
 
-    const alert = await screen.findByRole("alert");
-    expect(areaSelect().getAttribute("aria-describedby")).toBe(alert.id);
-    expect(goalSelect().getAttribute("aria-describedby")).toBeNull();
-  });
+      await waitFor(() => {
+        expect(screen.queryByRole("group", { name: CARRERA.name })).toBeNull();
+      });
+      expect(screen.getByRole("alert").textContent).toBe("Ya no existe.");
+      expect(areaBox(SALUD).checked).toBe(true);
+      expect(goalBox(/Comer mejor/).checked).toBe(true);
+    },
+  );
 
   it("un 404 muestra que el proyecto ya no existe y bloquea guardar", async () => {
     serve();
@@ -471,7 +558,7 @@ describe("ProjectLinkSection: editor", () => {
     renderSection(PROJECT);
     await openEditor(t.link);
 
-    fireEvent.change(areaSelect(), { target: { value: SALUD.id } });
+    fireEvent.click(areaBox(SALUD));
     fireEvent.click(screen.getByRole("button", { name: t.save }));
 
     expect((await screen.findByRole("alert")).textContent).toBe(strings.projectDetail.notFound);

@@ -60,7 +60,7 @@ export function useSaveGoal() {
       );
       // El servidor ordena por prioridad y nombre del área: se pide de nuevo para respetarlo.
       void client.invalidateQueries({ queryKey: GOALS_KEY });
-      // Cambiar el área de un objetivo deja a sus proyectos sin objetivo (RN-57).
+      // Al cambiar de área, un objetivo lo conservan solo los proyectos que también tienen la nueva (RN-57).
       void client.invalidateQueries({ queryKey: PROJECTS_KEY });
     },
     onError: (err) => {
@@ -89,7 +89,7 @@ export function useDeleteGoal() {
     },
     onSuccess: async (_, id) => {
       await forget(id);
-      // Sus proyectos conservan el área y quedan sin objetivo (RN-57).
+      // Sus proyectos conservan las áreas y los demás objetivos (RN-57).
       void client.invalidateQueries({ queryKey: PROJECTS_KEY });
     },
     // Un 404 es que el objetivo ya no existe: sale de la lista igual.
