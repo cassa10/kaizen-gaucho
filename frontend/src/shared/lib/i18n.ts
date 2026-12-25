@@ -1102,6 +1102,7 @@ export const strings = {
     pending: "Pendiente",
     save: "Guardar revisión",
     saved: "Revisión guardada.",
+    completed: "¡Completaste todos los pasos! Falta guardar la revisión.",
     checklist: {
       legend: "Pasos de la revisión",
       inbox_empty: "Inbox vacío",

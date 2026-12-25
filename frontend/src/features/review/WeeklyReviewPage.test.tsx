@@ -12,7 +12,7 @@ import { WEEKLY_REVIEWS_KEY, type WeekReview, type WeekReviewInput } from "./que
 import { ReviewDrafts } from "./ReviewDrafts";
 import { WeeklyReviewPage } from "./WeeklyReviewPage";
 import { findStatusWith } from "../../test/status";
-import { statusWith } from "../../test/status";
+import { queryStatusWith, statusWith } from "../../test/status";
 import { throwOnLoadFailure } from "../../state/queryClient";
 
 // Se mockea el cliente y no fetch: openapi-fetch y Node no aceptan la ruta relativa de tests anteriores.
@@ -147,6 +147,11 @@ function renderPage() {
 
 const saveButton = () => screen.getByRole("button", { name: copy.save });
 const step = (name: string) => screen.getByRole("checkbox", { name });
+/** Las barras son decorativas (aria-hidden): la primera es la de los pasos y el resto, las de las metas. */
+const bars = () =>
+  screen
+    .queryAllByRole<HTMLProgressElement>("progressbar", { hidden: true })
+    .map(({ value, max }) => [value, max]);
 const weekButton = (name: string) => screen.getByRole("button", { name });
 
 /** Texto del mensaje que el control referencia con aria-describedby. */
@@ -236,13 +241,72 @@ describe("WeeklyReviewPage", () => {
     mockApi({ reviews: [review(NEXT, STEP_NAMES)] });
     renderPage();
     await screen.findByText("0 / 7");
+    expect(bars()).toEqual([[0, 7]]);
     fireEvent.click(step(copy.checklist.inbox_empty));
     expect(screen.getByText("1 / 7")).toBeTruthy();
     addGoal("Terminar el informe", "65", 1);
-    expect(screen.getByRole("progressbar", { hidden: true })).toHaveProperty("value", 65);
+    expect(bars()).toEqual([
+      [1, 7],
+      [65, 100],
+    ]);
     fireEvent.click(weekButton(copy.nextWeek));
     expect(screen.getByText("7 / 7")).toBeTruthy();
-    expect(screen.queryByRole("progressbar", { hidden: true })).toBeNull();
+    expect(bars()).toEqual([[7, 7]]);
+    // Abrir una revisión que ya estaba completa no festeja.
+    expect(queryStatusWith(copy.completed)).toBeNull();
+  });
+
+  it("festeja al tildar el último paso, sin mover el foco, y deja de hacerlo al destildar", async () => {
+    mockApi({ reviews: [review(CURRENT, STEP_NAMES.slice(2))] });
+    renderPage();
+    fireEvent.click(await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty }));
+    expect(queryStatusWith(copy.completed)).toBeNull();
+
+    const last = step(copy.checklist.projects_next_action);
+    last.focus();
+    fireEvent.click(last);
+    expect(statusWith(copy.completed)).toBeTruthy();
+    expect(document.activeElement).toBe(last);
+
+    fireEvent.click(last);
+    expect(queryStatusWith(copy.completed)).toBeNull();
+  });
+
+  it("volver a una semana con el borrador completo no festeja de nuevo", async () => {
+    mockApi({ reviews: [review(CURRENT, STEP_NAMES.slice(1))] });
+    renderPage();
+    fireEvent.click(await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty }));
+    expect(statusWith(copy.completed)).toBeTruthy();
+
+    fireEvent.click(weekButton(copy.nextWeek));
+    fireEvent.click(weekButton(copy.thisWeek));
+    expect(screen.getByText("7 / 7")).toBeTruthy();
+    expect(queryStatusWith(copy.completed)).toBeNull();
+  });
+
+  it("si falla el guardado el mensaje sigue: todavía falta guardar", async () => {
+    mockApi({ reviews: [review(CURRENT, STEP_NAMES.slice(1))] });
+    put.mockResolvedValueOnce(fail(500, "internal"));
+    renderPage();
+    fireEvent.click(await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty }));
+    fireEvent.click(saveButton());
+
+    expect(await screen.findByText(copy.errors.saveTitle)).toBeTruthy();
+    expect(statusWith(copy.completed)).toBeTruthy();
+  });
+
+  it("el festejo no impide guardar y se va al guardar, aunque después se edite una meta", async () => {
+    mockApi({ reviews: [review(CURRENT, STEP_NAMES.slice(1))] });
+    put.mockResolvedValueOnce(ok(review(CURRENT, STEP_NAMES)));
+    renderPage();
+    fireEvent.click(await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty }));
+    expect(statusWith(copy.completed)).toBeTruthy();
+
+    fireEvent.click(saveButton());
+    expect(await findStatusWith(copy.saved)).toBeTruthy();
+    expect(queryStatusWith(copy.completed)).toBeNull();
+    addGoal("Informe", "10", 1);
+    expect(queryStatusWith(copy.completed)).toBeNull();
   });
 
   it("conserva borradores independientes al alternar semanas y volver de un paso", async () => {
@@ -729,6 +793,8 @@ describe("WeeklyReviewPage", () => {
     });
 
     expect(await screen.findByText("5 / 5")).toBeTruthy();
+    expect(bars()).toEqual([[5, 5]]);
+    expect(queryStatusWith(copy.completed)).toBeNull();
     expect(screen.queryByRole("checkbox", { name: copy.checklist.reminders_reviewed })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: copy.checklist.notes_placed })).toBeNull();
   });
