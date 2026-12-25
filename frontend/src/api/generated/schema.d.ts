@@ -651,7 +651,7 @@ export interface paths {
         /** Reemplaza los datos de un área propia. */
         put: operations["updateArea"];
         post?: never;
-        /** Elimina un área propia junto con sus puntuaciones y sus objetivos. Los proyectos vinculados quedan sin área ni objetivo (RN-57). */
+        /** Elimina un área propia junto con sus puntuaciones y sus objetivos. Los proyectos vinculados pierden esa área y sus objetivos, y conservan sus otras áreas y objetivos (RN-57). */
         delete: operations["deleteArea"];
         options?: never;
         head?: never;
@@ -882,10 +882,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Reemplaza los datos de un objetivo propio. Si cambia de área, los proyectos vinculados conservan su área y quedan sin objetivo (RN-57). */
+        /** Reemplaza los datos de un objetivo propio. Si cambia de área, los proyectos vinculados conservan sus áreas y pierden el objetivo, salvo los que también tienen el área nueva vinculada (RN-57). */
         put: operations["updateGoal"];
         post?: never;
-        /** Elimina un objetivo propio. Los proyectos vinculados conservan el área y quedan sin objetivo (RN-57). */
+        /** Elimina un objetivo propio. Los proyectos vinculados pierden ese objetivo y conservan sus áreas (RN-57). */
         delete: operations["deleteGoal"];
         options?: never;
         head?: never;
