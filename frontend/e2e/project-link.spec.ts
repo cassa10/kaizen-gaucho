@@ -71,11 +71,10 @@ test("Proyectos: vincular a varias áreas y objetivos, sacar un área y quitar e
   await page.goto("/proyectos");
   await expect(row.getByText(areaA)).toBeVisible();
   await expect(row.getByText(areaB)).toBeVisible();
-  // Cerrada muestra un solo objetivo; el otro se abre con el botón.
-  await expect(row.getByText(goalA).or(row.getByText(goalB))).toHaveCount(1);
-  await row.getByRole("button", { name: /^Ver .*más/ }).click();
-  await expect(row.getByText(goalA)).toBeVisible();
-  await expect(row.getByText(goalB)).toBeVisible();
+  // La lista cuenta objetivos por área y no los nombra; con dos áreas no hay botón.
+  await expect(row.getByText(goalA)).toHaveCount(0);
+  await expect(row.getByText("1 objetivo", { exact: true })).toHaveCount(2);
+  await expect(row.getByRole("button", { name: /^Ver .*más/ })).toHaveCount(0);
 
   await row.getByRole("link", { name: project }).click();
   await button("Editar vínculo").click();
@@ -89,7 +88,7 @@ test("Proyectos: vincular a varias áreas y objetivos, sacar un área y quitar e
   await expect(section.getByText(goalA)).toHaveCount(0);
   await page.goto("/proyectos");
   await expect(row.getByText(areaB)).toBeVisible();
-  await expect(row.getByText(goalB)).toBeVisible();
+  await expect(row.getByText("1 objetivo", { exact: true })).toHaveCount(1);
   await expect(row.getByText(areaA)).toHaveCount(0);
 
   await row.getByRole("link", { name: project }).click();

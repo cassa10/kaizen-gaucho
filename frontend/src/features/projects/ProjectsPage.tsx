@@ -30,7 +30,7 @@ type Tab = "active" | "future" | "paused";
 const TABS: Tab[] = ["active", "future", "paused"];
 // Más de 5 proyectos activos dispara el aviso de foco (RN-33). Solo avisa: nunca bloquea.
 const FOCUS_LIMIT = 5;
-// Con la fila cerrada se ven hasta 2 áreas y 1 objetivo; el resto se abre con un botón.
+// Con la fila cerrada se ven hasta 2 áreas; el resto se abre con un botón.
 const ROW_AREAS = 2;
 
 // Orden de la Bolsa: botones y arrastre pasan por las mismas callbacks. null: no hay hacia dónde mover.
@@ -45,25 +45,22 @@ interface ProjectRowProps {
   project: Project;
   segmentName: string;
   links: { area: Area; goals: Goal[] }[];
+  // Sin la lista de objetivos no se sabe cuántos hay: el recuento no se muestra, ni como 0.
+  goalsKnown: boolean;
   flagged: boolean;
   sort?: RowSort;
 }
 
 /** Fila de un proyecto. Con sort (solo en la Bolsa) se arrastra desde su asa y tiene Subir y Bajar como vía de teclado. */
-function ProjectRow({ project, segmentName, links, flagged, sort }: ProjectRowProps) {
+function ProjectRow({ project, segmentName, links, goalsKnown, flagged, sort }: ProjectRowProps) {
   const rowRef = useRef<HTMLLIElement>(null);
   const handleRef = useRef<HTMLSpanElement>(null);
   const [dragging, setDragging] = useState(false);
   const [linksOpen, setLinksOpen] = useState(false);
-  const goalCount = links.reduce((total, link) => total + link.goals.length, 0);
-  // Cerrada, se ve el primer objetivo de las áreas visibles, bajo su área.
-  const closedLinks = links.slice(0, ROW_AREAS);
-  const closedGoals = closedLinks.flatMap((link) => link.goals).slice(0, 1);
   const hiddenAreas = Math.max(0, links.length - ROW_AREAS);
-  const hiddenGoals = goalCount - closedGoals.length;
-  const hasHidden = hiddenAreas > 0 || hiddenGoals > 0;
+  const hasHidden = hiddenAreas > 0;
   const open = hasHidden && linksOpen;
-  const shownLinks = open ? links : closedLinks;
+  const shownLinks = open ? links : links.slice(0, ROW_AREAS);
   const hasActions = project.actions_total > 0;
   useSortableRow(
     rowRef,
@@ -96,25 +93,20 @@ function ProjectRow({ project, segmentName, links, flagged, sort }: ProjectRowPr
         </span>
         {shownLinks.length > 0 && (
           <ul className="projects-row-areas">
-            {shownLinks.map(({ area, goals }) => {
-              const shownGoals = open ? goals : goals.filter((goal) => closedGoals.includes(goal));
-              return (
-                <li key={area.id} className="projects-row-area">
-                  <AreaMark area={area} />
-                  {shownGoals.length > 0 && (
-                    // Lista anidada: el lector de pantalla asocia cada objetivo con su área.
-                    <ul
-                      className="projects-row-goals"
-                      aria-label={strings.projects.goalsOf(area.name)}
-                    >
-                      {shownGoals.map((goal) => (
-                        <li key={goal.id}>{goal.title}</li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
-              );
-            })}
+            {shownLinks.map(({ area, goals }) => (
+              <li key={area.id} className="projects-row-area">
+                <AreaMark area={area} />
+                {/* El emoji va oculto: el lector oye el recuento en palabras, con 0 incluido. */}
+                {goalsKnown && (
+                  <span className="projects-row-area-goals">
+                    <span aria-hidden="true">(🎯 {goals.length})</span>
+                    <span className="visually-hidden">
+                      {strings.projects.goalCount(goals.length)}
+                    </span>
+                  </span>
+                )}
+              </li>
+            ))}
           </ul>
         )}
         {hasHidden && (
@@ -126,7 +118,7 @@ function ProjectRow({ project, segmentName, links, flagged, sort }: ProjectRowPr
               setLinksOpen(!open);
             }}
           >
-            {open ? strings.projects.showLess : strings.projects.showMore(hiddenAreas, hiddenGoals)}
+            {open ? strings.projects.showLess : strings.projects.showMore(hiddenAreas)}
             {/* El espacio va afuera: dentro del span oculto se pierde en el nombre accesible. */}{" "}
             <span className="visually-hidden">
               {strings.projects.showMoreSuffix(project.title)}
@@ -290,6 +282,7 @@ export function ProjectsPage() {
               }
               // Lo que no llegó no se muestra ni se cuenta.
               links={areaLinks(project, areas.data?.areas, goals.data?.goals)}
+              goalsKnown={goals.isSuccess}
               flagged={tab === "active" && !hasNextAction(project)}
               sort={
                 tab === "future"

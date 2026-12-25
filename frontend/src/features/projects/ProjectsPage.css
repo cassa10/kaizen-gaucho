@@ -140,7 +140,7 @@
   column-gap: 0.75rem;
   white-space: nowrap;
 }
-/* Una línea por área: la marca en la primera columna y, en la segunda, sus objetivos completos (se parten, no se recortan). */
+/* Una línea por área: la marca y su recuento de objetivos. Si el nombre es largo, la línea se parte en vez de desbordar. */
 .projects-row-areas {
   display: grid;
   gap: 0.375rem;
@@ -149,17 +149,13 @@
   list-style: none;
 }
 .projects-row-area {
-  display: grid;
-  grid-template-columns: minmax(7.5rem, 35%) minmax(0, 1fr);
-  gap: 0.75rem;
-  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
 }
-.projects-row-goals {
-  display: grid;
-  gap: 0.25rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.projects-row-area-goals {
+  color: var(--color-muted);
 }
 /* Por encima del ::after del título, que cubre la fila entera. */
 .projects-row-more {
