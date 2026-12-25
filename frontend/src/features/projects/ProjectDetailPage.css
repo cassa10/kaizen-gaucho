@@ -374,6 +374,21 @@
 .project-link-dialog [role="alert"] {
   color: var(--color-danger);
 }
+/* Pegado al pie de la lista: sin esto el aviso queda al final, fuera de vista mientras se tildan casillas. Vacío no tiene caja. */
+.project-link-dialog .pending-fieldset > [role="status"] {
+  position: sticky;
+  bottom: 0.5rem;
+}
+.project-link-dialog .pending-fieldset > [role="status"]:not(:empty) {
+  padding: 0.5rem 0.75rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+}
+/* shortcut: margen fijo para tres líneas de aviso a 320 px; un aviso más alto tapa en parte la casilla enfocada, medirlo con JS si pasa. */
+.project-link-dialog:has(.pending-fieldset > [role="status"]:not(:empty)) {
+  scroll-padding-bottom: 6rem;
+}
 
 /* Editor del vínculo: mismo aspecto que el editor de objetivos (.area-editor .goal-editor), centrado también en móvil. */
 .project-dialog.project-link-dialog {
