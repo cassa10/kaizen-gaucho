@@ -135,106 +135,27 @@
   display: flex;
   align-items: center;
   min-width: 0;
-  /* Solo el objetivo se recorta: segmento y área no se parten. Si no le queda lugar, baja a su renglón. */
+  /* Segmento y chip no se parten. Si no entran, el chip baja a su renglón. */
   flex-wrap: wrap;
-  column-gap: 0;
-  white-space: nowrap;
-}
-/* Objetivo: tras el área, con un 🎯 delante. Si no entra, el texto se recorta con degradé y aparece el botón "…". */
-.projects-row-goal {
-  display: flex;
-  flex: 1 1 8rem;
-  align-items: center;
-  gap: 0.25rem;
-  min-width: 0;
-  margin-inline-start: 0.5rem;
-}
-.projects-row-goal-mark {
-  flex: none;
-}
-@media (max-width: 47.99rem) {
-  /* En móvil el objetivo suele quedar en su propio renglón: sin sangría. */
-  .projects-row-goal {
-    margin-inline-start: 0;
-  }
-}
-.projects-row-goal-text {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.projects-row-goal-text.is-clipped {
-  mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
-}
-/* Abierto: el mismo texto sigue en renglones, sin recorte; el botón queda al final para volver a cerrar. */
-.projects-row-goal.is-open {
-  align-items: flex-end;
-}
-.projects-row-goal.is-open .projects-row-goal-mark {
-  align-self: flex-start;
-}
-.projects-row-goal.is-open .projects-row-goal-text {
-  overflow: visible;
-  white-space: normal;
-}
-/* Por encima del ::after del título, que cubre la fila entera. */
-.projects-row-goal-more {
-  position: relative;
-  z-index: 1;
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 1.5rem;
-  padding: 0;
-  color: var(--color-muted);
-  background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: 1rem;
-  cursor: pointer;
-}
-.projects-row-goal-more svg {
-  width: 1.125rem;
-  height: 1.125rem;
-}
-.projects-row-goal-more[aria-expanded="true"] {
-  color: var(--color-green);
-  background: var(--color-green-soft);
-  border-color: var(--color-green);
-}
-
-/* Varias áreas u objetivos: la marca que baja arranca a la izquierda y el objetivo va en su renglón. */
-.projects-row-meta.is-multi {
   column-gap: 0.75rem;
+  white-space: nowrap;
 }
-.projects-row-meta.is-multi .project-area-mark,
-.projects-row-meta.is-multi .projects-row-goal {
-  margin-inline-start: 0;
-}
-.projects-row-meta.is-multi .projects-row-goal {
-  flex-basis: 100%;
-}
-/* Un nombre de área que no entra solo en el renglón se parte en vez de desbordar. */
-.projects-row-meta .project-area-mark {
-  min-width: 0;
-  white-space: normal;
-}
-
-/* Lista abierta: cada área con sus objetivos. */
-.projects-row-areas,
-.projects-row-areas ul {
+/* Una línea por área: la marca y su recuento de objetivos. Si el nombre es largo, la línea se parte en vez de desbordar. */
+.projects-row-areas {
+  display: grid;
+  gap: 0.375rem;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.projects-row-areas {
-  display: grid;
-  gap: 0.375rem;
-  font-size: 0.875rem;
-  color: var(--color-muted);
+.projects-row-area {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
 }
-.projects-row-areas .projects-row-goal-mark {
-  margin-inline-end: 0.25rem;
+.projects-row-area-goals {
+  color: var(--color-muted);
 }
 /* Por encima del ::after del título, que cubre la fila entera. */
 .projects-row-more {
@@ -270,7 +191,16 @@
 }
 .projects > .projects-list > .projects-row {
   position: relative;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+/* Sin barra la flecha ocupa la última columna: el progreso solo existe con acciones. */
+.projects > .projects-list > .projects-row.has-progress {
   grid-template-columns: minmax(0, 1fr) minmax(6rem, 40%) auto;
+}
+/* La flecha queda a la altura del título, como en el diseño aprobado. */
+.projects > .projects-list > .projects-row > svg {
+  align-self: start;
+  margin-block-start: 0.1rem;
 }
 .projects-row-info {
   display: grid;
@@ -324,6 +254,9 @@
 }
 
 .projects > .projects-list > .is-sortable {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.projects > .projects-list > .is-sortable.has-progress {
   grid-template-columns: auto minmax(0, 1fr) minmax(6rem, 32%) auto;
 }
 .projects-row[data-touch-over] {
@@ -369,7 +302,7 @@
   .projects-tab[aria-pressed="true"] {
     padding-inline: 0.65rem;
   }
-  .projects > .projects-list > .is-sortable {
+  .projects > .projects-list > .is-sortable.has-progress {
     grid-template-columns: auto minmax(0, 1fr) auto;
   }
   .is-sortable .project-progress {
@@ -407,10 +340,13 @@
 
 @media (min-width: 60rem) {
   .projects > .projects-list > .is-sortable {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+  .projects > .projects-list > .is-sortable.has-progress {
     grid-template-columns: auto minmax(0, 1fr) minmax(6rem, 28%) auto auto;
   }
   .projects-row-controls {
-    grid-column: 5;
+    grid-column: -2 / -1;
   }
 }
 
@@ -517,9 +453,6 @@
   align-items: center;
   gap: 0.375rem;
   vertical-align: middle;
-}
-.projects-row-meta .project-area-mark {
-  margin-inline-start: 0.75rem;
 }
 .project-area-dot {
   flex: none;

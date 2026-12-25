@@ -5,7 +5,7 @@ import {
   draggable,
   dropTargetForElements,
 } from "@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter";
-import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { MemoryRouter } from "react-router";
 import { api } from "../../api/client";
 import { strings } from "../../shared/lib/i18n";
@@ -252,7 +252,7 @@ describe("ProjectsPage: listado", () => {
     expect(await screen.findByText("Armar el huerto")).toBeTruthy();
   });
 
-  it("muestra el área tras el segmento, con ★ si es prioritaria, y nada si no hay vínculo", async () => {
+  it("muestra el área de cada fila, con ★ si es prioritaria, y nada si no hay vínculo", async () => {
     mockGets(
       {
         active: [
@@ -279,150 +279,7 @@ describe("ProjectsPage: listado", () => {
     expect(mudanza.querySelector(".project-area-mark")).toBeNull();
   });
 
-  describe("objetivo en la fila", () => {
-    afterEach(() => {
-      vi.restoreAllMocks();
-    });
-    const withGoal = () => {
-      mockGets(
-        {
-          active: [
-            project(1, { title: "Armar el huerto", area_ids: [SALUD.id], goal_ids: [COMER.id] }),
-            project(2, { title: "Pintar la pieza", area_ids: [HOGAR.id] }),
-          ],
-        },
-        segmentsOk,
-        null,
-        [SALUD, HOGAR],
-        [COMER],
-      );
-      renderProjects();
-    };
-    const overflowing = (clipped: boolean) => {
-      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(clipped ? 300 : 100);
-      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
-    };
-    const more = () => screen.queryByRole("button", { name: strings.projects.showGoal });
-
-    it("muestra el título del objetivo tras el área, y nada sin objetivo", async () => {
-      overflowing(false);
-      withGoal();
-      const huerto = (await screen.findByText("Armar el huerto")).closest("li") as HTMLElement;
-      const pieza = screen.getByText("Pintar la pieza").closest("li") as HTMLElement;
-      const meta = huerto.querySelector(".projects-row-meta") as HTMLElement;
-      const goal = await within(meta).findByText(COMER.title);
-      expect(
-        goal.compareDocumentPosition(meta.querySelector(".project-area-mark") as Element),
-      ).toBe(Node.DOCUMENT_POSITION_PRECEDING);
-      expect(within(meta).queryByText(/Mediano plazo/)).toBeNull();
-      const row = meta.querySelector(".projects-row-goal") as HTMLElement;
-      expect(row.textContent).toBe(`🎯Objetivo: ${COMER.title}`);
-      expect(row.querySelector("[aria-hidden='true']")?.textContent).toBe("🎯");
-      expect(meta.textContent).not.toContain("·");
-      expect(pieza.querySelector(".projects-row-goal")).toBeNull();
-    });
-
-    it('el botón "…" aparece solo si el título no entra', async () => {
-      overflowing(false);
-      withGoal();
-      await screen.findByText(COMER.title);
-      expect(more()).toBeNull();
-      cleanup();
-      vi.restoreAllMocks();
-      overflowing(true);
-      withGoal();
-      await screen.findByText(COMER.title);
-      expect(more()).toBeTruthy();
-    });
-
-    it("el botón muestra y oculta el título completo, con aria-expanded", async () => {
-      overflowing(true);
-      withGoal();
-      const button = await screen.findByRole("button", { name: strings.projects.showGoal });
-      const row = button.closest("li") as HTMLElement;
-      expect(button.getAttribute("aria-expanded")).toBe("false");
-      const text = row.querySelector(".projects-row-goal-text") as HTMLElement;
-      expect(text.classList.contains("is-clipped")).toBe(true);
-      expect(text.getAttribute("title")).toBe(COMER.title);
-      fireEvent.click(button);
-      expect(button.getAttribute("aria-expanded")).toBe("true");
-      expect(text.classList.contains("is-clipped")).toBe(false);
-      expect(text.hasAttribute("title")).toBe(false);
-      expect(row.textContent.split(COMER.title)).toHaveLength(2);
-      fireEvent.click(button);
-      expect(button.getAttribute("aria-expanded")).toBe("false");
-      expect(text.classList.contains("is-clipped")).toBe(true);
-    });
-
-    describe("con el objetivo abierto y la ventana redimensionada", () => {
-      let resized: ResizeObserverCallback;
-      beforeEach(() => {
-        class FakeResizeObserver {
-          constructor(callback: ResizeObserverCallback) {
-            resized = callback;
-          }
-          observe() {}
-          unobserve() {}
-          disconnect() {}
-        }
-        vi.stubGlobal("ResizeObserver", FakeResizeObserver);
-      });
-      afterEach(() => {
-        vi.unstubAllGlobals();
-      });
-
-      it("al cerrar con teclado el botón sigue montado y con foco", async () => {
-        overflowing(true);
-        withGoal();
-        const button = await screen.findByRole("button", { name: strings.projects.showGoal });
-        button.focus();
-        fireEvent.click(button);
-        overflowing(false);
-        act(() => {
-          resized([], {} as ResizeObserver);
-        });
-        overflowing(true);
-        fireEvent.click(button);
-        expect(button.isConnected).toBe(true);
-        expect(document.activeElement).toBe(button);
-      });
-
-      it("al cerrar con teclado, si el título ya entra, el botón sigue con foco hasta salir de él", async () => {
-        overflowing(true);
-        withGoal();
-        const button = await screen.findByRole("button", { name: strings.projects.showGoal });
-        button.focus();
-        fireEvent.click(button);
-        overflowing(false);
-        fireEvent.click(button);
-        expect(button.isConnected).toBe(true);
-        expect(document.activeElement).toBe(button);
-        // Alt-tab: blur con el foco todavía en el botón.
-        fireEvent.blur(button);
-        expect(button.isConnected).toBe(true);
-        expect(document.activeElement).toBe(button);
-        act(() => {
-          button.blur();
-        });
-        expect(more()).toBeNull();
-      });
-
-      it("al cerrar sin foco, el botón desaparece si el título ya entra", async () => {
-        overflowing(true);
-        withGoal();
-        const button = await screen.findByRole("button", { name: strings.projects.showGoal });
-        fireEvent.click(button);
-        overflowing(false);
-        fireEvent.click(button);
-        expect(more()).toBeNull();
-      });
-    });
-  });
-
-  describe("varias áreas y objetivos en la fila", () => {
-    afterEach(() => {
-      vi.restoreAllMocks();
-    });
+  describe("áreas de la fila", () => {
     const CARRERA: Area = { ...SALUD, id: "a0000000-0000-4000-8000-000000000003", name: "Carrera" };
     const FAMILIA: Area = {
       ...HOGAR,
@@ -447,10 +304,7 @@ describe("ProjectsPage: listado", () => {
       areas: Area[],
       goals: Goal[],
       loaded = { areas: AREAS, goals: GOALS },
-      clipped = false,
     ) {
-      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(clipped ? 300 : 100);
-      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
       mockGets(
         {
           active: [
@@ -475,41 +329,51 @@ describe("ProjectsPage: listado", () => {
       await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
       return row;
     }
-    const meta = (row: HTMLElement) => row.querySelector(".projects-row-meta") as HTMLElement;
-    const marks = (element: Element) =>
-      [...element.querySelectorAll(".project-area-mark")].map((mark) => mark.textContent);
-    const shownGoals = (element: Element) =>
-      [...element.querySelectorAll(".projects-row-goal-text")].map((text) => text.textContent);
+    /** Cada área que se ve: su marca y el recuento visible (🎯 N), que incluye el 0. */
+    const lines = (row: HTMLElement) =>
+      [...row.querySelectorAll(".projects-row-area")].map((line) => [
+        line.querySelector(".project-area-mark")?.textContent,
+        line.querySelector(".projects-row-area-goals [aria-hidden='true']")?.textContent,
+      ]);
     const toggle = (row: HTMLElement) => within(row).queryByRole("button", { name: /^Ver / });
 
-    it("sin vínculo, o con uno solo, no hay botón ni cambia la línea de meta", async () => {
-      const empty = await renderRow([], []);
-      expect(meta(empty).textContent).toBe(LABORAL.name);
-      expect(toggle(empty)).toBeNull();
-      cleanup();
-
-      const single = await renderRow([SALUD], [COMER]);
-      expect(marks(meta(single))).toHaveLength(1);
-      expect(shownGoals(single)).toEqual([COMER.title]);
-      expect(meta(single).className).toBe("projects-row-meta");
-      expect(toggle(single)).toBeNull();
-    });
-
-    it("en el tope (2 áreas y 1 objetivo) muestra todo y no hay botón", async () => {
-      const row = await renderRow([SALUD, CARRERA], [COMER]);
-
-      expect(marks(meta(row))).toEqual(["🌱Salud★", "🌱Carrera★"]);
-      expect(shownGoals(row)).toEqual([COMER.title]);
-      expect(meta(row).classList.contains("is-multi")).toBe(true);
+    it("sin vínculo no hay áreas ni botón", async () => {
+      const row = await renderRow([], []);
+      expect(row.querySelector(".projects-row-areas")).toBeNull();
       expect(toggle(row)).toBeNull();
     });
 
-    it("pasado el tope resume, y el botón abre y cierra la lista por área sin perder el foco", async () => {
-      const row = await renderRow(AREAS, GOALS);
-      const closed = `Ver 2 áreas y 3 objetivos más${suffix}`;
+    it("cada área cuenta sus objetivos, incluido 0, sin nombrarlos; el lector anuncia objetivos", async () => {
+      const row = await renderRow([SALUD, CARRERA], [COMER]);
 
-      expect(marks(meta(row))).toEqual(["🌱Salud★", "🌱Carrera★"]);
-      expect(shownGoals(row)).toEqual([COMER.title]);
+      expect(lines(row)).toEqual([
+        ["🌱Salud★", "(🎯 1)"],
+        ["🌱Carrera★", "(🎯 0)"],
+      ]);
+      expect(within(row).getByText("1 objetivo", { exact: true })).toBeTruthy();
+      expect(within(row).getByText("0 objetivos", { exact: true })).toBeTruthy();
+      expect(row.textContent).not.toContain(COMER.title);
+      expect(toggle(row)).toBeNull();
+    });
+
+    it("con dos áreas no hay botón, aunque sumen muchos objetivos", async () => {
+      const row = await renderRow([SALUD, CARRERA], GOALS);
+
+      expect(lines(row)).toEqual([
+        ["🌱Salud★", "(🎯 2)"],
+        ["🌱Carrera★", "(🎯 1)"],
+      ]);
+      expect(toggle(row)).toBeNull();
+    });
+
+    it("más de dos áreas: muestra dos y el botón cuenta áreas; Ver menos muestra todas", async () => {
+      const row = await renderRow(AREAS, GOALS);
+      const closed = `Ver 2 áreas más${suffix}`;
+
+      expect(lines(row)).toEqual([
+        ["🌱Salud★", "(🎯 2)"],
+        ["🌱Carrera★", "(🎯 1)"],
+      ]);
       const button = within(row).getByRole("button", { name: closed });
       expect(button.textContent).toBe(closed);
       expect(button.getAttribute("aria-expanded")).toBe("false");
@@ -519,96 +383,63 @@ describe("ProjectsPage: listado", () => {
       expect(button.textContent).toBe(`Ver menos${suffix}`);
       expect(button.getAttribute("aria-expanded")).toBe("true");
       expect(document.activeElement).toBe(button);
-      expect(meta(row).textContent).toBe(LABORAL.name);
-      const items = [...row.querySelectorAll(".projects-row-areas > li")];
-      expect(items.map((item) => marks(item)[0])).toEqual([
-        "🌱Salud★",
-        "🌱Carrera★",
-        "🌱Hogar",
-        "🌱Familia, amistades y vida en comunidad",
+      expect(lines(row)).toEqual([
+        ["🌱Salud★", "(🎯 2)"],
+        ["🌱Carrera★", "(🎯 1)"],
+        ["🌱Hogar", "(🎯 1)"],
+        ["🌱Familia, amistades y vida en comunidad", "(🎯 0)"],
       ]);
-      expect(
-        items.map((item) => [...item.querySelectorAll("li")].map((li) => li.textContent)),
-      ).toEqual(
-        [[COMER, CORRER], [ESTUDIO], [GALERIA], []].map((group) =>
-          group.map((item) => `🎯Objetivo: ${item.title}`),
-        ),
-      );
-      expect(items[3].querySelector("ul")).toBeNull();
 
       fireEvent.click(button);
       expect(button.textContent).toBe(closed);
       expect(button.getAttribute("aria-expanded")).toBe("false");
       expect(document.activeElement).toBe(button);
-      expect(row.querySelector(".projects-row-areas")).toBeNull();
-      expect(shownGoals(row)).toEqual([COMER.title]);
+      expect(lines(row)).toHaveLength(2);
+      expect(within(row).getByText("2 objetivos", { exact: true })).toBeTruthy();
     });
 
-    it("con el objetivo abierto, al plegar y desplegar la lista y cerrar con teclado el botón sigue con foco", async () => {
-      const row = await renderRow(AREAS, GOALS, undefined, true);
-      const goalButton = () => within(row).getByRole("button", { name: strings.projects.showGoal });
-      fireEvent.click(goalButton());
-      fireEvent.click(
-        within(row).getByRole("button", { name: `Ver 2 áreas y 3 objetivos más${suffix}` }),
+    it("si /goals falla, las áreas siguen y no muestran recuento", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      mockGets(
+        { active: [project(1, { title: TITLE, area_ids: [SALUD.id], goal_ids: [COMER.id] })] },
+        segmentsOk,
+        null,
+        [SALUD],
+        [COMER],
       );
-      fireEvent.click(within(row).getByRole("button", { name: `Ver menos${suffix}` }));
-      const button = goalButton();
-      button.focus();
-      fireEvent.click(button);
-      expect(button.isConnected).toBe(true);
-      expect(document.activeElement).toBe(button);
-    });
+      const withLists = get.getMockImplementation();
+      get.mockImplementation(((path: string, init?: unknown) =>
+        path === "/goals"
+          ? Promise.resolve({ error: undefined, response: new Response(null, { status: 500 }) })
+          : (withLists as (path: string, init?: unknown) => unknown)(path, init)) as never);
+      renderProjects();
 
-    it("tras replegar la lista, si el título entra al cerrar con teclado, el botón sigue con foco hasta perderlo", async () => {
-      const row = await renderRow(AREAS, GOALS, undefined, true);
-      const goalButton = () => within(row).getByRole("button", { name: strings.projects.showGoal });
-      fireEvent.click(goalButton());
-      fireEvent.click(
-        within(row).getByRole("button", { name: `Ver 2 áreas y 3 objetivos más${suffix}` }),
-      );
-      fireEvent.click(within(row).getByRole("button", { name: `Ver menos${suffix}` }));
-      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(100);
-      const button = goalButton();
-      button.focus();
-      fireEvent.click(button);
-      expect(button.isConnected).toBe(true);
-      expect(document.activeElement).toBe(button);
-      act(() => {
-        button.blur();
+      const row = (await screen.findByText(TITLE)).closest("li") as HTMLElement;
+      expect(await within(row).findByText(SALUD.name)).toBeTruthy();
+      await waitFor(() => {
+        expect(get.mock.calls.map(([path]) => path)).toContain("/goals");
       });
-      expect(within(row).queryByRole("button", { name: strings.projects.showGoal })).toBeNull();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(lines(row)).toEqual([["🌱Salud★", undefined]]);
+      expect(within(row).queryByText(/objetivo/)).toBeNull();
     });
 
     it.each([
-      ["Ver 1 área más", [SALUD, CARRERA, HOGAR], [COMER]],
-      ["Ver 2 áreas más", AREAS, []],
-      ["Ver 1 objetivo más", [SALUD], [COMER, CORRER]],
-      ["Ver 2 objetivos más", [SALUD, CARRERA], [COMER, CORRER, ESTUDIO]],
-      ["Ver 1 área y 1 objetivo más", [SALUD, CARRERA, HOGAR], [COMER, CORRER]],
-    ])("dice «%s»", async (text, areas, goals) => {
-      const row = await renderRow(areas, goals);
+      ["Ver 1 área más", [SALUD, CARRERA, HOGAR]],
+      ["Ver 2 áreas más", AREAS],
+    ])("dice «%s»", async (text, areas) => {
+      const row = await renderRow(areas, GOALS);
 
       expect(toggle(row)?.textContent).toBe(`${text}${suffix}`);
-      expect(meta(row).classList.contains("is-multi")).toBe(true);
-    });
-
-    it("si la primera área no tiene objetivos, dice de qué área es el que se ve", async () => {
-      const row = await renderRow([SALUD, CARRERA], [ESTUDIO]);
-
-      expect(shownGoals(row)).toEqual([`Carrera: ${ESTUDIO.title}`]);
-      cleanup();
-
-      // También si es de un área que quedó afuera del tope.
-      const hidden = await renderRow([SALUD, CARRERA, HOGAR], [GALERIA]);
-      expect(shownGoals(hidden)).toEqual([`Hogar: ${GALERIA.title}`]);
-      expect(toggle(hidden)?.textContent).toBe(`Ver 1 área más${suffix}`);
     });
 
     it("no muestra ni cuenta áreas u objetivos que no llegaron", async () => {
       const row = await renderRow(AREAS, GOALS, { areas: [SALUD, HOGAR], goals: [COMER, ESTUDIO] });
 
-      expect(marks(meta(row))).toEqual(["🌱Salud★", "🌱Hogar"]);
-      expect(shownGoals(row)).toEqual([COMER.title]);
+      expect(lines(row)).toEqual([
+        ["🌱Salud★", "(🎯 1)"],
+        ["🌱Hogar", "(🎯 0)"],
+      ]);
       expect(toggle(row)).toBeNull();
     });
   });
@@ -630,11 +461,27 @@ describe("ProjectsPage: listado", () => {
     expect(within(row).getByText(strings.projects.segmentUnknown)).toBeTruthy();
   });
 
-  it("un proyecto sin acciones muestra 0 %", async () => {
-    mockGets({ active: [project(1, { actions_total: 0, actions_done: 0 })] });
+  it("un proyecto sin acciones no muestra barra ni porcentaje", async () => {
+    mockGets({
+      active: [project(1, { title: "Armar el huerto", actions_total: 0, actions_done: 0 })],
+    });
     renderProjects();
 
-    expect(await screen.findByText("0 % · 0 acciones")).toBeTruthy();
+    const row = (await screen.findByText("Armar el huerto")).closest("li") as HTMLElement;
+    expect(within(row).queryByRole("progressbar")).toBeNull();
+    expect(within(row).queryByText(/%/)).toBeNull();
+    expect(within(row).queryByText(/acciones/)).toBeNull();
+  });
+
+  it("un proyecto con acciones muestra su barra y su porcentaje", async () => {
+    mockGets({
+      active: [project(1, { title: "Armar el huerto", actions_total: 4, actions_done: 1 })],
+    });
+    renderProjects();
+
+    const row = (await screen.findByText("Armar el huerto")).closest("li") as HTMLElement;
+    expect(within(row).getByRole("progressbar")).toBeTruthy();
+    expect(within(row).getByText("25 % · 4 acciones")).toBeTruthy();
   });
 
   it("con una sola acción dice acción, no acciones", async () => {
@@ -793,6 +640,10 @@ describe("ProjectsPage: próxima acción", () => {
     expect(within(sinAcciones).getByText(strings.projects.noNextAction)).toBeTruthy();
     expect(within(todoHecho).getByText(strings.projects.noNextAction)).toBeTruthy();
     expect(within(pendientes).queryByText(strings.projects.noNextAction)).toBeNull();
+    // La marca va en la línea de meta, con el segmento.
+    expect(
+      within(sinAcciones).getByText(strings.projects.noNextAction).closest(".projects-row-meta"),
+    ).toBeTruthy();
   });
 
   it("las acciones de Algún día no cuentan como próxima acción (RN-43)", async () => {
@@ -1507,11 +1358,11 @@ describe("ProjectsPage: orden de la Bolsa", () => {
   });
 
   it("mover una fila abierta la deja abierta", async () => {
-    const correr: Goal = { ...COMER, id: "c0000000-0000-4000-8000-000000000002", title: "Correr" };
-    const linked = { ...HUERTO, area_ids: [SALUD.id], goal_ids: [COMER.id, correr.id] };
-    mockGets({ future: [linked, COCINA] }, segmentsOk, null, [SALUD], [COMER, correr]);
+    const familia: Area = { ...HOGAR, id: "a0000000-0000-4000-8000-000000000005", name: "Familia" };
+    const linked = { ...HUERTO, area_ids: [SALUD.id, HOGAR.id, familia.id] };
+    mockGets({ future: [linked, COCINA] }, segmentsOk, null, [SALUD, HOGAR, familia]);
     renderProjects(0, "/proyectos?vista=future");
-    const more = await screen.findByRole("button", { name: /^Ver 1 objetivo más/ });
+    const more = await screen.findByRole("button", { name: /^Ver 1 área más/ });
     put.mockResolvedValueOnce(saved());
 
     fireEvent.click(more);

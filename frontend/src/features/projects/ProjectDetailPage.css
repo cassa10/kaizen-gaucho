@@ -374,74 +374,148 @@
 .project-link-dialog [role="alert"] {
   color: var(--color-danger);
 }
-/* Pegado al pie de la lista: sin esto el aviso queda al final, fuera de vista mientras se tildan casillas. Vacío no tiene caja. */
-.project-link-dialog .pending-fieldset > [role="status"] {
-  position: sticky;
-  bottom: 0.5rem;
-}
-.project-link-dialog .pending-fieldset > [role="status"]:not(:empty) {
-  padding: 0.5rem 0.75rem;
-  background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius);
-}
-/* shortcut: margen fijo para tres líneas de aviso a 320 px; un aviso más alto tapa en parte la casilla enfocada, medirlo con JS si pasa. */
-.project-link-dialog:has(.pending-fieldset > [role="status"]:not(:empty)) {
-  scroll-padding-bottom: 6rem;
-}
-
 /* Editor del vínculo: mismo aspecto que el editor de objetivos (.area-editor .goal-editor), centrado también en móvil. */
+/* Tres partes: encabezado y pie fijos, solo la lista scrollea. Con poca altura scrollea todo el diálogo (más abajo). */
 .project-dialog.project-link-dialog {
   inset: 0;
   width: min(28.75rem, calc(100% - 2rem));
   max-height: 90dvh;
   margin: auto;
   translate: none;
-  padding: 1.25rem;
+  padding: 0;
+  overflow: hidden;
   border-bottom: 1px solid var(--color-line);
   border-radius: var(--radius);
+}
+.project-dialog.project-link-dialog[open] {
+  display: flex;
+  flex-direction: column;
 }
 .project-link-dialog::backdrop {
   background: rgb(0 15 12 / 55%);
 }
-.project-link-dialog form {
-  gap: 1rem;
+.project-dialog.project-link-dialog form {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
 }
 .project-link-dialog .project-dialog-title {
   margin-bottom: 0.125rem;
   font-size: 1.75rem;
   line-height: 1.6;
 }
-/* Casillas del editor: una por área, sus objetivos con sangría y una línea entre áreas. */
-.project-link-options {
+.project-link-dialog .project-link-head {
+  padding: 1.25rem 1.25rem 0.875rem;
+  border-bottom: 1px solid var(--color-divider);
+}
+.project-link-dialog .project-link-head .project-hint {
+  font-size: 1rem;
+}
+.project-link-dialog .project-link-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.5rem 0.75rem;
+}
+.project-link-dialog .project-link-foot {
+  flex: none;
+  padding: 0.875rem 1.25rem 1.25rem;
+  background: var(--color-sunken);
+  border-top: 1px solid var(--color-divider);
+}
+/* Avisos con texto dejan aire; la región vacía no ocupa lugar. */
+.project-link-dialog .project-link-foot > :is([role="alert"], [role="status"]:not(:empty)) {
+  margin-block-end: 0.5rem;
+}
+/* Casillas: la fila entera es el label, así que todo el renglón tilda. Marcada se pinta; con foco, anillo. */
+.project-link-dialog .project-link-options {
+  gap: 0;
   grid-template-columns: minmax(0, 1fr);
   overflow-wrap: anywhere;
 }
-.project-link-options > * + * {
+.project-link-dialog .project-link-options > * + * {
   border-top: 1px solid var(--color-divider);
 }
-.project-link-options input {
+.project-link-dialog .project-link-options .project-choice {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.project-link-dialog .project-link-options .project-choice:hover {
+  background: var(--color-sunken);
+}
+.project-link-dialog .project-link-options .project-choice:has(:checked) {
+  background: var(--color-green-soft);
+}
+.project-link-dialog .project-link-options .project-choice:has(:focus-visible) {
+  outline: 3px solid var(--color-celeste);
+  outline-offset: 2px;
+}
+.project-link-dialog .project-link-options input {
   flex: none;
   width: 1.25rem;
   height: 1.25rem;
   margin: 0;
   accent-color: var(--color-green);
+  /* La fila es más alta que la casilla: al tabular, el margen deja la fila entera a la vista. */
+  scroll-margin-block: 3rem;
 }
-.project-link-options .project-area-mark {
+.project-link-dialog .project-link-confirm {
+  display: flex;
+  gap: 0.5rem;
+}
+.project-link-dialog .project-link-options .project-area-mark {
   min-width: 0;
 }
-.project-link-goals {
-  padding-inline-start: 1.875rem;
+.project-link-dialog .project-link-term {
+  display: block;
+  font-size: 0.875rem;
+  color: var(--color-muted);
+}
+.project-link-dialog .project-link-goals {
+  padding-inline-start: 2.5rem;
 }
 @media (min-width: 48rem) {
-  .project-dialog.project-link-dialog {
-    padding: 1.5rem;
+  .project-link-dialog .project-link-head {
+    padding: 1.5rem 1.5rem 1rem;
+  }
+  .project-link-dialog .project-link-foot {
+    padding: 1rem 1.5rem 1.5rem;
   }
 }
-/* Móvil: "Quitar vínculo" ocupa su propia fila, centrada, sobre Cancelar y Guardar. */
+/* Pantallas muy bajas (640x360 o menos, landscape de teléfono con 200 % de zoom): el encabezado no entra fijo. Scrollea el formulario y Guardar queda pegado abajo. */
+@media (max-height: 26rem) {
+  .project-dialog.project-link-dialog form {
+    overflow-y: auto;
+    /* El pie pegado tapa la parte baja del formulario: el foco llega por encima de él (más que su altura con aviso). */
+    scroll-padding-bottom: 9rem;
+  }
+  .project-link-dialog .project-link-body {
+    flex: none;
+    overflow: visible;
+  }
+  .project-link-dialog .project-link-foot {
+    position: sticky;
+    bottom: 0;
+  }
+}
+/* Móvil: Quitar, Cancelar y Guardar en una fila. A 320 px el pie mide 286 px: se aflojan padding horizontal y separación; altura y texto no cambian. */
 @media (max-width: 47.99rem) {
+  .project-link-dialog .project-link-foot {
+    padding-inline: 0.5rem;
+  }
+  .project-link-dialog .project-link-actions {
+    gap: 0.375rem;
+  }
   .project-link-dialog .project-link-remove {
-    width: 100%;
+    padding-inline: 0;
+  }
+  .project-link-dialog .project-link-actions .project-cancel,
+  .project-link-dialog .project-link-actions .project-save {
+    padding-inline: 0.375rem;
   }
 }
 

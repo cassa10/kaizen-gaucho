@@ -17,13 +17,12 @@ import { OPTIONAL } from "../../state/optionalQuery";
 
 const t = strings.projectLink;
 
-const goalLabel = (goal: Goal) =>
-  t.goalLabel(
-    goal.title,
-    goal.horizon === "quarter" && goal.quarter !== null && goal.year !== null
-      ? t.quarter(goal.quarter, goal.year)
-      : strings.goals.horizons[goal.horizon],
-  );
+const goalTerm = (goal: Goal) =>
+  goal.horizon === "quarter" && goal.quarter !== null && goal.year !== null
+    ? t.quarter(goal.quarter, goal.year)
+    : strings.goals.horizons[goal.horizon];
+
+const goalLabel = (goal: Goal) => t.goalLabel(goal.title, goalTerm(goal));
 
 interface EditorProps {
   project: Pick<Project, "id" | "area_ids" | "goal_ids">;
@@ -46,6 +45,11 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
   // Un objetivo que no está en la lista o es de un área sin elegir queda sin elegir: no se manda un id viejo.
   const [goalIds, setGoalIds] = useState(() =>
     areaLinks(project, areas, goals).flatMap((item) => item.goals.map((goal) => goal.id)),
+  );
+  // Las ya vinculadas van primero. El orden se fija al abrir: tildar no debe mover las filas.
+  const [linkedAtOpen] = useState(project.area_ids);
+  const ordered = [...areas].sort(
+    (a, b) => Number(linkedAtOpen.includes(b.id)) - Number(linkedAtOpen.includes(a.id)),
   );
   const [notice, setNotice] = useState("");
   const error = link.error;
@@ -112,105 +116,116 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
           if (!blocked) save(selection());
         }}
       >
-        <h2 id={`${id}-title`} className="project-dialog-title">
-          {t.dialogTitle}
-        </h2>
-        {areas.length === 0 ? (
-          <p>
-            {t.noAreas} <Link to="/planificacion/areas">{strings.goals.createArea}</Link>
-          </p>
-        ) : (
-          <PendingFieldset pending={pending} hasLiveRegions>
+        <div className="project-link-head">
+          <h2 id={`${id}-title`} className="project-dialog-title">
+            {t.dialogTitle}
+          </h2>
+          {areas.length > 0 && (
             <p id={`${id}-intro`} className="project-hint">
               {t.intro}
             </p>
-            <div
-              role="group"
-              aria-labelledby={`${id}-intro`}
-              aria-describedby={
-                [fields.area_ids && `${id}-area-error`, fields.goal_ids && `${id}-goal-error`]
-                  .filter(Boolean)
-                  .join(" ") || undefined
-              }
-              className="project-field project-link-options"
-            >
-              {areas.map((area) => {
-                const areaGoals = goals.filter((goal) => goal.area_id === area.id);
-                return (
-                  <div key={area.id} role="group" aria-label={area.name}>
-                    <label className="project-choice">
-                      <input
-                        type="checkbox"
-                        checked={areaIds.includes(area.id)}
-                        disabled={pending}
-                        onChange={(event) => {
-                          toggleArea(area, event.target.checked);
-                        }}
-                      />
-                      <AreaMark area={area} />
-                    </label>
-                    <div className="project-link-goals">
-                      {areaGoals.map((goal) => (
-                        <label key={goal.id} className="project-choice">
-                          <input
-                            type="checkbox"
-                            checked={isChecked(goal)}
-                            disabled={pending}
-                            onChange={(event) => {
-                              toggleGoal(area, goal, event.target.checked);
-                            }}
-                          />
-                          <span>{goalLabel(goal)}</span>
-                        </label>
-                      ))}
-                      {areaGoals.length === 0 && <p className="project-hint">{t.noGoals}</p>}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            {fields.area_ids && (
-              <p id={`${id}-area-error`} role="alert">
-                {fields.area_ids}
-              </p>
-            )}
-            {fields.goal_ids && (
-              <p id={`${id}-goal-error`} role="alert">
-                {fields.goal_ids}
-              </p>
-            )}
-            {/* La región vive siempre: una que aparece ya llena no se anuncia. */}
-            <p role="status" className="project-hint">
-              {notice}
-            </p>
-          </PendingFieldset>
-        )}
-        {info?.display === "form" && !fields.area_ids && !fields.goal_ids && (
-          <p role="alert">{gone ? strings.projectDetail.notFound : t.error}</p>
-        )}
-        {info?.display === "warning" && <Notice role="alert">{info.message}</Notice>}
-        <div className="project-dialog-actions project-link-actions" aria-busy={pending}>
-          {project.area_ids.length > 0 && (
-            <button
-              type="button"
-              className="project-link-remove"
-              disabled={pending || gone}
-              onClick={() => {
-                save({ area_ids: [], goal_ids: [] });
-              }}
-            >
-              {t.unlink}
-            </button>
           )}
-          <button type="button" className="project-cancel" disabled={pending} onClick={onClose}>
-            {strings.projects.cancel}
-          </button>
-          <button type="submit" className="project-save" disabled={blocked}>
-            {pending && <Spinner />}
-            {t.save}
-          </button>
         </div>
-        <SlowNotice pending={pending} />
+        <div className="project-link-body">
+          {areas.length === 0 ? (
+            <p>
+              {t.noAreas} <Link to="/planificacion/areas">{strings.goals.createArea}</Link>
+            </p>
+          ) : (
+            <PendingFieldset pending={pending}>
+              <div
+                role="group"
+                aria-labelledby={`${id}-intro`}
+                aria-describedby={
+                  [fields.area_ids && `${id}-area-error`, fields.goal_ids && `${id}-goal-error`]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
+                className="project-field project-link-options"
+              >
+                {ordered.map((area) => {
+                  const areaGoals = goals.filter((goal) => goal.area_id === area.id);
+                  return (
+                    <div key={area.id} role="group" aria-label={area.name}>
+                      <label className="project-choice">
+                        <input
+                          type="checkbox"
+                          checked={areaIds.includes(area.id)}
+                          disabled={pending}
+                          onChange={(event) => {
+                            toggleArea(area, event.target.checked);
+                          }}
+                        />
+                        <AreaMark area={area} />
+                      </label>
+                      <div className="project-link-goals">
+                        {areaGoals.map((goal) => (
+                          <label key={goal.id} className="project-choice">
+                            <input
+                              type="checkbox"
+                              checked={isChecked(goal)}
+                              disabled={pending}
+                              onChange={(event) => {
+                                toggleGoal(area, goal, event.target.checked);
+                              }}
+                            />
+                            <span>
+                              {goal.title}{" "}
+                              <span className="project-link-term">{goalTerm(goal)}</span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </PendingFieldset>
+          )}
+        </div>
+        <div className="project-link-foot">
+          {fields.area_ids && (
+            <p id={`${id}-area-error`} role="alert">
+              {fields.area_ids}
+            </p>
+          )}
+          {fields.goal_ids && (
+            <p id={`${id}-goal-error`} role="alert">
+              {fields.goal_ids}
+            </p>
+          )}
+          {info?.display === "form" && !fields.area_ids && !fields.goal_ids && (
+            <p role="alert">{gone ? strings.projectDetail.notFound : t.error}</p>
+          )}
+          {info?.display === "warning" && <Notice role="alert">{info.message}</Notice>}
+          {/* La región vive siempre: una que aparece ya llena no se anuncia. Vacía no ocupa lugar en el pie. */}
+          <p role="status">{notice}</p>
+          <div className="project-dialog-actions project-link-actions" aria-busy={pending}>
+            {project.area_ids.length > 0 && (
+              <button
+                type="button"
+                className="project-link-remove"
+                disabled={pending || gone}
+                onClick={() => {
+                  save({ area_ids: [], goal_ids: [] });
+                }}
+              >
+                {t.unlink}
+              </button>
+            )}
+            {/* Cancelar y Guardar bajan juntos cuando no entran: no queda uno solo en su renglón. */}
+            <div className="project-link-confirm">
+              <button type="button" className="project-cancel" disabled={pending} onClick={onClose}>
+                {strings.projects.cancel}
+              </button>
+              <button type="submit" className="project-save" disabled={blocked}>
+                {pending && <Spinner />}
+                {t.save}
+              </button>
+            </div>
+          </div>
+          <SlowNotice pending={pending} />
+        </div>
       </form>
     </dialog>
   );
