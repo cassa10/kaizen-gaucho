@@ -1,4 +1,5 @@
-import { useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useLocation } from "react-router";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { ActionError } from "../../shared/ui/ActionError";
@@ -17,6 +18,7 @@ import {
   isWaitingReminder,
   isWaitingStale,
   isWaitingWeek,
+  WAITING_ID,
   type WaitingDelegation,
   type WaitingReminder,
   type WaitingScheduled,
@@ -32,11 +34,22 @@ function RowContext({ context }: { context: Context | undefined }) {
   return context ? <ContextBadge name={context.name} color={context.color} /> : null;
 }
 
-const WAITING_ID = "today-waiting";
+/** Última navegación que ya ubicó el bloque: al cambiar de día se vuelve a montar y no tiene que robar el foco otra vez. */
+let locatedKey: string | undefined;
 
 /** Recordatorios / En Espera del día que se mira en el plan (recordatorios, delegadas, con fecha y estancadas), en el orden que manda el servidor (RN-36, RN-37, RN-38). Se pliega como el ritual de la mañana: arranca abierto y no se recuerda entre visitas. */
 export function TrackedSection({ items }: { items: WaitingItem[] }) {
   const [open, setOpen] = useState(true);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const { hash, key } = useLocation();
+  // El enlace de la Revisión semanal abre Hoy en este bloque. Si el foco ya está en otro control, no se lo mueve.
+  useEffect(() => {
+    if (hash !== `#${WAITING_ID}` || locatedKey === key) return;
+    locatedKey = key;
+    if (document.activeElement !== document.body) return;
+    toggleRef.current?.focus({ preventScroll: true });
+    toggleRef.current?.scrollIntoView();
+  }, [hash, key]);
   // El contador avisa lo más grave que hay: con el bloque plegado es la única señal.
   const worst = items.some((item) => item.due_status === "overdue") ? "overdue" : "upcoming";
   const me = useMe(OPTIONAL);
@@ -70,6 +83,7 @@ export function TrackedSection({ items }: { items: WaitingItem[] }) {
       <section aria-labelledby={WAITING_ID} className="today-section plan-waiting">
         <h3 className="plan-subtitle">
           <button
+            ref={toggleRef}
             type="button"
             className="today-section-toggle"
             aria-expanded={open}

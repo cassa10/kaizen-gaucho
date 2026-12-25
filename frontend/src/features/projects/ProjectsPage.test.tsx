@@ -131,14 +131,14 @@ function mockGets(
   }) as never);
 }
 
-function renderProjects(staleTime = 0) {
+function renderProjects(staleTime = 0, path = "/proyectos") {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime, throwOnError: throwOnLoadFailure } },
   });
   render(
     <QueryClientProvider client={queryClient}>
       <ErrorDialogProvider>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[path]}>
           <ProjectsPage />
         </MemoryRouter>
       </ErrorDialogProvider>
@@ -229,6 +229,27 @@ describe("ProjectsPage: listado", () => {
       signal: expect.any(AbortSignal) as unknown,
       params: { query: { status: "active" } },
     });
+  });
+
+  it("la URL elige la pestaña y el filtro iniciales", async () => {
+    mockGets({
+      active: [
+        project(1, { title: "Armar el huerto", actions_total: 4, actions_done: 1 }),
+        project(2, { title: "Mudanza", actions_total: 0, actions_done: 0 }),
+      ],
+      paused: [project(3, { title: "Curso de cerámica" })],
+    });
+    renderProjects(0, "/proyectos?vista=paused");
+    expect(await screen.findByText("Curso de cerámica")).toBeTruthy();
+    cleanup();
+
+    renderProjects(0, "/proyectos?filtro=no_next_action");
+    expect(await screen.findByText("Mudanza")).toBeTruthy();
+    expect(screen.queryByText("Armar el huerto")).toBeNull();
+    cleanup();
+
+    renderProjects(0, "/proyectos?vista=otra");
+    expect(await screen.findByText("Armar el huerto")).toBeTruthy();
   });
 
   it("muestra el área tras el segmento, con ★ si es prioritaria, y nada si no hay vínculo", async () => {

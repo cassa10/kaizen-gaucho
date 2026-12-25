@@ -100,3 +100,46 @@ test.describe("Revisión semanal en móvil", () => {
     );
   });
 });
+
+test("va a cada sección ya ubicada y vuelve con el botón, que sigue al recargar", async ({
+  page,
+}) => {
+  const back = page.getByRole("link", { name: "Volver a Revisión semanal" });
+  await page.getByRole("button", { name: "Próxima semana" }).click();
+  const step = page.getByRole("checkbox", { name: "Proyectos En Pausa revisados" });
+  const checked = await step.isChecked();
+  await step.setChecked(!checked);
+
+  await page.getByRole("link", { name: "Ver proyectos En Pausa" }).click();
+  await expect(page.getByRole("button", { name: "En Pausa" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await back.click();
+  await expect(page.getByRole("button", { name: "Próxima semana" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(step).toBeChecked({ checked: !checked });
+  await expect(page.getByRole("link", { name: "Ver proyectos En Pausa" })).toBeFocused();
+
+  await page.getByRole("link", { name: "Ver proyectos activos" }).click();
+  await expect(page.getByRole("button", { name: "Solo sin próxima acción" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.reload();
+  await expect(back).toBeVisible();
+  await page.getByRole("button", { name: "Ocultar el botón de volver" }).click();
+  await expect(back).toBeHidden();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Solo sin próxima acción" })).toBeVisible();
+  await expect(back).toBeHidden();
+
+  await page.getByRole("link", { name: "Revisión semanal" }).click();
+  await page.getByRole("link", { name: "Ver Inbox" }).click();
+  await expect(back).toBeVisible();
+  await page.getByRole("link", { name: "Hoy", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Hoy", level: 1 })).toBeVisible();
+  await expect(back).toBeHidden();
+});

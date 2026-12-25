@@ -1,0 +1,84 @@
+/* Flota sobre el contenido, centrado, y en móvil por encima de la barra inferior. El contenedor no recibe toques: solo la píldora. */
+.review-return {
+  position: fixed;
+  inset: auto 0 calc(5.5rem + env(safe-area-inset-bottom));
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  outline: none;
+  pointer-events: none;
+}
+
+.review-return-pill {
+  display: flex;
+  overflow: hidden;
+  pointer-events: auto;
+  background: var(--color-green-soft);
+  border: 1px solid var(--color-green);
+  border-radius: 2rem;
+}
+
+.review-return a,
+.review-return button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: var(--control-height);
+  padding: 0 0.5rem 0 1rem;
+  font: inherit;
+  font-weight: 600;
+  color: var(--color-text);
+  text-decoration: none;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.review-return button {
+  justify-content: center;
+  width: var(--control-height);
+  padding: 0 0.25rem 0 0;
+}
+
+.review-return a:hover,
+.review-return button:hover {
+  background: var(--color-sunken);
+}
+
+/* El borde redondeado recorta lo de afuera: el foco se dibuja hacia adentro. */
+.review-return a:focus-visible,
+.review-return button:focus-visible {
+  outline-offset: -4px;
+}
+
+.review-return a svg {
+  transform: rotate(180deg);
+}
+
+.review-return button svg {
+  transform: rotate(45deg);
+}
+
+/* Lugar al final para que lo último de la pantalla no quede debajo del botón, tampoco al recorrerla con el teclado. */
+.app-main:has(.review-return-pill) {
+  padding-bottom: calc(10rem + env(safe-area-inset-bottom));
+}
+
+html:has(.review-return-pill) {
+  scroll-padding-bottom: 10rem;
+}
+
+@media (min-width: 48rem) {
+  .review-return {
+    inset: auto 0 1.25rem 15rem;
+  }
+
+  .app-main:has(.review-return-pill) {
+    padding-bottom: 6rem;
+  }
+
+  html:has(.review-return-pill) {
+    scroll-padding-bottom: 6rem;
+  }
+}

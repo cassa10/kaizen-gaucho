@@ -211,7 +211,7 @@ function todayReads() {
   return get.mock.calls.filter(([path]) => path === "/today");
 }
 
-function renderToday() {
+function renderToday(path = "/hoy") {
   // Sin espera entre reintentos: useToday reintenta los errores del servidor y el test no tiene que esperarlos.
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, retryDelay: 0, throwOnError: throwOnLoadFailure } },
@@ -219,7 +219,7 @@ function renderToday() {
   render(
     <QueryClientProvider client={queryClient}>
       <ErrorDialogProvider>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[path]}>
           <TodayPage />
         </MemoryRouter>
       </ErrorDialogProvider>
@@ -567,6 +567,23 @@ describe("TodayPage", () => {
       expect(screen.getAllByRole("region", { name: TITLE })).toHaveLength(1);
       expect(screen.queryByRole("region", { name: strings.reminders.title })).toBeNull();
       expect(within(block).getAllByRole("listitem")).toHaveLength(2);
+    });
+
+    it("el enlace de la Revisión semanal lo ubica y le da el foco, sin quitárselo a otro control", async () => {
+      const scroll = vi.fn();
+      Element.prototype.scrollIntoView = scroll;
+      mockToday(todayReply([], [QUOTE], [CALL_BACK]));
+      renderToday("/hoy#today-waiting");
+
+      const toggle = within(await findBlock()).getByRole("button", { name: new RegExp(TITLE) });
+      expect(document.activeElement).toBe(toggle);
+      expect(scroll).toHaveBeenCalledTimes(1);
+
+      // Safari no enfoca el botón al tocarlo: el foco queda en el body cuando el bloque se vuelve a montar.
+      fireEvent.click(day(strings.today.plan.tomorrow));
+      await within(await findBlock()).findByText(CALL_BACK.title);
+      expect(document.activeElement).toBe(document.body);
+      expect(scroll).toHaveBeenCalledTimes(1);
     });
 
     it("sigue el filtro: Mañana muestra lo de mañana y Hoy vuelve a lo de hoy", async () => {
