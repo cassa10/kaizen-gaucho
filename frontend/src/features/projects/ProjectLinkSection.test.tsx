@@ -235,6 +235,51 @@ describe("ProjectLinkSection: vista", () => {
     expect(screen.queryByRole("button", { name: t.edit })).toBeNull();
   });
 
+  it("el título pliega y despliega la tarjeta", async () => {
+    serve();
+    renderSection(LINKED);
+    await screen.findByText(SALUD.name);
+    const toggle = screen.getByRole("button", { name: t.title });
+    const card = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(card?.hidden).toBe(false);
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(card?.hidden).toBe(true);
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(card?.hidden).toBe(false);
+  });
+
+  it("sin vínculo no hay botón para plegar", async () => {
+    serve();
+    renderSection(PROJECT);
+
+    expect(await screen.findByText(t.empty)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: t.title })).toBeNull();
+  });
+
+  it("si el vínculo se quita con la tarjeta plegada, la tarjeta se ve", async () => {
+    serve();
+    const client = new QueryClient();
+    const ui = (project: Project) => (
+      <QueryClientProvider client={client}>
+        <ErrorDialogProvider>
+          <ProjectLinkSection project={project} />
+        </ErrorDialogProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(ui(LINKED));
+    await screen.findByText(SALUD.name);
+    fireEvent.click(screen.getByRole("button", { name: t.title }));
+
+    rerender(ui(PROJECT));
+
+    expect(screen.getByRole("button", { name: t.link }).closest("[hidden]")).toBeNull();
+  });
+
   it("mientras cargan las listas no muestra el área ni rompe, y Vincular espera", () => {
     get.mockImplementation(() => new Promise(() => undefined));
     renderSection(LINKED);

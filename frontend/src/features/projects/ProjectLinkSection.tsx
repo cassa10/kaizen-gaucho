@@ -222,6 +222,8 @@ export function ProjectLinkSection({ project }: { project: Project }) {
   const goals = useGoals(OPTIONAL);
   const [editing, setEditing] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const cardId = useId();
   const links = areaLinks(project, areas.data?.areas, goals.data?.goals);
   const loaded = areas.data !== undefined && goals.data !== undefined;
   // Con las listas cargadas, un área que no está (ya no existe) se trata como sin vínculo.
@@ -229,8 +231,25 @@ export function ProjectLinkSection({ project }: { project: Project }) {
 
   return (
     <section className="project-section project-link">
-      <h2 className="project-section-title">{t.title}</h2>
-      <div className="project-link-card">
+      <h2 className="project-section-title">
+        {linked ? (
+          <button
+            type="button"
+            className="project-link-toggle"
+            aria-expanded={!collapsed}
+            aria-controls={cardId}
+            onClick={() => {
+              setCollapsed(!collapsed);
+            }}
+          >
+            {t.title}
+          </button>
+        ) : (
+          t.title
+        )}
+      </h2>
+      {/* Sin vínculo no hay botón para desplegar: la tarjeta se ve siempre. */}
+      <div id={cardId} className="project-link-card" hidden={linked && collapsed}>
         {!linked ? (
           <p className="project-hint">{t.empty}</p>
         ) : (
@@ -256,6 +275,8 @@ export function ProjectLinkSection({ project }: { project: Project }) {
           aria-haspopup="dialog"
           disabled={!loaded}
           onClick={() => {
+            // Si el vínculo se quitó con la tarjeta plegada, al vincular de nuevo tiene que verse el lápiz que recibe el foco.
+            setCollapsed(false);
             setEditing(true);
           }}
         >

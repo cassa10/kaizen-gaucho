@@ -105,7 +105,8 @@
 .project-detail summary::-webkit-details-marker {
   display: none;
 }
-.project-detail summary.project-section-title::after {
+.project-detail summary.project-section-title::after,
+.project-link-toggle::after {
   content: "";
   width: 0.55rem;
   height: 0.55rem;
@@ -114,7 +115,8 @@
   transform: rotate(45deg);
   margin-inline: auto 0.5rem;
 }
-.project-detail details[open] > summary.project-section-title::after {
+.project-detail details[open] > summary.project-section-title::after,
+.project-link-toggle[aria-expanded="true"]::after {
   transform: rotate(225deg);
 }
 .project-detail summary.project-cancel,
@@ -284,6 +286,24 @@
 }
 
 /* "Contribuye a": mismo aspecto que la tarjeta de un objetivo. */
+.project-link-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0;
+  font: inherit;
+  text-align: start;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.project-link-card[hidden] {
+  display: none;
+}
 .project-link-card {
   position: relative;
   display: grid;
