@@ -355,6 +355,164 @@ describe("ProjectsPage: listado", () => {
     });
   });
 
+  describe("varias áreas y objetivos en la fila", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+    const CARRERA: Area = { ...SALUD, id: "a0000000-0000-4000-8000-000000000003", name: "Carrera" };
+    const FAMILIA: Area = {
+      ...HOGAR,
+      id: "a0000000-0000-4000-8000-000000000004",
+      name: "Familia, amistades y vida en comunidad",
+    };
+    const goal = (n: number, title: string, area: Area): Goal => ({
+      ...COMER,
+      id: `c0000000-0000-4000-8000-00000000000${String(n)}`,
+      title,
+      area_id: area.id,
+    });
+    const CORRER = goal(2, "Correr 10 km", SALUD);
+    const ESTUDIO = goal(3, "Lanzar el estudio propio con tres clientes estables", CARRERA);
+    const GALERIA = goal(4, "Terminar la galería", HOGAR);
+    const AREAS = [SALUD, CARRERA, HOGAR, FAMILIA];
+    const GOALS = [COMER, CORRER, ESTUDIO, GALERIA];
+    const TITLE = "Huerta de verano";
+    const suffix = ` de "${TITLE}"`;
+
+    async function renderRow(
+      areas: Area[],
+      goals: Goal[],
+      loaded = { areas: AREAS, goals: GOALS },
+    ) {
+      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(100);
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
+      mockGets(
+        {
+          active: [
+            project(1, {
+              title: TITLE,
+              area_ids: areas.map((area) => area.id),
+              goal_ids: goals.map((item) => item.id),
+            }),
+          ],
+        },
+        segmentsOk,
+        null,
+        loaded.areas,
+        loaded.goals,
+      );
+      renderProjects();
+      const row = (await screen.findByText(TITLE)).closest("li") as HTMLElement;
+      await within(row).findByText(LABORAL.name);
+      await waitFor(() => {
+        expect(get.mock.calls.map(([path]) => path)).toContain("/goals");
+      });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      return row;
+    }
+    const meta = (row: HTMLElement) => row.querySelector(".projects-row-meta") as HTMLElement;
+    const marks = (element: Element) =>
+      [...element.querySelectorAll(".project-area-mark")].map((mark) => mark.textContent);
+    const shownGoals = (element: Element) =>
+      [...element.querySelectorAll(".projects-row-goal-text")].map((text) => text.textContent);
+    const toggle = (row: HTMLElement) => within(row).queryByRole("button", { name: /^Ver / });
+
+    it("sin vínculo, o con uno solo, no hay botón ni cambia la línea de meta", async () => {
+      const empty = await renderRow([], []);
+      expect(meta(empty).textContent).toBe(LABORAL.name);
+      expect(toggle(empty)).toBeNull();
+      cleanup();
+
+      const single = await renderRow([SALUD], [COMER]);
+      expect(marks(meta(single))).toHaveLength(1);
+      expect(shownGoals(single)).toEqual([COMER.title]);
+      expect(meta(single).className).toBe("projects-row-meta");
+      expect(toggle(single)).toBeNull();
+    });
+
+    it("en el tope (2 áreas y 1 objetivo) muestra todo y no hay botón", async () => {
+      const row = await renderRow([SALUD, CARRERA], [COMER]);
+
+      expect(marks(meta(row))).toEqual(["🌱Salud★", "🌱Carrera★"]);
+      expect(shownGoals(row)).toEqual([COMER.title]);
+      expect(meta(row).classList.contains("is-multi")).toBe(true);
+      expect(toggle(row)).toBeNull();
+    });
+
+    it("pasado el tope resume, y el botón abre y cierra la lista por área sin perder el foco", async () => {
+      const row = await renderRow(AREAS, GOALS);
+      const closed = `Ver 2 áreas y 3 objetivos más${suffix}`;
+
+      expect(marks(meta(row))).toEqual(["🌱Salud★", "🌱Carrera★"]);
+      expect(shownGoals(row)).toEqual([COMER.title]);
+      const button = within(row).getByRole("button", { name: closed });
+      expect(button.textContent).toBe(closed);
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+
+      button.focus();
+      fireEvent.click(button);
+      expect(button.textContent).toBe(`Ver menos${suffix}`);
+      expect(button.getAttribute("aria-expanded")).toBe("true");
+      expect(document.activeElement).toBe(button);
+      expect(meta(row).textContent).toBe(LABORAL.name);
+      const items = [...row.querySelectorAll(".projects-row-areas > li")];
+      expect(items.map((item) => marks(item)[0])).toEqual([
+        "🌱Salud★",
+        "🌱Carrera★",
+        "🌱Hogar",
+        "🌱Familia, amistades y vida en comunidad",
+      ]);
+      expect(
+        items.map((item) => [...item.querySelectorAll("li")].map((li) => li.textContent)),
+      ).toEqual(
+        [[COMER, CORRER], [ESTUDIO], [GALERIA], []].map((group) =>
+          group.map((item) => `🎯Objetivo: ${item.title}`),
+        ),
+      );
+      expect(items[3].querySelector("ul")).toBeNull();
+
+      fireEvent.click(button);
+      expect(button.textContent).toBe(closed);
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(button);
+      expect(row.querySelector(".projects-row-areas")).toBeNull();
+      expect(shownGoals(row)).toEqual([COMER.title]);
+    });
+
+    it.each([
+      ["Ver 1 área más", [SALUD, CARRERA, HOGAR], [COMER]],
+      ["Ver 2 áreas más", AREAS, []],
+      ["Ver 1 objetivo más", [SALUD], [COMER, CORRER]],
+      ["Ver 2 objetivos más", [SALUD, CARRERA], [COMER, CORRER, ESTUDIO]],
+      ["Ver 1 área y 1 objetivo más", [SALUD, CARRERA, HOGAR], [COMER, CORRER]],
+    ])("dice «%s»", async (text, areas, goals) => {
+      const row = await renderRow(areas, goals);
+
+      expect(toggle(row)?.textContent).toBe(`${text}${suffix}`);
+      expect(meta(row).classList.contains("is-multi")).toBe(true);
+    });
+
+    it("si la primera área no tiene objetivos, dice de qué área es el que se ve", async () => {
+      const row = await renderRow([SALUD, CARRERA], [ESTUDIO]);
+
+      expect(shownGoals(row)).toEqual([`Carrera: ${ESTUDIO.title}`]);
+      cleanup();
+
+      // También si es de un área que quedó afuera del tope.
+      const hidden = await renderRow([SALUD, CARRERA, HOGAR], [GALERIA]);
+      expect(shownGoals(hidden)).toEqual([`Hogar: ${GALERIA.title}`]);
+      expect(toggle(hidden)?.textContent).toBe(`Ver 1 área más${suffix}`);
+    });
+
+    it("no muestra ni cuenta áreas u objetivos que no llegaron", async () => {
+      const row = await renderRow(AREAS, GOALS, { areas: [SALUD, HOGAR], goals: [COMER, ESTUDIO] });
+
+      expect(marks(meta(row))).toEqual(["🌱Salud★", "🌱Hogar"]);
+      expect(shownGoals(row)).toEqual([COMER.title]);
+      expect(toggle(row)).toBeNull();
+    });
+  });
+
   it("el título de cada fila es un link a su detalle", async () => {
     const huerto = project(1, { title: "Armar el huerto" });
     mockGets({ active: [huerto] });
@@ -1246,6 +1404,25 @@ describe("ProjectsPage: orden de la Bolsa", () => {
         body: { ids: [COCINA.id, CARPINTERIA.id, HUERTO.id] },
       });
     });
+  });
+
+  it("mover una fila abierta la deja abierta", async () => {
+    const correr: Goal = { ...COMER, id: "c0000000-0000-4000-8000-000000000002", title: "Correr" };
+    const linked = { ...HUERTO, area_ids: [SALUD.id], goal_ids: [COMER.id, correr.id] };
+    mockGets({ future: [linked, COCINA] }, segmentsOk, null, [SALUD], [COMER, correr]);
+    renderProjects(0, "/proyectos?vista=future");
+    const more = await screen.findByRole("button", { name: /^Ver 1 objetivo más/ });
+    put.mockResolvedValueOnce(saved());
+
+    fireEvent.click(more);
+    fireEvent.click(moveDown(HUERTO.title));
+
+    await waitFor(() => {
+      expect(announce).toHaveBeenCalled();
+    });
+    expect(screen.getByRole("button", { name: /^Ver menos/ }).getAttribute("aria-expanded")).toBe(
+      "true",
+    );
   });
 
   it("el primero no puede subir y el último no puede bajar", async () => {
