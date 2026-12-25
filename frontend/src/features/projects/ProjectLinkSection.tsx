@@ -11,7 +11,7 @@ import { HttpError } from "../inbox/queries";
 import { useAreas, type Area } from "../planning/areaQueries";
 import { useGoals, type Goal } from "../planning/goalQueries";
 import { AreaMark } from "./AreaMark";
-import { isProjectGone, useLinkProject, type Project } from "./queries";
+import { isProjectGone, useLinkProject, type LinkProjectBody, type Project } from "./queries";
 import { OPTIONAL } from "../../state/optionalQuery";
 
 const t = strings.projectLink;
@@ -24,8 +24,9 @@ const goalLabel = (goal: Goal) =>
       : strings.goals.horizons[goal.horizon],
   );
 
+// shortcut: la API ya guarda varias áreas y objetivos (RN-57), pero acá se ven y se guardan el primero de cada uno; cambia con #325 y #326.
 interface EditorProps {
-  project: Pick<Project, "id" | "area_id" | "goal_id">;
+  project: Pick<Project, "id" | "area_ids" | "goal_ids">;
   areas: Area[];
   goals: Goal[];
   returnFocusTo: RefObject<HTMLElement | null>;
@@ -39,15 +40,12 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
   const pending = link.isPending;
   const dialog = useModalDialog({ returnFocusTo, onClose, pending });
   // Un vínculo a un área que ya no está en la lista queda sin elegir: no se muestra una opción que no existe.
-  const initialArea = areas.some((area) => area.id === project.area_id)
-    ? (project.area_id ?? "")
-    : "";
+  const initialArea = areas.find((area) => area.id === project.area_ids[0])?.id ?? "";
   const [areaId, setAreaId] = useState(initialArea);
   // Un objetivo que no está en la lista o es de otra área queda sin elegir: no se manda un id viejo.
   const [goalId, setGoalId] = useState(
-    goals.some((goal) => goal.id === project.goal_id && goal.area_id === initialArea)
-      ? (project.goal_id ?? "")
-      : "",
+    goals.find((goal) => project.goal_ids.includes(goal.id) && goal.area_id === initialArea)?.id ??
+      "",
   );
   const [reset, setReset] = useState(false);
   const areaGoals = goals.filter((goal) => goal.area_id === areaId);
@@ -58,7 +56,7 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
   const blocked = pending || gone || areaId === "";
 
   // mutateAsync y no mutate con onError: el diálogo de error tiene que abrirse aunque la persona ya haya salido de la pantalla.
-  function save(body: { area_id: string | null; goal_id: string | null }) {
+  function save(body: LinkProjectBody) {
     const run = () => link.mutateAsync(body).then(onClose);
     run().catch((failure: unknown) => {
       showError(failure, { title: t.errorTitle, retry: run });
@@ -74,7 +72,7 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (!blocked) save({ area_id: areaId, goal_id: goalId || null });
+          if (!blocked) save({ area_ids: [areaId], goal_ids: goalId ? [goalId] : [] });
         }}
       >
         <h2 id={`${id}-title`} className="project-dialog-title">
@@ -92,8 +90,8 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
                 id={`${id}-area`}
                 value={areaId}
                 disabled={pending}
-                aria-invalid={fields.area_id !== undefined}
-                aria-describedby={fields.area_id ? `${id}-area-error` : undefined}
+                aria-invalid={fields.area_ids !== undefined}
+                aria-describedby={fields.area_ids ? `${id}-area-error` : undefined}
                 onChange={(event) => {
                   setAreaId(event.target.value);
                   setGoalId("");
@@ -110,9 +108,9 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
                   </option>
                 ))}
               </select>
-              {fields.area_id && (
+              {fields.area_ids && (
                 <p id={`${id}-area-error`} role="alert">
-                  {fields.area_id}
+                  {fields.area_ids}
                 </p>
               )}
             </div>
@@ -122,8 +120,8 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
                 id={`${id}-goal`}
                 value={goalId}
                 disabled={pending || areaGoals.length === 0}
-                aria-invalid={fields.goal_id !== undefined}
-                aria-describedby={fields.goal_id ? `${id}-goal-error` : undefined}
+                aria-invalid={fields.goal_ids !== undefined}
+                aria-describedby={fields.goal_ids ? `${id}-goal-error` : undefined}
                 onChange={(event) => {
                   setGoalId(event.target.value);
                   setReset(false);
@@ -143,9 +141,9 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
               ) : (
                 <p className="project-hint">{t.goalHint}</p>
               )}
-              {fields.goal_id && (
+              {fields.goal_ids && (
                 <p id={`${id}-goal-error`} role="alert">
-                  {fields.goal_id}
+                  {fields.goal_ids}
                 </p>
               )}
               {/* La región vive siempre: una que aparece ya llena no se anuncia. */}
@@ -155,18 +153,18 @@ function LinkEditor({ project, areas, goals, returnFocusTo, onClose }: EditorPro
             </div>
           </PendingFieldset>
         )}
-        {info?.display === "form" && !fields.area_id && !fields.goal_id && (
+        {info?.display === "form" && !fields.area_ids && !fields.goal_ids && (
           <p role="alert">{gone ? strings.projectDetail.notFound : t.error}</p>
         )}
         {info?.display === "warning" && <Notice role="alert">{info.message}</Notice>}
         <div className="project-dialog-actions project-link-actions" aria-busy={pending}>
-          {project.area_id !== null && (
+          {project.area_ids.length > 0 && (
             <button
               type="button"
               className="project-link-remove"
               disabled={pending || gone}
               onClick={() => {
-                save({ area_id: null, goal_id: null });
+                save({ area_ids: [], goal_ids: [] });
               }}
             >
               {t.unlink}
@@ -192,11 +190,13 @@ export function ProjectLinkSection({ project }: { project: Project }) {
   const goals = useGoals(OPTIONAL);
   const [editing, setEditing] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
-  const area = areas.data?.areas.find((item) => item.id === project.area_id);
-  const goal = goals.data?.goals.find((item) => item.id === project.goal_id);
+  const area = areas.data?.areas.find((item) => item.id === project.area_ids[0]);
+  const goal = goals.data?.goals.find(
+    (item) => project.goal_ids.includes(item.id) && item.area_id === area?.id,
+  );
   const loaded = areas.data !== undefined && goals.data !== undefined;
   // Con las listas cargadas, un área que no está (ya no existe) se trata como sin vínculo.
-  const linked = project.area_id !== null && (!loaded || area !== undefined);
+  const linked = project.area_ids.length > 0 && (!loaded || area !== undefined);
 
   return (
     <section className="project-section project-link">

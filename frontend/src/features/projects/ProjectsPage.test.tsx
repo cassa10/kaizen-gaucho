@@ -68,8 +68,8 @@ function project(n: number, overrides: Partial<Project> = {}): Project {
   return {
     id: `b0000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
     segment_id: LABORAL.id,
-    area_id: null,
-    goal_id: null,
+    area_ids: [],
+    goal_ids: [],
     title: `Proyecto ${String(n)}`,
     status: "active",
     description: null,
@@ -256,8 +256,8 @@ describe("ProjectsPage: listado", () => {
     mockGets(
       {
         active: [
-          project(1, { title: "Armar el huerto", area_id: SALUD.id }),
-          project(2, { title: "Pintar la pieza", area_id: HOGAR.id }),
+          project(1, { title: "Armar el huerto", area_ids: [SALUD.id] }),
+          project(2, { title: "Pintar la pieza", area_ids: [HOGAR.id] }),
           project(3, { title: "Mudanza" }),
         ],
       },
@@ -287,8 +287,8 @@ describe("ProjectsPage: listado", () => {
       mockGets(
         {
           active: [
-            project(1, { title: "Armar el huerto", area_id: SALUD.id, goal_id: COMER.id }),
-            project(2, { title: "Pintar la pieza", area_id: HOGAR.id }),
+            project(1, { title: "Armar el huerto", area_ids: [SALUD.id], goal_ids: [COMER.id] }),
+            project(2, { title: "Pintar la pieza", area_ids: [HOGAR.id] }),
           ],
         },
         segmentsOk,

@@ -67,8 +67,8 @@ type Project struct {
 	Title          string
 	Status         ProjectStatus
 	Description    *string    // nil: sin descripción
-	AreaID         *string    // área propia a la que aporta (RN-57); nil: sin vínculo
-	GoalID         *string    // objetivo propio de esa misma área (RN-57); nil: sin objetivo; nunca tiene valor con AreaID nil
+	AreaIDs        []string   // áreas propias a las que aporta (RN-57); vacío: sin vínculo
+	GoalIDs        []string   // objetivos propios de esas áreas (RN-57)
 	TargetDate     *time.Time // fecha de calendario guardada como instante del inicio del día local (ADR-0014); nil: sin fecha objetivo. La app aplica la zona
 	ActionsTotal   int
 	ActionsDone    int

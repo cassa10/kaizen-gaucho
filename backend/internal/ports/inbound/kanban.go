@@ -81,8 +81,8 @@ type Kanban interface {
 	EditProject(ctx context.Context, userID, projectID string, cmd EditProjectCommand) (inbox.Project, error)
 	// DeleteProject borra un proyecto del usuario, en cualquier estado (RN-67): sus acciones quedan sin proyecto. Lo ajeno o inexistente responde inbox.ErrProjectNotFound (RN-19).
 	DeleteProject(ctx context.Context, userID, projectID string) error
-	// LinkProject reemplaza el vínculo del proyecto con un área y un objetivo (RN-57); nil y nil lo quitan. Un id vacío o un objetivo sin área responden kanban.ErrInvalidLinkArea y kanban.ErrInvalidLinkGoal (juntos, errors.Join); lo mismo un área o un objetivo ajenos o de otra área. Un proyecto ajeno o inexistente responde inbox.ErrProjectNotFound (RN-19).
-	LinkProject(ctx context.Context, userID, projectID string, areaID, goalID *string) (inbox.Project, error)
+	// LinkProject reemplaza el vínculo completo del proyecto con sus áreas y objetivos (RN-57); las dos listas vacías lo quitan. Una lista ausente (nil), un id vacío, repetido o ajeno, y un objetivo de un área que no está en la lista responden kanban.ErrInvalidLinkArea y kanban.ErrInvalidLinkGoal (juntos, errors.Join). Un proyecto ajeno o inexistente responde inbox.ErrProjectNotFound (RN-19).
+	LinkProject(ctx context.Context, userID, projectID string, areaIDs, goalIDs []string) (inbox.Project, error)
 	// ReorderFutureProjects guarda el orden de la Bolsa (RN-44): ids tiene que ser exactamente los proyectos future del usuario, sin repetir, en el orden pedido. Otra cosa, un id ajeno incluido, responde kanban.ErrInvalidFutureOrder.
 	ReorderFutureProjects(ctx context.Context, userID string, ids []string) error
 	// CreateNextAction crea una Acción Siguiente abierta en un proyecto del usuario y hereda su segmento. Lo ajeno o inexistente, proyecto o contexto, responde inbox.ErrProjectNotFound o inbox.ErrContextNotFound (RN-19). Con el contexto Delegar exige persona y fecha; fuera de Delegar no las admite (RN-37).

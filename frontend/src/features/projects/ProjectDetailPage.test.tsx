@@ -70,8 +70,8 @@ function detail(overrides: Partial<ProjectDetail> = {}): ProjectDetail {
   return {
     id: PROJECT_ID,
     segment_id: LABORAL.id,
-    area_id: null,
-    goal_id: null,
+    area_ids: [],
+    goal_ids: [],
     title: "Armar el huerto",
     status: "active",
     description: null,

@@ -730,14 +730,14 @@ func (f *fakeRepo) OpenSomeday(_ context.Context, userID string) ([]inbox.NextAc
 	return out, nil
 }
 
-// LinkProject guarda el vínculo en el proyecto del usuario. Que el área y el objetivo sean propios lo decide el adaptador: aquí el error se inyecta con fail. Lo ajeno o inexistente es kanban.ErrNotFound.
-func (f *fakeRepo) LinkProject(_ context.Context, userID, projectID string, areaID, goalID *string) (inbox.Project, error) {
+// LinkProject guarda el vínculo en el proyecto del usuario. Que las áreas y los objetivos sean propios lo decide el adaptador: aquí el error se inyecta con fail. Lo ajeno o inexistente es kanban.ErrNotFound.
+func (f *fakeRepo) LinkProject(_ context.Context, userID, projectID string, areaIDs, goalIDs []string) (inbox.Project, error) {
 	if err := f.err("LinkProject"); err != nil {
 		return inbox.Project{}, err
 	}
 	for i, p := range f.projects {
 		if p.ID == projectID && p.UserID == userID {
-			f.projects[i].AreaID, f.projects[i].GoalID = areaID, goalID
+			f.projects[i].AreaIDs, f.projects[i].GoalIDs = areaIDs, goalIDs
 			return f.projects[i], nil
 		}
 	}

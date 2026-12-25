@@ -121,29 +121,14 @@ func (r AreaRepository) DeleteScore(ctx context.Context, userID, id, scoreID str
 	return nil
 }
 
-// Delete elimina el área y, en la misma transacción, desvincula sus proyectos del área y del objetivo (RN-57). Se hace a mano porque la FK sola nula el área antes de que el borrado en cascada de los objetivos nule el objetivo, y deja un objetivo sin área.
+// Delete elimina un área propia; una ajena o inexistente es area.ErrNotFound (RN-19). Las FK quitan de cada proyecto esa área y sus objetivos (RN-57).
 func (r AreaRepository) Delete(ctx context.Context, userID, id string) error {
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("abrir transacción: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }() // no-op después de Commit
-	// FOR UPDATE choca con el KEY SHARE que toma por FK un LinkProject en curso: espera su commit y el UPDATE de abajo ya ve el vínculo, o el vínculo espera este borrado y falla con 422. Un área ajena o inexistente no devuelve fila y el DELETE da area.ErrNotFound.
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM areas WHERE user_id=$1 AND id=$2 FOR UPDATE`, userID, id); err != nil {
-		return fmt.Errorf("bloquear área: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `UPDATE projects SET area_id = NULL, goal_id = NULL WHERE user_id=$1 AND area_id=$2`, userID, id); err != nil {
-		return fmt.Errorf("desvincular proyectos: %w", err)
-	}
-	tag, err := tx.Exec(ctx, `DELETE FROM areas WHERE user_id=$1 AND id=$2`, userID, id)
+	tag, err := r.pool.Exec(ctx, `DELETE FROM areas WHERE user_id=$1 AND id=$2`, userID, id)
 	if err != nil {
 		return fmt.Errorf("eliminar área: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return area.ErrNotFound
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("confirmar eliminación: %w", err)
 	}
 	return nil
 }

@@ -1153,10 +1153,10 @@ func TestCreateProjectStoresProjectWithDefaults(t *testing.T) {
 		t.Fatalf("CreateProject: %v", err)
 	}
 	want := inbox.Project{ID: "new-1", UserID: userA, SegmentID: "seg-trabajo", Title: "Armar el huerto", Status: inbox.ProjectActive}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("proyecto = %+v, want %+v", got, want)
 	}
-	if last := f.projects[len(f.projects)-1]; last != want {
+	if last := f.projects[len(f.projects)-1]; !reflect.DeepEqual(last, want) {
 		t.Fatalf("guardado = %+v, want %+v", last, want)
 	}
 	if f.seeded != 0 {
@@ -3134,23 +3134,23 @@ func TestEditNextActionStaleErrors(t *testing.T) {
 
 func TestLinkProject(t *testing.T) {
 	t.Parallel()
-	area, goal, empty := "area-1", "goal-1", ""
+	areas, goals, bad, none := []string{"area-1", "area-2"}, []string{"goal-1"}, []string{""}, []string{}
 	t.Run("guarda el vínculo y devuelve el proyecto", func(t *testing.T) {
 		t.Parallel()
 		f := fixture()
 		svc, _ := newService(f)
-		p, err := svc.LinkProject(context.Background(), userA, "proj-1", &area, &goal)
-		if err != nil || p.AreaID != &area || p.GoalID != &goal {
+		p, err := svc.LinkProject(context.Background(), userA, "proj-1", areas, goals)
+		if err != nil || !slices.Equal(p.AreaIDs, areas) || !slices.Equal(p.GoalIDs, goals) {
 			t.Fatalf("proyecto = %+v, err = %v", p, err)
 		}
 	})
 	t.Run("sin objetivo y quitar el vínculo", func(t *testing.T) {
 		t.Parallel()
 		svc, _ := newService(fixture())
-		if p, err := svc.LinkProject(context.Background(), userA, "proj-1", &area, nil); err != nil || p.AreaID != &area || p.GoalID != nil {
+		if p, err := svc.LinkProject(context.Background(), userA, "proj-1", areas, none); err != nil || !slices.Equal(p.AreaIDs, areas) || len(p.GoalIDs) != 0 {
 			t.Fatalf("proyecto = %+v, err = %v", p, err)
 		}
-		if p, err := svc.LinkProject(context.Background(), userA, "proj-1", nil, nil); err != nil || p.AreaID != nil || p.GoalID != nil {
+		if p, err := svc.LinkProject(context.Background(), userA, "proj-1", none, none); err != nil || len(p.AreaIDs) != 0 || len(p.GoalIDs) != 0 {
 			t.Fatalf("proyecto = %+v, err = %v", p, err)
 		}
 	})
@@ -3159,7 +3159,7 @@ func TestLinkProject(t *testing.T) {
 		f := fixture()
 		f.fail["LinkProject"] = errBoom // si llegara al repo, el error sería este
 		svc, _ := newService(f)
-		_, err := svc.LinkProject(context.Background(), userA, "proj-1", &empty, &empty)
+		_, err := svc.LinkProject(context.Background(), userA, "proj-1", bad, bad)
 		if !errors.Is(err, kanban.ErrInvalidLinkArea) || !errors.Is(err, kanban.ErrInvalidLinkGoal) || errors.Is(err, errBoom) {
 			t.Fatalf("err = %v, want area y objetivo inválidos", err)
 		}
@@ -3167,7 +3167,7 @@ func TestLinkProject(t *testing.T) {
 	t.Run("proyecto ajeno o inexistente", func(t *testing.T) {
 		t.Parallel()
 		svc, _ := newService(fixture())
-		if _, err := svc.LinkProject(context.Background(), userB, "proj-1", nil, nil); !errors.Is(err, inbox.ErrProjectNotFound) {
+		if _, err := svc.LinkProject(context.Background(), userB, "proj-1", none, none); !errors.Is(err, inbox.ErrProjectNotFound) {
 			t.Fatalf("err = %v, want ErrProjectNotFound", err)
 		}
 	})
@@ -3176,11 +3176,11 @@ func TestLinkProject(t *testing.T) {
 		f := fixture()
 		f.fail["LinkProject"] = kanban.ErrInvalidLinkGoal
 		svc, _ := newService(f)
-		if _, err := svc.LinkProject(context.Background(), userA, "proj-1", &area, &goal); !errors.Is(err, kanban.ErrInvalidLinkGoal) {
+		if _, err := svc.LinkProject(context.Background(), userA, "proj-1", areas, goals); !errors.Is(err, kanban.ErrInvalidLinkGoal) {
 			t.Fatalf("err = %v, want ErrInvalidLinkGoal", err)
 		}
 		f.fail["LinkProject"] = errBoom
-		if _, err := svc.LinkProject(context.Background(), userA, "proj-1", &area, &goal); !errors.Is(err, errBoom) {
+		if _, err := svc.LinkProject(context.Background(), userA, "proj-1", areas, goals); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v, want errBoom", err)
 		}
 	})

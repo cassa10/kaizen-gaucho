@@ -95,17 +95,17 @@ type segmentListBody struct {
 }
 
 type projectBody struct {
-	ID             string  `json:"id"`
-	SegmentID      string  `json:"segment_id"`
-	Title          string  `json:"title"`
-	Status         string  `json:"status"`
-	Description    *string `json:"description"`
-	AreaID         *string `json:"area_id"`
-	GoalID         *string `json:"goal_id"`
-	TargetDate     *string `json:"target_date"`
-	ActionsTotal   int     `json:"actions_total"`
-	ActionsDone    int     `json:"actions_done"`
-	ActionsSomeday int     `json:"actions_someday"`
+	ID             string   `json:"id"`
+	SegmentID      string   `json:"segment_id"`
+	Title          string   `json:"title"`
+	Status         string   `json:"status"`
+	Description    *string  `json:"description"`
+	AreaIDs        []string `json:"area_ids"`
+	GoalIDs        []string `json:"goal_ids"`
+	TargetDate     *string  `json:"target_date"`
+	ActionsTotal   int      `json:"actions_total"`
+	ActionsDone    int      `json:"actions_done"`
+	ActionsSomeday int      `json:"actions_someday"`
 }
 
 type projectListBody struct {
@@ -914,7 +914,7 @@ func toNextActionBody(a inbox.NextAction) nextActionBody {
 }
 
 func toProjectBody(p inbox.Project) projectBody {
-	return projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, AreaID: p.AreaID, GoalID: p.GoalID, TargetDate: rfc3339Ptr(p.TargetDate), ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone, ActionsSomeday: p.ActionsSomeday}
+	return projectBody{ID: p.ID, SegmentID: p.SegmentID, Title: p.Title, Status: string(p.Status), Description: p.Description, AreaIDs: append([]string{}, p.AreaIDs...), GoalIDs: append([]string{}, p.GoalIDs...), TargetDate: rfc3339Ptr(p.TargetDate), ActionsTotal: p.ActionsTotal, ActionsDone: p.ActionsDone, ActionsSomeday: p.ActionsSomeday}
 }
 
 func toPostponementBody(p inbox.Postponement) postponementBody {
@@ -944,9 +944,9 @@ func kanbanFieldError(err error) (fieldError, bool) {
 	case errors.Is(err, kanban.ErrSegmentNameTaken):
 		return fieldError{Field: "name", Message: "Ya tenés un segmento con ese nombre."}, true
 	case errors.Is(err, kanban.ErrInvalidLinkArea):
-		return fieldError{Field: "area_id", Message: "Elegí un área tuya."}, true
+		return fieldError{Field: "area_ids", Message: "Elegí áreas tuyas, sin repetir."}, true
 	case errors.Is(err, kanban.ErrInvalidLinkGoal):
-		return fieldError{Field: "goal_id", Message: "Elegí un objetivo tuyo de esa área."}, true
+		return fieldError{Field: "goal_ids", Message: "Elegí objetivos tuyos de esas áreas, sin repetir."}, true
 	case errors.Is(err, kanban.ErrInvalidBatch):
 		return fieldError{Field: "ids", Message: "Elegí de 2 a 10 acciones, sin repetir."}, true
 	case errors.Is(err, kanban.ErrBatchNotEligible):
@@ -981,42 +981,31 @@ func kanbanFieldError(err error) (fieldError, bool) {
 	return fieldError{}, false
 }
 
-// linkField es un campo del vínculo: en el cuerpo es obligatorio, pero puede ser null. set distingue el null del ausente.
-type linkField struct {
-	set bool
-	val *string
+// linkProjectRequest: area_ids y goal_ids son obligatorios; vacíos quitan el vínculo.
+type linkProjectRequest struct {
+	AreaIDs []string `json:"area_ids"`
+	GoalIDs []string `json:"goal_ids"`
 }
 
-func (f *linkField) UnmarshalJSON(b []byte) error {
-	f.set = true
-	return json.Unmarshal(b, &f.val)
-}
-
-// id devuelve el uuid canónico, nil si el campo es null, y "" si falta o no es un uuid: el caso de uso lo rechaza (422).
-func (f linkField) id() *string {
-	if !f.set {
-		return new(string)
-	}
-	if f.val == nil {
+// linkIDs lleva cada id a su forma canónica y deja "" si no es un uuid. Una lista ausente o null sigue nil. El caso de uso rechaza las dos cosas (422).
+func linkIDs(raw []string) []string {
+	if raw == nil {
 		return nil
 	}
-	id, _ := canonicalUUID(*f.val)
-	return &id
+	ids := make([]string, len(raw))
+	for i, v := range raw {
+		ids[i], _ = canonicalUUID(v)
+	}
+	return ids
 }
 
-// linkProjectRequest: area_id y goal_id son obligatorios, null incluido.
-type linkProjectRequest struct {
-	AreaID linkField `json:"area_id"`
-	GoalID linkField `json:"goal_id"`
-}
-
-// linkProject reemplaza el vínculo del proyecto con un área y un objetivo (RN-57). Un id que no es uuid responde 422 por campo, junto con el resto.
+// linkProject reemplaza el vínculo del proyecto con sus áreas y objetivos (RN-57). Un id que no es uuid responde 422 por campo, junto con el resto.
 func (h *kanbanHandler) linkProject(w http.ResponseWriter, r *http.Request) {
 	var body linkProjectRequest
 	if !readJSONBody(w, r, &body) {
 		return
 	}
-	p, err := h.kanban.LinkProject(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"), body.AreaID.id(), body.GoalID.id())
+	p, err := h.kanban.LinkProject(r.Context(), userIDFrom(r.Context()), routeParam(r, "id"), linkIDs(body.AreaIDs), linkIDs(body.GoalIDs))
 	if err != nil {
 		h.fail(w, r, err)
 		return

@@ -303,8 +303,11 @@ export function ProjectsPage() {
                 segments.data?.find((segment) => segment.id === project.segment_id)?.name ??
                 strings.projects.segmentUnknown
               }
-              area={areas.data?.areas.find((area) => area.id === project.area_id)}
-              goal={goals.data?.goals.find((goal) => goal.id === project.goal_id)}
+              area={areas.data?.areas.find((area) => area.id === project.area_ids[0])}
+              goal={goals.data?.goals.find(
+                (goal) =>
+                  project.goal_ids.includes(goal.id) && goal.area_id === project.area_ids[0],
+              )}
               flagged={tab === "active" && !hasNextAction(project)}
               sort={
                 tab === "future"

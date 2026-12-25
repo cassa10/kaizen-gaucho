@@ -22,8 +22,8 @@ const PERSONAL = { id: "5a000000-0000-4000-8000-000000000002", name: "Personal" 
 const CONTRATO: Project = {
   id: "9a000000-0000-4000-8000-000000000001",
   segment_id: LABORAL.id,
-  area_id: null,
-  goal_id: null,
+  area_ids: [],
+  goal_ids: [],
   title: "Contrato nuevo",
   status: "active",
   description: null,
@@ -35,8 +35,8 @@ const CONTRATO: Project = {
 const MUDANZA: Project = {
   id: "9a000000-0000-4000-8000-000000000002",
   segment_id: PERSONAL.id,
-  area_id: null,
-  goal_id: null,
+  area_ids: [],
+  goal_ids: [],
   title: "Mudanza",
   status: "active",
   description: null,
@@ -48,8 +48,8 @@ const MUDANZA: Project = {
 const PAUSADO: Project = {
   id: "9a000000-0000-4000-8000-000000000003",
   segment_id: LABORAL.id,
-  area_id: null,
-  goal_id: null,
+  area_ids: [],
+  goal_ids: [],
   title: "Viaje",
   status: "paused",
   description: null,
