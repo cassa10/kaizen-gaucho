@@ -60,9 +60,10 @@ type reviewGoalBody struct {
 
 // reviewActionBody va en el mismo orden que weeklyreview.GoalAction: se convierten con un cast.
 type reviewActionBody struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-	Done  bool   `json:"done"`
+	ID           string  `json:"id"`
+	Title        string  `json:"title"`
+	ProjectTitle *string `json:"project_title"`
+	Done         bool    `json:"done"`
 }
 
 // reviewRequest: los dos campos son obligatorios (el PUT es la revisión completa de la semana).

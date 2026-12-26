@@ -428,6 +428,9 @@
 .project-link-dialog .project-link-foot > :is([role="alert"], [role="status"]:not(:empty)) {
   margin-block-end: 0.5rem;
 }
+.project-link-dialog .project-link-hint {
+  margin-bottom: 0.5rem;
+}
 /* Casillas: la fila entera es el label, así que todo el renglón tilda. Marcada se pinta; con foco, anillo. */
 .project-link-dialog .project-link-options {
   gap: 0;

@@ -63,33 +63,29 @@ test.describe("Revisión semanal en móvil", () => {
     });
     const step = page.getByRole("checkbox", { name: "Inbox vacío" });
     const title = page.getByLabel("Meta 1", { exact: true });
-    const progress = page.getByLabel("Avance de la meta 1 (0 a 100)");
     const next = page.getByRole("button", { name: "Próxima semana" });
 
-    async function editGoal(name: string, value: string) {
+    async function editGoal(name: string) {
       if ((await title.count()) === 0) {
         await page.getByRole("button", { name: "Agregar meta" }).tap();
       }
       await title.fill(name);
-      await progress.fill(value);
     }
 
     const checked = await step.isChecked();
     await step.tap();
-    await editGoal("Informe", "");
+    await editGoal("Informe");
     await next.tap();
-    await editGoal("Archivo", "45");
+    await editGoal("Archivo");
     await page.getByRole("link", { name: "Ver Inbox" }).tap();
     await expect(page.getByPlaceholder("¿Qué tenés en la cabeza?")).toBeVisible();
     await page.goBack();
 
     await expect(next).toHaveAttribute("aria-pressed", "true");
     await expect(title).toHaveValue("Archivo");
-    await expect(progress).toHaveValue("45");
     await page.getByRole("button", { name: "Esta semana" }).tap();
     await expect(step).toBeChecked({ checked: !checked });
     await expect(title).toHaveValue("Informe");
-    await expect(progress).toHaveValue("");
     expect(writes).toEqual([]);
 
     await page.getByRole("checkbox", { name: "Notas sin lugar" }).tap();
@@ -142,4 +138,47 @@ test("va a cada sección ya ubicada y vuelve con el botón, que sigue al recarga
   await page.getByRole("link", { name: "Hoy", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Hoy", level: 1 })).toBeVisible();
   await expect(back).toBeHidden();
+});
+
+test("elige una tarea para una meta y la conserva al alternar semanas sin guardar", async ({
+  page,
+}) => {
+  // Acción simulada: no depende de los datos de la cuenta.
+  await page.route("**/api/v1/kanban?*", (route) =>
+    route.fulfill({
+      json: {
+        groups: [
+          {
+            context: { id: "00000000-0000-7000-8000-000000000001", name: "PC" },
+            actions: [
+              {
+                id: "00000000-0000-7000-8000-000000000002",
+                title: "Renovar el dominio",
+                project_id: null,
+                done: false,
+                is_reminder: false,
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  await page.getByRole("button", { name: "Próxima semana" }).click();
+  // Con una revisión ya guardada puede haber metas: se usa la primera.
+  const choose = page.getByRole("button", { name: "Elegir tareas de la meta 1" });
+  if ((await choose.count()) === 0) {
+    await page.getByRole("button", { name: "Agregar meta" }).click();
+  }
+  await choose.click();
+  const dialog = page.getByRole("dialog", { name: "Tareas de la meta" });
+  await dialog.getByRole("checkbox", { name: /Renovar el dominio/ }).check();
+  await dialog.getByRole("button", { name: "Listo" }).click();
+  await expect(choose).toBeFocused();
+  const count = page.getByText("0 / 1", { exact: true });
+  await expect(count).toBeVisible();
+
+  await page.getByRole("button", { name: "Esta semana" }).click();
+  await page.getByRole("button", { name: "Próxima semana" }).click();
+  await expect(count).toBeVisible();
 });

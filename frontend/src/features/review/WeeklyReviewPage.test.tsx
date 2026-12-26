@@ -54,25 +54,51 @@ function note(type: string, pending = false) {
   return { place: { type }, pending };
 }
 
-/** Completa los campos que la pantalla todavía no usa. */
-function savedGoals(goals: { title: string; progress: number }[]): WeekReview["goals"] {
-  return goals.map(({ title, progress }, index) => ({
+type SavedAction = WeekReview["goals"][number]["actions"][number];
+
+interface SavedGoal {
+  title: string;
+  progress: number;
+  actions?: SavedAction[];
+  area_ids?: string[];
+  goal_ids?: string[];
+}
+
+function savedGoals(goals: SavedGoal[]): WeekReview["goals"] {
+  return goals.map(({ actions = [], area_ids = [], goal_ids = [], ...goal }, index) => ({
+    ...goal,
     id: `goal-${String(index + 1)}`,
-    title,
-    progress,
-    actions: [],
-    actions_done: 0,
-    actions_total: 0,
-    area_ids: [],
-    goal_ids: [],
+    actions,
+    actions_done: actions.filter((a) => a.done).length,
+    actions_total: actions.length,
+    area_ids,
+    goal_ids,
   }));
 }
 
-function review(
-  weekStart: string,
-  checked: string[] = [],
-  goals: { title: string; progress: number }[] = [],
-): WeekReview {
+const action = (id: string, title: string, done = false, project: string | null = null) => ({
+  id,
+  title,
+  done,
+  project_title: project,
+});
+
+const AREA = { id: "area-1", name: "Trabajo", color: "blue", emoji: "", priority: false };
+const GOAL = { id: "obj-1", area_id: "area-1", title: "Lanzar la web", horizon: "annual" };
+
+/** Lo que mira el diálogo de tareas: dos abiertas del tablero y un recordatorio que no se ofrece. */
+const BOARD = [
+  {
+    context: { id: "ctx-1" },
+    actions: [
+      { id: "a-3", title: "Renovar el dominio", project_id: "p-1", done: false },
+      { id: "a-4", title: "Llamar a la contadora", project_id: null, done: false },
+      { id: "a-5", title: "Regar", project_id: null, done: false, is_reminder: true },
+    ],
+  },
+];
+
+function review(weekStart: string, checked: string[] = [], goals: SavedGoal[] = []): WeekReview {
   return {
     week_start: weekStart,
     checklist: Object.fromEntries(
@@ -102,6 +128,12 @@ function mockApi({ reviews = [], current = CURRENT, next = NEXT }: Server = {}) 
       return Promise.resolve(ok({ current_week_start: current, next_week_start: next, reviews }));
     }
     if (path === "/inbox-items/count") return Promise.resolve(ok({ count: 3 }));
+    if (path === "/kanban") return Promise.resolve(ok({ groups: BOARD }));
+    if (path === "/areas") return Promise.resolve(ok({ areas: [AREA] }));
+    if (path === "/goals") return Promise.resolve(ok({ goals: [GOAL] }));
+    if (path === "/projects" && !(rest[0] as { params?: unknown }).params) {
+      return Promise.resolve(ok({ projects: [{ id: "p-1", title: "Sitio web" }] }));
+    }
     if (path === "/projects") {
       const { status } = (rest[0] as { params: { query: { status: string } } }).params.query;
       // Activos: uno con próxima acción, uno sin acciones y uno con todas hechas.
@@ -176,12 +208,40 @@ function errorOf(control: HTMLElement): string {
   return document.getElementById(control.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
 }
 
-function addGoal(title: string, progress: string, n: number) {
+function addGoal(title: string, n: number) {
   fireEvent.click(screen.getByRole("button", { name: copy.goals.add }));
   fireEvent.change(screen.getByLabelText(copy.goals.titleFor(n)), { target: { value: title } });
-  fireEvent.change(screen.getByLabelText(copy.goals.progressFor(n)), {
-    target: { value: progress },
+}
+
+const click = (name: string) => {
+  fireEvent.click(screen.getByRole("button", { name }));
+};
+const dialog = () => screen.getByRole("dialog");
+const box = (name: RegExp) => within(dialog()).getByRole<HTMLInputElement>("checkbox", { name });
+const searchBox = () => within(dialog()).getByRole("textbox", { name: copy.goals.search });
+
+/** Abre Elegir tareas de la primera meta y espera las acciones abiertas. */
+async function openTasks() {
+  const opener = screen.getByRole("button", { name: copy.goals.chooseTasksFor(1) });
+  opener.focus();
+  fireEvent.click(opener);
+  await within(dialog()).findByRole("checkbox", { name: /Renovar el dominio/ });
+  return opener;
+}
+
+/** El cuerpo de las metas del último PUT, como viaja (sin claves undefined). */
+function sentGoals() {
+  const [, options] = put.mock.lastCall as unknown as [string, { body: WeekReviewInput }];
+  return JSON.parse(JSON.stringify(options.body.goals)) as unknown;
+}
+
+async function saveAndGetGoals() {
+  put.mockResolvedValueOnce(ok(review(CURRENT)));
+  click(copy.save);
+  await waitFor(() => {
+    expect(put).toHaveBeenCalled();
   });
+  return sentGoals();
 }
 
 describe("WeeklyReviewPage", () => {
@@ -251,7 +311,9 @@ describe("WeeklyReviewPage", () => {
       "value",
       "Cerrar el informe",
     );
-    expect(screen.getByLabelText(copy.goals.progressFor(1))).toHaveProperty("value", "40");
+    // Sin acciones no hay porcentaje, aunque tenga uno guardado.
+    expect(screen.getByText(copy.goals.noActions)).toBeTruthy();
+    expect(screen.queryByText(/40/)).toBeNull();
   });
 
   it("actualiza el avance al editar y al cambiar de semana", async () => {
@@ -261,11 +323,8 @@ describe("WeeklyReviewPage", () => {
     expect(bars()).toEqual([[0, 7]]);
     fireEvent.click(step(copy.checklist.inbox_empty));
     expect(screen.getByText("1 / 7")).toBeTruthy();
-    addGoal("Terminar el informe", "65", 1);
-    expect(bars()).toEqual([
-      [1, 7],
-      [65, 100],
-    ]);
+    addGoal("Terminar el informe", 1);
+    expect(bars()).toEqual([[1, 7]]);
     fireEvent.click(weekButton(copy.nextWeek));
     expect(screen.getByText("7 / 7")).toBeTruthy();
     expect(bars()).toEqual([[7, 7]]);
@@ -322,7 +381,7 @@ describe("WeeklyReviewPage", () => {
     fireEvent.click(saveButton());
     expect(await findStatusWith(copy.saved)).toBeTruthy();
     expect(queryStatusWith(copy.completed)).toBeNull();
-    addGoal("Informe", "10", 1);
+    addGoal("Informe", 1);
     expect(queryStatusWith(copy.completed)).toBeNull();
   });
 
@@ -330,18 +389,16 @@ describe("WeeklyReviewPage", () => {
     mockApi();
     renderPage();
     fireEvent.click(await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty }));
-    addGoal("Informe", "", 1);
+    addGoal("Informe", 1);
     fireEvent.click(weekButton(copy.nextWeek));
     expect(step(copy.checklist.inbox_empty)).toHaveProperty("checked", false);
-    addGoal("Archivo", "45", 1);
+    addGoal("Archivo", 1);
     fireEvent.click(screen.getByRole("link", { name: copy.links.inbox }));
     fireEvent.click(await screen.findByRole("link", { name: "Volver" }));
     expect(await screen.findByDisplayValue("Archivo")).toBeTruthy();
-    expect(screen.getByLabelText(copy.goals.progressFor(1))).toHaveProperty("value", "45");
     fireEvent.click(weekButton(copy.thisWeek));
     expect(step(copy.checklist.inbox_empty)).toHaveProperty("checked", true);
     expect(screen.getByDisplayValue("Informe")).toBeTruthy();
-    expect(screen.getByLabelText(copy.goals.progressFor(1))).toHaveProperty("value", "");
     expect(put).not.toHaveBeenCalled();
   });
 
@@ -351,7 +408,7 @@ describe("WeeklyReviewPage", () => {
     put.mockResolvedValueOnce(fail(500, "internal-error"));
     renderPage();
     await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
-    addGoal("  Informe  ", "30", 1);
+    addGoal("  Informe  ", 1);
     fireEvent.click(saveButton());
     const failed = await screen.findByRole("alertdialog");
     expect(within(failed).getByText(copy.errors.saveTitle)).toBeTruthy();
@@ -375,13 +432,6 @@ describe("WeeklyReviewPage", () => {
       () =>
         fireEvent.change(screen.getByLabelText(copy.goals.titleFor(1)), {
           target: { value: "Otra meta" },
-        }),
-    ],
-    [
-      "editar el avance",
-      () =>
-        fireEvent.change(screen.getByLabelText(copy.goals.progressFor(1)), {
-          target: { value: "50" },
         }),
     ],
     [
@@ -415,7 +465,7 @@ describe("WeeklyReviewPage", () => {
     );
     renderPage();
     await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
-    addGoal("Original", "10", 1);
+    addGoal("Original", 1);
     fireEvent.click(saveButton());
     await waitFor(() => {
       expect(put).toHaveBeenCalledOnce();
@@ -598,8 +648,8 @@ describe("WeeklyReviewPage", () => {
     fireEvent.click(step(copy.checklist.inbox_empty));
     fireEvent.click(step(copy.checklist.notes_placed));
     fireEvent.click(step(copy.checklist.goals_reviewed));
-    addGoal("Cerrar el informe", "40", 1);
-    addGoal("Ordenar el archivo", "100", 2);
+    addGoal("Cerrar el informe", 1);
+    addGoal("Ordenar el archivo", 2);
     fireEvent.click(saveButton());
 
     await waitFor(() => {
@@ -615,10 +665,13 @@ describe("WeeklyReviewPage", () => {
             notes_placed: true,
             goals_reviewed: true,
           },
-          goals: [
-            { title: "Cerrar el informe", progress: 40 },
-            { title: "Ordenar el archivo", progress: 100 },
-          ],
+          goals: ["Cerrar el informe", "Ordenar el archivo"].map((title) => ({
+            title,
+            progress: 0,
+            action_ids: [],
+            area_ids: [],
+            goal_ids: [],
+          })),
         },
       });
     });
@@ -649,7 +702,11 @@ describe("WeeklyReviewPage", () => {
     mockApi({ reviews });
     // El servidor guarda y desde ahí responde con la revisión nueva.
     put.mockImplementationOnce(((_path: string, { body }: { body: WeekReviewInput }) => {
-      const saved = { week_start: CURRENT, ...body, goals: savedGoals(body.goals) };
+      const saved = {
+        week_start: CURRENT,
+        ...body,
+        goals: savedGoals(body.goals.map(({ title, progress }) => ({ title, progress }))),
+      };
       reviews.push(saved);
       return Promise.resolve(ok(saved));
     }) as never);
@@ -672,9 +729,9 @@ describe("WeeklyReviewPage", () => {
     renderPage();
     await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
 
-    addGoal("Uno", "0", 1);
-    addGoal("Dos", "0", 2);
-    addGoal("Tres", "0", 3);
+    addGoal("Uno", 1);
+    addGoal("Dos", 2);
+    addGoal("Tres", 3);
     expect(screen.queryByRole("button", { name: copy.goals.add })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: copy.goals.removeFor(2) }));
@@ -691,7 +748,7 @@ describe("WeeklyReviewPage", () => {
     renderPage();
     await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
     // Solo espacios: pasa el required del navegador y el servidor lo rechaza.
-    addGoal("   ", "0", 1);
+    addGoal("   ", 1);
 
     fireEvent.click(saveButton());
 
@@ -700,9 +757,6 @@ describe("WeeklyReviewPage", () => {
       expect(errorOf(title)).toBe(message);
     });
     expect(title.getAttribute("aria-invalid")).toBe("true");
-    expect(screen.getByLabelText(copy.goals.progressFor(1)).getAttribute("aria-invalid")).toBe(
-      "false",
-    );
     expect(document.activeElement).toBe(title);
     expect(screen.getByRole("alert").textContent).toBe(copy.errors.invalid(message));
   });
@@ -713,7 +767,7 @@ describe("WeeklyReviewPage", () => {
     put.mockResolvedValueOnce(fail(422, "validation-error", [{ field: "goals.title", message }]));
     renderPage();
     await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
-    addGoal("Cerrar el informe", "40", 1);
+    addGoal("Cerrar el informe", 1);
     fireEvent.click(screen.getByRole("button", { name: copy.goals.add }));
     const first = screen.getByLabelText(copy.goals.titleFor(1));
     const second = screen.getByLabelText(copy.goals.titleFor(2));
@@ -916,12 +970,365 @@ describe("WeeklyReviewPage", () => {
     expect(step(copy.checklist.inbox_empty)).toHaveProperty("disabled", true);
     expect(step(copy.checklist.inbox_empty)).toHaveProperty("checked", true);
     expect(screen.getByLabelText(copy.goals.titleFor(1))).toHaveProperty("disabled", true);
-    expect(screen.getByLabelText(copy.goals.progressFor(1))).toHaveProperty("disabled", true);
+    expect(screen.queryByRole("button", { name: copy.goals.chooseTasksFor(1) })).toBeNull();
+    // Solo lectura y sin acciones: se conserva el porcentaje.
+    expect(screen.getByText("10 %")).toBeTruthy();
     expect(screen.queryByRole("button", { name: copy.save })).toBeNull();
     expect(screen.queryByRole("button", { name: copy.goals.add })).toBeNull();
     expect(screen.queryByRole("button", { name: copy.goals.removeFor(1) })).toBeNull();
     expect(screen.queryByRole("link", { name: copy.links.inbox })).toBeNull();
     expect(weekButton(copy.thisWeek).getAttribute("aria-pressed")).toBe("false");
     expect(weekButton(copy.nextWeek).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  const linkedGoal = {
+    title: "Renovar el sitio",
+    progress: 20,
+    actions: [
+      action("a-1", "Definir el mapa", true, "Sitio web"),
+      action("a-2", "Escribir inicio"),
+    ],
+    area_ids: ["area-1"],
+    goal_ids: ["obj-1"],
+  };
+
+  async function renderGoal(goal: SavedGoal = linkedGoal) {
+    mockApi({ reviews: [review(CURRENT, [], [goal])] });
+    renderPage();
+    await screen.findByLabelText(copy.goals.titleFor(1));
+  }
+
+  it("al editar solo el título, el PUT conserva el id y los vínculos", async () => {
+    await renderGoal();
+    fireEvent.change(screen.getByLabelText(copy.goals.titleFor(1)), { target: { value: "Otra" } });
+
+    expect(await saveAndGetGoals()).toEqual([
+      {
+        id: "goal-1",
+        title: "Otra",
+        progress: 20,
+        action_ids: ["a-1", "a-2"],
+        area_ids: ["area-1"],
+        goal_ids: ["obj-1"],
+      },
+    ]);
+  });
+
+  it("muestra el avance por acciones, los vínculos y la lista plegable", async () => {
+    await renderGoal();
+
+    expect(bars()).toEqual([
+      [0, 7],
+      [1, 2],
+    ]);
+    expect(screen.getByText(copy.goals.progress(1, 2))).toBeTruthy();
+    expect(await screen.findByText("Lanzar la web")).toBeTruthy();
+    expect(screen.getByText("Trabajo")).toBeTruthy();
+    const toggle = screen.getByRole("button", { name: copy.goals.toggleFor(1) });
+    const list = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(list?.hidden).toBe(true);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(list?.hidden).toBe(false);
+    expect(list?.textContent).toContain("Definir el mapa");
+    expect(list?.textContent).toContain(copy.goals.pending);
+  });
+
+  it("elegir tareas y Listo manda action_ids, y el foco vuelve al botón", async () => {
+    await renderGoal();
+    const opener = await openTasks();
+    expect(within(dialog()).queryByRole("checkbox", { name: /Regar/ })).toBeNull();
+    expect(box(/Definir el mapa/).checked).toBe(true);
+    fireEvent.click(box(/Renovar el dominio.*Sitio web/));
+    fireEvent.click(box(/Definir el mapa/));
+    expect(within(dialog()).getByText(copy.goals.selected(2))).toBeTruthy();
+    fireEvent.click(within(dialog()).getByRole("button", { name: copy.goals.ready }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(put).not.toHaveBeenCalled();
+    expect(await saveAndGetGoals()).toMatchObject([{ action_ids: ["a-2", "a-3"] }]);
+  });
+
+  it.each([
+    [
+      "Cancelar",
+      () => fireEvent.click(screen.getByRole("button", { name: strings.projects.cancel })),
+    ],
+    ["Esc", () => fireEvent(dialog(), new Event("cancel", { cancelable: true }))],
+  ])("%s no cambia el borrador ni manda nada", async (_, close) => {
+    await renderGoal();
+    const opener = await openTasks();
+    fireEvent.click(box(/Renovar el dominio/));
+    close();
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(put).not.toHaveBeenCalled();
+    expect(screen.getByText(copy.goals.progress(1, 2))).toBeTruthy();
+  });
+
+  it("busca sin tildes, no pierde lo tildado que queda oculto y Enter no cierra", async () => {
+    await renderGoal();
+    await openTasks();
+    fireEvent.click(box(/Llamar a la contadora/));
+    fireEvent.change(searchBox(), { target: { value: "SÍTIO" } });
+
+    expect(within(dialog()).queryByRole("checkbox", { name: /contadora/ })).toBeNull();
+    expect(box(/Renovar el dominio/)).toBeTruthy();
+    expect(fireEvent.keyDown(searchBox(), { key: "Enter" })).toBe(false);
+    expect(dialog()).toBeTruthy();
+    fireEvent.change(searchBox(), { target: { value: "zzz" } });
+    expect(within(dialog()).getByText(copy.goals.noMatches)).toBeTruthy();
+    fireEvent.click(within(dialog()).getByRole("button", { name: copy.goals.ready }));
+
+    expect(await saveAndGetGoals()).toMatchObject([{ action_ids: ["a-1", "a-2", "a-4"] }]);
+  });
+
+  it("si falla el tablero quedan las elegidas y se puede reintentar", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await renderGoal();
+    const working = get.getMockImplementation();
+    get.mockImplementation((path, ...rest) =>
+      path === "/kanban"
+        ? Promise.resolve({ error: undefined, response: new Response(null, { status: 500 }) })
+        : (working?.(path, ...rest) ?? Promise.reject(new Error("sin mock"))),
+    );
+    click(copy.goals.chooseTasksFor(1));
+
+    expect((await within(dialog()).findByRole("alert")).textContent).toBe(copy.goals.loadError);
+    fireEvent.click(box(/Escribir inicio/));
+    expect(box(/Definir el mapa/).checked).toBe(true);
+    if (working) get.mockImplementation(working);
+    fireEvent.click(within(dialog()).getByRole("button", { name: strings.errors.retry }));
+    expect(
+      await within(dialog()).findByRole("checkbox", { name: /Renovar el dominio/ }),
+    ).toBeTruthy();
+    expect(box(/Escribir inicio/).checked).toBe(false);
+  });
+
+  it("área y objetivo se eligen en el diálogo y viajan al guardar", async () => {
+    await renderGoal({ title: "Entrenar", progress: 0 });
+    const opener = screen.getByRole("button", { name: copy.goals.linksFor(1) });
+    await waitFor(() => {
+      expect(opener).toHaveProperty("disabled", false);
+    });
+    opener.focus();
+    fireEvent.click(opener);
+    fireEvent.click(
+      await within(screen.getByRole("dialog")).findByRole("checkbox", { name: /Lanzar/ }),
+    );
+    fireEvent.click(within(dialog()).getByRole("button", { name: copy.goals.ready }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(await saveAndGetGoals()).toMatchObject([{ area_ids: ["area-1"], goal_ids: ["obj-1"] }]);
+  });
+
+  it("una meta nueva viaja sin id y con las tres listas", async () => {
+    mockApi();
+    renderPage();
+    await screen.findByRole("checkbox", { name: copy.checklist.inbox_empty });
+    addGoal("Nueva", 1);
+
+    expect(await saveAndGetGoals()).toStrictEqual([
+      { title: "Nueva", progress: 0, action_ids: [], area_ids: [], goal_ids: [] },
+    ]);
+  });
+
+  it("en la semana actual una meta sin acciones no muestra el porcentaje guardado", async () => {
+    await renderGoal({ title: "Meta", progress: 65 });
+
+    expect(screen.getByText(copy.goals.noActions)).toBeTruthy();
+    expect(screen.queryByText(/65/)).toBeNull();
+  });
+
+  it("el historial muestra acciones, porcentaje o Sin acciones", async () => {
+    mockApi({
+      reviews: [
+        review(
+          PAST,
+          [],
+          [linkedGoal, { title: "A mano", progress: 65 }, { title: "Vacía", progress: 0 }],
+        ),
+      ],
+    });
+    renderPage();
+
+    const history = await screen.findByRole("region", { name: copy.history.title });
+    for (const text of [
+      copy.history.goalActions("Renovar el sitio", 1, 2),
+      copy.history.goal("A mano", 65),
+      copy.history.goalEmpty("Vacía"),
+    ]) {
+      expect(within(history).getByText(text)).toBeTruthy();
+    }
+  });
+
+  async function reloadReviews(queryClient: QueryClient, server: Server) {
+    mockApi(server);
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: WEEKLY_REVIEWS_KEY });
+    });
+  }
+
+  it.each([
+    ["un área borrada no viaja", { areas: [] }, { area_ids: [], goal_ids: [] }],
+    [
+      "un objetivo movido a un área sin vincular no viaja",
+      { goals: [{ ...GOAL, area_id: "area-2" }] },
+      { area_ids: ["area-1"], goal_ids: [] },
+    ],
+  ])("al guardar, %s", async (_, override, expected) => {
+    const lists: { areas?: unknown[]; goals?: unknown[] } = override;
+    mockApi({ reviews: [review(CURRENT, [], [linkedGoal])] });
+    const working = get.getMockImplementation();
+    get.mockImplementation((path, ...rest) => {
+      if (path === "/areas" && lists.areas) return Promise.resolve(ok({ areas: lists.areas }));
+      if (path === "/goals" && lists.goals) return Promise.resolve(ok({ goals: lists.goals }));
+      return working?.(path, ...rest) ?? Promise.reject(new Error("sin mock"));
+    });
+    renderPage();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: copy.goals.linksFor(1) })).toHaveProperty(
+        "disabled",
+        false,
+      );
+    });
+
+    expect(await saveAndGetGoals()).toMatchObject([expected]);
+  });
+
+  it("sin áreas ni objetivos cargados, los vínculos viajan como están", async () => {
+    mockApi({ reviews: [review(CURRENT, [], [linkedGoal])] });
+    const working = get.getMockImplementation();
+    get.mockImplementation((path, ...rest) =>
+      path === "/areas" || path === "/goals"
+        ? new Promise<never>(() => undefined)
+        : (working?.(path, ...rest) ?? Promise.reject(new Error("sin mock"))),
+    );
+    renderPage();
+    await screen.findByLabelText(copy.goals.titleFor(1));
+
+    expect(await saveAndGetGoals()).toMatchObject([{ area_ids: ["area-1"], goal_ids: ["obj-1"] }]);
+  });
+
+  it("si fallan áreas u objetivos avisa y deja reintentar", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mockApi({ reviews: [review(CURRENT, [], [linkedGoal])] });
+    const working = get.getMockImplementation();
+    get.mockImplementation((path, ...rest) =>
+      path === "/areas"
+        ? Promise.resolve({ error: undefined, response: new Response(null, { status: 500 }) })
+        : (working?.(path, ...rest) ?? Promise.reject(new Error("sin mock"))),
+    );
+    renderPage();
+
+    expect(await screen.findByText(copy.goals.linksError)).toBeTruthy();
+    if (working) get.mockImplementation(working);
+    click(strings.errors.retry);
+    expect(await screen.findByText("Trabajo")).toBeTruthy();
+    expect(screen.queryByText(copy.goals.linksError)).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: copy.goals.chooseTasksFor(1) }),
+    );
+  });
+
+  it("una elegida guardada que se destildó se puede volver a elegir", async () => {
+    await renderGoal();
+    await openTasks();
+    fireEvent.click(box(/Definir el mapa/));
+    fireEvent.click(within(dialog()).getByRole("button", { name: copy.goals.ready }));
+    await openTasks();
+
+    const others = within(dialog()).getByRole("group", { name: copy.goals.others });
+    fireEvent.click(within(others).getByRole("checkbox", { name: /Definir el mapa/ }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: copy.goals.ready }));
+    expect(await saveAndGetGoals()).toMatchObject([{ action_ids: ["a-2", "a-1"] }]);
+  });
+
+  it("los avisos de la búsqueda están en una región que ya existe", async () => {
+    await renderGoal();
+    await openTasks();
+    const regions = within(dialog()).getAllByRole("status");
+    fireEvent.change(searchBox(), { target: { value: "zzz" } });
+
+    const region = within(dialog()).getByText(copy.goals.noMatches).closest('[role="status"]');
+    expect(regions).toContain(region);
+  });
+
+  it.each([1, 3])("al quitar una meta de %i, el foco va a Agregar meta", async (count) => {
+    const goals = ["Uno", "Dos", "Tres"].slice(0, count);
+    mockApi({
+      reviews: [
+        review(
+          CURRENT,
+          [],
+          goals.map((title) => ({ title, progress: 0 })),
+        ),
+      ],
+    });
+    renderPage();
+    await screen.findByLabelText(copy.goals.titleFor(1));
+    click(copy.goals.removeFor(1));
+
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: copy.goals.add }));
+  });
+
+  it("lo hecho según lo guardado gana a la copia del borrador", async () => {
+    mockApi({ reviews: [review(CURRENT, [], [linkedGoal])] });
+    const queryClient = renderPage();
+    fireEvent.change(await screen.findByLabelText(copy.goals.titleFor(1)), {
+      target: { value: "Borrador" },
+    });
+
+    const actions = linkedGoal.actions.map((a) => ({ ...a, done: true }));
+    await reloadReviews(queryClient, {
+      reviews: [review(CURRENT, [], [{ ...linkedGoal, actions }])],
+    });
+
+    expect(await screen.findByText(copy.goals.progress(2, 2))).toBeTruthy();
+    expect(screen.getByDisplayValue("Borrador")).toBeTruthy();
+  });
+
+  it("al quitar la primera de dos metas, la otra conserva id y vínculos", async () => {
+    mockApi({ reviews: [review(CURRENT, [], [{ title: "Uno", progress: 0 }, linkedGoal])] });
+    renderPage();
+    await screen.findByLabelText(copy.goals.titleFor(2));
+    click(copy.goals.removeFor(1));
+
+    expect(await saveAndGetGoals()).toMatchObject([
+      { id: "goal-2", action_ids: ["a-1", "a-2"], area_ids: ["area-1"], goal_ids: ["obj-1"] },
+    ]);
+  });
+
+  it("un 422 en goals.action_ids muestra el mensaje del servidor", async () => {
+    await renderGoal();
+    const message = "Esa acción ya no existe.";
+    put.mockResolvedValueOnce(
+      fail(422, "validation-error", [{ field: "goals.action_ids", message }]),
+    );
+    click(copy.save);
+
+    const title = screen.getByLabelText(copy.goals.titleFor(1));
+    await waitFor(() => {
+      expect(errorOf(title)).toBe(message);
+    });
+  });
+
+  it("en solo lectura la tarjeta muestra las hechas sobre el total", async () => {
+    mockApi({ reviews: [review(CURRENT, [], [linkedGoal])] });
+    const queryClient = renderPage();
+    await screen.findByLabelText(copy.goals.titleFor(1));
+    await reloadReviews(queryClient, {
+      reviews: [review(CURRENT, [], [linkedGoal])],
+      current: NEXT,
+      next: "2026-12-21",
+    });
+
+    await screen.findByText(copy.readOnly);
+    expect(screen.getByText(copy.goals.progress(1, 2))).toBeTruthy();
+    expect(screen.getByText("1 / 2")).toBeTruthy();
   });
 });

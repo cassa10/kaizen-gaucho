@@ -84,7 +84,7 @@ var fullChecklist = weeklyreview.Checklist{InboxEmpty: true, WaitingReviewed: tr
 // fullReview es la revisión que devuelve el caso de uso para reviewFull: los títulos ya recortados.
 func fullReview() weeklyreview.Review {
 	return weeklyreview.Review{WeekStart: reviewWeek, Checklist: fullChecklist, Goals: []weeklyreview.Goal{
-		{ID: goalUUID, Title: "Terminar el informe", Progress: 40, Actions: []weeklyreview.GoalAction{{ID: actionUUID, Title: "Escribir", Done: true}, {ID: objUUID, Title: "Revisar"}}, AreaIDs: []string{areaUUID}, GoalIDs: []string{objUUID}},
+		{ID: goalUUID, Title: "Terminar el informe", Progress: 40, Actions: []weeklyreview.GoalAction{{ID: actionUUID, Title: "Escribir", ProjectTitle: new("Informe anual"), Done: true}, {ID: objUUID, Title: "Revisar"}}, AreaIDs: []string{areaUUID}, GoalIDs: []string{objUUID}},
 		{ID: areaUUID, Title: "Salir a correr"},
 	}}
 }
@@ -95,7 +95,7 @@ func fullReviewBody() reviewBody {
 		WeekStart: reviewWeek,
 		Checklist: reviewChecklistBody{InboxEmpty: true, WaitingReviewed: true, RemindersReviewed: new(false), PausedReviewed: true, NotesPlaced: new(false), GoalsReviewed: true},
 		Goals: []reviewGoalBody{
-			{ID: goalUUID, Title: "Terminar el informe", Progress: 40, Actions: []reviewActionBody{{ID: actionUUID, Title: "Escribir", Done: true}, {ID: objUUID, Title: "Revisar"}}, ActionsDone: 1, ActionsTotal: 2, AreaIDs: []string{areaUUID}, GoalIDs: []string{objUUID}},
+			{ID: goalUUID, Title: "Terminar el informe", Progress: 40, Actions: []reviewActionBody{{ID: actionUUID, Title: "Escribir", ProjectTitle: new("Informe anual"), Done: true}, {ID: objUUID, Title: "Revisar"}}, ActionsDone: 1, ActionsTotal: 2, AreaIDs: []string{areaUUID}, GoalIDs: []string{objUUID}},
 			{ID: areaUUID, Title: "Salir a correr", Actions: []reviewActionBody{}, AreaIDs: []string{}, GoalIDs: []string{}},
 		},
 	}
@@ -345,7 +345,7 @@ func TestContractWeeklyReviews(t *testing.T) {
 func TestWeeklyReviewFields(t *testing.T) {
 	t.Parallel()
 	const want = `{"current_week_start":"2026-12-07","next_week_start":"2026-12-14","reviews":[` +
-		`{"week_start":"2026-12-14","checklist":` + reviewChecklistJSON + `,"goals":[{"id":"` + goalUUID + `","title":"Terminar el informe","progress":40,"actions":[{"id":"` + actionUUID + `","title":"Escribir","done":true},{"id":"` + objUUID + `","title":"Revisar","done":false}],"actions_done":1,"actions_total":2,"area_ids":["` + areaUUID + `"],"goal_ids":["` + objUUID + `"]},{"id":"` + areaUUID + `","title":"Salir a correr","progress":0,"actions":[],"actions_done":0,"actions_total":0,"area_ids":[],"goal_ids":[]}]},` +
+		`{"week_start":"2026-12-14","checklist":` + reviewChecklistJSON + `,"goals":[{"id":"` + goalUUID + `","title":"Terminar el informe","progress":40,"actions":[{"id":"` + actionUUID + `","title":"Escribir","project_title":"Informe anual","done":true},{"id":"` + objUUID + `","title":"Revisar","project_title":null,"done":false}],"actions_done":1,"actions_total":2,"area_ids":["` + areaUUID + `"],"goal_ids":["` + objUUID + `"]},{"id":"` + areaUUID + `","title":"Salir a correr","progress":0,"actions":[],"actions_done":0,"actions_total":0,"area_ids":[],"goal_ids":[]}]},` +
 		`{"week_start":"2026-12-07","checklist":{"inbox_empty":false,"projects_next_action":false,"waiting_reviewed":false,"reminders_reviewed":null,"paused_reviewed":false,"notes_placed":null,"goals_reviewed":false},"goals":[]}]}`
 	h := NewRouter(testDeps(RouterDeps{WeeklyReviews: &fakeWeeklyReviews{list: listWithReviews()}}))
 	rec := do(h, http.MethodGet, reviewsPath, "", "", nil, map[string]string{"Authorization": bearerGood})

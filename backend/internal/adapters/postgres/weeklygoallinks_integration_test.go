@@ -122,7 +122,7 @@ func TestWeeklyGoalLinksRoundTrip(t *testing.T) {
 	done := g.action(t, "done = true, done_at = '2026-12-08T12:00:00Z'")
 	delegated := g.action(t, "delegated_to = 'Ana', follow_up_date = '2026-12-20'")
 	reminder := g.action(t, "is_reminder = true, reminder_at = '2026-12-20T12:00:00Z'")
-	someday := g.action(t, "someday = true")
+	someday := g.action(t, "someday = true, project_id = NULL") // sin proyecto
 	before, err := g.repo.ListProjects(g.ctx, g.user, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -140,6 +140,9 @@ func TestWeeklyGoalLinksRoundTrip(t *testing.T) {
 	wantGoalLinks(t, got[0], []string{open, done, delegated, reminder, someday}, areas, objectives)
 	wantGoalLinks(t, got[1], []string{open}, []string{g.area2}, []string{})
 	for _, a := range got[0].Actions {
+		if (a.ID == someday) != (a.ProjectTitle == nil) || a.ProjectTitle != nil && *a.ProjectTitle != "Proyecto de prueba" {
+			t.Fatalf("acción = %+v; want título de proyecto, nil solo sin proyecto", a)
+		}
 		if a.Title != "Acción" || a.Done != (a.ID == done) {
 			t.Fatalf("acción = %+v", a)
 		}

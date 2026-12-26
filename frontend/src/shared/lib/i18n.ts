@@ -1142,7 +1142,32 @@ export const strings = {
       add: "Agregar meta",
       removeFor: (n: number) => `Quitar la meta ${String(n)}`,
       titleFor: (n: number) => `Meta ${String(n)}`,
-      progressFor: (n: number) => `Avance de la meta ${String(n)} (0 a 100)`,
+      noActions: "Sin acciones",
+      progress: (done: number, total: number) =>
+        total === 1
+          ? `${String(done)} de 1 tarea hecha`
+          : `${String(done)} de ${String(total)} tareas hechas`,
+      toggleFor: (n: number) => `Ver las tareas de la meta ${String(n)}`,
+      done: "Hecha",
+      pending: "Pendiente",
+      chooseTasks: "Elegir tareas",
+      chooseTasksFor: (n: number) => `Elegir tareas de la meta ${String(n)}`,
+      links: "Área y objetivo",
+      linksFor: (n: number) => `Área y objetivo de la meta ${String(n)}`,
+      tasksTitle: "Tareas de la meta",
+      search: "Buscar por tarea o proyecto",
+      chosen: "Elegidas",
+      others: "Otras acciones abiertas",
+      noProject: "Sin proyecto",
+      noMatches: "Ninguna tarea coincide con la búsqueda.",
+      noOthers: "No hay otras acciones abiertas.",
+      selected: (n: number) =>
+        n === 0 ? "Ninguna elegida" : n === 1 ? "1 elegida" : `${String(n)} elegidas`,
+      draftHint: "Los cambios se guardan con la revisión.",
+      ready: "Listo",
+      loading: "Cargando tus acciones…",
+      loadError: "No pudimos cargar las acciones abiertas.",
+      linksError: "No pudimos cargar las áreas y los objetivos.",
     },
     history: {
       title: "Semanas anteriores",
@@ -1150,6 +1175,9 @@ export const strings = {
       stepsDone: (done: number, total: number) => `${String(done)} de ${String(total)} pasos`,
       noGoals: "Sin metas.",
       goal: (title: string, progress: number) => `${title}: ${String(progress)} %`,
+      goalActions: (title: string, done: number, total: number) =>
+        `${title}: ${String(done)} / ${String(total)}`,
+      goalEmpty: (title: string) => `${title}: Sin acciones`,
     },
     errors: {
       saveTitle: "No pudimos guardar la revisión",

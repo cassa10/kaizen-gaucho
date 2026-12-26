@@ -1,10 +1,19 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import type { WeekReview } from "./queries";
 
-// El avance se edita como texto: un campo vacío no se vuelve 0 en silencio.
+export type GoalAction = WeekReview["goals"][number]["actions"][number];
+
 export interface GoalDraft {
+  /** Clave de React estable: al quitar una meta, el estado de su tarjeta no pasa a otra. */
+  key: string;
+  /** Sin id es una meta nueva. */
+  id?: string;
   title: string;
-  progress: string;
+  /** Lo guardado; ya no se edita. */
+  progress: number;
+  actions: GoalAction[];
+  area_ids: string[];
+  goal_ids: string[];
 }
 
 export interface Draft {

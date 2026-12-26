@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, NavigationType, useLocation, useNavigationType } from "react-router";
 import { classifyError } from "../../shared/lib/classifyError";
 import { useErrorDialog } from "../../shared/ui/ErrorDialog";
@@ -15,6 +17,11 @@ import { useReminders } from "../reminders/queries";
 import { useFocusInvalid } from "../settings/useFocusInvalid";
 import { isWaitingDelegation, useToday, WAITING_ID } from "../today/queries";
 import { useNotes, isUnfiled } from "../learning/noteQueries";
+import { AREAS_KEY, type Area } from "../planning/areaQueries";
+import { GOALS_KEY, type Goal } from "../planning/goalQueries";
+import { GoalCard } from "./GoalCard";
+import { GoalLinkDialog } from "./GoalLinkDialog";
+import { GoalTasksDialog } from "./GoalTasksDialog";
 import { useDrafts, type Draft, type GoalDraft } from "./ReviewDrafts";
 import type { ReviewReturnState } from "./ReviewReturn";
 import {
@@ -25,6 +32,9 @@ import {
   type WeekReviewInput,
   type WeekReviewList,
 } from "./queries";
+// Los diálogos y la marca de área son los de proyectos; las rutas son lazy y cada una carga su CSS.
+import "../projects/ProjectsPage.css";
+import "../projects/ProjectDetailPage.css";
 import "./WeeklyReviewPage.css";
 import { OPTIONAL } from "../../state/optionalQuery";
 
@@ -196,8 +206,18 @@ function ReviewWeeks({ list }: ReviewWeeksProps) {
                         <p className="review-hint">{copy.history.noGoals}</p>
                       ) : (
                         <ul className="review-list">
-                          {review.goals.map((goal, index) => (
-                            <li key={index}>{copy.history.goal(goal.title, goal.progress)}</li>
+                          {review.goals.map((goal) => (
+                            <li key={goal.id}>
+                              {goal.actions_total > 0
+                                ? copy.history.goalActions(
+                                    goal.title,
+                                    goal.actions_done,
+                                    goal.actions_total,
+                                  )
+                                : goal.progress > 0
+                                  ? copy.history.goal(goal.title, goal.progress)
+                                  : copy.history.goalEmpty(goal.title)}
+                            </li>
                           ))}
                         </ul>
                       )}
@@ -279,12 +299,10 @@ function WithStepHints({ nextWeekStart, children }: WithStepHintsProps) {
   });
 }
 
-// Lo que el cliente ya sabe que el servidor va a rechazar (RN-50): título vacío al recortar, avance que no es entero de 0 a 100.
+// Lo que el cliente ya sabe que el servidor va a rechazar (RN-50): título vacío al recortar.
 const titleInvalid = (goal: GoalDraft) => goal.title.trim() === "";
-function progressInvalid({ progress }: GoalDraft) {
-  const value = Number(progress);
-  return progress.trim() === "" || !Number.isInteger(value) || value < 0 || value > 100;
-}
+
+let newGoals = 0;
 
 interface ReviewEditorProps {
   weekStart: string;
@@ -299,6 +317,8 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
   const formRef = useRef<HTMLFormElement>(null);
   const save = usePutWeeklyReview(weekStart);
   const showError = useErrorDialog();
+  const queryClient = useQueryClient();
+  const addRef = useRef<HTMLButtonElement>(null);
   const { select, drafts, setDrafts } = useDrafts();
   const draft = editable ? drafts[weekStart] : undefined;
   const checklist = draft?.checklist ?? saved?.checklist ?? EMPTY_CHECKLIST;
@@ -306,12 +326,25 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
   const stepsDone = steps.filter((step) => checklist[step]).length;
   // Se prende solo al tildar el último paso: abrir una revisión ya completa no festeja.
   const [celebrating, setCelebrating] = useState(false);
-  const goals =
+  const goals: GoalDraft[] =
     draft?.goals ??
     (saved?.goals ?? []).map((goal) => ({
+      key: goal.id,
+      id: goal.id,
       title: goal.title,
-      progress: String(goal.progress),
+      progress: goal.progress,
+      actions: goal.actions,
+      area_ids: goal.area_ids,
+      goal_ids: goal.goal_ids,
     }));
+  // El borrador puede sobrevivir mientras la acción se completa en otra pantalla: manda lo guardado.
+  const fresh = new Map(
+    saved?.goals.flatMap((goal) => goal.actions.map((action) => [action.id, action])),
+  );
+  const actionsOf = (goal: GoalDraft) => goal.actions.map((a) => fresh.get(a.id) ?? a);
+  const [dialog, setDialog] = useState<{ kind: "tasks" | "links"; key: string }>();
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const dialogGoal = editable ? goals.find((goal) => goal.key === dialog?.key) : undefined;
 
   function edit(change: Partial<Draft>) {
     if (save.isError || save.isSuccess) save.reset();
@@ -326,28 +359,59 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
   const fields: Partial<Record<string, string>> =
     save.error instanceof HttpError ? save.error.fields : {};
   // El servidor no dice cuál meta falla: el mensaje es de todas, pero solo se marcan las que el borrador ya delata, para que el foco vaya a la mala y no a la primera.
-  const goalsError = [fields.goals, fields["goals.title"], fields["goals.progress"]]
+  const goalsError = [
+    fields.goals,
+    fields["goals.title"],
+    fields["goals.id"],
+    fields["goals.action_ids"],
+    fields["goals.area_ids"],
+    fields["goals.goal_ids"],
+  ]
     .filter((message) => message !== undefined)
     .join(" ");
 
-  function changeGoal(index: number, change: Partial<GoalDraft>) {
-    edit({ goals: goals.map((goal, i) => (i === index ? { ...goal, ...change } : goal)) });
+  function changeGoal(key: string, change: Partial<GoalDraft>) {
+    edit({ goals: goals.map((goal) => (goal.key === key ? { ...goal, ...change } : goal)) });
+  }
+
+  function closeDialog() {
+    setDialog(undefined);
+  }
+
+  // Un área u objetivo borrado o movido en otra pantalla daría 422 en cada guardado. Sin las listas cargadas no se toca nada.
+  function linksOf(goal: GoalDraft) {
+    const areas = queryClient.getQueryData<{ areas: Area[] }>(AREAS_KEY)?.areas;
+    const objectives = queryClient.getQueryData<{ goals: Goal[] }>(GOALS_KEY)?.goals;
+    if (!areas || !objectives) return { area_ids: goal.area_ids, goal_ids: goal.goal_ids };
+    const area_ids = goal.area_ids.filter((areaId) => areas.some((area) => area.id === areaId));
+    const goal_ids = goal.goal_ids.filter((goalId) =>
+      objectives.some((o) => o.id === goalId && area_ids.includes(o.area_id)),
+    );
+    return { area_ids, goal_ids };
   }
 
   function submit() {
     if (save.isPending) return;
-    const body: WeekReviewInput = {
+    // Se arma en cada intento: Reintentar no manda vínculos viejos.
+    const body = (): WeekReviewInput => ({
       // Una revisión anterior a estos pasos los trae en null y el PUT pide un booleano.
       checklist: {
         ...checklist,
         reminders_reviewed: checklist.reminders_reviewed ?? false,
         notes_placed: checklist.notes_placed ?? false,
       },
-      goals: goals.map((goal) => ({ title: goal.title, progress: Number(goal.progress) })),
-    };
+      // Lista que falta es lista vacía para el servidor: van siempre las tres.
+      goals: goals.map((goal) => ({
+        id: goal.id,
+        title: goal.title,
+        progress: goal.progress,
+        action_ids: goal.actions.map((action) => action.id),
+        ...linksOf(goal),
+      })),
+    });
     // La respuesta puede llegar en otra pantalla o después de una edición nueva. Si falla, el borrador queda disponible para reintentar.
     const run = () =>
-      save.mutateAsync(body).then(() => {
+      save.mutateAsync(body()).then(() => {
         setCelebrating(false);
         if (!draft) return;
         setDrafts((previous) => {
@@ -409,141 +473,150 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
   }
 
   return (
-    <form
-      ref={formRef}
-      className="review-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        submit();
-      }}
-    >
-      {!editable && <p className="review-hint">{copy.readOnly}</p>}
-      {/* disabled sin aria-busy: la cuenta de pasos de este grupo es una región en vivo. */}
-      <fieldset className="review-group" disabled={save.isPending}>
-        <legend>
-          <span className="review-subtitle">
-            <span>{copy.checklist.legend}</span>
-            <span className="review-count" aria-live="polite">
-              {stepsDone} / {steps.length}
-            </span>
-          </span>
-        </legend>
-        <progress max={steps.length} value={stepsDone} aria-hidden="true" />
-        {renderSteps(hints)}
-        <div role="status">
-          {celebrating && (
-            <p className="review-celebration">
-              <Icon name="check" />
-              {copy.completed}
-              {CONFETTI.map((angle) => (
-                <i
-                  key={angle}
-                  aria-hidden="true"
-                  style={{ "--angle": `${String(angle)}deg` } as CSSProperties}
-                />
-              ))}
-            </p>
-          )}
-        </div>
-      </fieldset>
-      <fieldset
-        className="review-group"
-        aria-describedby={`${id}-goals-error`}
-        disabled={save.isPending}
-        aria-busy={save.isPending}
+    <>
+      <form
+        ref={formRef}
+        className="review-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
       >
-        <legend>
-          <span className="review-subtitle">
-            <span>{copy.goals.legend}</span>
-          </span>
-        </legend>
-        {goals.length === 0 && <p className="review-hint">{copy.goals.empty}</p>}
-        {goals.map((goal, index) => (
-          <div key={index} className="review-goal">
-            <div className="review-fields">
-              <input
-                type="text"
-                className="review-goal-title"
-                aria-label={copy.goals.titleFor(index + 1)}
-                placeholder={copy.goals.titleFor(index + 1)}
-                value={goal.title}
-                required
-                disabled={!editable}
-                aria-invalid={fields["goals.title"] !== undefined && titleInvalid(goal)}
-                aria-describedby={`${id}-goals-error`}
-                onChange={(event) => {
-                  changeGoal(index, { title: event.target.value });
-                }}
-              />
-              <input
-                type="number"
-                className="review-goal-progress"
-                aria-label={copy.goals.progressFor(index + 1)}
-                inputMode="numeric"
-                min={0}
-                max={100}
-                step={1}
-                required
-                value={goal.progress}
-                disabled={!editable}
-                aria-invalid={fields["goals.progress"] !== undefined && progressInvalid(goal)}
-                aria-describedby={`${id}-goals-error`}
-                onChange={(event) => {
-                  changeGoal(index, { progress: event.target.value });
-                }}
-              />
-              <span aria-hidden="true">%</span>
-            </div>
-            <progress max={100} value={Number(goal.progress) || 0} aria-hidden="true" />
-            {editable && (
-              <button
-                type="button"
-                className="review-remove"
-                title={copy.goals.removeFor(index + 1)}
-                aria-label={copy.goals.removeFor(index + 1)}
-                onClick={() => {
-                  edit({ goals: goals.filter((_, i) => i !== index) });
-                }}
-              >
-                <Icon name="plus" />
-              </button>
+        {!editable && <p className="review-hint">{copy.readOnly}</p>}
+        {/* disabled sin aria-busy: la cuenta de pasos de este grupo es una región en vivo. */}
+        <fieldset className="review-group" disabled={save.isPending}>
+          <legend>
+            <span className="review-subtitle">
+              <span>{copy.checklist.legend}</span>
+              <span className="review-count" aria-live="polite">
+                {stepsDone} / {steps.length}
+              </span>
+            </span>
+          </legend>
+          <progress max={steps.length} value={stepsDone} aria-hidden="true" />
+          {renderSteps(hints)}
+          <div role="status">
+            {celebrating && (
+              <p className="review-celebration">
+                <Icon name="check" />
+                {copy.completed}
+                {CONFETTI.map((angle) => (
+                  <i
+                    key={angle}
+                    aria-hidden="true"
+                    style={{ "--angle": `${String(angle)}deg` } as CSSProperties}
+                  />
+                ))}
+              </p>
             )}
           </div>
-        ))}
-        {/* Contenedor siempre montado: los campos lo referencian con aria-describedby. Lo anuncia el role="alert" de abajo, este párrafo no. */}
-        <p id={`${id}-goals-error`} className="review-error">
-          {goalsError}
-        </p>
-      </fieldset>
-      {editable && (
-        <>
-          <p role="alert" className="review-error">
-            {info?.display === "form" ? reviewFailure(save.error) : ""}
+        </fieldset>
+        <fieldset
+          className="review-group"
+          aria-describedby={`${id}-goals-error`}
+          disabled={save.isPending}
+          aria-busy={save.isPending}
+        >
+          <legend>
+            <span className="review-subtitle">
+              <span>{copy.goals.legend}</span>
+            </span>
+          </legend>
+          {goals.length === 0 && <p className="review-hint">{copy.goals.empty}</p>}
+          {goals.map((goal, index) => (
+            <GoalCard
+              key={goal.key}
+              number={index + 1}
+              goal={goal}
+              actions={actionsOf(goal)}
+              editable={editable}
+              titleInvalid={fields["goals.title"] !== undefined && titleInvalid(goal)}
+              errorId={`${id}-goals-error`}
+              onTitle={(title) => {
+                changeGoal(goal.key, { title });
+              }}
+              onRemove={() => {
+                // El botón tocado desaparece. Con 3 metas, Agregar meta recién se monta al quitar.
+                flushSync(() => {
+                  edit({ goals: goals.filter((other) => other.key !== goal.key) });
+                });
+                addRef.current?.focus();
+              }}
+              onOpen={(kind, button) => {
+                opener.current = button;
+                setDialog({ kind, key: goal.key });
+              }}
+            />
+          ))}
+          {/* Contenedor siempre montado: los campos lo referencian con aria-describedby. Lo anuncia el role="alert" de abajo, este párrafo no. */}
+          <p id={`${id}-goals-error`} className="review-error">
+            {goalsError}
           </p>
-          {info?.display === "warning" && <Notice role="alert">{info.message}</Notice>}
-          <p role="status">{save.isSuccess && !draft ? copy.saved : ""}</p>
-          <div className="review-actions">
-            {goals.length < MAX_GOALS && (
-              <button
-                type="button"
-                className="review-button"
-                onClick={() => {
-                  edit({ goals: [...goals, { title: "", progress: "0" }] });
-                }}
-              >
-                <Icon name="plus" />
-                {copy.goals.add}
+        </fieldset>
+        {editable && (
+          <>
+            <p role="alert" className="review-error">
+              {info?.display === "form" ? reviewFailure(save.error) : ""}
+            </p>
+            {info?.display === "warning" && <Notice role="alert">{info.message}</Notice>}
+            <p role="status">{save.isSuccess && !draft ? copy.saved : ""}</p>
+            <div className="review-actions">
+              {goals.length < MAX_GOALS && (
+                <button
+                  ref={addRef}
+                  type="button"
+                  className="review-button"
+                  onClick={() => {
+                    newGoals += 1;
+                    const added = {
+                      title: "",
+                      progress: 0,
+                      actions: [],
+                      area_ids: [],
+                      goal_ids: [],
+                    };
+                    edit({ goals: [...goals, { key: `new-${String(newGoals)}`, ...added }] });
+                  }}
+                >
+                  <Icon name="plus" />
+                  {copy.goals.add}
+                </button>
+              )}
+              <button type="submit" className="review-primary" disabled={save.isPending}>
+                <Icon name="check" />
+                {save.isPending && <Spinner />}
+                {save.isPending ? strings.inbox.saving : copy.save}
               </button>
-            )}
-            <button type="submit" className="review-primary" disabled={save.isPending}>
-              <Icon name="check" />
-              {save.isPending && <Spinner />}
-              {save.isPending ? strings.inbox.saving : copy.save}
-            </button>
-          </div>
-          <SlowNotice pending={save.isPending} />
-        </>
+            </div>
+            <SlowNotice pending={save.isPending} />
+          </>
+        )}
+      </form>
+      {/* Fuera del formulario: traen el suyo, y un submit anidado guardaría la revisión. */}
+      {dialogGoal && dialog?.kind === "tasks" && (
+        <GoalTasksDialog
+          goalTitle={dialogGoal.title}
+          chosen={actionsOf(dialogGoal)}
+          saved={saved?.goals.find((goal) => goal.id === dialogGoal.id)?.actions ?? []}
+          returnFocusTo={opener}
+          onClose={closeDialog}
+          onDone={(actions) => {
+            changeGoal(dialogGoal.key, { actions });
+            closeDialog();
+          }}
+        />
       )}
-    </form>
+      {dialogGoal && dialog?.kind === "links" && (
+        <GoalLinkDialog
+          current={dialogGoal}
+          returnFocusTo={opener}
+          onClose={closeDialog}
+          onSave={(links) => {
+            changeGoal(dialogGoal.key, links);
+            closeDialog();
+          }}
+        />
+      )}
+    </>
   );
 }
