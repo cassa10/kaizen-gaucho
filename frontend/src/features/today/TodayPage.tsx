@@ -1,9 +1,11 @@
-import { useState, useSyncExternalStore } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import { strings } from "../../shared/lib/i18n";
+import { Icon } from "../../shared/ui/Icon";
 import { Skeleton } from "../../shared/ui/Skeleton";
 import { formatDay } from "../inbox/time";
-import { useWeeklyReviews } from "../review/queries";
+import { GoalTasks } from "../review/GoalTasks";
+import { useWeeklyReviews, type WeekReview } from "../review/queries";
 import { PlanSection } from "./PlanSection";
 import { useToday } from "./queries";
 // Los avisos y los modales de reprogramar usan estos estilos, que la carga por ruta trae solo con Recordatorios.
@@ -82,20 +84,64 @@ function GoalsSection() {
         </p>
       ) : (
         <ul className="today-list">
-          {goals.map((goal, index) => (
-            <li key={index} className="today-row today-goal">
-              <p className="today-row-title">{goal.title}</p>
-              <span className="today-row-meta">{strings.today.goals.progress(goal.progress)}</span>
-              <progress
-                className="today-progress"
-                aria-label={goal.title}
-                value={goal.progress}
-                max={100}
-              />
-            </li>
+          {goals.map((goal) => (
+            <GoalRow key={goal.id} goal={goal} />
           ))}
         </ul>
       )}
     </section>
+  );
+}
+
+function GoalRow({ goal }: { goal: WeekReview["goals"][number] }) {
+  const listId = useId();
+  const [open, setOpen] = useState(false);
+  const { title, actions, actions_done: done, actions_total: total } = goal;
+  const copy = strings.review.goals;
+
+  if (total === 0) {
+    return (
+      <li className="today-row today-goal">
+        <div className="today-goal-head">
+          <p className="today-row-title">{title}</p>
+          <Link
+            to="/revision"
+            className="today-goal-choose"
+            aria-label={strings.today.goals.chooseTasksFor(title)}
+          >
+            {copy.chooseTasks}
+          </Link>
+        </div>
+        <p className="today-goal-empty">
+          <Icon name="upcoming" />
+          {copy.noActions}
+        </p>
+      </li>
+    );
+  }
+
+  return (
+    <li className="today-row today-goal">
+      <button
+        type="button"
+        className="today-goal-head today-goal-toggle"
+        aria-expanded={open}
+        aria-controls={listId}
+        onClick={() => {
+          setOpen(!open);
+        }}
+      >
+        <span className="today-row-title">{title}</span>{" "}
+        <span className="today-row-meta">
+          <span aria-hidden="true">
+            {done} / {total}
+          </span>
+          <span className="visually-hidden">{copy.progress(done, total)}</span>
+        </span>
+        <Icon name="next" />
+      </button>
+      <progress className="today-progress" max={total} value={done} aria-hidden="true" />
+      <GoalTasks id={listId} actions={actions} hidden={!open} />
+    </li>
   );
 }

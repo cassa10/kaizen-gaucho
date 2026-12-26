@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { creation } from "../../api/creation";
 import { api } from "../../api/client";
-import { FILTERS_KEY, PROJECTS_KEY, TODAY_KEY } from "../kanban/queries";
+import { FILTERS_KEY, PROJECTS_KEY, TODAY_KEY, WEEKLY_REVIEWS_KEY } from "../kanban/queries";
 import { REMINDERS_KEY } from "../reminders/queries";
 import {
   useCompleteNextAction,
@@ -115,6 +115,8 @@ describe("Para hoy se refresca al cambiar acciones y proyectos", () => {
 
     await waitFor(() => {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: TODAY_KEY });
+      // Las metas semanales muestran esas acciones (RN-50).
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: WEEKLY_REVIEWS_KEY });
     });
   });
 

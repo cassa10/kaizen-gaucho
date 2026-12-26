@@ -230,52 +230,6 @@
   color: var(--color-ocre);
 }
 
-.review-tasks {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  overflow-wrap: anywhere;
-}
-
-.review-tasks li {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding-block: 0.375rem;
-}
-
-.review-tasks li + li {
-  border-top: 1px solid var(--color-divider);
-}
-
-.review-tasks li > svg,
-.review-task-open {
-  flex: none;
-  width: 1.1rem;
-  height: 1.1rem;
-}
-
-.review-task-open {
-  box-sizing: border-box;
-  border: 1px solid var(--color-line);
-  border-radius: 50%;
-}
-
-.review-tasks li.is-done .review-task-title {
-  text-decoration: line-through;
-  color: var(--color-muted);
-}
-
-.review-task-title,
-.review-task-project {
-  display: block;
-}
-
-.review-task-project {
-  font-size: 0.875rem;
-  color: var(--color-muted);
-}
-
 .review-goal-links {
   column-gap: 1rem;
   overflow-wrap: anywhere;

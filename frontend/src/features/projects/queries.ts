@@ -13,6 +13,7 @@ import {
   SEGMENTS_KEY,
   SOMEDAY_KEY,
   TODAY_KEY,
+  WEEKLY_REVIEWS_KEY,
   problemError,
   type KanbanFilters,
 } from "../kanban/queries";
@@ -178,7 +179,7 @@ export function useProject(id: string) {
   });
 }
 
-/** Cambia acciones (marcar, agregar, cerrar o pasar a Algún día): el progreso del proyecto (detalle y listado), el tablero, Para hoy, los recordatorios (completarlos usa este mismo hook) y Algún día. */
+/** Cambia acciones (marcar, agregar, cerrar o pasar a Algún día): el progreso del proyecto (detalle y listado), el tablero, Para hoy, los recordatorios (completarlos usa este mismo hook), Algún día y las metas semanales. */
 function invalidateActions(queryClient: QueryClient) {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: PROJECTS_KEY }),
@@ -186,6 +187,7 @@ function invalidateActions(queryClient: QueryClient) {
     queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
     queryClient.invalidateQueries({ queryKey: REMINDERS_KEY }),
     queryClient.invalidateQueries({ queryKey: SOMEDAY_KEY }),
+    queryClient.invalidateQueries({ queryKey: WEEKLY_REVIEWS_KEY }),
   ]);
 }
 

@@ -223,11 +223,60 @@
 
 .today-goal {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.today-goal .today-progress {
-  grid-column: 1 / -1;
+.today-goal-head {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  min-height: 2.75rem;
+}
+
+.today-goal-head .today-row-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.today-goal-toggle {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.today-goal-toggle .today-row-meta {
+  white-space: nowrap;
+}
+
+.today-goal-toggle svg {
+  flex: none;
+  rotate: 90deg;
+}
+
+.today-goal-toggle[aria-expanded="true"] svg {
+  rotate: -90deg;
+}
+
+.today-goal-choose {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.today-goal-empty {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-ocre);
 }
 
 .today-progress {

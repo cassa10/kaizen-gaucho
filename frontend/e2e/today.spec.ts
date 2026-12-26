@@ -93,4 +93,83 @@ test.describe("hoy", () => {
     await expect(waiting).toContainText(title);
     await expect(waiting).toContainText("Delegado a Ana");
   });
+
+  test("las metas de la semana despliegan sus tareas y las vacías llevan a la Revisión", async ({
+    page,
+  }) => {
+    // Metas simuladas: no pisa la revisión de la cuenta ni deja acciones creadas.
+    const goal = { progress: 0, area_ids: [], goal_ids: [] };
+    // Sin espacios: a 320 px tiene que cortarse y no desbordar.
+    const long = "Palabralarga".repeat(15);
+    const action = {
+      id: "00000000-0000-7000-8000-000000000002",
+      title: "Renovar el dominio",
+      project_title: long,
+      done: true,
+    };
+    await page.route("**/api/v1/weekly-reviews?*", (route) =>
+      route.fulfill({
+        json: {
+          current_week_start: "2026-01-05",
+          next_week_start: "2026-01-12",
+          reviews: [
+            {
+              week_start: "2026-01-05",
+              checklist: {},
+              goals: [
+                {
+                  ...goal,
+                  id: "00000000-0000-7000-8000-000000000001",
+                  title: "Renovar el sitio",
+                  actions: [action],
+                  actions_done: 1,
+                  actions_total: 1,
+                },
+                {
+                  ...goal,
+                  id: "00000000-0000-7000-8000-000000000003",
+                  title: "Volver a entrenar",
+                  actions: [],
+                  actions_done: 0,
+                  actions_total: 0,
+                },
+                {
+                  ...goal,
+                  id: "00000000-0000-7000-8000-000000000004",
+                  title: long,
+                  actions: [{ ...action, title: long }],
+                  actions_done: 1,
+                  actions_total: 1,
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto("/hoy");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Contraseña").fill(password);
+    await page.getByRole("button", { name: "Entrar" }).click();
+
+    const goals = page.getByRole("region", { name: "Metas de la semana" });
+    const toggle = goals.getByRole("button", { name: /Renovar el sitio.*1 de 1 tarea hecha/ });
+    const task = goals.getByText("Renovar el dominio");
+    await expect(task).toBeHidden();
+    await toggle.focus();
+    await toggle.press("Enter");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(task).toBeVisible();
+    await goals.getByRole("button", { name: new RegExp(long) }).click();
+    await expect(goals.getByRole("listitem").getByText(long).last()).toBeVisible();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      ),
+    ).toBe(true);
+
+    await goals.getByRole("link", { name: "Elegir tareas · Volver a entrenar" }).click();
+    await expect(page.getByRole("heading", { name: "Revisión semanal", level: 1 })).toBeVisible();
+  });
 });

@@ -6,6 +6,7 @@ import { useAreas } from "../planning/areaQueries";
 import { useGoals } from "../planning/goalQueries";
 import { areaLinks } from "../projects/areaLinks";
 import { AreaMark } from "../projects/AreaMark";
+import { GoalTasks } from "./GoalTasks";
 import type { GoalAction, GoalDraft } from "./ReviewDrafts";
 
 const copy = strings.review.goals;
@@ -84,24 +85,7 @@ export function GoalCard(props: GoalCardProps) {
               <Icon name="next" />
             </button>
           </div>
-          <ul id={listId} className="review-tasks" hidden={!open}>
-            {actions.map((action) => (
-              <li key={action.id} className={action.done ? "is-done" : undefined}>
-                {action.done ? (
-                  <Icon name="check" />
-                ) : (
-                  <span className="review-task-open" aria-hidden="true" />
-                )}
-                <span>
-                  <span className="review-task-title">{action.title}</span>
-                  {action.project_title && (
-                    <span className="review-task-project">{action.project_title}</span>
-                  )}
-                  <span className="visually-hidden">{action.done ? copy.done : copy.pending}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
+          <GoalTasks id={listId} actions={actions} hidden={!open} />
         </>
       ) : // En una semana de solo lectura se conserva el porcentaje cargado a mano.
       !editable && goal.progress > 0 ? (

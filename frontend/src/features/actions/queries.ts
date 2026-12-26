@@ -4,7 +4,13 @@ import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { refreshAfterWrite } from "../../state/read";
 import { HttpError } from "../inbox/queries";
-import { KANBAN_KEY, PROJECTS_KEY, problemError, TODAY_KEY } from "../kanban/queries";
+import {
+  KANBAN_KEY,
+  PROJECTS_KEY,
+  problemError,
+  TODAY_KEY,
+  WEEKLY_REVIEWS_KEY,
+} from "../kanban/queries";
 import { REMINDERS_KEY } from "../reminders/queries";
 import { DAILY_PLANS_KEY } from "../today/dailyPlanQueries";
 
@@ -39,6 +45,7 @@ export function useEditNextAction() {
           queryClient.invalidateQueries({ queryKey: DAILY_PLANS_KEY }),
           queryClient.invalidateQueries({ queryKey: PROJECTS_KEY }),
           queryClient.invalidateQueries({ queryKey: REMINDERS_KEY }),
+          queryClient.invalidateQueries({ queryKey: WEEKLY_REVIEWS_KEY }),
         ]),
       ),
   });
