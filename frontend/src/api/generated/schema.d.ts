@@ -992,7 +992,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Guarda la revisión completa de la semana que empieza en week_start (RN-49 y RN-50). Reemplaza los siete pasos y las metas; es idempotente salvo por el id de las metas enviadas sin id, que reciben uno nuevo en cada guardado. Solo se edita la semana actual y la próxima del usuario. Exige Content-Type application/json. */
+        /** Guarda la revisión completa de la semana que empieza en week_start (RN-49 y RN-50). Reemplaza los ocho pasos y las metas; es idempotente salvo por el id de las metas enviadas sin id, que reciben uno nuevo en cada guardado. Solo se edita la semana actual y la próxima del usuario. Exige Content-Type application/json. */
         put: operations["putWeeklyReview"];
         post?: never;
         delete?: never;
@@ -1897,7 +1897,7 @@ export interface components {
             secondary: components["schemas"]["DailyPlanItem"][];
             ritual: components["schemas"]["DailyPlanRitual"];
         };
-        /** @description Los siete pasos de la revisión semanal (RN-49), tildados a mano. true: el paso está hecho. */
+        /** @description Los ocho pasos de la revisión semanal (RN-49), tildados a mano. true: el paso está hecho. */
         WeekReviewChecklist: {
             /** @description Inbox vacío. */
             inbox_empty: boolean;
@@ -1913,8 +1913,10 @@ export interface components {
             notes_placed: boolean | null;
             /** @description Metas de la semana. */
             goals_reviewed: boolean;
+            /** @description Metas con acciones. null: la revisión se guardó antes de que existiera este paso. */
+            goals_have_actions: boolean | null;
         };
-        /** @description Los siete pasos de la revisión semanal (RN-49) a guardar. true: el paso está hecho. */
+        /** @description Los ocho pasos de la revisión semanal (RN-49) a guardar. true: el paso está hecho. */
         WeekReviewChecklistInput: {
             /** @description Inbox vacío. */
             inbox_empty: boolean;
@@ -1930,6 +1932,8 @@ export interface components {
             notes_placed: boolean;
             /** @description Metas de la semana. */
             goals_reviewed: boolean;
+            /** @description Metas con acciones. */
+            goals_have_actions: boolean;
         };
         /** @description Meta a guardar (RN-50). */
         WeekReviewGoalInput: {
@@ -4877,7 +4881,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["Problem"];
-            /** @description code validation-error con errors[]: week_start no es AAAA-MM-DD válida; falta checklist, alguno de sus siete pasos o goals; una meta sin title o sin progress; hay más de tres metas, un título vacío, de más de 200 caracteres o con NUL, o un avance fuera de 0 a 100; en goals.id, un id de meta que no es un uuid, repetido o que no es de esta semana; en goals.action_ids, goals.area_ids o goals.goal_ids, un id ajeno, inexistente, repetido o que no es un uuid, y en goals.goal_ids además un objetivo cuya área no está en area_ids de la misma meta. No se guarda nada. code week-not-editable: week_start no es la semana actual ni la próxima. */
+            /** @description code validation-error con errors[]: week_start no es AAAA-MM-DD válida; falta checklist, alguno de sus ocho pasos o goals; una meta sin title o sin progress; hay más de tres metas, un título vacío, de más de 200 caracteres o con NUL, o un avance fuera de 0 a 100; en goals.id, un id de meta que no es un uuid, repetido o que no es de esta semana; en goals.action_ids, goals.area_ids o goals.goal_ids, un id ajeno, inexistente, repetido o que no es un uuid, y en goals.goal_ids además un objetivo cuya área no está en area_ids de la misma meta. No se guarda nada. code week-not-editable: week_start no es la semana actual ni la próxima. */
             422: {
                 headers: {
                     [name: string]: unknown;

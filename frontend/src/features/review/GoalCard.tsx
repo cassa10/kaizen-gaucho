@@ -152,6 +152,7 @@ function GoalFooter({ number, goal, editable, onOpen }: GoalCardProps) {
           <button
             ref={tasksRef}
             type="button"
+            data-no-actions={goal.actions.length === 0 || undefined}
             className="review-button"
             aria-label={copy.chooseTasksFor(number)}
             aria-haspopup="dialog"

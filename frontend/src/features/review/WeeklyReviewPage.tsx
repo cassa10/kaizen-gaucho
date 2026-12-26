@@ -49,6 +49,7 @@ const STEPS: Step[] = [
   "paused_reviewed",
   "notes_placed",
   "goals_reviewed",
+  "goals_have_actions",
 ];
 const EMPTY_CHECKLIST: Checklist = {
   inbox_empty: false,
@@ -58,6 +59,7 @@ const EMPTY_CHECKLIST: Checklist = {
   paused_reviewed: false,
   notes_placed: false,
   goals_reviewed: false,
+  goals_have_actions: false,
 };
 /** Una revisión guardada antes de que existiera un paso lo trae en null: en solo lectura ese paso no se muestra ni cuenta. */
 const stepsOf = (checklist: Checklist) => STEPS.filter((step) => checklist[step] !== null);
@@ -247,7 +249,7 @@ interface WithStepHintsProps {
   children: (hints: StepHints) => ReactNode;
 }
 
-/** Qué hay por revisar en cada paso y adónde ir a hacerlo. Los datos son los de cada pantalla. goals_reviewed no lleva: las metas se editan acá mismo. Es un componente para que solo una semana editable se suscriba a esos datos. */
+/** Qué hay por revisar en cada paso y adónde ir a hacerlo. Los datos son los de cada pantalla. Los pasos de metas no van: las metas se editan acá mismo. Es un componente para que solo una semana editable se suscriba a esos datos. */
 function WithStepHints({ nextWeekStart, children }: WithStepHintsProps) {
   const inbox = useInboxCount(OPTIONAL);
   const active = useProjectsByStatus("active", OPTIONAL);
@@ -399,6 +401,7 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
         ...checklist,
         reminders_reviewed: checklist.reminders_reviewed ?? false,
         notes_placed: checklist.notes_placed ?? false,
+        goals_have_actions: checklist.goals_have_actions ?? false,
       },
       // Lista que falta es lista vacía para el servidor: van siempre las tres.
       goals: goals.map((goal) => ({
@@ -424,16 +427,28 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
     });
   }
 
+  // Sale de las metas en pantalla, borrador incluido: cambia sin guardar.
+  const goalsWithoutActions =
+    editable && goals.length > 0
+      ? goals.filter((goal) => goal.actions.length === 0).length
+      : undefined;
+
   function renderSteps(hints: StepHints) {
     return steps.map((step) => {
       const hint = hints[step];
+      const goalsStep = step === "goals_have_actions";
+      const count = goalsStep
+        ? goalsWithoutActions === undefined
+          ? undefined
+          : copy.counts.goals(goalsWithoutActions)
+        : hint?.count;
       return (
         <div key={step} className="review-step">
           <label className="review-check">
             <input
               type="checkbox"
               aria-label={copy.checklist[step]}
-              aria-describedby={hint?.count !== undefined ? `${id}-${step}` : undefined}
+              aria-describedby={count !== undefined ? `${id}-${step}` : undefined}
               checked={checklist[step] === true}
               disabled={!editable}
               onChange={(event) => {
@@ -444,9 +459,9 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
             />
             <span>
               {copy.checklist[step]}{" "}
-              {hint?.count !== undefined && (
+              {count !== undefined && (
                 <span className="review-hint">
-                  (<span id={`${id}-${step}`}>{hint.count}</span>)
+                  (<span id={`${id}-${step}`}>{count}</span>)
                 </span>
               )}
             </span>
@@ -466,6 +481,19 @@ function ReviewEditor({ weekStart, editable, hints, saved }: ReviewEditorProps) 
             >
               <Icon name="arrow" />
             </Link>
+          )}
+          {goalsStep && !!goalsWithoutActions && (
+            <button
+              type="button"
+              className="review-link"
+              aria-label={copy.links.goals}
+              title={copy.links.goals}
+              onClick={() => {
+                formRef.current?.querySelector<HTMLElement>("[data-no-actions]")?.focus();
+              }}
+            >
+              <Icon name="arrow" />
+            </button>
           )}
         </div>
       );

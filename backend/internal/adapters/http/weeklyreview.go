@@ -45,6 +45,7 @@ type reviewChecklistBody struct {
 	PausedReviewed     bool  `json:"paused_reviewed"`
 	NotesPlaced        *bool `json:"notes_placed"`
 	GoalsReviewed      bool  `json:"goals_reviewed"`
+	GoalsHaveActions   *bool `json:"goals_have_actions"`
 }
 
 type reviewGoalBody struct {
@@ -72,7 +73,7 @@ type reviewRequest struct {
 	Goals     []reviewGoalRequest     `json:"goals"`
 }
 
-// reviewChecklistRequest: el spec exige los siete pasos; *bool distingue el ausente (o null) de false.
+// reviewChecklistRequest: el spec exige los ocho pasos; *bool distingue el ausente (o null) de false.
 type reviewChecklistRequest struct {
 	InboxEmpty         *bool `json:"inbox_empty"`
 	ProjectsNextAction *bool `json:"projects_next_action"`
@@ -81,6 +82,7 @@ type reviewChecklistRequest struct {
 	PausedReviewed     *bool `json:"paused_reviewed"`
 	NotesPlaced        *bool `json:"notes_placed"`
 	GoalsReviewed      *bool `json:"goals_reviewed"`
+	GoalsHaveActions   *bool `json:"goals_have_actions"`
 }
 
 // reviewGoalRequest: título y avance son obligatorios; los punteros distinguen el ausente del "" y del 0. Sin id (o null) la meta es nueva; una lista ausente o null es vacía.
@@ -111,7 +113,7 @@ func (g reviewGoalRequest) toGoal() (weeklyreview.Goal, bool) {
 // toChecklist copia los pasos y suma un error por cada uno que falte.
 func (r reviewChecklistRequest) toChecklist(errs []fieldError) (weeklyreview.Checklist, []fieldError) {
 	var out weeklyreview.Checklist
-	var remindersReviewed, notesPlaced bool
+	var remindersReviewed, notesPlaced, goalsHaveActions bool
 	for _, c := range []struct {
 		name string
 		in   *bool
@@ -124,6 +126,7 @@ func (r reviewChecklistRequest) toChecklist(errs []fieldError) (weeklyreview.Che
 		{"paused_reviewed", r.PausedReviewed, &out.PausedReviewed},
 		{"notes_placed", r.NotesPlaced, &notesPlaced},
 		{"goals_reviewed", r.GoalsReviewed, &out.GoalsReviewed},
+		{"goals_have_actions", r.GoalsHaveActions, &goalsHaveActions},
 	} {
 		if c.in == nil {
 			errs = append(errs, fieldError{Field: "checklist." + c.name, Message: "Mandá el paso, true o false."})
@@ -133,6 +136,7 @@ func (r reviewChecklistRequest) toChecklist(errs []fieldError) (weeklyreview.Che
 	}
 	out.RemindersReviewed = &remindersReviewed
 	out.NotesPlaced = &notesPlaced
+	out.GoalsHaveActions = &goalsHaveActions
 	return out, errs
 }
 
@@ -164,7 +168,7 @@ func (h *weeklyReviewHandler) putWeeklyReview(w http.ResponseWriter, r *http.Req
 	var errs []fieldError
 	var in inbound.WeeklyReviewInput
 	if body.Checklist == nil {
-		errs = append(errs, fieldError{Field: "checklist", Message: "Mandá los siete pasos de la revisión."})
+		errs = append(errs, fieldError{Field: "checklist", Message: "Mandá los ocho pasos de la revisión."})
 	} else {
 		in.Checklist, errs = body.Checklist.toChecklist(errs)
 	}
