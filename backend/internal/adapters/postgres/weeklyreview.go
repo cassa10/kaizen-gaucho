@@ -56,7 +56,7 @@ func (r WeeklyReviewRepository) ListReviews(ctx context.Context, userID, current
      (SELECT review_history_weeks FROM user_settings WHERE user_id = $1), $5
    ) END)
  )
- SELECT r.id::text, to_char(r.week_start, 'YYYY-MM-DD'), r.inbox_empty, r.projects_next_action, r.waiting_reviewed, r.reminders_reviewed, r.paused_reviewed, r.notes_placed, r.goals_reviewed, g.id::text, g.title, g.progress,
+ SELECT r.id::text, to_char(r.week_start, 'YYYY-MM-DD'), r.inbox_empty, r.projects_next_action, r.waiting_reviewed, r.reminders_reviewed, r.paused_reviewed, r.notes_placed, r.goals_reviewed, r.goals_have_actions, g.id::text, g.title, g.progress,
  COALESCE((SELECT jsonb_agg(jsonb_build_object('id', a.id, 'title', a.title, 'projectTitle', p.title, 'done', a.done AND a.done_at < ((r.week_start + 7)::timestamp AT TIME ZONE u.timezone)) ORDER BY a.id)
    FROM weekly_goal_actions wa JOIN next_actions a ON a.id = wa.action_id AND a.user_id = wa.user_id
    LEFT JOIN projects p ON p.id = a.project_id AND p.user_id = a.user_id
@@ -81,7 +81,7 @@ func (r WeeklyReviewRepository) ListReviews(ctx context.Context, userID, current
 		areaIDs  []string
 		goalIDs  []string
 	)
-	scans := []any{&rev.ID, &rev.WeekStart, &rev.Checklist.InboxEmpty, &rev.Checklist.ProjectsNextAction, &rev.Checklist.WaitingReviewed, &rev.Checklist.RemindersReviewed, &rev.Checklist.PausedReviewed, &rev.Checklist.NotesPlaced, &rev.Checklist.GoalsReviewed, &goalID, &title, &progress, &actions, &areaIDs, &goalIDs}
+	scans := []any{&rev.ID, &rev.WeekStart, &rev.Checklist.InboxEmpty, &rev.Checklist.ProjectsNextAction, &rev.Checklist.WaitingReviewed, &rev.Checklist.RemindersReviewed, &rev.Checklist.PausedReviewed, &rev.Checklist.NotesPlaced, &rev.Checklist.GoalsReviewed, &rev.Checklist.GoalsHaveActions, &goalID, &title, &progress, &actions, &areaIDs, &goalIDs}
 	if _, err := pgx.ForEachRow(rows, scans, func() error {
 		if n := len(reviews); n == 0 || reviews[n-1].ID != rev.ID {
 			reviews = append(reviews, weeklyreview.Review{ID: rev.ID, WeekStart: rev.WeekStart, Checklist: rev.Checklist, Goals: []weeklyreview.Goal{}})
@@ -109,8 +109,8 @@ func (r WeeklyReviewRepository) Upsert(ctx context.Context, userID string, rev w
 	c := rev.Checklist
 	var reviewID string
 	err = tx.QueryRow(ctx,
-		`INSERT INTO weekly_reviews (id, user_id, week_start, inbox_empty, projects_next_action, waiting_reviewed, reminders_reviewed, paused_reviewed, notes_placed, goals_reviewed) VALUES ($2, $1, $3::date, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (user_id, week_start) DO UPDATE SET inbox_empty = EXCLUDED.inbox_empty, projects_next_action = EXCLUDED.projects_next_action, waiting_reviewed = EXCLUDED.waiting_reviewed, reminders_reviewed = EXCLUDED.reminders_reviewed, paused_reviewed = EXCLUDED.paused_reviewed, notes_placed = EXCLUDED.notes_placed, goals_reviewed = EXCLUDED.goals_reviewed, updated_at = clock_timestamp() RETURNING id::text`,
-		userID, rev.ID, rev.WeekStart, c.InboxEmpty, c.ProjectsNextAction, c.WaitingReviewed, c.RemindersReviewed, c.PausedReviewed, c.NotesPlaced, c.GoalsReviewed).Scan(&reviewID)
+		`INSERT INTO weekly_reviews (id, user_id, week_start, inbox_empty, projects_next_action, waiting_reviewed, reminders_reviewed, paused_reviewed, notes_placed, goals_reviewed, goals_have_actions) VALUES ($2, $1, $3::date, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (user_id, week_start) DO UPDATE SET inbox_empty = EXCLUDED.inbox_empty, projects_next_action = EXCLUDED.projects_next_action, waiting_reviewed = EXCLUDED.waiting_reviewed, reminders_reviewed = EXCLUDED.reminders_reviewed, paused_reviewed = EXCLUDED.paused_reviewed, notes_placed = EXCLUDED.notes_placed, goals_reviewed = EXCLUDED.goals_reviewed, goals_have_actions = EXCLUDED.goals_have_actions, updated_at = clock_timestamp() RETURNING id::text`,
+		userID, rev.ID, rev.WeekStart, c.InboxEmpty, c.ProjectsNextAction, c.WaitingReviewed, c.RemindersReviewed, c.PausedReviewed, c.NotesPlaced, c.GoalsReviewed, c.GoalsHaveActions).Scan(&reviewID)
 	if err != nil {
 		return fmt.Errorf("guardar revisión: %w", err)
 	}

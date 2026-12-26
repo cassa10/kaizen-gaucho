@@ -1117,6 +1117,7 @@ export const strings = {
       paused_reviewed: "Proyectos En Pausa revisados",
       notes_placed: "Notas sin lugar",
       goals_reviewed: "Metas de la semana",
+      goals_have_actions: "Metas con acciones",
     },
     links: {
       inbox: "Ver Inbox",
@@ -1125,6 +1126,7 @@ export const strings = {
       reminders: "Ver recordatorios",
       paused: "Ver proyectos En Pausa",
       notes: "Ver notas sin clasificar",
+      goals: "Ir a la primera meta sin acciones",
     },
     counts: {
       inbox: (n: number) => (n === 1 ? "1 pendiente" : `${String(n)} pendientes`),
@@ -1135,6 +1137,7 @@ export const strings = {
         n === 1 ? "1 vencido o de esta semana" : `${String(n)} vencidos o de esta semana`,
       paused: (n: number) => (n === 1 ? "1 en pausa" : `${String(n)} en pausa`),
       notes: (n: number) => `${String(n)} sin clasificar`,
+      goals: (n: number) => (n === 1 ? "1 sin acciones" : `${String(n)} sin acciones`),
     },
     goals: {
       legend: "Metas de la semana",
