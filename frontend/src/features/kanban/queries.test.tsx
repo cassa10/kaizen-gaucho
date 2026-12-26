@@ -3,7 +3,13 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
-import { KANBAN_KEY, TODAY_KEY, useBatchDone, useMoveNextAction } from "./queries";
+import {
+  KANBAN_KEY,
+  TODAY_KEY,
+  useBatchDone,
+  useMoveNextAction,
+  WEEKLY_REVIEWS_KEY,
+} from "./queries";
 
 vi.mock("../../api/client", () => ({ api: { POST: vi.fn(), PATCH: vi.fn() } }));
 
@@ -15,7 +21,7 @@ describe("useBatchDone", () => {
     post.mockReset();
   });
 
-  it("refresca Para hoy además del tablero", async () => {
+  it("refresca Para hoy y las metas semanales además del tablero", async () => {
     post.mockResolvedValueOnce({
       data: {} as never,
       response: new Response(null, { status: 200 }),
@@ -36,6 +42,7 @@ describe("useBatchDone", () => {
 
     await waitFor(() => {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: TODAY_KEY });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: WEEKLY_REVIEWS_KEY });
     });
   });
 });

@@ -4,7 +4,7 @@ import { read, refreshAfterWrite } from "../../state/read";
 import type { components } from "../../api/generated/schema";
 import { strings } from "../../shared/lib/i18n";
 import { HttpError } from "../inbox/queries";
-import { problemError } from "../kanban/queries";
+import { problemError, WEEKLY_REVIEWS_KEY } from "../kanban/queries";
 import type { OptionalQuery } from "../../state/optionalQuery";
 
 export type WeekReview = components["schemas"]["WeekReview"];
@@ -12,7 +12,7 @@ export type WeekReviewInput = components["schemas"]["WeekReviewInput"];
 export type WeekReviewList = components["schemas"]["WeekReviewList"];
 
 // Las revisiones tienen su clave: nada se mezcla con ["today"] ni ["projects"].
-export const WEEKLY_REVIEWS_KEY = ["weekly-reviews"];
+export { WEEKLY_REVIEWS_KEY };
 const VALIDATION_CODE = "validation-error";
 const WEEK_NOT_EDITABLE_CODE = "week-not-editable";
 

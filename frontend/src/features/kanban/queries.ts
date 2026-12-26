@@ -24,6 +24,8 @@ export const PROJECTS_KEY = ["projects"];
 // Junto a las otras claves: tablero y proyectos la invalidan sin importar features/today (sin ciclo de imports).
 export const TODAY_KEY = ["today"];
 export const SOMEDAY_KEY = ["someday"];
+// Las metas semanales muestran sus tareas (RN-50): la invalida quien cambia una acción o un proyecto.
+export const WEEKLY_REVIEWS_KEY = ["weekly-reviews"];
 /** Acá y no en learning: la invalidan proyectos, áreas y recursos, y así no hay imports en círculo. */
 export const NOTES_KEY = ["notes"];
 type KanbanGroups = components["schemas"]["KanbanBoard"]["groups"];
@@ -186,6 +188,7 @@ export function useBatchDone() {
         Promise.all([
           queryClient.invalidateQueries({ queryKey: KANBAN_KEY }),
           queryClient.invalidateQueries({ queryKey: TODAY_KEY }),
+          queryClient.invalidateQueries({ queryKey: WEEKLY_REVIEWS_KEY }),
         ]),
       ),
   });

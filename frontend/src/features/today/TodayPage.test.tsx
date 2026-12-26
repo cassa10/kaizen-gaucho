@@ -207,6 +207,41 @@ function meReply() {
   });
 }
 
+function weeklyReads() {
+  return get.mock.calls.filter(([path]) => path === "/weekly-reviews");
+}
+
+/** Meta como la manda la API: el conteo sale de sus acciones. */
+function goal(
+  n: number,
+  title: string,
+  actions: { title: string; done: boolean; project_title: string | null }[] = [],
+  progress = 0,
+) {
+  return {
+    id: `g${String(n)}`,
+    title,
+    progress,
+    actions: actions.map((action, i) => ({ id: `g${String(n)}-a${String(i)}`, ...action })),
+    actions_done: actions.filter((action) => action.done).length,
+    actions_total: actions.length,
+    area_ids: [],
+    goal_ids: [],
+  };
+}
+
+const SITE_ACTIONS = [
+  { title: "Definir el mapa", done: true, project_title: "Sitio web" },
+  { title: "Mandar el borrador", done: false, project_title: null },
+];
+
+function withGoals(...goals: ReturnType<typeof goal>[]) {
+  weeklyReviews = {
+    ...EMPTY_REVIEWS,
+    reviews: [{ week_start: "2026-12-07", checklist: {}, goals }],
+  };
+}
+
 function todayReads() {
   return get.mock.calls.filter(([path]) => path === "/today");
 }
@@ -292,50 +327,106 @@ describe("TodayPage", () => {
   });
 
   describe("Metas de la semana", () => {
-    it("muestra las metas de la semana actual con su avance, sin las de otras semanas", async () => {
+    const goalsRegion = () => screen.findByRole("region", { name: strings.today.goals.title });
+    const toggleName = (title: string, done: number, total: number) =>
+      `${title} ${strings.review.goals.progress(done, total)}`;
+
+    it("muestra las metas de la semana actual con su conteo, sin las de otras semanas", async () => {
       weeklyReviews = {
         ...EMPTY_REVIEWS,
         reviews: [
-          {
-            week_start: "2026-12-14",
-            checklist: {},
-            goals: [{ title: "De la próxima", progress: 5 }],
-          },
+          { week_start: "2026-12-14", checklist: {}, goals: [goal(1, "De la próxima")] },
           {
             week_start: "2026-12-07",
             checklist: {},
-            goals: [
-              { title: "Cerrar el informe", progress: 40 },
-              { title: "Ordenar el archivo", progress: 100 },
-            ],
+            goals: [goal(2, "Renovar el sitio", SITE_ACTIONS)],
           },
-          {
-            week_start: "2026-11-30",
-            checklist: {},
-            goals: [{ title: "De la anterior", progress: 70 }],
-          },
+          { week_start: "2026-11-30", checklist: {}, goals: [goal(3, "De la anterior")] },
         ],
       };
       mockToday(todayReply([]));
       renderToday();
 
-      const goals = await screen.findByRole("region", { name: strings.today.goals.title });
+      const goals = await goalsRegion();
       expect(get).toHaveBeenCalledWith("/weekly-reviews", {
         signal: expect.any(AbortSignal) as unknown,
         params: { query: { scope: "current" } },
       });
-      const rows = within(goals).getAllByRole("listitem");
-      expect(rows.map((row) => row.textContent)).toEqual([
-        `Cerrar el informe${strings.today.goals.progress(40)}`,
-        `Ordenar el archivo${strings.today.goals.progress(100)}`,
-      ]);
-      expect(
-        within(screen.getByRole("region", { name: strings.today.goals.title })).getByRole(
-          "progressbar",
-          { name: "Cerrar el informe" },
-        ),
-      ).toHaveProperty("value", 40);
+      expect(within(goals).getAllByRole("listitem")).toHaveLength(1);
+      const toggle = within(goals).getByRole("button", {
+        name: toggleName("Renovar el sitio", 1, 2),
+      });
+      expect(within(toggle).getByText("1 / 2").getAttribute("aria-hidden")).toBe("true");
+      const bar = goals.querySelector("progress");
+      expect(bar).toMatchObject({ value: 1, max: 2 });
+      expect(bar?.getAttribute("aria-hidden")).toBe("true");
       expect(within(goals).queryByRole("link")).toBeNull();
+    });
+
+    it("despliega y pliega las tareas, de solo lectura, en el orden de la API", async () => {
+      withGoals(goal(1, "Renovar el sitio", SITE_ACTIONS));
+      mockToday(todayReply([]));
+      renderToday();
+
+      const goals = await goalsRegion();
+      const toggle = within(goals).getByRole("button");
+      const list = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(list?.hidden).toBe(true);
+
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(list?.hidden).toBe(false);
+      const rows = within(list as HTMLElement).getAllByRole("listitem");
+      expect(rows.map((row) => row.textContent)).toEqual([
+        `Definir el mapaSitio web${strings.review.goals.done}`,
+        `Mandar el borrador${strings.review.goals.pending}`,
+      ]);
+      expect(rows.map((row) => row.className)).toEqual(["is-done", ""]);
+      expect(within(goals).queryByRole("checkbox")).toBeNull();
+      expect(within(goals).getAllByRole("button")).toHaveLength(1);
+
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(list?.hidden).toBe(true);
+    });
+
+    it("sin acciones enlaza a la Revisión semanal y no muestra porcentaje ni barra", async () => {
+      withGoals(goal(1, "Volver a entrenar", [], 40));
+      mockToday(todayReply([]));
+      renderToday();
+
+      const goals = await goalsRegion();
+      expect(within(goals).getByText(strings.review.goals.noActions)).toBeTruthy();
+      const link = within(goals).getByRole("link", {
+        name: strings.today.goals.chooseTasksFor("Volver a entrenar"),
+      });
+      expect(link.getAttribute("href")).toBe("/revision");
+      expect(link.textContent).toBe(strings.review.goals.chooseTasks);
+      expect(goals.textContent).not.toContain("40");
+      expect(goals.querySelector("progress")).toBeNull();
+      expect(within(goals).queryByRole("button")).toBeNull();
+    });
+
+    it("al completar una acción vuelve a pedir las metas", async () => {
+      withGoals(goal(1, "Renovar el sitio", SITE_ACTIONS));
+      mockToday(todayReply([], [CALL_BACK]), todayReply([]));
+      post.mockResolvedValueOnce({ data: {} as never, response: new Response() });
+      renderToday();
+      await goalsRegion();
+      expect(weeklyReads()).toHaveLength(1);
+
+      withGoals(goal(1, "Renovar el sitio", [SITE_ACTIONS[0], { ...SITE_ACTIONS[1], done: true }]));
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: strings.today.waiting.completeFor(CALL_BACK.title),
+        }),
+      );
+
+      expect(
+        await screen.findByRole("button", { name: toggleName("Renovar el sitio", 2, 2) }),
+      ).toBeTruthy();
+      expect(weeklyReads()).toHaveLength(2);
     });
 
     it.each([
@@ -398,6 +489,9 @@ describe("TodayPage", () => {
       });
       await waitFor(() => {
         expect(todayReads()).toHaveLength(2);
+      });
+      await waitFor(() => {
+        expect(weeklyReads()).toHaveLength(2);
       });
     });
 

@@ -1030,7 +1030,7 @@ export const strings = {
       title: "Metas de la semana",
       empty: "Todavía no cargaste metas para esta semana.",
       link: "Cargarlas en la Revisión semanal",
-      progress: (n: number) => `${String(n)} %`,
+      chooseTasksFor: (title: string) => `Elegir tareas · ${title}`,
     },
     plan: {
       title: "Plan del día",
